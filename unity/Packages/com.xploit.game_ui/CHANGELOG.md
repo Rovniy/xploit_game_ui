@@ -7,6 +7,8 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-10-12
+
 ### Added
 
 - `text-shadow`: several shadows separated by commas, offsets, blur and colour
@@ -126,4 +128,6 @@ The first public release.
 - The first slice: creating a view, a Skia texture on D3D12 plus the software
   provider, and `HtmlViewManager`.
 
+[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.9.0
