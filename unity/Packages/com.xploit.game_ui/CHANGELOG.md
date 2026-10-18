@@ -7,6 +7,20 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+## [0.10.1] — 2026-10-18
+
+### Fixed
+
+- A part of a view could stay undrawn — typically a window that had just opened
+  while the rest of the page kept changing. The texture is repainted only inside
+  each frame's damage rectangle, and a frame that was replaced by a newer one
+  before it reached the GPU took its damage with it. A replaced frame now hands
+  its damage on to the next one, and a resize between them repaints the whole
+  view.
+- After a paint that failed (or the first paint of a new texture), the next
+  frame now repaints the whole view instead of only its damage rectangle, so
+  the texture never keeps stale or empty regions.
+
 ## [0.10.0] — 2026-10-12
 
 ### Added
@@ -128,6 +142,7 @@ The first public release.
 - The first slice: creating a view, a Skia texture on D3D12 plus the software
   provider, and `HtmlViewManager`.
 
-[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.10.1
 [0.10.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.9.0
