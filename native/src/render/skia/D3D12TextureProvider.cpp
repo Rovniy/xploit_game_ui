@@ -163,9 +163,10 @@ bool D3D12TextureProvider::paint(View& view, const DisplayList& frame) {
     GrDirectContext* ctx = context_.context();
     SkCanvas* canvas = surface->surface->getCanvas();
     canvas->save();
-    if (!frame.dirtyPx.isEmpty()) {
+    if (!frame.dirtyPx.isEmpty() && !surface->needsFullPaint) {
         canvas->clipIRect(frame.dirtyPx);
     }
+    surface->needsFullPaint = false;
     canvas->clear(SK_ColorTRANSPARENT);
     if (frame.picture) {
         // The picture is recorded in device pixels for the frame's size; scale if the

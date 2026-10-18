@@ -56,9 +56,10 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
     // Flip vertically: Unity's LoadRawTextureData expects the bottom row first.
     canvas->translate(0, static_cast<SkScalar>(surface->height));
     canvas->scale(1, -1);
-    if (!frame.dirtyPx.isEmpty()) {
+    if (!frame.dirtyPx.isEmpty() && !surface->needsFullPaint) {
         canvas->clipIRect(frame.dirtyPx);
     }
+    surface->needsFullPaint = false;
     canvas->clear(SK_ColorTRANSPARENT);
     if (frame.picture) {
         if (frame.sizePx.width() != static_cast<int>(surface->width) ||

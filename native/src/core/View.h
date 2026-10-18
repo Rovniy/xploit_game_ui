@@ -74,6 +74,8 @@ struct ViewSurface {
     uint32_t width = 0;
     uint32_t height = 0;
     TextureFormat format = TextureFormat::BGRA8;
+    // A new texture holds no content yet: the first paint must cover the whole viewport.
+    bool needsFullPaint = true;
 };
 
 // A view is one HTML document rendered to one texture. Rendering state is

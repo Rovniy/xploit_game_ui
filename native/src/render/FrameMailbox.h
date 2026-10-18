@@ -15,6 +15,15 @@ class FrameMailbox {
 public:
     void publish(DisplayList frame) {
         std::lock_guard lock(mutex_);
+        // The texture is updated only inside dirtyPx, so a replaced frame must hand its
+        // damage on; otherwise its region (e.g. a window that just opened) is never drawn.
+        if (slot_ && slot_->valid() && frame.valid()) {
+            if (slot_->sizePx != frame.sizePx || slot_->dirtyPx.isEmpty() || frame.dirtyPx.isEmpty()) {
+                frame.dirtyPx = SkIRect::MakeEmpty(); // empty == full viewport
+            } else {
+                frame.dirtyPx.join(slot_->dirtyPx);
+            }
+        }
         slot_ = std::move(frame);
         pending_.store(true, std::memory_order_release);
     }

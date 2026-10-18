@@ -159,6 +159,9 @@ bool RenderSystem::paintIfCpu(View& view) {
     }
     const auto start = std::chrono::steady_clock::now();
     const bool painted = cpu_->paint(view, *frame);
+    if (!painted) {
+        if (ViewSurface* surface = view.surface()) surface->needsFullPaint = true;
+    }
     view.recordRasterMs(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     return painted;
 }
@@ -205,7 +208,10 @@ bool RenderSystem::paintView(View& view) {
     const bool ok = provider->paint(view, *frame);
     if (ok) {
         view.setStatus(kStatusTextureReady);
-    } else if (context_->isDeviceLost()) {
+    } else if (ViewSurface* surface = view.surface()) {
+        surface->needsFullPaint = true; // the taken frame's damage was not applied
+    }
+    if (!ok && context_->isDeviceLost()) {
         XGU_LOG_ERROR("RenderSystem: device lost while painting");
         onDeviceLost();
     }
