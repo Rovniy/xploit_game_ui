@@ -101,7 +101,7 @@ does in a browser: `margin`, `padding`, `inset`, `border`,
 | The rest of `console` (`table`, `group`, `time`, `count`, `assert`, `dir`, `trace`) | done (V8's own; its text reaches the Unity Console) |
 | Chrome DevTools: Console, Sources (breakpoints), Profiler, Memory | done (`WebDevTools`, `chrome://inspect`); no Elements or Styles panel |
 | `element.focus()`, `element.blur()`, `document.activeElement` | done |
-| `input`/`textarea`: `value`, `selectionStart`, `selectionEnd`, `setSelectionRange`, `select()` | done |
+| `input`/`textarea`: `value`, `selectionStart`, `selectionEnd`, `setSelectionRange`, `select()` | done (UTF-16 indices, like `value.slice`. An endpoint inside a surrogate pair snaps to its start. A reversed script range collapses at its end.) |
 | `Unity.emit`, `Unity.on`, `Unity.off`, `Unity.call` (returns a Promise) | done |
 | `fetch`, `XMLHttpRequest`, `localStorage`, `history`, `location`, ES modules | not planned |
 

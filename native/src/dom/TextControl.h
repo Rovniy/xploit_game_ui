@@ -10,9 +10,8 @@ class Element;
 
 // Editing state of an <input> or a <textarea>.
 //
-// The text is held as UTF-16 because that is what skparagraph measures and what
-// its caret queries speak; the DOM and JavaScript see UTF-8. Offsets in this
-// class are UTF-16 code units and always sit on code-point boundaries.
+// Offsets count UTF-16 code units, matching JavaScript string indices and
+// skparagraph. Editing keeps both endpoints on code-point boundaries.
 class TextControl {
 public:
     explicit TextControl(Element& owner);
@@ -42,9 +41,10 @@ public:
     size_t selectionEnd() const { return caret_ < anchor_ ? anchor_ : caret_; }
     bool hasSelection() const { return caret_ != anchor_; }
 
-    void setSelection(size_t start, size_t end);
+    // Return whether the anchor or caret moved, including a change of direction.
+    bool setSelection(size_t anchor, size_t caret);
     void collapseTo(size_t offset);
-    void selectAll();
+    bool selectAll();
 
     // --- editing; each returns true when the text changed -------------------
     bool insertText(std::u16string_view text);
@@ -58,10 +58,6 @@ public:
     void moveRight(bool extend);
     void moveToStart(bool extend);
     void moveToEnd(bool extend);
-
-    // Conversions for the DOM and JavaScript boundary.
-    size_t utf16ToUtf8Offset(size_t offset) const;
-    size_t utf8ToUtf16Offset(size_t offset) const;
 
     // The value when the field was focused, so `change` can fire only on a real
     // edit, as the DOM specifies.

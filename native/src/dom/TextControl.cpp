@@ -189,9 +189,15 @@ size_t TextControl::clamp(size_t offset) const {
     return offset;
 }
 
-void TextControl::setSelection(size_t start, size_t end) {
-    anchor_ = clamp(start);
-    caret_ = clamp(end);
+bool TextControl::setSelection(size_t anchor, size_t caret) {
+    anchor = clamp(anchor);
+    caret = clamp(caret);
+    if (anchor_ == anchor && caret_ == caret) {
+        return false;
+    }
+    anchor_ = anchor;
+    caret_ = caret;
+    return true;
 }
 
 void TextControl::collapseTo(size_t offset) {
@@ -199,9 +205,8 @@ void TextControl::collapseTo(size_t offset) {
     anchor_ = caret_;
 }
 
-void TextControl::selectAll() {
-    anchor_ = 0;
-    caret_ = text_.size();
+bool TextControl::selectAll() {
+    return setSelection(0, text_.size());
 }
 
 bool TextControl::deleteSelection() {
@@ -307,15 +312,6 @@ void TextControl::moveToEnd(bool extend) {
     if (!extend) {
         anchor_ = caret_;
     }
-}
-
-size_t TextControl::utf16ToUtf8Offset(size_t offset) const {
-    return utf16ToUtf8(std::u16string_view(text_).substr(0, std::min(offset, text_.size()))).size();
-}
-
-size_t TextControl::utf8ToUtf16Offset(size_t offset) const {
-    const std::string utf8 = value();
-    return utf8ToUtf16(std::string_view(utf8).substr(0, std::min(offset, utf8.size()))).size();
 }
 
 } // namespace xgu::dom

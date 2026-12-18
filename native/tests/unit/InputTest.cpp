@@ -738,6 +738,51 @@ TEST_F(InputTest, ScriptCanReadAndWriteTheValue) {
     EXPECT_TRUE(logged("after=[set from script] selectionStart=15")) << transcript();
 }
 
+TEST_F(InputTest, ScriptSelectionUsesStringIndicesAndTypingReplacesTheSelectedEmoji) {
+    const xgu_view_id view = load(R"html(
+      <input id="field">
+      <script>
+        const field = document.getElementById('field');
+        field.focus();
+        field.value = '\u042F\u{1F3AE}z';
+        console.log('end=' + field.selectionEnd);
+        field.setSelectionRange(1, 3);
+        console.log('selected=' + (field.value.slice(field.selectionStart, field.selectionEnd) === '\u{1F3AE}'));
+        field.addEventListener('input', () => console.log('replaced=' + (field.value === '\u042FXz')));
+      </script>)html");
+
+    EXPECT_TRUE(logged("end=4")) << transcript();
+    EXPECT_TRUE(logged("selected=true")) << transcript();
+    text(view, "X");
+    EXPECT_TRUE(logged("replaced=true")) << transcript();
+}
+
+TEST_F(InputTest, ScriptSelectionClampsCollapsesAndSurvivesFailedConversion) {
+    load(R"html(
+      <textarea id="area"></textarea>
+      <script>
+        const area = document.getElementById('area');
+        area.value = 'a\u{1F3AE}b';
+        const range = () => area.selectionStart + ',' + area.selectionEnd;
+        area.setSelectionRange(2, 99);
+        console.log('clamped=' + range());
+        area.setSelectionRange(0, -1);
+        console.log('unsigned=' + range());
+        area.setSelectionRange(99, 1);
+        console.log('collapsed=' + range());
+        try {
+          area.setSelectionRange(0, Symbol());
+        } catch (error) {
+          console.log('preserved=' + range());
+        }
+      </script>)html");
+
+    EXPECT_TRUE(logged("clamped=1,4")) << transcript();
+    EXPECT_TRUE(logged("unsigned=0,4")) << transcript();
+    EXPECT_TRUE(logged("collapsed=1,1")) << transcript();
+    EXPECT_TRUE(logged("preserved=1,1")) << transcript();
+}
+
 TEST_F(InputTest, ScriptCanMoveFocusAndReadActiveElement) {
     const xgu_view_id view = load(R"html(
       <input id="field" style="position:absolute;left:0;top:0;width:150px;height:30px">

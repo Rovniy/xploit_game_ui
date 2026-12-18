@@ -1,7 +1,7 @@
 // Stage 6: the editing model behind <input> and <textarea>.
 //
-// Offsets here are UTF-16 code units, because that is what skparagraph counts
-// in; the DOM boundary converts to UTF-8.
+// Offsets here are UTF-16 code units, matching JavaScript string indices
+// and skparagraph positions.
 
 #include "dom/Document.h"
 #include "dom/Element.h"
@@ -191,11 +191,27 @@ TEST_F(TextControlTest, TracksWhetherTheValueChangedSinceItWasCommitted) {
     EXPECT_FALSE(field.changedSinceCommit());
 }
 
-TEST_F(TextControlTest, OffsetsConvertBetweenUtf8AndUtf16) {
+TEST_F(TextControlTest, SelectionChangesOnlyWhenClampedEndpointsMove) {
     TextControl& field = control("input");
-    // "пр" is two code units and four bytes.
-    field.setValue("\xD0\xBF\xD1\x80z");
-    EXPECT_EQ(field.utf16ToUtf8Offset(2), 4u);
-    EXPECT_EQ(field.utf8ToUtf16Offset(4), 2u);
-    EXPECT_EQ(field.utf16ToUtf8Offset(3), 5u);
+    field.insertText(u"a\U0001F3AEb");
+
+    EXPECT_TRUE(field.setSelection(1, 4));
+    EXPECT_FALSE(field.setSelection(2, 99)); // Inside the pair and past the end.
+    EXPECT_EQ(field.anchor(), 1u);
+    EXPECT_EQ(field.caret(), 4u);
+    EXPECT_TRUE(field.selectAll());
+    EXPECT_FALSE(field.selectAll());
+}
+
+TEST_F(TextControlTest, BackwardDragPreservesTheAnchorAcrossAnEmoji) {
+    TextControl& field = control("textarea");
+    field.insertText(u"a\U0001F3AEb");
+
+    field.setSelection(1, 3);
+    EXPECT_TRUE(field.setSelection(3, 1));
+    EXPECT_EQ(field.anchor(), 3u);
+    EXPECT_EQ(field.caret(), 1u);
+    field.moveRight(true);
+    EXPECT_FALSE(field.hasSelection());
+    EXPECT_EQ(field.caret(), 3u);
 }

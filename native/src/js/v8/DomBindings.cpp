@@ -1209,13 +1209,13 @@ void valueSetter(v8::Local<v8::Name>, v8::Local<v8::Value> value, const v8::Prop
 
 void selectionStartGetter(v8::Local<v8::Name>, const v8::PropertyCallbackInfo<v8::Value>& info) {
     if (dom::TextControl* control = receiverControl(info)) {
-        info.GetReturnValue().Set(static_cast<uint32_t>(control->utf16ToUtf8Offset(control->selectionStart())));
+        info.GetReturnValue().Set(static_cast<uint32_t>(control->selectionStart()));
     }
 }
 
 void selectionEndGetter(v8::Local<v8::Name>, const v8::PropertyCallbackInfo<v8::Value>& info) {
     if (dom::TextControl* control = receiverControl(info)) {
-        info.GetReturnValue().Set(static_cast<uint32_t>(control->utf16ToUtf8Offset(control->selectionEnd())));
+        info.GetReturnValue().Set(static_cast<uint32_t>(control->selectionEnd()));
     }
 }
 
@@ -1225,11 +1225,15 @@ void setSelectionRangeCallback(const v8::FunctionCallbackInfo<v8::Value>& info) 
         return;
     }
     v8::Local<v8::Context> context = info.GetIsolate()->GetCurrentContext();
-    dom::TextControl& control = element->ensureTextControl();
-    const auto start = static_cast<size_t>(std::max<int64_t>(0, info[0]->IntegerValue(context).FromMaybe(0)));
-    const auto end = static_cast<size_t>(std::max<int64_t>(0, info[1]->IntegerValue(context).FromMaybe(0)));
-    control.setSelection(control.utf8ToUtf16Offset(start), control.utf8ToUtf16Offset(end));
-    element->markDirty(dom::kDirtyPaintSelf);
+    uint32_t start = 0;
+    uint32_t end = 0;
+    if (!info[0]->Uint32Value(context).To(&start) || !info[1]->Uint32Value(context).To(&end)) {
+        return;
+    }
+    // A reversed script range collapses at end. Pointer drags can still go backwards.
+    if (element->ensureTextControl().setSelection(std::min(start, end), end)) {
+        element->markDirty(dom::kDirtyPaintSelf);
+    }
 }
 
 void selectCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
@@ -1237,8 +1241,9 @@ void selectCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
     if (!element || !element->isTextControl()) {
         return;
     }
-    element->ensureTextControl().selectAll();
-    element->markDirty(dom::kDirtyPaintSelf);
+    if (element->ensureTextControl().selectAll()) {
+        element->markDirty(dom::kDirtyPaintSelf);
+    }
 }
 
 void focusCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {

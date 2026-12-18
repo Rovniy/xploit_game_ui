@@ -7,6 +7,13 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Fixed
+
+- Text selections in `input` and `textarea` now use JavaScript string indices.
+  Scripts that converted indices to UTF-8 byte counts should pass them directly.
+  A reversed range places the caret at its end, and a failed argument conversion
+  leaves the selection intact. Reapplying the same selection skips repaint.
+
 ## [0.10.1] — 2026-10-18
 
 ### Fixed
