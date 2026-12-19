@@ -8,7 +8,8 @@ namespace xgu::dom {
 namespace {
 
 void appendEscaped(std::string& out, std::string_view text, bool attributeMode) {
-    for (char c : text) {
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
         switch (c) {
         case '&':
             out += "&amp;";
@@ -34,8 +35,15 @@ void appendEscaped(std::string& out, std::string_view text, bool attributeMode) 
                 out.push_back(c);
             }
             break;
-        case '\xA0': // non-breaking space
-            out += "&nbsp;";
+        case '\xC2':
+            // U+00A0 is C2 A0. The second byte alone also ends other characters,
+            // such as the Cyrillic "\xD0\xA0".
+            if (i + 1 < text.size() && text[i + 1] == '\xA0') {
+                out += "&nbsp;";
+                ++i;
+            } else {
+                out.push_back(c);
+            }
             break;
         default:
             out.push_back(c);

@@ -68,6 +68,15 @@ TEST(HtmlParser, UnicodeTextSurvivesRoundTrip) {
     EXPECT_EQ(document->getElementById("t")->textContent(), "Привет, мир");
 }
 
+TEST(HtmlParser, SerializingKeepsMultiByteCharactersWhole) {
+    // "Р" is D0 A0 and "à" is C3 A0: only the pair C2 A0 is a no-break space.
+    RefPtr<Document> document = parse("<div id=\"t\">Рука à la&nbsp;carte</div>");
+    Element* element = document->getElementById("t");
+    EXPECT_EQ(element->innerHTML(), "Рука à la&nbsp;carte");
+    ASSERT_TRUE(element->setInnerHTML(element->innerHTML()));
+    EXPECT_EQ(element->textContent(), "Рука à la\xC2\xA0" "carte");
+}
+
 TEST(HtmlParser, ScriptContentIsRawText) {
     RefPtr<Document> document = parse("<script>if (a < b && c > d) { x(); }</script>");
     const auto scripts = document->getElementsByTagName("script");
