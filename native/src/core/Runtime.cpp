@@ -341,7 +341,6 @@ void Runtime::onTick(double timeSeconds) {
         }
         view->advanceClock(timeSeconds);
         if (IJavaScriptRuntime* js = view->javaScript()) {
-            view->runInsertedScripts();
             js->tick(view->frameTime());
         }
         // Repaint when the document changed since the last frame. Style and

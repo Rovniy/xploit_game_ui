@@ -285,7 +285,12 @@ void V8Runtime::tick(double timeSeconds) {
     }
     const LogViewScope logScope(view_.id());
     if (timers_) {
-        timers_->setTime(timeSeconds);
+        timers_->beginFrame(timeSeconds);
+    }
+    // A newly inserted script must see the same clock as the rest of this frame.
+    view_.runInsertedScripts();
+    if (terminated_) {
+        return;
     }
     {
         v8::Isolate::Scope isolateScope(isolate_);
@@ -303,7 +308,7 @@ void V8Runtime::tick(double timeSeconds) {
     // Timers and animation frames run after the engine's own work, before the
     // frame is restyled, which is where a browser fires them too.
     if (timers_) {
-        timers_->tick(timeSeconds);
+        timers_->runCallbacks();
     }
 }
 
