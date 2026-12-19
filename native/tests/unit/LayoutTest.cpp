@@ -470,3 +470,73 @@ TEST_F(LayoutTest, BlankTextAppearsWithWhiteSpacePre) {
     relayout();
     EXPECT_FLOAT_EQ(frame("last").y, shown) << "the same as in a tree built from scratch";
 }
+
+TEST_F(LayoutTest, FlexItemsDoNotShrinkBelowTheirContent) {
+    load("<div id=\"list\"><div class=\"row\" id=\"first\"><i></i></div><div class=\"row\"><i></i></div>"
+         "<div class=\"row\" id=\"last\"><i></i></div></div>",
+         "#list { display: flex; flex-direction: column; height: 100px; overflow: auto }"
+         "i { display: block; height: 60px }");
+    EXPECT_FLOAT_EQ(frame("first").height, 60.0f);
+    EXPECT_FLOAT_EQ(frame("last").y, 120.0f);
+    EXPECT_FLOAT_EQ(box("list")->scrollHeight(), 180.0f) << "the list scrolls instead";
+
+    const char* row = "<div id=\"line\"><div id=\"a\"><b></b></div><div id=\"b\"></div></div>";
+    const std::string css = "#line { display: flex; width: 200px } b { display: block; width: 120px; height: 10px }"
+                            "#a { width: 150px } #b { width: 150px }";
+    load(row, css);
+    EXPECT_FLOAT_EQ(frame("a").width, 120.0f) << "as wide as what is in it";
+    EXPECT_FLOAT_EQ(frame("b").width, 80.0f);
+    load(row, css + "#a { min-width: 0 }");
+    EXPECT_FLOAT_EQ(frame("a").width, 100.0f);
+    load(row, css + "#a { overflow: hidden }");
+    EXPECT_FLOAT_EQ(frame("a").width, 100.0f);
+    load(row, css + "#a { padding: 0 10px; width: 130px }");
+    EXPECT_FLOAT_EQ(frame("a").width, 140.0f);
+    EXPECT_FLOAT_EQ(frame("b").width, 60.0f);
+}
+
+TEST_F(LayoutTest, TheLimitOfAFlexItemFollowsItsContent) {
+    load("<div id=\"line\"><div id=\"a\"><div id=\"inner\"></div></div><div id=\"b\"></div></div>",
+         "#line { display: flex; width: 200px } #a, #b { width: 200px; height: 10px }");
+    EXPECT_FLOAT_EQ(frame("a").width, 100.0f);
+    document_->getElementById("inner")->setAttribute(Atom("style"), "width: 170px");
+    relayout();
+    EXPECT_FLOAT_EQ(frame("a").width, 170.0f);
+    document_->getElementById("inner")->setAttribute(Atom("style"), "width: 20px");
+    relayout();
+    EXPECT_FLOAT_EQ(frame("a").width, 100.0f);
+    document_->getElementById("inner")->setAttribute(Atom("style"), "width: 170px");
+    document_->getElementById("line")->setAttribute(Atom("style"), "flex-direction: column");
+    relayout();
+    EXPECT_FLOAT_EQ(frame("a").width, 200.0f);
+    document_->getElementById("line")->setAttribute(Atom("style"), "");
+    relayout();
+    EXPECT_FLOAT_EQ(frame("a").width, 170.0f);
+}
+
+TEST_F(LayoutTest, FlexOneMeansEqualShares) {
+    load("<div id=\"line\"><div id=\"a\"><div style=\"width: 80px\"></div></div><div id=\"b\"></div></div>",
+         "#line { display: flex; width: 200px } #a, #b { flex: 1; height: 10px }");
+    EXPECT_FLOAT_EQ(frame("a").width, 100.0f);
+    EXPECT_FLOAT_EQ(frame("b").width, 100.0f);
+}
+
+TEST_F(LayoutTest, ANestedRowAsksForTheSumOfItsParts) {
+    load("<div id=\"line\"><div id=\"a\"><i></i><i></i><i></i></div><div id=\"b\"></div></div>",
+         "#line, #a { display: flex } #line { width: 100px } #a { gap: 5px } i { width: 20px; margin: 0 1px; height: 5px }"
+         "#b { width: 300px }");
+    EXPECT_FLOAT_EQ(frame("a").width, 76.0f);
+}
+
+TEST_F(LayoutTest, AWordIsNotBrokenToFitABox) {
+    const std::string css = "#anchor { position: relative; width: 10px; height: 10px }"
+                            "#tip { position: absolute; left: 100% } #free, #tip { font-size: 20px }"
+                            "#free { position: absolute; top: 100px; white-space: nowrap }";
+    load("<div id=\"anchor\"><div id=\"tip\">Ammunition</div></div><div id=\"free\">Ammunition</div>", css);
+    EXPECT_NEAR(frame("tip").width, frame("free").width, 1.0f);
+    load("<div id=\"anchor\"><div id=\"tip\">of Ammunition</div></div><div id=\"free\">Ammunition</div>", css);
+    EXPECT_NEAR(frame("tip").width, frame("free").width, 1.0f) << "one word a line";
+    load("<div id=\"anchor\"><div id=\"tip\" style=\"white-space: nowrap\">of Ammunition</div></div>"
+         "<div id=\"free\">of Ammunition</div>", css);
+    EXPECT_NEAR(frame("tip").width, frame("free").width, 1.0f);
+}

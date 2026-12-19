@@ -446,6 +446,7 @@ void InlineContent::invalidate() {
     paragraph_.reset();
     laidOutWidth_ = -1.0f;
     naturalWidth_ = -1.0f;
+    minContentWidth_ = -1.0f;
     baselineWidth_ = -1.0f;
     dirty_ = true;
 }
@@ -649,6 +650,22 @@ std::vector<layout::Rect> InlineContent::rectsForItems(const InlineElement& elem
 
 // The paragraph counts in UTF-16 code units; the text is stored as UTF-8.
 size_t InlineContent::utf16Length() const { return utf16Units(text_); }
+
+float InlineContent::minContentWidth() {
+    ensureParagraph();
+    if (!paragraph_) {
+        return 0.0f;
+    }
+    if (minContentWidth_ < 0.0f) {
+        if (containerStyle_->textOverflow == css::TextOverflow::Ellipsis) {
+            minContentWidth_ = 0.0f; // there is always something left to cut off
+        } else {
+            layout(kUnboundedWidth);
+            minContentWidth_ = wraps() ? std::ceil(paragraph_->getMinIntrinsicWidth()) : lineExtent_;
+        }
+    }
+    return minContentWidth_;
+}
 
 InlineContent::Size InlineContent::layout(float width) {
     ensureParagraph();

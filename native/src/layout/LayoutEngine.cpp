@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <cstdlib>
 #include <optional>
 
@@ -251,7 +252,14 @@ YGSize measureBox(YGNodeConstRef node, float width, YGMeasureMode widthMode, flo
         available = kUnboundedWidth;
     }
     measureAtomicInlines(*box, available);
-    const text::InlineContent::Size size = content->layout(available);
+    text::InlineContent::Size size = content->layout(available);
+    if (widthMode == YGMeasureModeAtMost && box->style() && !box->style()->clipsOverflow()) {
+        // A box that fits its content does not go below the longest word.
+        const float least = content->minContentWidth();
+        available = std::max(available, least);
+        measureAtomicInlines(*box, available);
+        size = content->layout(available);
+    }
     return YGSize{widthMode == YGMeasureModeExactly ? width : size.width,
                   heightMode == YGMeasureModeExactly ? height : size.height};
 }
@@ -630,6 +638,166 @@ void LayoutEngine::rebuildText(LayoutBox& box) {
 }
 
 void LayoutEngine::refresh(LayoutBox& box, bool restyleAll) {
+    update(box, restyleAll);
+    if (!YGNodeIsDirty(box.yogaNode())) {
+        return;
+    }
+    // What is inside has been through this already, so its sizes are up to date.
+    box.setMinContentWidth(std::nullopt);
+    if (box.kind() == BoxKind::Flex) {
+        limitShrinking(box);
+    }
+}
+
+namespace {
+
+std::optional<float> fixedLength(const Length& length, const css::LengthContext& context) {
+    if (length.isAuto() || length.isNone() || length.isPercent()) {
+        return std::nullopt;
+    }
+    return css::resolveLength(length, context, 0.0f);
+}
+
+// Padding and border on both sides; a percentage is not known yet.
+float horizontalEdges(const ComputedStyle& style, const css::LengthContext& context) {
+    return fixedLength(style.padding[css::kLeft], context).value_or(0.0f) +
+           fixedLength(style.padding[css::kRight], context).value_or(0.0f) + style.borderWidth[css::kLeft] +
+           style.borderWidth[css::kRight];
+}
+
+// What `width`, `min-width` or `max-width` make the border box.
+std::optional<float> borderBoxWidth(const Length& length, const ComputedStyle& style, const css::LengthContext& context) {
+    std::optional<float> width = fixedLength(length, context);
+    if (width) {
+        const float edges = horizontalEdges(style, context);
+        width = style.boxSizing == css::BoxSizing::BorderBox ? std::max(*width, edges) : *width + edges;
+    }
+    return width;
+}
+
+bool isRow(const ComputedStyle& style) {
+    return style.flexDirection == css::FlexDirection::Row || style.flexDirection == css::FlexDirection::RowReverse;
+}
+
+// A child that has a place among its siblings.
+bool isInFlow(const LayoutBox& box) {
+    const ComputedStyle* style = box.style();
+    return style && (box.isAnonymous() || (style->display != css::Display::None && !isOutOfFlow(*style)));
+}
+
+} // namespace
+
+float LayoutEngine::minContentWidth(LayoutBox& box) {
+    if (const std::optional<float> known = box.minContentWidth()) {
+        return *known;
+    }
+    const ComputedStyle& style = *box.style();
+    const css::LengthContext context = box.lengthContext();
+    float width = 0.0f;
+    if (box.isAnonymous()) {
+        text::InlineContent* content = box.inlineContent();
+        if (content && !content->empty() && !style.clipsOverflow()) {
+            for (const std::unique_ptr<LayoutBox>& atomic : box.atomicInlines()) {
+                width = std::max(width, outerMinWidth(*atomic));
+            }
+            noteMeasured(box);
+            measureAtomicInlines(box, std::max(width, 1.0f));
+            width = std::max(width, content->minContentWidth());
+        }
+    } else {
+        if (box.kind() == BoxKind::Replaced) {
+            width = box.intrinsicWidth();
+            if (const std::optional<float> height = fixedLength(style.height, context);
+                height && box.intrinsicHeight() > 0.0f) {
+                width = *height * box.intrinsicWidth() / box.intrinsicHeight();
+            }
+        } else if (!style.clipsOverflow()) {
+            const bool inOneLine =
+                box.kind() == BoxKind::Flex && isRow(style) && style.flexWrap == css::FlexWrap::NoWrap;
+            const float gap = fixedLength(style.columnGap, context).value_or(0.0f);
+            bool first = true;
+            for (const std::unique_ptr<LayoutBox>& child : box.children()) {
+                if (!isInFlow(*child)) {
+                    continue;
+                }
+                const float outer = outerMinWidth(*child);
+                width = inOneLine ? width + outer + (first ? 0.0f : gap) : std::max(width, outer);
+                first = false;
+            }
+        }
+        width += horizontalEdges(style, context);
+    }
+    box.setMinContentWidth(width);
+    return width;
+}
+
+float LayoutEngine::outerMinWidth(LayoutBox& box) {
+    if (box.isAnonymous()) {
+        return minContentWidth(box);
+    }
+    const ComputedStyle& style = *box.style();
+    const css::LengthContext context = box.lengthContext();
+    float width = 0.0f;
+    if (const std::optional<float> own = borderBoxWidth(style.width, style, context)) {
+        width = *own;
+    } else if (box.kind() != BoxKind::Replaced || (!style.width.isPercent() && !style.maxWidth.isPercent())) {
+        width = minContentWidth(box);
+    }
+    if (const std::optional<float> most = borderBoxWidth(style.maxWidth, style, context)) {
+        width = std::min(width, *most);
+    }
+    if (const std::optional<float> least = borderBoxWidth(style.minWidth, style, context)) {
+        width = std::max(width, *least);
+    }
+    return width + fixedLength(style.margin[css::kLeft], context).value_or(0.0f) +
+           fixedLength(style.margin[css::kRight], context).value_or(0.0f);
+}
+
+void LayoutEngine::limitShrinking(LayoutBox& container) {
+    if (!container.style()) {
+        return;
+    }
+    const bool row = isRow(*container.style());
+    for (const std::unique_ptr<LayoutBox>& child : container.children()) {
+        if (!isInFlow(*child)) {
+            continue;
+        }
+        const ComputedStyle& style = *child->style();
+        YGNodeRef node = child->yogaNode();
+        const bool isText = child->isAnonymous();
+        float shrink = isText ? 1.0f : style.flexShrink;
+        float least = YGUndefined;
+        if (row) {
+            if (isText) {
+                least = minContentWidth(*child);
+            } else if (!style.clipsOverflow() && !style.width.isPercent() &&
+                       style.flexShrink > 0.0f && style.flexBasis.isAuto()) {
+                // Not with a flex-basis: Yoga would start from the limit instead of
+                // the basis, and "flex: 1" would no longer mean equal shares.
+                const css::LengthContext context = child->lengthContext();
+                least = minContentWidth(*child);
+                least = std::min(least, borderBoxWidth(style.width, style, context).value_or(least));
+                least = std::min(least, borderBoxWidth(style.maxWidth, style, context).value_or(least));
+                if (style.boxSizing == css::BoxSizing::ContentBox) {
+                    least = std::max(0.0f, least - horizontalEdges(style, context));
+                }
+            }
+        } else if (isText || child->kind() == BoxKind::Replaced ||
+                   (!style.clipsOverflow() && style.height.isAuto() && style.flexBasis.isAuto())) {
+            // The height follows from the width, which is not known yet. The size
+            // the item starts from is the one its content has.
+            if (isText || style.minHeight.isAuto()) {
+                shrink = 0.0f;
+            }
+        }
+        YGNodeStyleSetFlexShrink(node, shrink);
+        if (isText || style.minWidth.isAuto()) {
+            YGNodeStyleSetMinWidth(node, least);
+        }
+    }
+}
+
+void LayoutEngine::update(LayoutBox& box, bool restyleAll) {
     const uint8_t pending = box.takePending();
     if (pending & LayoutBox::kPendingChildren) {
         rebuildChildren(box);
@@ -670,7 +838,16 @@ void LayoutEngine::refresh(LayoutBox& box, bool restyleAll) {
         return;
     }
     if (restyleAll || (pending & LayoutBox::kPendingStyle)) {
+        const YGOverflow before = YGNodeStyleGetOverflow(box.yogaNode());
         applyStyle(box);
+        if (before != YGNodeStyleGetOverflow(box.yogaNode())) {
+            // Text that is cut off may get narrower than its longest word.
+            for (const std::unique_ptr<LayoutBox>& child : box.children()) {
+                if (child->isAnonymous()) {
+                    YGNodeMarkDirty(child->yogaNode());
+                }
+            }
+        }
         if (box.kind() == BoxKind::Replaced) {
             updateIntrinsicSize(box);
         }

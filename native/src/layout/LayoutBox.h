@@ -9,6 +9,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -127,6 +128,11 @@ public:
         layoutY_ = y;
     }
 
+    // The least width this box fits into, its own `width` aside; unknown after
+    // anything in it has changed. See LayoutEngine::minContentWidth().
+    std::optional<float> minContentWidth() const { return minContentWidth_; }
+    void setMinContentWidth(std::optional<float> width) { minContentWidth_ = width; }
+
     // --- damage ---------------------------------------------------------------
     // Asks for this box alone to be painted again. An anonymous box has no
     // element whose dirty bits could say so.
@@ -192,6 +198,7 @@ private:
     size_t inlineEnd_ = 0;
     std::vector<std::unique_ptr<LayoutBox>> atomicInlines_;
     uint8_t pending_ = kPendingStyle;
+    std::optional<float> minContentWidth_;
     float layoutX_ = 0.0f;
     float layoutY_ = 0.0f;
     float intrinsicWidth_ = 0.0f;

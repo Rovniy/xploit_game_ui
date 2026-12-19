@@ -82,6 +82,10 @@ public:
     };
     Size layout(float width);
 
+    // The least width the text fits into: its longest word, the widest box in it,
+    // or the longest line when it does not wrap.
+    float minContentWidth();
+
     // Baseline of the first line, measured from the top.
     float baselineAt(float width);
     // What baselineAt() returned for this width, unless the content or a box in
@@ -188,6 +192,7 @@ private:
     std::unique_ptr<skia::textlayout::Paragraph> paragraph_;
     float laidOutWidth_ = -1.0f;
     float naturalWidth_ = -1.0f;
+    float minContentWidth_ = -1.0f;
     float baselineWidth_ = -1.0f;
     float baseline_ = 0.0f;
     float lineExtent_ = 0.0f;
