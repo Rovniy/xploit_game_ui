@@ -133,5 +133,12 @@ namespace Xploit.GameUI.Tests
             var shared = new[] { 1 };
             Assert.AreEqual("[[1],[1]]", WebJson.Serialize(new[] { shared, shared }), "twice is not inside itself");
         }
+
+        [Test]
+        public void JsonNestedTooDeeplyIsRefused()
+        {
+            Assert.IsNotNull(Parse(new string('[', 500) + new string(']', 500)));
+            Assert.IsNull(Parse(new string('[', 100000) + new string(']', 100000)));
+        }
     }
 }

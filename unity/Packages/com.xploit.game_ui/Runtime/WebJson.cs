@@ -298,11 +298,16 @@ namespace Xploit.GameUI
         {
             readonly string m_text;
             int m_index;
+            int m_depth;
+
+            // A stack overflow cannot be caught, so the reader stops long before.
+            const int MaxReadDepth = 512;
 
             public Reader(string text)
             {
                 m_text = text;
                 m_index = 0;
+                m_depth = 0;
             }
 
             public bool AtEnd => m_index >= m_text.Length;
@@ -329,8 +334,17 @@ namespace Xploit.GameUI
                 }
                 switch (m_text[m_index])
                 {
-                    case '{': return ReadObject();
-                    case '[': return ReadArray();
+                    case '{':
+                    case '[':
+                    {
+                        if (++m_depth > MaxReadDepth)
+                        {
+                            throw new FormatException("nested too deeply");
+                        }
+                        var value = m_text[m_index] == '{' ? ReadObject() : ReadArray();
+                        m_depth--;
+                        return value;
+                    }
                     case '"': return WebValue.FromString(ReadString());
                     case 't': Expect("true"); return WebValue.FromBool(true);
                     case 'f': Expect("false"); return WebValue.FromBool(false);
