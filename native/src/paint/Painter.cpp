@@ -537,9 +537,11 @@ void Painter::paintBackgroundGradient(SkCanvas& canvas, const ComputedStyle& sty
         positions.push_back(std::clamp(stop.position, 0.0f, 1.0f));
     }
 
+    SkGradient::Interpolation interpolation;
+    interpolation.fInPremul = SkGradient::Interpolation::InPremul::kYes; // "transparent" is not black
     const SkGradient description(SkGradient::Colors(SkSpan<const SkColor4f>(colors),
                                                     SkSpan<const float>(positions), SkTileMode::kClamp),
-                                 SkGradient::Interpolation{});
+                                 interpolation);
     sk_sp<SkShader> shader;
     if (gradient.kind == css::GradientKind::Radial) {
         const SkPoint centre = SkPoint::Make(frame.x + frame.width * 0.5f, frame.y + frame.height * 0.5f);

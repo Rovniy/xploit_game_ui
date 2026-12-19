@@ -53,13 +53,19 @@ float solveBezier(float x, float x1, float y1, float x2, float y2) {
 
 float lerp(float a, float b, float t) { return a + (b - a) * t; }
 
-uint8_t lerpChannel(uint8_t a, uint8_t b, float t) {
-    return static_cast<uint8_t>(std::lround(std::clamp(lerp(a, b, t), 0.0f, 255.0f)));
-}
+uint8_t toChannel(float value) { return static_cast<uint8_t>(std::lround(std::clamp(value, 0.0f, 255.0f))); }
 
+// A colour counts by how much of it there is. Otherwise "transparent", which is
+// black with an alpha of zero, would darken whatever fades into it.
 Color blendColor(const Color& a, const Color& b, float t) {
-    return Color::rgba(lerpChannel(a.r, b.r, t), lerpChannel(a.g, b.g, t), lerpChannel(a.b, b.b, t),
-                       lerpChannel(a.a, b.a, t));
+    const float alpha = lerp(a.a, b.a, t);
+    if (alpha <= 0.0f) {
+        return Color::rgba(0, 0, 0, 0);
+    }
+    const auto channel = [&](uint8_t from, uint8_t to) {
+        return toChannel(lerp(static_cast<float>(from) * a.a, static_cast<float>(to) * b.a, t) / alpha);
+    };
+    return Color::rgba(channel(a.r, b.r), channel(a.g, b.g), channel(a.b, b.b), toChannel(alpha));
 }
 
 // Two lengths only blend when they are in the same unit; otherwise the value

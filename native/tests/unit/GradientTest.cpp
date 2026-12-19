@@ -190,3 +190,30 @@ TEST_F(GradientTest, CurrentColorResolvesAgainstTheElement) {
     EXPECT_GT(middle.r, 240);
     EXPECT_LT(middle.g, 20);
 }
+
+TEST_F(GradientTest, FadingToTransparentKeepsTheColour) {
+    render("<style>html,body{margin:0;width:100%;height:100%;background:#ffffff}"
+           "#box{position:absolute;left:0;top:0;width:100px;height:100px;"
+           "background-image:linear-gradient(to right, transparent, #ffffff)}</style><div id=\"box\"></div>");
+    for (uint32_t x = 0; x < 100; x += 10) {
+        EXPECT_GE(at(x, 50).r, 254) << "white on white at x=" << x;
+    }
+
+    // The same for a transition, half way.
+    render("<style>html,body{margin:0;width:100%;height:100%;background:#ffffff}"
+           "#box{position:absolute;left:0;top:0;width:100px;height:100px;background-color:transparent;"
+           "transition:background-color 1s linear}#box.on{background-color:#ffffff}</style><div id=\"box\"></div>");
+    xgu_tick(1.0);
+    ASSERT_EQ(xgu_view_execute_js(view_, "document.getElementById('box').className = 'on';", nullptr), XGU_OK);
+    xgu_tick(1.0);
+    xgu_tick(1.5);
+    ASSERT_EQ(xgu_view_execute_js(view_, "document.title = getComputedStyle(document.getElementById('box'))"
+                                         ".backgroundColor; document.body.style.width = '99px';", nullptr), XGU_OK);
+    const void* data = nullptr;
+    uint32_t size = 0;
+    ASSERT_TRUE(xgu_view_acquire_pixels(view_, &data, &size, &width_, &height_, nullptr));
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    pixels_.assign(bytes, bytes + size);
+    xgu_view_release_pixels(view_);
+    EXPECT_GE(at(50, 50).r, 254);
+}
