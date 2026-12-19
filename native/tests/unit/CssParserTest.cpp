@@ -4,6 +4,11 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
 using namespace xgu;
 using namespace xgu::css;
 
@@ -24,6 +29,22 @@ const Declaration* find(const DeclarationBlock& block, PropertyId property) {
 float lengthPx(const DeclarationBlock& block, PropertyId property) {
     const Declaration* declaration = find(block, property);
     return declaration && declaration->value.isLength() ? declaration->value.length.value : -12345.0f;
+}
+
+// The value a declaration serialises to, empty when it was rejected.
+std::string textOf(std::string_view css, PropertyId property) {
+    const DeclarationBlock block = parse(css);
+    const Declaration* declaration = find(block, property);
+    return declaration ? serializeValue(declaration->value) : std::string();
+}
+
+bool anyContains(const std::vector<std::string>& messages, std::string_view text) {
+    for (const std::string& message : messages) {
+        if (message.find(text) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -151,6 +172,8 @@ TEST(CssParser, ExpandsFlexGapOverflowAndBackground) {
     EXPECT_FLOAT_EQ(find(flexOne, PropertyId::FlexGrow)->value.length.value, 1.0f);
     EXPECT_FLOAT_EQ(find(flexOne, PropertyId::FlexShrink)->value.length.value, 1.0f);
 
+    EXPECT_TRUE(parse("flex: -1").empty()) << "as flex-grow: -1 is";
+
     const DeclarationBlock none = parse("flex: none");
     EXPECT_FLOAT_EQ(find(none, PropertyId::FlexGrow)->value.length.value, 0.0f);
     EXPECT_FLOAT_EQ(find(none, PropertyId::FlexShrink)->value.length.value, 0.0f);
@@ -257,6 +280,322 @@ TEST(CssParser, SerializesBackToText) {
     const std::string text = serializeDeclarations(block);
     EXPECT_NE(text.find("color: #ff0000;"), std::string::npos) << text;
     EXPECT_NE(text.find("width: 10px;"), std::string::npos) << text;
+}
+
+TEST(CssParser, BoxShadowIsAListOfLayers) {
+    const DeclarationBlock block = parse("box-shadow: 0 1px 2px red, inset 0 0 0 1px #00ff00, 3px 4px");
+    const Declaration* declaration = find(block, PropertyId::BoxShadow);
+    ASSERT_NE(declaration, nullptr);
+    ASSERT_EQ(declaration->value.items.size(), 3u);
+    EXPECT_EQ(declaration->value.items[0].items[4].color, Color::rgba(255, 0, 0));
+    EXPECT_FLOAT_EQ(declaration->value.items[1].items[3].length.value, 1.0f) << "the spread";
+    EXPECT_TRUE(declaration->value.items[1].items.back().isKeyword("inset"));
+    EXPECT_EQ(declaration->value.items[2].items.size(), 4u) << "no colour means currentColor";
+
+    EXPECT_TRUE(parse("box-shadow: 1px 1px red, nonsense").empty()) << "one bad layer spoils the list";
+    EXPECT_TRUE(parse("box-shadow: 1px 1px -1px red").empty()) << "the blur cannot be negative";
+}
+
+TEST(CssParser, FontFamilyKeepsTheWholeList) {
+    const DeclarationBlock block = parse("font-family: \"Press Start 2P\", Roboto Mono, SANS-SERIF");
+    const Declaration* declaration = find(block, PropertyId::FontFamily);
+    ASSERT_NE(declaration, nullptr);
+    ASSERT_EQ(declaration->value.items.size(), 3u);
+    EXPECT_EQ(declaration->value.items[0].items[0].text, "Press Start 2P");
+    EXPECT_EQ(declaration->value.items[1].items[0].text, "Roboto Mono") << "several words are one name";
+    EXPECT_EQ(declaration->value.items[2].items[0].keyword.string(), "sans-serif");
+}
+
+TEST(CssParser, TransitionKeepsItsLayersApart) {
+    const DeclarationBlock block = parse("transition: opacity 200ms ease-in 1s, transform .5s");
+    const Declaration* declaration = find(block, PropertyId::Transition);
+    ASSERT_NE(declaration, nullptr);
+    ASSERT_EQ(declaration->value.items.size(), 2u);
+    EXPECT_EQ(declaration->value.items[0].items.size(), 4u);
+    EXPECT_EQ(declaration->value.items[1].items.size(), 2u);
+    EXPECT_EQ(serializeValue(declaration->value), "opacity 0.2s ease-in 1s, transform 0.5s")
+        << "a time is nothing without its unit";
+}
+
+TEST(CssParser, TransitionAndAnimationLonghands) {
+    EXPECT_EQ(textOf("transition-property: opacity, left", PropertyId::TransitionProperty), "opacity, left");
+    EXPECT_EQ(textOf("transition-duration: 1s, 250ms", PropertyId::TransitionDuration), "1s, 0.25s");
+    EXPECT_EQ(textOf("animation-name: FadeIn", PropertyId::AnimationName), "FadeIn") << "names keep their case";
+    EXPECT_EQ(textOf("animation-iteration-count: infinite", PropertyId::AnimationIterationCount), "infinite");
+    EXPECT_EQ(textOf("animation-fill-mode: both", PropertyId::AnimationFillMode), "both");
+    EXPECT_TRUE(parse("transition-duration: 1px").empty());
+    EXPECT_TRUE(parse("transition-duration: -1s").empty());
+    EXPECT_TRUE(parse("animation-direction: sideways").empty());
+}
+
+TEST(CssParser, BackgroundTakesGradientsAndCurrentColor) {
+    const DeclarationBlock gradient = parse("background: linear-gradient(to right, red, blue) no-repeat, #102030");
+    EXPECT_NE(find(gradient, PropertyId::BackgroundImage), nullptr);
+
+    const DeclarationBlock block = parse("background: linear-gradient(red, blue) #102030");
+    ASSERT_NE(find(block, PropertyId::BackgroundImage), nullptr);
+    EXPECT_EQ(find(block, PropertyId::BackgroundImage)->value.keyword, Atom("linear-gradient"));
+    EXPECT_EQ(find(block, PropertyId::BackgroundColor)->value.color, Color::rgba(0x10, 0x20, 0x30));
+
+    const DeclarationBlock current = parse("background: currentcolor");
+    ASSERT_NE(find(current, PropertyId::BackgroundColor), nullptr);
+    EXPECT_TRUE(find(current, PropertyId::BackgroundColor)->value.isKeyword("currentcolor"));
+}
+
+TEST(CssParser, BackgroundWithAnUnknownPartIsRejected) {
+    std::vector<std::string> warnings;
+    EXPECT_TRUE(parseDeclarationBlock("background: red wobbly", &warnings).empty())
+        << "half of a value is worse than none";
+    EXPECT_TRUE(anyContains(warnings, "background"));
+}
+
+TEST(CssParser, BackgroundReadsPositionAndSize) {
+    const DeclarationBlock block = parse("background: url(a.png) center / cover no-repeat");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::BackgroundPosition)->value), "50% 50%");
+    EXPECT_TRUE(find(block, PropertyId::BackgroundSize)->value.isKeyword("cover"));
+    EXPECT_TRUE(find(block, PropertyId::BackgroundRepeat)->value.isKeyword("no-repeat"));
+}
+
+TEST(CssParser, PositionKeywordsComeInAnyOrder) {
+    EXPECT_EQ(textOf("background-position: top right", PropertyId::BackgroundPosition), "100% 0%");
+    EXPECT_EQ(textOf("background-position: bottom", PropertyId::BackgroundPosition), "50% 100%");
+    EXPECT_EQ(textOf("transform-origin: top left", PropertyId::TransformOrigin), "0% 0%");
+    EXPECT_EQ(textOf("transform-origin: 10px", PropertyId::TransformOrigin), "10px 50%");
+    EXPECT_TRUE(parse("transform-origin: left left").empty());
+}
+
+TEST(CssParser, EllipticalRadiiUseTheFirstSet) {
+    const DeclarationBlock block = parse("border-radius: 10px 20px / 5px");
+    EXPECT_FLOAT_EQ(lengthPx(block, PropertyId::BorderTopLeftRadius), 10.0f);
+    EXPECT_FLOAT_EQ(lengthPx(block, PropertyId::BorderTopRightRadius), 20.0f);
+    EXPECT_FLOAT_EQ(lengthPx(block, PropertyId::BorderBottomRightRadius), 10.0f);
+}
+
+TEST(CssParser, CommentsMayStandAnywhere) {
+    const StyleSheet sheet = parseStyleSheet("/* { not a rule } */ .a /* ; } */ { width: /* 1px */ 2px; /* height: 3px; */ }"
+                                             ".b { height: 4px }");
+    ASSERT_EQ(sheet.rules.size(), 2u);
+    EXPECT_FLOAT_EQ(lengthPx(*sheet.rules[0].declarations, PropertyId::Width), 2.0f);
+    EXPECT_EQ(find(*sheet.rules[0].declarations, PropertyId::Height), nullptr);
+    EXPECT_FLOAT_EQ(lengthPx(*sheet.rules[1].declarations, PropertyId::Height), 4.0f);
+}
+
+TEST(CssParser, BracesAndSemicolonsInsideStringsAreText) {
+    const StyleSheet sheet = parseStyleSheet(".a[data-x=\"}{;\"] { font-family: \"a;b}\"; width: 2px }"
+                                             ".b { background-image: url(data:image/png;base64,AA==); height: 4px }");
+    ASSERT_EQ(sheet.rules.size(), 2u);
+    EXPECT_FLOAT_EQ(lengthPx(*sheet.rules[0].declarations, PropertyId::Width), 2.0f);
+    EXPECT_EQ(find(*sheet.rules[1].declarations, PropertyId::BackgroundImage)->value.text, "data:image/png;base64,AA==");
+    EXPECT_FLOAT_EQ(lengthPx(*sheet.rules[1].declarations, PropertyId::Height), 4.0f);
+}
+
+TEST(CssParser, WarningsNameTheSheetAndTheLine) {
+    const StyleSheet sheet =
+        parseStyleSheet("/* a\n comment */\n.a {\n  width: 1px;\n  widht: 2px;\n}\n", Origin::Author, 0, "menu.css");
+    ASSERT_EQ(sheet.warnings.size(), 1u);
+    EXPECT_EQ(sheet.warnings[0].rfind("menu.css:5: ", 0), 0u) << sheet.warnings[0];
+    EXPECT_NE(sheet.warnings[0].find("widht"), std::string::npos) << sheet.warnings[0];
+}
+
+TEST(CssParser, CalcFoldsWhatItCan) {
+    EXPECT_EQ(textOf("width: calc(2px + 3 * 4px)", PropertyId::Width), "14px") << "products bind tighter";
+    EXPECT_EQ(textOf("width: calc((2px + 3px) * 4)", PropertyId::Width), "20px");
+    EXPECT_EQ(textOf("width: calc(100% / 4)", PropertyId::Width), "25%");
+    EXPECT_EQ(textOf("width: calc(10px - calc(4px / 2))", PropertyId::Width), "8px");
+    EXPECT_EQ(textOf("opacity: calc(1 / 4)", PropertyId::Opacity), "0.25");
+
+    const DeclarationBlock mixed = parse("width: calc(2em + 10px)");
+    ASSERT_NE(find(mixed, PropertyId::Width), nullptr);
+    EXPECT_TRUE(find(mixed, PropertyId::Width)->value.isCalc()) << "em is not known before the cascade";
+    LengthContext context;
+    context.fontSize = 20.0f;
+    EXPECT_EQ(resolveCalc(find(mixed, PropertyId::Width)->value, context).length, Length::px(50.0f));
+}
+
+TEST(CssParser, CalcRejectsWhatItCannotExpress) {
+    std::vector<std::string> warnings;
+    EXPECT_TRUE(parseDeclarationBlock("width: calc(100% - 20px)", &warnings).empty());
+    EXPECT_TRUE(anyContains(warnings, "%")) << "the message has to say what is wrong";
+    EXPECT_TRUE(parse("width: calc(1px +2px)").empty()) << "+ and - need white space around them";
+    EXPECT_TRUE(parse("width: calc(1px * 2px)").empty());
+    EXPECT_TRUE(parse("width: calc(1px / 0)").empty());
+    EXPECT_TRUE(parse("width: calc(1px").empty() || textOf("width: calc(1px", PropertyId::Width) == "1px");
+    EXPECT_TRUE(parse("width: " + std::string(5000, '(') + "1px").empty()) << "and no stack overflow";
+    std::string nested = "1px";
+    for (int i = 0; i < 2000; ++i) {
+        nested = "calc(" + nested + ")";
+    }
+    EXPECT_TRUE(parse("width: " + nested).empty());
+}
+
+TEST(CssParser, CustomPropertiesKeepTheirText) {
+    const DeclarationBlock block = parse("--Accent: #Ff0000 ; --empty:; color: var(--Accent, red)");
+    ASSERT_EQ(block.size(), 3u);
+    EXPECT_EQ(block[0].property, PropertyId::Custom);
+    EXPECT_EQ(block[0].name.string(), "--Accent") << "names are case-sensitive";
+    EXPECT_EQ(block[0].value.text, "#Ff0000");
+    EXPECT_EQ(block[1].value.text, "");
+    EXPECT_EQ(find(block, PropertyId::Color)->value.type, ValueType::Raw);
+
+    const std::string text = serializeDeclarations(parse("--a: 1px; margin: var(--a) 2px"));
+    EXPECT_NE(text.find("--a: 1px;"), std::string::npos) << text;
+    EXPECT_NE(text.find("margin: var(--a) 2px;"), std::string::npos) << text;
+    EXPECT_EQ(text.find("margin-top"), std::string::npos) << "a shorthand is written back as one: " << text;
+}
+
+TEST(CssParser, AValueKeptAsTextHasToBeComplete) {
+    // In a style attribute an open bracket would swallow the declarations after it.
+    for (const char* value : {"calc(", "a) b", "\"open", "1px; color: red", "{ a: b }", "url(", "[a)", "x\\"}) {
+        DeclarationBlock block;
+        EXPECT_FALSE(parseDeclaration("--a", value, block)) << value;
+        EXPECT_FALSE(parseDeclaration("width", std::string("var(--a) ") + value, block)) << value;
+        EXPECT_TRUE(block.empty()) << value;
+    }
+    DeclarationBlock block;
+    EXPECT_TRUE(parseDeclaration("--a", "url(data:image/png;base64,AA==) /* ; */ \"}\"", block));
+    EXPECT_EQ(parse(serializeDeclarations(block)).size(), 1u);
+}
+
+TEST(CssParser, HugeNumbersStayFinite) {
+    for (const char* value : {"1e99px", "calc(1e9px * 1e9 * 1e30)", "calc(1px / 1e-99)"}) {
+        const DeclarationBlock block = parse(std::string("width: ") + value);
+        ASSERT_EQ(block.size(), 1u) << value;
+        EXPECT_TRUE(std::isfinite(block[0].value.length.value)) << value;
+        EXPECT_EQ(parse(serializeDeclarations(block)).size(), 1u) << serializeDeclarations(block);
+    }
+}
+
+TEST(CssParser, SubstitutesVariables) {
+    const std::unordered_map<std::string, std::string> values{{"--a", "1px"}, {"--b", "red"}};
+    const auto lookup = [&](const Atom& name) -> const std::string* {
+        const auto it = values.find(name.string());
+        return it == values.end() ? nullptr : &it->second;
+    };
+    const auto substituted = [&](std::string_view text) {
+        std::string out;
+        std::string missing;
+        if (!substituteVariables(text, lookup, out, &missing)) {
+            return "missing " + missing;
+        }
+        // A value is set off with spaces, so that it cannot join its neighbours.
+        std::string compact;
+        for (const char c : out) {
+            if (c != ' ' || (!compact.empty() && compact.back() != ' ')) {
+                compact += c;
+            }
+        }
+        while (!compact.empty() && compact.back() == ' ') {
+            compact.pop_back();
+        }
+        return compact;
+    };
+    EXPECT_EQ(substituted("var(--a) solid var( --b )"), "1px solid red");
+    EXPECT_EQ(substituted("var(--c, 2px)"), "2px");
+    EXPECT_EQ(substituted("var(--c, var(--a))"), "1px");
+    EXPECT_EQ(substituted("calc(var(--a) * 2)"), "calc( 1px * 2)");
+    EXPECT_EQ(substituted("var(--c)"), "missing --c");
+    EXPECT_FALSE(containsVariables("\"var(--a)\""));
+}
+
+TEST(CssParser, EditsDeclarationsByName) {
+    DeclarationBlock block = parse("color: red");
+    EXPECT_TRUE(setDeclaration(block, "--a", "1px"));
+    EXPECT_TRUE(setDeclaration(block, "--b", "2px"));
+    EXPECT_TRUE(setDeclaration(block, "--a", "3px"));
+    EXPECT_EQ(declarationText(block, "--a"), "3px");
+    EXPECT_EQ(declarationText(block, "--b"), "2px") << "custom properties share an id but not a value";
+    EXPECT_EQ(block.size(), 3u) << "setting again replaces";
+
+    EXPECT_FALSE(setDeclaration(block, "color", "wobbly"));
+    EXPECT_EQ(declarationText(block, "color"), "#ff0000") << "an invalid value changes nothing";
+
+    EXPECT_TRUE(setDeclaration(block, "margin", "4px"));
+    EXPECT_EQ(declarationText(block, "margin-left"), "4px");
+    EXPECT_TRUE(removeDeclaration(block, "margin")) << "a shorthand takes out its longhands";
+    EXPECT_EQ(declarationText(block, "margin-left"), "");
+    EXPECT_TRUE(removeDeclaration(block, "--a"));
+    EXPECT_FALSE(removeDeclaration(block, "--a"));
+    EXPECT_EQ(declarationText(block, "--b"), "2px");
+
+    EXPECT_TRUE(isPropertyName("--x"));
+    EXPECT_TRUE(isPropertyName("background"));
+    EXPECT_FALSE(isPropertyName("backgrund"));
+}
+
+TEST(CssParser, SerializedStylesParseToTheSameStyles) {
+    // Every write to element.style goes through this, so nothing may get lost.
+    constexpr const char* kStyles[] = {
+        "background: linear-gradient(45deg, red 10%, currentcolor) no-repeat; background-size: 10px auto",
+        "background: url(\"a b;c.png\") center / cover #102030",
+        "box-shadow: inset 1px 2px 3px 4px red, 0 0 1em; text-shadow: 1px 1px red, 2px 2px",
+        "transition: opacity 0.25s ease-in 1s, transform 1ms cubic-bezier(0.1, 0.7, 1, 0.1)",
+        "animation: SlideIn 2s linear 1s infinite alternate both; animation-duration: 3s",
+        "transform: translate(-50%, 10px) rotate(0.25turn) scale(1.5); transform-origin: right 2em",
+        "font: italic 700 12px/1.5 \"Press Start\", Inter, sans-serif; width: calc(2em + 3px)",
+        "--a: 2px ; --b:; margin: var(--a) 1px !important; color: var(--c, rgba(1, 2, 3, 0.5))",
+        "aspect-ratio: 16 / 9; flex: 1 0 auto; border: 1px dashed; cursor: pointer; opacity: 0.333333",
+    };
+    for (const char* style : kStyles) {
+        std::vector<std::string> warnings;
+        const DeclarationBlock block = parseDeclarationBlock(style, &warnings);
+        EXPECT_TRUE(warnings.empty()) << style << ": " << (warnings.empty() ? "" : warnings.front());
+        const std::string text = serializeDeclarations(block);
+        warnings.clear();
+        EXPECT_EQ(serializeDeclarations(parseDeclarationBlock(text, &warnings)), text);
+        EXPECT_TRUE(warnings.empty()) << text << ": " << (warnings.empty() ? "" : warnings.front());
+    }
+}
+
+TEST(CssParser, FontShorthand) {
+    const DeclarationBlock block = parse("font: italic bold 16px/1.5 \"Inter\", sans-serif");
+    EXPECT_TRUE(find(block, PropertyId::FontStyle)->value.isKeyword("italic"));
+    EXPECT_FLOAT_EQ(find(block, PropertyId::FontWeight)->value.length.value, 700.0f);
+    EXPECT_FLOAT_EQ(lengthPx(block, PropertyId::FontSize), 16.0f);
+    EXPECT_FLOAT_EQ(find(block, PropertyId::LineHeight)->value.length.value, 1.5f);
+    EXPECT_EQ(find(block, PropertyId::FontFamily)->value.items.size(), 2u);
+
+    const DeclarationBlock minimal = parse("font: 12px serif");
+    EXPECT_TRUE(find(minimal, PropertyId::LineHeight)->value.isKeyword("normal")) << "what is left out is reset";
+    EXPECT_TRUE(parse("font: bold 12px").empty()) << "the family is required";
+}
+
+TEST(CssParser, AspectRatioObjectFitAndVerticalAlign) {
+    EXPECT_FLOAT_EQ(find(parse("aspect-ratio: 16 / 8"), PropertyId::AspectRatio)->value.length.value, 2.0f);
+    EXPECT_FLOAT_EQ(find(parse("aspect-ratio: 1.5"), PropertyId::AspectRatio)->value.length.value, 1.5f);
+    EXPECT_TRUE(parse("aspect-ratio: -1").empty());
+    EXPECT_FALSE(parse("object-fit: scale-down").empty());
+    EXPECT_TRUE(parse("object-fit: stretch").empty());
+    EXPECT_FALSE(parse("vertical-align: middle").empty());
+}
+
+TEST(CssParser, GlobalKeywordsWorkOnEveryPropertyAndShorthand) {
+    const DeclarationBlock block = parse("margin: inherit; width: unset; box-shadow: initial");
+    EXPECT_TRUE(find(block, PropertyId::MarginLeft)->value.isKeyword("inherit"));
+    EXPECT_TRUE(find(block, PropertyId::Width)->value.isKeyword("unset"));
+    EXPECT_TRUE(find(block, PropertyId::BoxShadow)->value.isKeyword("initial"));
+    EXPECT_TRUE(parse("margin: 1px inherit").empty());
+}
+
+TEST(CssParser, KeyframeNamesKeepTheirCase) {
+    const StyleSheet sheet = parseStyleSheet("@keyframes SlideIn { from { left: 0 } 50%, to { left: 5px } }");
+    ASSERT_EQ(sheet.keyframes.size(), 1u);
+    EXPECT_EQ(sheet.keyframes[0].name.string(), "SlideIn");
+    EXPECT_EQ(sheet.keyframes[0].steps.size(), 3u);
+}
+
+TEST(CssParser, FontFaceRules) {
+    const StyleSheet sheet = parseStyleSheet("@font-face { font-family: \"Pixel\"; font-weight: bold; font-style: italic;"
+                                             " src: local(Pixel), url(fonts/p.woff2) format(\"woff2\"),"
+                                             " url(\"fonts/p.ttf\") format(\"truetype\"), url(fonts/p.otf); }"
+                                             "@font-face { src: url(nameless.ttf) }");
+    ASSERT_EQ(sheet.fontFaces.size(), 1u);
+    const FontFaceRule& face = sheet.fontFaces[0];
+    EXPECT_EQ(face.family, "Pixel");
+    EXPECT_EQ(face.weight, 700);
+    EXPECT_TRUE(face.italic);
+    EXPECT_EQ(face.sources, (std::vector<std::string>{"fonts/p.ttf", "fonts/p.otf"}))
+        << "formats the engine cannot read are left out";
+    EXPECT_FALSE(sheet.warnings.empty()) << "a face without a family is reported";
 }
 
 TEST(CssValue, ResolvesRelativeUnits) {

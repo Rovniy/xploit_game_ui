@@ -12,9 +12,12 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <initializer_list>
 #include <optional>
-#include <sstream>
 
 namespace xgu::css {
 namespace {
@@ -120,26 +123,51 @@ Color hslToRgb(double h, double s, double l, double alpha) {
 struct ValueParser {
     std::vector<CssValue> components; // space separated
     std::vector<std::vector<CssValue>> groups; // comma separated groups of the above
+    std::string error; // why parse() failed, when there is more to say than "cannot parse"
 
     bool parse(std::string_view text);
 
 private:
+    // A calc() folds into one coefficient per unit while it is parsed, because
+    // one side of every product in it has to be a plain number.
+    struct CalcSum {
+        bool isNumber = true;
+        double number = 0.0;
+        std::vector<Length> terms; // at most one per unit
+    };
+    static constexpr int kMaxDepth = 32;
+
     bool parseGroup(Tokenizer& tokenizer, Token& token, std::vector<CssValue>& out);
     bool parseComponent(Tokenizer& tokenizer, Token& token, CssValue& out);
     bool parseFunction(Tokenizer& tokenizer, const std::string& name, CssValue& out);
+    bool parseCalc(Tokenizer& tokenizer, CssValue& out);
+    bool parseCalcSum(Tokenizer& tokenizer, Token& token, CalcSum& out);
+    bool parseCalcProduct(Tokenizer& tokenizer, Token& token, CalcSum& out);
+    bool parseCalcFactor(Tokenizer& tokenizer, Token& token, CalcSum& out);
+    bool fail(const char* message) {
+        if (error.empty()) {
+            error = message;
+        }
+        return false;
+    }
+
+    int depth_ = 0;
 };
+
+// "1e99px" must not turn into an infinity that then spreads through the layout.
+double bounded(double number) { return std::clamp(number, -1e10, 1e10); }
 
 Length lengthFromToken(const Token& token, bool& ok) {
     ok = true;
     if (token.type == TokenType::Number) {
-        return Length::number(static_cast<float>(token.number));
+        return Length::number(static_cast<float>(bounded(token.number)));
     }
     if (token.type == TokenType::Percentage) {
-        return Length::percent(static_cast<float>(token.number));
+        return Length::percent(static_cast<float>(bounded(token.number)));
     }
     if (token.type == TokenType::Dimension) {
         const std::string unit = lowered(token.unit);
-        const float value = static_cast<float>(token.number);
+        const float value = static_cast<float>(bounded(token.number));
         if (unit == "px") return Length{value, LengthUnit::Px};
         if (unit == "em") return Length{value, LengthUnit::Em};
         if (unit == "rem") return Length{value, LengthUnit::Rem};
@@ -167,14 +195,151 @@ Length lengthFromToken(const Token& token, bool& ok) {
     return Length::zero();
 }
 
+bool ValueParser::parseCalcFactor(Tokenizer& tokenizer, Token& token, CalcSum& out) {
+    if (token.type == TokenType::LeftParen ||
+        (token.type == TokenType::Function && lowered(token.value) == "calc")) {
+        if (++depth_ > kMaxDepth) {
+            return fail("calc() is nested too deeply");
+        }
+        token = tokenizer.nextSkippingSpace();
+        if (!parseCalcSum(tokenizer, token, out)) {
+            return false;
+        }
+        --depth_;
+        if (token.type != TokenType::RightParen && token.type != TokenType::EndOfFile) {
+            return fail("')' expected in calc()");
+        }
+        token = tokenizer.nextSkippingSpace();
+        return true;
+    }
+    bool ok = false;
+    const Length length = lengthFromToken(token, ok);
+    if (!ok) {
+        return fail("calc() takes numbers, lengths and percentages");
+    }
+    out = CalcSum{};
+    if (length.unit == LengthUnit::Number) {
+        out.number = token.type == TokenType::Number ? bounded(token.number) : length.value;
+    } else {
+        out.isNumber = false;
+        out.terms.push_back(length);
+    }
+    token = tokenizer.nextSkippingSpace();
+    return true;
+}
+
+bool ValueParser::parseCalcProduct(Tokenizer& tokenizer, Token& token, CalcSum& out) {
+    if (!parseCalcFactor(tokenizer, token, out)) {
+        return false;
+    }
+    while (token.isDelim('*') || token.isDelim('/')) {
+        const bool divide = token.isDelim('/');
+        token = tokenizer.nextSkippingSpace();
+        CalcSum right;
+        if (!parseCalcFactor(tokenizer, token, right)) {
+            return false;
+        }
+        if (divide ? !right.isNumber : (!out.isNumber && !right.isNumber)) {
+            return fail(divide ? "calc() can only divide by a number" : "calc() can only multiply by a number");
+        }
+        if (divide && right.number == 0.0) {
+            return fail("division by zero in calc()");
+        }
+        if (out.isNumber && !right.isNumber) {
+            std::swap(out, right); // 2 * 10px is 10px * 2
+        }
+        const double factor = divide ? 1.0 / right.number : right.number;
+        out.number = bounded(out.number * factor);
+        for (Length& term : out.terms) {
+            term.value = static_cast<float>(bounded(term.value * factor));
+        }
+    }
+    return true;
+}
+
+bool ValueParser::parseCalcSum(Tokenizer& tokenizer, Token& token, CalcSum& out) {
+    if (!parseCalcProduct(tokenizer, token, out)) {
+        return false;
+    }
+    while (token.isDelim('+') || token.isDelim('-')) {
+        const float sign = token.isDelim('-') ? -1.0f : 1.0f;
+        token = tokenizer.nextSkippingSpace();
+        CalcSum right;
+        if (!parseCalcProduct(tokenizer, token, right)) {
+            return false;
+        }
+        if (out.isNumber != right.isNumber) {
+            return fail("calc() cannot add a number to a length");
+        }
+        out.number += sign * right.number;
+        for (const Length& term : right.terms) {
+            const auto same = std::find_if(out.terms.begin(), out.terms.end(),
+                                           [&term](const Length& other) { return other.unit == term.unit; });
+            if (same != out.terms.end()) {
+                same->value += sign * term.value;
+            } else {
+                out.terms.push_back(Length{sign * term.value, term.unit});
+            }
+        }
+    }
+    return true;
+}
+
+bool ValueParser::parseCalc(Tokenizer& tokenizer, CssValue& out) {
+    Token token = tokenizer.nextSkippingSpace();
+    CalcSum sum;
+    if (!parseCalcSum(tokenizer, token, sum)) {
+        return false;
+    }
+    if (token.type != TokenType::RightParen && token.type != TokenType::EndOfFile) {
+        // "10px -5px" is two numbers, not a subtraction.
+        return fail("calc() needs an operator between its values, with spaces around + and -");
+    }
+    if (sum.isNumber) {
+        out = CssValue::makeNumber(static_cast<float>(sum.number));
+        return true;
+    }
+    std::vector<CssValue> terms;
+    bool percent = false;
+    bool time = false;
+    for (const Length& term : sum.terms) {
+        if (term.value != 0.0f) {
+            percent = percent || term.isPercent();
+            time = time || term.unit == LengthUnit::Seconds;
+            terms.push_back(CssValue::makeLength(term));
+        }
+    }
+    if (terms.size() <= 1) {
+        out = CssValue::makeLength(terms.empty() ? Length{0.0f, sum.terms.front().unit} : terms.front().length);
+        return true;
+    }
+    if (time) {
+        return fail("calc() cannot add a time to a length");
+    }
+    if (percent) {
+        return fail("calc() cannot mix % with other lengths: use padding, flex or a nested element");
+    }
+    out = CssValue::makeCalc(std::move(terms));
+    return true;
+}
+
 bool ValueParser::parseFunction(Tokenizer& tokenizer, const std::string& name, CssValue& out) {
     const std::string lowerName = lowered(name);
+    if (lowerName == "calc") {
+        return parseCalc(tokenizer, out);
+    }
+    if (++depth_ > kMaxDepth) {
+        return fail("functions are nested too deeply");
+    }
     std::vector<CssValue> arguments;
     Token token = tokenizer.nextSkippingSpace();
     while (token.type != TokenType::RightParen && token.type != TokenType::EndOfFile) {
-        if (token.type == TokenType::Comma || token.type == TokenType::Delim) {
+        if (token.type == TokenType::Comma || token.isDelim('/')) {
             token = tokenizer.nextSkippingSpace();
             continue;
+        }
+        if (token.type == TokenType::Delim) {
+            return fail("arithmetic needs calc()");
         }
         CssValue argument;
         if (!parseComponent(tokenizer, token, argument)) {
@@ -183,8 +348,15 @@ bool ValueParser::parseFunction(Tokenizer& tokenizer, const std::string& name, C
         arguments.push_back(std::move(argument));
         token = tokenizer.nextSkippingSpace();
     }
+    --depth_;
 
     // Colour functions collapse into a Color value right away.
+    const bool isColorFunction =
+        lowerName == "rgb" || lowerName == "rgba" || lowerName == "hsl" || lowerName == "hsla";
+    if (isColorFunction && !std::all_of(arguments.begin(), arguments.end(),
+                                        [](const CssValue& argument) { return argument.isLength(); })) {
+        return false;
+    }
     if (lowerName == "rgb" || lowerName == "rgba") {
         if (arguments.size() < 3) {
             return false;
@@ -225,9 +397,10 @@ bool ValueParser::parseComponent(Tokenizer& tokenizer, Token& token, CssValue& o
         Color color;
         if (namedColor(name, color)) {
             out = CssValue::makeColor(color);
-            return true;
+        } else {
+            out = CssValue::makeKeyword(Atom(name));
         }
-        out = CssValue::makeKeyword(Atom(name));
+        out.text = token.value;
         return true;
     }
     case TokenType::Hash: {
@@ -302,75 +475,75 @@ bool ValueParser::parse(std::string_view text) {
 
 // --- per-property validation ---------------------------------------------------
 
-const Atom& atomOf(const char* text) {
-    // Interned once per distinct literal; cheap enough for a parser.
-    static thread_local std::vector<std::pair<const char*, Atom>> cache;
-    for (const auto& [key, atom] : cache) {
-        if (key == text) {
-            return atom;
-        }
-    }
-    cache.emplace_back(text, Atom(text));
-    return cache.back().second;
+using Group = std::vector<CssValue>; // space separated components
+
+bool isKeywordIn(const CssValue& value, std::initializer_list<std::string_view> allowed) {
+    return value.isKeyword() && std::find(allowed.begin(), allowed.end(), value.keyword.view()) != allowed.end();
 }
 
-bool isKeywordIn(const CssValue& value, std::initializer_list<const char*> allowed) {
-    if (!value.isKeyword()) {
-        return false;
-    }
-    for (const char* candidate : allowed) {
-        if (value.keyword == atomOf(candidate)) {
-            return true;
-        }
-    }
-    return false;
+bool isNumber(const CssValue& value) { return value.isLength() && value.length.unit == LengthUnit::Number; }
+
+bool isTime(const CssValue& value) { return value.isLength() && value.length.unit == LengthUnit::Seconds; }
+
+// An identifier, as opposed to a delimiter such as '/', which is a keyword too.
+// A name may happen to be a colour: an animation called "gold" is fine.
+bool isName(const CssValue& value) {
+    return (value.isKeyword() || value.isColor()) && !value.text.empty();
 }
 
-bool acceptsLength(PropertyId property, const CssValue& value, bool allowAuto, bool allowNegative) {
+// A name in the case it was written in.
+CssValue makeName(const CssValue& value) {
+    return CssValue::makeKeyword(Atom(value.text));
+}
+
+// A length in any unit, a percentage, 0, or a calc() of lengths.
+bool acceptsLength(const CssValue& value, bool allowAuto, bool allowNegative) {
     if (value.isKeyword()) {
-        if (allowAuto && value.keyword == atomOf("auto")) {
-            return true;
-        }
-        return false;
+        return allowAuto && value.isKeyword("auto");
     }
-    if (!value.isLength()) {
+    if (value.isCalc()) {
+        return true; // a negative result is clamped when it is known
+    }
+    if (!value.isLength() || value.length.unit == LengthUnit::Seconds) {
         return false;
     }
     if (value.length.unit == LengthUnit::Number && value.length.value != 0.0f) {
         return false; // only 0 may be unitless
     }
-    if (!allowNegative && value.length.value < 0.0f) {
-        return false;
-    }
-    (void)property;
-    return true;
+    return allowNegative || value.length.value >= 0.0f;
 }
 
-// text-shadow: `none`, or comma separated `<x> <y> [<blur>]` with an optional
-// colour before or after the lengths. Each layer becomes a list of exactly three
-// lengths followed by the colour when one was given (no colour means
-// currentColor), and the value is the list of those layers.
-bool normalizeTextShadow(const std::vector<std::vector<CssValue>>& groups, CssValue& out) {
-    if (groups.size() == 1 && groups.front().size() == 1 && isKeywordIn(groups.front().front(), {"none"})) {
+// text-shadow and box-shadow: `none`, or comma separated layers of lengths with
+// an optional colour before or after them. Each layer becomes a list of exactly
+// `lengthCount` lengths, followed by the colour when one was given (no colour
+// means currentColor) and, for box-shadow, by `inset`.
+bool normalizeShadow(const std::vector<Group>& groups, size_t lengthCount, bool allowInset, CssValue& out) {
+    if (groups.size() == 1 && groups.front().size() == 1 && groups.front().front().isKeyword("none")) {
         out = groups.front().front();
         return true;
     }
     std::vector<CssValue> layers;
-    for (const std::vector<CssValue>& group : groups) {
-        std::vector<CssValue> lengths;
+    for (const Group& group : groups) {
+        std::vector<CssValue> layer;
         std::optional<CssValue> color;
         bool sawColor = false;
+        bool sawInset = false;
         bool lengthsDone = false;
         for (const CssValue& component : group) {
-            if (component.isLength()) {
-                if (lengthsDone || lengths.size() == 3 || component.length.isPercent() ||
-                    !acceptsLength(PropertyId::TextShadow, component, false, true)) {
+            if (acceptsLength(component, false, true)) {
+                if (lengthsDone || layer.size() == lengthCount ||
+                    (component.isLength() && component.length.isPercent())) {
                     return false; // the lengths have to be one uninterrupted run
                 }
-                lengths.push_back(component);
+                layer.push_back(component);
                 continue;
             }
-            const bool isColor = component.isColor() || isKeywordIn(component, {"currentcolor"});
+            lengthsDone = !layer.empty();
+            if (allowInset && !sawInset && component.isKeyword("inset")) {
+                sawInset = true;
+                continue;
+            }
+            const bool isColor = component.isColor() || component.isKeyword("currentcolor");
             if (!isColor || sawColor) {
                 return false;
             }
@@ -378,25 +551,264 @@ bool normalizeTextShadow(const std::vector<std::vector<CssValue>>& groups, CssVa
             if (!component.isKeyword()) {
                 color = component;
             }
-            lengthsDone = !lengths.empty();
         }
-        if (lengths.size() < 2 || (lengths.size() == 3 && lengths[2].length.value < 0.0f)) {
-            return false;
+        if (layer.size() < 2 || (layer.size() > 2 && layer[2].isLength() && layer[2].length.value < 0.0f)) {
+            return false; // both offsets are required, and a blur cannot be negative
         }
-        if (lengths.size() == 2) {
-            lengths.push_back(CssValue::makeLength(Length::zero()));
+        while (layer.size() < lengthCount) {
+            layer.push_back(CssValue::makeLength(Length::zero()));
         }
         if (color) {
-            lengths.push_back(*color);
+            layer.push_back(*color);
         }
-        layers.push_back(CssValue::makeList(std::move(lengths)));
+        if (sawInset) {
+            layer.push_back(CssValue::makeKeyword(Atom("inset")));
+        }
+        layers.push_back(CssValue::makeList(std::move(layer)));
     }
     out = CssValue::makeList(std::move(layers));
     return true;
 }
 
+// Every family becomes a list of one name, so that the value reads back with
+// commas. The words of an unquoted name ("Segoe UI") are joined.
+bool normalizeFontFamily(const std::vector<Group>& groups, CssValue& out) {
+    std::vector<CssValue> families;
+    for (const Group& group : groups) {
+        CssValue family;
+        if (group.size() == 1 && group.front().type == ValueType::String) {
+            family = group.front();
+        } else {
+            std::string name;
+            for (const CssValue& word : group) {
+                if (!isName(word)) {
+                    return false;
+                }
+                name += (name.empty() ? "" : " ") + word.text;
+            }
+            family = group.size() == 1 ? CssValue::makeKeyword(Atom(name)) : CssValue::makeString(name);
+            if (isKeywordIn(group.front(), {"serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui"})) {
+                family = CssValue::makeKeyword(group.front().keyword);
+            }
+        }
+        families.push_back(CssValue::makeList({std::move(family)}));
+    }
+    out = CssValue::makeList(std::move(families));
+    return true;
+}
+
+bool isTimingFunction(const CssValue& value) {
+    if (value.type == ValueType::Function && value.keyword.view() == "cubic-bezier") {
+        // The x of both control points is a share of the time, so it has to stay
+        // within it; y may overshoot.
+        return value.items.size() == 4 && std::all_of(value.items.begin(), value.items.end(), isNumber) &&
+               value.items[0].length.value >= 0.0f && value.items[0].length.value <= 1.0f &&
+               value.items[2].length.value >= 0.0f && value.items[2].length.value <= 1.0f;
+    }
+    return isKeywordIn(value, {"linear", "ease", "ease-in", "ease-out", "ease-in-out"});
+}
+
+bool isDuration(const CssValue& value) { return isTime(value) && value.length.value >= 0.0f; }
+
+bool isDirection(const CssValue& value) {
+    return isKeywordIn(value, {"normal", "reverse", "alternate", "alternate-reverse"});
+}
+
+bool isFillMode(const CssValue& value) { return isKeywordIn(value, {"none", "forwards", "backwards", "both"}); }
+
+bool isIterationCount(const CssValue& value) {
+    return value.isKeyword("infinite") || (isNumber(value) && value.length.value >= 0.0f);
+}
+
+// transition: [<property>] <duration> [<timing>] [<delay>], ...
+bool normalizeTransition(const std::vector<Group>& groups, CssValue& out) {
+    if (groups.size() == 1 && groups.front().size() == 1 && groups.front().front().isKeyword("none")) {
+        out = groups.front().front();
+        return true;
+    }
+    std::vector<CssValue> layers;
+    for (const Group& group : groups) {
+        int times = 0;
+        bool sawTiming = false;
+        bool sawProperty = false;
+        for (const CssValue& component : group) {
+            if (times == 0 ? isDuration(component) : (times == 1 && isTime(component))) {
+                ++times;
+            } else if (!sawTiming && isTimingFunction(component)) {
+                sawTiming = true;
+            } else if (!sawProperty && isName(component)) {
+                sawProperty = true;
+            } else {
+                return false;
+            }
+        }
+        layers.push_back(CssValue::makeList(group));
+    }
+    out = CssValue::makeList(std::move(layers));
+    return true;
+}
+
+// animation: the components in any order. Only a name is left to say after the
+// keywords have been taken, so a name that is also a keyword has to come last.
+bool normalizeAnimation(const Group& group, CssValue& out) {
+    if (group.size() == 1 && group.front().isKeyword("none")) {
+        out = group.front();
+        return true;
+    }
+    std::vector<CssValue> components;
+    int times = 0;
+    bool sawTiming = false, sawCount = false, sawDirection = false, sawFill = false, sawName = false;
+    for (const CssValue& component : group) {
+        CssValue normalized = component;
+        if (times == 0 ? isDuration(component) : (times == 1 && isTime(component))) {
+            ++times;
+        } else if (!sawTiming && isTimingFunction(component)) {
+            sawTiming = true;
+        } else if (!sawCount && isIterationCount(component)) {
+            sawCount = true;
+        } else if (!sawDirection && isDirection(component)) {
+            sawDirection = true;
+        } else if (!sawFill && isFillMode(component)) {
+            sawFill = true;
+        } else if (!sawName && component.type == ValueType::String) {
+            normalized = CssValue::makeKeyword(Atom(component.text));
+            sawName = true;
+        } else if (!sawName && isName(component) && !isKeywordIn(component, {"running", "paused"})) {
+            normalized = makeName(component);
+            sawName = true;
+        } else if (!component.isKeyword("running")) {
+            return false;
+        }
+        components.push_back(std::move(normalized));
+    }
+    out = CssValue::makeList(std::move(components));
+    return true;
+}
+
+// The longhands of transition and animation: one component per comma.
+bool normalizeTimingList(PropertyId property, const std::vector<Group>& groups, CssValue& out) {
+    std::vector<CssValue> layers;
+    for (const Group& group : groups) {
+        if (group.size() != 1) {
+            return false;
+        }
+        CssValue item = group.front();
+        bool valid = false;
+        switch (property) {
+        case PropertyId::TransitionProperty:
+            valid = isName(item);
+            break;
+        case PropertyId::AnimationName:
+            valid = isName(item) || item.type == ValueType::String;
+            if (valid && !item.isKeyword("none")) {
+                item = CssValue::makeKeyword(Atom(item.text));
+            }
+            break;
+        case PropertyId::TransitionDuration:
+        case PropertyId::AnimationDuration:
+            valid = isDuration(item);
+            break;
+        case PropertyId::TransitionDelay:
+        case PropertyId::AnimationDelay:
+            valid = isTime(item);
+            break;
+        case PropertyId::TransitionTimingFunction:
+        case PropertyId::AnimationTimingFunction:
+            valid = isTimingFunction(item);
+            break;
+        case PropertyId::AnimationIterationCount:
+            valid = isIterationCount(item);
+            break;
+        case PropertyId::AnimationDirection:
+            valid = isDirection(item);
+            break;
+        case PropertyId::AnimationFillMode:
+            valid = isFillMode(item);
+            break;
+        default:
+            break;
+        }
+        if (!valid) {
+            return false;
+        }
+        layers.push_back(CssValue::makeList({std::move(item)}));
+    }
+    out = CssValue::makeList(std::move(layers));
+    return true;
+}
+
+// background-position and transform-origin: always two lengths, x then y. The
+// keywords say which axis they belong to, so "top left" is "left top".
+bool normalizePosition(const Group& components, CssValue& out) {
+    if (components.empty() || components.size() > 2) {
+        return false;
+    }
+    const auto isHorizontal = [](const CssValue& value) { return isKeywordIn(value, {"left", "right"}); };
+    const auto isVertical = [](const CssValue& value) { return isKeywordIn(value, {"top", "bottom"}); };
+    CssValue x = components.front();
+    CssValue y = components.size() > 1 ? components[1] : CssValue::makeKeyword(Atom("center"));
+    if (isVertical(x) || isHorizontal(y)) {
+        if (!x.isKeyword() || !y.isKeyword()) {
+            return false; // "top 10px": only keywords may be swapped
+        }
+        std::swap(x, y);
+    }
+    if (isVertical(x) || isHorizontal(y)) {
+        return false; // "top bottom"
+    }
+    for (CssValue* axis : {&x, &y}) {
+        if (axis->isKeyword("center")) {
+            *axis = CssValue::makeLength(Length::percent(50.0f));
+        } else if (isKeywordIn(*axis, {"left", "top"})) {
+            *axis = CssValue::makeLength(Length::percent(0.0f));
+        } else if (isKeywordIn(*axis, {"right", "bottom"})) {
+            *axis = CssValue::makeLength(Length::percent(100.0f));
+        } else if (!acceptsLength(*axis, false, true)) {
+            return false;
+        }
+    }
+    out = CssValue::makeList({std::move(x), std::move(y)});
+    return true;
+}
+
+// The 3D forms authors write out of habit become their 2D part; what has no 2D
+// meaning is refused, because half of a transform is worse than none.
+bool normalizeTransform(const Group& components, CssValue& out) {
+    std::vector<CssValue> functions;
+    for (const CssValue& component : components) {
+        if (component.type != ValueType::Function || component.items.empty() ||
+            !std::all_of(component.items.begin(), component.items.end(), [](const CssValue& argument) {
+                return argument.isCalc() || (argument.isLength() && argument.length.unit != LengthUnit::Seconds);
+            })) {
+            return false;
+        }
+        CssValue function = component;
+        const std::string_view name = component.keyword.view();
+        if (name == "translatez") {
+            continue;
+        }
+        if (name == "translate3d" || name == "scale3d") {
+            if (component.items.size() != 3) {
+                return false;
+            }
+            function.keyword = Atom(name == "translate3d" ? "translate" : "scale");
+            function.items.pop_back();
+        } else if (name == "rotatez") {
+            function.keyword = Atom("rotate");
+        } else if (name == "matrix" ? component.items.size() != 6
+                                    : name != "translate" && name != "translatex" && name != "translatey" &&
+                                          name != "scale" && name != "scalex" && name != "scaley" &&
+                                          name != "rotate" && name != "skew" && name != "skewx" && name != "skewy") {
+            return false;
+        }
+        functions.push_back(std::move(function));
+    }
+    out = functions.empty() ? CssValue::makeKeyword(Atom("none")) : CssValue::makeList(std::move(functions));
+    return true;
+}
+
 // Normalises a single-value property; returns false when the value is invalid.
-bool normalizeValue(PropertyId property, const std::vector<CssValue>& components, CssValue& out) {
+bool normalizeValue(PropertyId property, const Group& components, CssValue& out) {
     if (components.empty()) {
         return false;
     }
@@ -430,20 +842,20 @@ bool normalizeValue(PropertyId property, const std::vector<CssValue>& components
     case PropertyId::MarginRight:
     case PropertyId::MarginBottom:
     case PropertyId::MarginLeft:
-        return single && acceptsLength(property, first, true, true) && (out = first, true);
+        return single && acceptsLength(first, true, true) && (out = first, true);
     case PropertyId::Width:
     case PropertyId::Height:
     case PropertyId::MinWidth:
     case PropertyId::MinHeight:
     case PropertyId::FlexBasis:
-        return single && acceptsLength(property, first, true, false) && (out = first, true);
+        return single && acceptsLength(first, true, false) && (out = first, true);
     case PropertyId::MaxWidth:
     case PropertyId::MaxHeight:
         if (single && isKeywordIn(first, {"none"})) {
             out = CssValue::makeLength(Length::none());
             return true;
         }
-        return single && acceptsLength(property, first, false, false) && (out = first, true);
+        return single && acceptsLength(first, false, false) && (out = first, true);
     case PropertyId::PaddingTop:
     case PropertyId::PaddingRight:
     case PropertyId::PaddingBottom:
@@ -454,28 +866,28 @@ bool normalizeValue(PropertyId property, const std::vector<CssValue>& components
     case PropertyId::BorderTopRightRadius:
     case PropertyId::BorderBottomRightRadius:
     case PropertyId::BorderBottomLeftRadius:
-        return single && acceptsLength(property, first, false, false) && (out = first, true);
+        return single && acceptsLength(first, false, false) && (out = first, true);
 
     case PropertyId::BorderTopWidth:
     case PropertyId::BorderRightWidth:
     case PropertyId::BorderBottomWidth:
     case PropertyId::BorderLeftWidth:
         if (single && first.isKeyword()) {
-            if (first.keyword == atomOf("thin")) {
+            if (first.isKeyword("thin")) {
                 out = CssValue::makeLength(Length::px(1.0f));
                 return true;
             }
-            if (first.keyword == atomOf("medium")) {
+            if (first.isKeyword("medium")) {
                 out = CssValue::makeLength(Length::px(3.0f));
                 return true;
             }
-            if (first.keyword == atomOf("thick")) {
+            if (first.isKeyword("thick")) {
                 out = CssValue::makeLength(Length::px(5.0f));
                 return true;
             }
             return false;
         }
-        return single && acceptsLength(property, first, false, false) && (out = first, true);
+        return single && acceptsLength(first, false, false) && (out = first, true);
     case PropertyId::BorderTopStyle:
     case PropertyId::BorderRightStyle:
     case PropertyId::BorderBottomStyle:
@@ -488,7 +900,7 @@ bool normalizeValue(PropertyId property, const std::vector<CssValue>& components
             out = first;
             return true;
         }
-        return single && first.isLength() && first.length.unit == LengthUnit::Number && (out = first, true);
+        return single && isNumber(first) && (out = first, true);
 
     case PropertyId::FlexDirection:
         return single && isKeywordIn(first, {"row", "row-reverse", "column", "column-reverse"}) && (out = first, true);
@@ -519,7 +931,7 @@ bool normalizeValue(PropertyId property, const std::vector<CssValue>& components
     case PropertyId::BorderBottomColor:
     case PropertyId::BorderLeftColor:
     case PropertyId::TextDecorationColor:
-        if (single && first.isKeyword() && first.keyword == atomOf("currentcolor")) {
+        if (single && first.isKeyword("currentcolor")) {
             out = first;
             return true;
         }
@@ -532,17 +944,6 @@ bool normalizeValue(PropertyId property, const std::vector<CssValue>& components
         }
         return single && first.isLength() && first.length.unit == LengthUnit::Number &&
                (out = CssValue::makeNumber(std::clamp(first.length.value, 0.0f, 1.0f)), true);
-
-    case PropertyId::Transition:
-    case PropertyId::Animation:
-        // Kept as the raw component list; the cascade turns it into the typed
-        // specs, where the timing functions and durations are resolved.
-        if (single && isKeywordIn(first, {"none"})) {
-            out = first;
-            return true;
-        }
-        out = CssValue::makeList(components);
-        return !components.empty();
 
     case PropertyId::BackgroundImage:
         if (single && isKeywordIn(first, {"none"})) {
@@ -557,79 +958,109 @@ bool normalizeValue(PropertyId property, const std::vector<CssValue>& components
         }
         return single && first.type == ValueType::Url && (out = first, true);
     case PropertyId::BackgroundRepeat:
-        return isKeywordIn(first, {"repeat", "no-repeat", "repeat-x", "repeat-y", "space", "round"}) &&
+        if (components.size() == 2 && first.isKeyword("repeat") && components[1].isKeyword("no-repeat")) {
+            out = CssValue::makeKeyword(Atom("repeat-x"));
+            return true;
+        }
+        if (components.size() == 2 && first.isKeyword("no-repeat") && components[1].isKeyword("repeat")) {
+            out = CssValue::makeKeyword(Atom("repeat-y"));
+            return true;
+        }
+        return single && isKeywordIn(first, {"repeat", "no-repeat", "repeat-x", "repeat-y", "space", "round"}) &&
                (out = first, true);
     case PropertyId::BackgroundSize:
         if (single && isKeywordIn(first, {"auto", "cover", "contain"})) {
             out = first;
             return true;
         }
-        out = CssValue::makeList(components);
-        return true;
-    case PropertyId::BackgroundPosition:
-    case PropertyId::TransformOrigin:
-        out = CssValue::makeList(components);
-        return true;
-
-    case PropertyId::BoxShadow:
-        if (single && isKeywordIn(first, {"none"})) {
-            out = first;
-            return true;
+        if (components.size() > 2 ||
+            !std::all_of(components.begin(), components.end(),
+                         [](const CssValue& component) { return acceptsLength(component, true, false); })) {
+            return false;
         }
         out = CssValue::makeList(components);
         return true;
+    case PropertyId::BackgroundPosition:
+        return normalizePosition(components, out);
+    case PropertyId::TransformOrigin:
+        // A third value moves the origin along z, which a 2D transform has no use for.
+        return components.size() == 3 && acceptsLength(components[2], false, true)
+                   ? normalizePosition({components[0], components[1]}, out)
+                   : normalizePosition(components, out);
+
     case PropertyId::Transform:
         if (single && isKeywordIn(first, {"none"})) {
             out = first;
             return true;
         }
-        for (const CssValue& component : components) {
-            if (component.type != ValueType::Function) {
-                return false;
-            }
-        }
-        out = CssValue::makeList(components);
-        return true;
+        return normalizeTransform(components, out);
 
-    case PropertyId::FontFamily:
-        out = CssValue::makeList(components);
+    case PropertyId::AspectRatio: {
+        // auto | <width> [/ <height>]; "auto 16 / 9" is for replaced elements,
+        // which keep their own ratio anyway.
+        size_t i = first.isKeyword("auto") ? 1 : 0;
+        if (i == components.size()) {
+            out = first;
+            return true;
+        }
+        if (!isNumber(components[i])) {
+            return false;
+        }
+        float ratio = components[i].length.value;
+        ++i;
+        if (i + 2 == components.size() && components[i].isKeyword("/") && isNumber(components[i + 1])) {
+            ratio /= components[i + 1].length.value;
+            i += 2;
+        }
+        if (i != components.size() || !std::isfinite(ratio) || ratio <= 0.0f) {
+            return false;
+        }
+        out = CssValue::makeNumber(ratio);
         return true;
+    }
+    case PropertyId::ObjectFit:
+        return single && isKeywordIn(first, {"fill", "contain", "cover", "none", "scale-down"}) &&
+               (out = first, true);
+    case PropertyId::VerticalAlign:
+        return single && isKeywordIn(first, {"baseline", "top", "middle", "bottom"}) && (out = first, true);
+
     case PropertyId::FontSize:
         if (single && first.isKeyword()) {
             // Absolute keywords, relative to the 16px default.
-            static const std::pair<const char*, float> kSizes[] = {
+            static constexpr std::pair<std::string_view, float> kSizes[] = {
                 {"xx-small", 9.0f}, {"x-small", 10.0f}, {"small", 13.0f},  {"medium", 16.0f},
                 {"large", 18.0f},   {"x-large", 24.0f}, {"xx-large", 32.0f}};
             for (const auto& [name, size] : kSizes) {
-                if (first.keyword == atomOf(name)) {
+                if (first.isKeyword(name)) {
                     out = CssValue::makeLength(Length::px(size));
                     return true;
                 }
             }
             return false;
         }
-        return single && acceptsLength(property, first, false, false) && (out = first, true);
+        return single && acceptsLength(first, false, false) && (out = first, true);
     case PropertyId::FontWeight:
         if (single && first.isKeyword()) {
-            if (first.keyword == atomOf("normal")) {
+            if (first.isKeyword("normal")) {
                 out = CssValue::makeNumber(400.0f);
                 return true;
             }
-            if (first.keyword == atomOf("bold")) {
+            if (first.isKeyword("bold")) {
                 out = CssValue::makeNumber(700.0f);
                 return true;
             }
-            if (first.keyword == atomOf("lighter")) {
+            if (first.isKeyword("lighter")) {
                 out = CssValue::makeNumber(300.0f);
                 return true;
             }
-            if (first.keyword == atomOf("bolder")) {
+            if (first.isKeyword("bolder")) {
                 out = CssValue::makeNumber(600.0f);
                 return true;
             }
             return false;
         }
-        return single && first.isLength() && first.length.unit == LengthUnit::Number && (out = first, true);
+        return single && isNumber(first) && first.length.value >= 1.0f && first.length.value <= 1000.0f &&
+               (out = first, true);
     case PropertyId::FontStyle:
         return single && isKeywordIn(first, {"normal", "italic", "oblique"}) && (out = first, true);
     case PropertyId::LineHeight:
@@ -637,13 +1068,14 @@ bool normalizeValue(PropertyId property, const std::vector<CssValue>& components
             out = first;
             return true;
         }
-        return single && first.isLength() && (out = first, true);
+        return single && (acceptsLength(first, false, false) || (isNumber(first) && first.length.value >= 0.0f)) &&
+               (out = first, true);
     case PropertyId::LetterSpacing:
         if (single && isKeywordIn(first, {"normal"})) {
             out = CssValue::makeLength(Length::px(0.0f));
             return true;
         }
-        return single && acceptsLength(property, first, false, true) && (out = first, true);
+        return single && acceptsLength(first, false, true) && (out = first, true);
     case PropertyId::TextAlign:
         return single && isKeywordIn(first, {"left", "right", "center", "justify", "start", "end"}) &&
                (out = first, true);
@@ -663,11 +1095,55 @@ bool normalizeValue(PropertyId property, const std::vector<CssValue>& components
     case PropertyId::TextOverflow:
         return single && isKeywordIn(first, {"clip", "ellipsis"}) && (out = first, true);
 
-    case PropertyId::Invalid:
-    case PropertyId::Count:
-        break;
+    default:
+        break; // the comma separated ones, see normalizeGroups
     }
     return false;
+}
+
+// Normalises a longhand from all of its comma separated groups. `note` gets a
+// remark about a value that is accepted but not followed completely.
+bool normalizeGroups(PropertyId property, const std::vector<Group>& groups, CssValue& out, std::string& note) {
+    switch (property) {
+    case PropertyId::TextShadow:
+        return normalizeShadow(groups, 3, false, out);
+    case PropertyId::BoxShadow:
+        return normalizeShadow(groups, 4, true, out);
+    case PropertyId::FontFamily:
+        return normalizeFontFamily(groups, out);
+    case PropertyId::Transition:
+        return normalizeTransition(groups, out);
+    case PropertyId::Animation:
+        if (groups.size() > 1) {
+            note = "only the first animation is used";
+        }
+        return normalizeAnimation(groups.front(), out);
+    case PropertyId::TransitionProperty:
+    case PropertyId::TransitionDuration:
+    case PropertyId::TransitionTimingFunction:
+    case PropertyId::TransitionDelay:
+    case PropertyId::AnimationName:
+    case PropertyId::AnimationDuration:
+    case PropertyId::AnimationTimingFunction:
+    case PropertyId::AnimationDelay:
+    case PropertyId::AnimationIterationCount:
+    case PropertyId::AnimationDirection:
+    case PropertyId::AnimationFillMode:
+        return normalizeTimingList(property, groups, out);
+    case PropertyId::BackgroundImage:
+    case PropertyId::BackgroundSize:
+    case PropertyId::BackgroundPosition:
+    case PropertyId::BackgroundRepeat:
+        if (groups.size() > 1) {
+            note = "only the first background layer is used";
+        }
+        return normalizeValue(property, groups.front(), out);
+    case PropertyId::Cursor:
+        // The keyword at the end is the fallback for the url() images before it.
+        return normalizeValue(property, groups.back(), out);
+    default:
+        return groups.size() == 1 && normalizeValue(property, groups.front(), out);
+    }
 }
 
 // --- shorthands -----------------------------------------------------------------
@@ -751,7 +1227,7 @@ bool expandFlex(DeclarationBlock& out, const std::vector<CssValue>& components, 
         return true;
     }
     if (components.size() == 1 && isKeywordIn(components[0], {"auto", "initial"})) {
-        const bool isAuto = components[0].keyword == atomOf("auto");
+        const bool isAuto = components[0].isKeyword("auto");
         addDeclaration(out, PropertyId::FlexGrow, CssValue::makeNumber(isAuto ? 1.0f : 0.0f), important);
         addDeclaration(out, PropertyId::FlexShrink, CssValue::makeNumber(1.0f), important);
         addDeclaration(out, PropertyId::FlexBasis, CssValue::makeKeyword(Atom("auto")), important);
@@ -784,7 +1260,7 @@ bool expandFlex(DeclarationBlock& out, const std::vector<CssValue>& components, 
         }
         return false;
     }
-    if (!sawGrow && !sawBasis) {
+    if ((!sawGrow && !sawBasis) || grow < 0.0f || shrink < 0.0f) {
         return false;
     }
     addDeclaration(out, PropertyId::FlexGrow, CssValue::makeNumber(grow), important);
@@ -793,61 +1269,117 @@ bool expandFlex(DeclarationBlock& out, const std::vector<CssValue>& components, 
     return true;
 }
 
-bool expandBackground(DeclarationBlock& out, const std::vector<CssValue>& components, bool important) {
-    // background: <color> | <url> | <repeat> | <position>/<size>
+// background: <color> || <image> || <repeat> || <position> [/ <size>]
+//
+// Whatever is left out goes back to its initial value, as in any shorthand.
+bool expandBackground(DeclarationBlock& out, const Group& components, bool important) {
     CssValue color = CssValue::makeColor(Color::transparent());
     CssValue image = CssValue::makeKeyword(Atom("none"));
     CssValue repeat = CssValue::makeKeyword(Atom("repeat"));
-    std::vector<CssValue> position;
-    std::vector<CssValue> size;
+    Group repeats;
+    Group position;
+    Group size;
     bool afterSlash = false;
 
     for (const CssValue& component : components) {
-        if (component.isKeyword() && component.keyword == atomOf("/")) {
+        CssValue normalized;
+        if (component.isKeyword("/")) {
             afterSlash = true;
             continue;
         }
-        if (component.isColor()) {
-            color = component;
+        if (normalizeValue(PropertyId::BackgroundColor, {component}, normalized)) {
+            color = std::move(normalized);
             continue;
         }
-        if (component.type == ValueType::Url) {
-            image = component;
+        if (normalizeValue(PropertyId::BackgroundImage, {component}, normalized)) {
+            image = std::move(normalized);
             continue;
         }
-        if (isKeywordIn(component, {"repeat", "no-repeat", "repeat-x", "repeat-y", "space", "round"})) {
-            repeat = component;
+        if (normalizeValue(PropertyId::BackgroundRepeat, {component}, normalized)) {
+            repeats.push_back(component);
             continue;
         }
-        if (isKeywordIn(component, {"none"})) {
-            image = component;
-            continue;
-        }
-        if (afterSlash) {
+        if (isKeywordIn(component, {"cover", "contain"}) ||
+            (afterSlash && size.size() < 2 && acceptsLength(component, true, false))) {
             size.push_back(component);
             continue;
         }
-        if (component.isLength() || isKeywordIn(component, {"left", "right", "top", "bottom", "center"})) {
+        if (acceptsLength(component, false, true) ||
+            isKeywordIn(component, {"left", "right", "top", "bottom", "center"})) {
             position.push_back(component);
             continue;
         }
-        if (isKeywordIn(component, {"cover", "contain"})) {
-            size.push_back(component);
-            continue;
+        // The initial attachment, origin and clip change nothing.
+        if (!isKeywordIn(component, {"scroll", "padding-box", "border-box"})) {
+            return false;
         }
-        // Unknown background component (attachment, origin, clip): ignored.
     }
 
+    if (!repeats.empty() && !normalizeValue(PropertyId::BackgroundRepeat, repeats, repeat)) {
+        return false;
+    }
+    CssValue normalizedPosition;
+    if (position.empty()) {
+        position = {CssValue::makeKeyword(Atom("left")), CssValue::makeKeyword(Atom("top"))};
+    }
+    if (!normalizeValue(PropertyId::BackgroundPosition, position, normalizedPosition)) {
+        return false;
+    }
+    CssValue normalizedSize = CssValue::makeKeyword(Atom("auto"));
+    if (!size.empty() && !normalizeValue(PropertyId::BackgroundSize, size, normalizedSize)) {
+        return false;
+    }
     addDeclaration(out, PropertyId::BackgroundColor, std::move(color), important);
     addDeclaration(out, PropertyId::BackgroundImage, std::move(image), important);
     addDeclaration(out, PropertyId::BackgroundRepeat, std::move(repeat), important);
-    if (!position.empty()) {
-        addDeclaration(out, PropertyId::BackgroundPosition, CssValue::makeList(position), important);
+    addDeclaration(out, PropertyId::BackgroundPosition, std::move(normalizedPosition), important);
+    addDeclaration(out, PropertyId::BackgroundSize, std::move(normalizedSize), important);
+    return true;
+}
+
+// font: [<style> || <weight>] <size>[/<line-height>] <family>[, <family>]...
+bool expandFont(DeclarationBlock& out, const std::vector<Group>& groups, bool important) {
+    const Group& first = groups.front();
+    CssValue style = CssValue::makeKeyword(Atom("normal"));
+    CssValue weight = CssValue::makeNumber(400.0f);
+    CssValue size;
+    CssValue lineHeight = CssValue::makeKeyword(Atom("normal"));
+    CssValue family;
+
+    size_t i = 0;
+    for (; i < first.size(); ++i) {
+        CssValue normalized;
+        if (first[i].isKeyword("normal")) {
+            continue;
+        }
+        if (normalizeValue(PropertyId::FontStyle, {first[i]}, normalized)) {
+            style = std::move(normalized);
+        } else if (normalizeValue(PropertyId::FontWeight, {first[i]}, normalized)) {
+            weight = std::move(normalized);
+        } else {
+            break;
+        }
     }
-    if (!size.empty()) {
-        addDeclaration(out, PropertyId::BackgroundSize,
-                       size.size() == 1 ? size.front() : CssValue::makeList(size), important);
+    if (i >= first.size() || !normalizeValue(PropertyId::FontSize, {first[i]}, size)) {
+        return false;
     }
+    ++i;
+    if (i + 1 < first.size() && first[i].isKeyword("/")) {
+        if (!normalizeValue(PropertyId::LineHeight, {first[i + 1]}, lineHeight)) {
+            return false;
+        }
+        i += 2;
+    }
+    std::vector<Group> families(groups);
+    families.front().erase(families.front().begin(), families.front().begin() + static_cast<std::ptrdiff_t>(i));
+    if (families.front().empty() || !normalizeFontFamily(families, family)) {
+        return false;
+    }
+    addDeclaration(out, PropertyId::FontStyle, std::move(style), important);
+    addDeclaration(out, PropertyId::FontWeight, std::move(weight), important);
+    addDeclaration(out, PropertyId::FontSize, std::move(size), important);
+    addDeclaration(out, PropertyId::LineHeight, std::move(lineHeight), important);
+    addDeclaration(out, PropertyId::FontFamily, std::move(family), important);
     return true;
 }
 
@@ -855,7 +1387,7 @@ bool expandTextDecoration(DeclarationBlock& out, const std::vector<CssValue>& co
     std::vector<CssValue> lines;
     CssValue color = CssValue::makeKeyword(Atom("currentcolor"));
     for (const CssValue& component : components) {
-        if (component.isColor()) {
+        if (component.isColor() || component.isKeyword("currentcolor")) {
             color = component;
             continue;
         }
@@ -897,6 +1429,7 @@ enum class Shorthand : uint8_t {
     Overflow,
     Background,
     TextDecoration,
+    Font,
 };
 
 Shorthand shorthandFromName(std::string_view name) {
@@ -918,11 +1451,70 @@ Shorthand shorthandFromName(std::string_view name) {
     if (name == "overflow") return Shorthand::Overflow;
     if (name == "background") return Shorthand::Background;
     if (name == "text-decoration") return Shorthand::TextDecoration;
+    if (name == "font") return Shorthand::Font;
     return Shorthand::None;
 }
 
-bool expandShorthand(Shorthand shorthand, const std::vector<CssValue>& components, bool important,
-                     DeclarationBlock& out) {
+// What a shorthand sets, for the cases that name no values of their own: the
+// global keywords, var() and taking the shorthand out of an inline style.
+std::vector<PropertyId> longhandsOf(Shorthand shorthand) {
+    using enum PropertyId;
+    switch (shorthand) {
+    case Shorthand::Margin:
+        return {MarginTop, MarginRight, MarginBottom, MarginLeft};
+    case Shorthand::Padding:
+        return {PaddingTop, PaddingRight, PaddingBottom, PaddingLeft};
+    case Shorthand::BorderWidth:
+        return {BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth};
+    case Shorthand::BorderStyle:
+        return {BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle};
+    case Shorthand::BorderColor:
+        return {BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor};
+    case Shorthand::BorderRadius:
+        return {BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius};
+    case Shorthand::Border:
+        return {BorderTopWidth,    BorderTopStyle,    BorderTopColor,    BorderRightWidth,
+                BorderRightStyle,  BorderRightColor,  BorderBottomWidth, BorderBottomStyle,
+                BorderBottomColor, BorderLeftWidth,   BorderLeftStyle,   BorderLeftColor};
+    case Shorthand::BorderTop:
+        return {BorderTopWidth, BorderTopStyle, BorderTopColor};
+    case Shorthand::BorderRight:
+        return {BorderRightWidth, BorderRightStyle, BorderRightColor};
+    case Shorthand::BorderBottom:
+        return {BorderBottomWidth, BorderBottomStyle, BorderBottomColor};
+    case Shorthand::BorderLeft:
+        return {BorderLeftWidth, BorderLeftStyle, BorderLeftColor};
+    case Shorthand::Flex:
+        return {FlexGrow, FlexShrink, FlexBasis};
+    case Shorthand::FlexFlow:
+        return {FlexDirection, FlexWrap};
+    case Shorthand::Gap:
+        return {RowGap, ColumnGap};
+    case Shorthand::Inset:
+        return {Top, Right, Bottom, Left};
+    case Shorthand::Overflow:
+        return {OverflowX, OverflowY};
+    case Shorthand::Background:
+        return {BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPosition, BackgroundSize};
+    case Shorthand::TextDecoration:
+        return {TextDecorationLine, TextDecorationColor};
+    case Shorthand::Font:
+        return {FontStyle, FontWeight, FontSize, LineHeight, FontFamily};
+    case Shorthand::None:
+        break;
+    }
+    return {};
+}
+
+bool expandShorthand(Shorthand shorthand, const std::vector<Group>& groups, bool important, DeclarationBlock& out,
+                     std::string& note) {
+    const Group& components = groups.front();
+    if (groups.size() > 1 && shorthand != Shorthand::Font) {
+        if (shorthand != Shorthand::Background) {
+            return false;
+        }
+        note = "only the first background layer is used";
+    }
     switch (shorthand) {
     case Shorthand::Margin:
         return expandBox(out, components, important, PropertyId::MarginTop, PropertyId::MarginRight,
@@ -942,11 +1534,16 @@ bool expandShorthand(Shorthand shorthand, const std::vector<CssValue>& component
     case Shorthand::BorderColor:
         return expandBox(out, components, important, PropertyId::BorderTopColor, PropertyId::BorderRightColor,
                          PropertyId::BorderBottomColor, PropertyId::BorderLeftColor);
-    case Shorthand::BorderRadius:
-        // The "/" form (elliptical corners) is not supported; take the first set.
-        return expandBox(out, components, important, PropertyId::BorderTopLeftRadius,
+    case Shorthand::BorderRadius: {
+        const auto slash = std::find_if(components.begin(), components.end(),
+                                        [](const CssValue& component) { return component.isKeyword("/"); });
+        if (slash != components.end()) {
+            note = "elliptical corners are not supported, the radii before the '/' are used";
+        }
+        return expandBox(out, Group(components.begin(), slash), important, PropertyId::BorderTopLeftRadius,
                          PropertyId::BorderTopRightRadius, PropertyId::BorderBottomRightRadius,
                          PropertyId::BorderBottomLeftRadius);
+    }
     case Shorthand::Border:
         return expandBorderSide(out, components, important, PropertyId::BorderTopWidth, PropertyId::BorderTopStyle,
                                 PropertyId::BorderTopColor) &&
@@ -1022,6 +1619,8 @@ bool expandShorthand(Shorthand shorthand, const std::vector<CssValue>& component
         return expandBackground(out, components, important);
     case Shorthand::TextDecoration:
         return expandTextDecoration(out, components, important);
+    case Shorthand::Font:
+        return expandFont(out, groups, important);
     case Shorthand::None:
         break;
     }
@@ -1029,89 +1628,6 @@ bool expandShorthand(Shorthand shorthand, const std::vector<CssValue>& component
 }
 
 // --- rule parsing ----------------------------------------------------------------
-
-void addWarning(std::vector<std::string>* warnings, std::string message) {
-    if (warnings && warnings->size() < 64) {
-        warnings->push_back(std::move(message));
-    }
-}
-
-// Splits "name: value; name2: value2" into declarations.
-// Removes /* ... */ but leaves anything inside a string alone. The declarations
-// are split textually on ';' and ':', so a comment has to go before that.
-std::string stripComments(std::string_view text) {
-    std::string result;
-    result.reserve(text.size());
-    char quote = 0;
-    for (size_t i = 0; i < text.size();) {
-        const char c = text[i];
-        if (quote != 0) {
-            if (c == quote) {
-                quote = 0;
-            }
-            result.push_back(c);
-            ++i;
-            continue;
-        }
-        if (c == '"' || c == 0x27) {
-            quote = c;
-            result.push_back(c);
-            ++i;
-            continue;
-        }
-        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
-            const size_t end = text.find("*/", i + 2);
-            i = end == std::string_view::npos ? text.size() : end + 2;
-            // A comment separates tokens, so it leaves a space behind.
-            result.push_back(' ');
-            continue;
-        }
-        result.push_back(c);
-        ++i;
-    }
-    return result;
-}
-
-void parseDeclarationList(std::string_view rawText, DeclarationBlock& out, std::vector<std::string>* warnings) {
-    const std::string cleaned = stripComments(rawText);
-    const std::string_view text = cleaned;
-    size_t position = 0;
-    while (position < text.size()) {
-        // A declaration ends at ';' that is not inside a string or parentheses.
-        size_t end = position;
-        int depth = 0;
-        char quote = '\0';
-        while (end < text.size()) {
-            const char c = text[end];
-            if (quote != '\0') {
-                if (c == quote) {
-                    quote = '\0';
-                }
-            } else if (c == '"' || c == '\'') {
-                quote = c;
-            } else if (c == '(') {
-                ++depth;
-            } else if (c == ')') {
-                depth = std::max(0, depth - 1);
-            } else if (c == ';' && depth == 0) {
-                break;
-            }
-            ++end;
-        }
-        const std::string_view declaration = text.substr(position, end - position);
-        position = end + 1;
-
-        const size_t colon = declaration.find(':');
-        if (colon == std::string_view::npos) {
-            const std::string trimmed(declaration);
-            if (trimmed.find_first_not_of(" \t\r\n\f") != std::string::npos) {
-                addWarning(warnings, "declaration without ':' ignored: " + trimmed);
-            }
-            continue;
-        }
-        parseDeclaration(declaration.substr(0, colon), declaration.substr(colon + 1), out, warnings);
-    }
-}
 
 std::string trim(std::string_view text) {
     const size_t first = text.find_first_not_of(" \t\r\n\f");
@@ -1122,87 +1638,416 @@ std::string trim(std::string_view text) {
     return std::string(text.substr(first, last - first + 1));
 }
 
+void addWarning(std::vector<std::string>* warnings, std::string message) {
+    if (warnings && warnings->size() < 64) {
+        warnings->push_back(std::move(message));
+    }
+}
+
+// Adds warnings that say which line of which sheet they are about.
+struct Reporter {
+    std::vector<std::string>* warnings = nullptr;
+    std::string_view text; // the whole sheet, empty for an inline style
+    std::string_view source;
+
+    void add(const char* at, const std::string& message) const {
+        if (text.empty()) {
+            addWarning(warnings, message);
+            return;
+        }
+        const std::string line = std::to_string(1 + std::count(text.data(), at, '\n'));
+        addWarning(warnings, (source.empty() ? "line " : std::string(source) + ":") + line + ": " + message);
+    }
+};
+
+// Index after the string that starts at text[at]. An unterminated string ends
+// with its line, as CSS has it, so a stray quote cannot swallow the whole sheet.
+size_t skipString(std::string_view text, size_t at) {
+    const char quote = text[at];
+    for (size_t i = at + 1; i < text.size(); ++i) {
+        if (text[i] == '\\') {
+            ++i;
+        } else if (text[i] == quote) {
+            return i + 1;
+        } else if (text[i] == '\n') {
+            return i;
+        }
+    }
+    return text.size();
+}
+
+bool isQuote(char c) { return c == '"' || c == '\''; }
+
+// The first of `stops` from `from` on that is not inside a string, nor, unless
+// `insideParentheses`, inside parentheses. text.size() when there is none.
+size_t findOutside(std::string_view text, std::string_view stops, size_t from, bool insideParentheses = false) {
+    int depth = 0;
+    for (size_t i = from; i < text.size();) {
+        const char c = text[i];
+        if (isQuote(c)) {
+            i = skipString(text, i);
+            continue;
+        }
+        if (depth == 0 && stops.find(c) != std::string_view::npos) {
+            return i;
+        }
+        if (!insideParentheses && c == '(') {
+            ++depth;
+        } else if (c == ')') {
+            depth = std::max(0, depth - 1);
+        }
+        ++i;
+    }
+    return text.size();
+}
+
+// Whether text that is kept as it was written can be put back into a declaration
+// without running into what comes after it: nothing is left open in it, and it
+// has no semicolon or braces of its own. The comments are already out.
+bool isSelfContained(std::string_view text) {
+    constexpr size_t kMaxNesting = 64;
+    std::string open;
+    char quote = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '\\') {
+            if (++i == text.size()) {
+                return false;
+            }
+        } else if (quote != 0) {
+            if (c == '\n') {
+                return false;
+            }
+            quote = c == quote ? '\0' : quote;
+        } else if (isQuote(c)) {
+            quote = c;
+        } else if (c == '(' || c == '[') {
+            open.push_back(c == '(' ? ')' : ']');
+            if (open.size() > kMaxNesting) {
+                return false;
+            }
+        } else if (c == ')' || c == ']') {
+            if (open.empty() || open.back() != c) {
+                return false;
+            }
+            open.pop_back();
+        } else if (c == '{' || c == '}' || (c == ';' && open.empty())) {
+            return false;
+        }
+    }
+    return quote == 0 && open.empty();
+}
+
+// Index of the '}' that closes the block whose contents start at `from`.
+size_t findBlockEnd(std::string_view text, size_t from) {
+    int depth = 1;
+    for (size_t i = from; i < text.size();) {
+        i = findOutside(text, "{}", i, true);
+        if (i < text.size() && (depth += text[i] == '{' ? 1 : -1) == 0) {
+            return i;
+        }
+        ++i;
+    }
+    return text.size();
+}
+
+// Removes /* ... */ but leaves anything inside a string alone. Rules and
+// declarations are split textually, so a comment has to go before that. Line
+// breaks stay, because the warnings count them.
+std::string stripComments(std::string_view text) {
+    std::string result;
+    result.reserve(text.size());
+    for (size_t i = 0; i < text.size();) {
+        if (isQuote(text[i])) {
+            const size_t end = skipString(text, i);
+            result.append(text.substr(i, end - i));
+            i = end;
+        } else if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const size_t close = text.find("*/", i + 2);
+            const size_t end = close == std::string_view::npos ? text.size() : close + 2;
+            result.push_back(' '); // a comment separates tokens
+            result.append(static_cast<size_t>(std::count(text.begin() + static_cast<std::ptrdiff_t>(i),
+                                                         text.begin() + static_cast<std::ptrdiff_t>(end), '\n')),
+                          '\n');
+            i = end;
+        } else {
+            result.push_back(text[i]);
+            ++i;
+        }
+    }
+    return result;
+}
+
+// Calls `visit(name, value, start)` for every "name: value;" of `text`, which
+// has no comments left in it.
+template <typename Visitor>
+void forEachDeclaration(std::string_view text, const Reporter& report, Visitor visit) {
+    size_t position = 0;
+    while (position < text.size()) {
+        position = text.find_first_not_of(" \t\r\n\f;", position);
+        if (position == std::string_view::npos) {
+            return;
+        }
+        size_t end = findOutside(text, ";{", position);
+        const std::string_view declaration = text.substr(position, end - position);
+        position = end + 1;
+        if (end < text.size() && text[end] == '{') {
+            report.add(declaration.data(), "nested rule ignored: " + trim(declaration));
+            position = findBlockEnd(text, end + 1) + 1;
+            continue;
+        }
+        const size_t colon = declaration.find(':');
+        if (colon == std::string_view::npos) {
+            report.add(declaration.data(), "declaration without ':' ignored: " + trim(declaration));
+            continue;
+        }
+        visit(declaration.substr(0, colon), declaration.substr(colon + 1), declaration.data());
+    }
+}
+
+void parseDeclarationList(std::string_view text, DeclarationBlock& out, const Reporter& report) {
+    forEachDeclaration(text, report, [&](std::string_view name, std::string_view value, const char* start) {
+        std::vector<std::string> problems;
+        parseDeclaration(name, value, out, &problems);
+        for (const std::string& problem : problems) {
+            report.add(start, problem);
+        }
+    });
+}
+
+bool isCustomName(std::string_view name) { return name.size() > 2 && name.substr(0, 2) == "--"; }
+
+// Drops what the identifiers looked like in the source: past this point only
+// the lowercased keyword means something.
+void clearSourceText(CssValue& value) {
+    if (value.isKeyword() || value.isColor()) {
+        value.text.clear();
+    }
+    for (CssValue& item : value.items) {
+        clearSourceText(item);
+    }
+}
+
+// Index of the next "var(" that is not part of a longer name or of a string.
+size_t findVariable(std::string_view text, size_t from) {
+    for (size_t i = from; i < text.size();) {
+        if (isQuote(text[i])) {
+            i = skipString(text, i);
+            continue;
+        }
+        const bool startsWord = i == 0 || !(std::isalnum(static_cast<unsigned char>(text[i - 1])) ||
+                                            text[i - 1] == '-' || text[i - 1] == '_');
+        if (startsWord && text.size() - i > 4 && lowered(text.substr(i, 4)) == "var(") {
+            return i;
+        }
+        ++i;
+    }
+    return std::string_view::npos;
+}
+
+// True when the declaration is about `name`, which is a property or "--name".
+bool isAbout(const Declaration& declaration, PropertyId id, const Atom& customName) {
+    return declaration.property == id && (id != PropertyId::Custom || declaration.name == customName);
+}
+
 } // namespace
 
 bool isShorthandName(std::string_view name) { return shorthandFromName(name) != Shorthand::None; }
 
+std::vector<PropertyId> longhandsOf(std::string_view shorthand) { return longhandsOf(shorthandFromName(shorthand)); }
+
+bool containsVariables(std::string_view text) { return findVariable(text, 0) != std::string_view::npos; }
+
+bool substituteVariables(std::string_view text, const std::function<const std::string*(const Atom&)>& lookup,
+                         std::string& out, std::string* missing) {
+    // Variables that double each other grow exponentially; no real value is this long.
+    constexpr size_t kMaxLength = 64 * 1024;
+    size_t position = 0;
+    for (;;) {
+        const size_t start = findVariable(text, position);
+        if (start == std::string_view::npos) {
+            out.append(text.substr(position));
+            return out.size() <= kMaxLength;
+        }
+        out.append(text.substr(position, start - position));
+        const size_t open = start + 4;
+        const size_t end = findOutside(text, ")", open);
+        const std::string_view inside = text.substr(open, end - open);
+        const size_t comma = findOutside(inside, ",", 0);
+        const std::string name = trim(inside.substr(0, comma));
+
+        // The value is a run of tokens and must not merge with its neighbours.
+        out.push_back(' ');
+        if (const std::string* value = isCustomName(name) ? lookup(Atom(name)) : nullptr) {
+            out += *value;
+        } else if (comma < inside.size()) {
+            if (!substituteVariables(inside.substr(comma + 1), lookup, out, missing)) {
+                return false;
+            }
+        } else {
+            if (missing) {
+                *missing = name;
+            }
+            return false;
+        }
+        out.push_back(' ');
+        if (out.size() > kMaxLength) {
+            return false;
+        }
+        position = std::min(end + 1, text.size());
+    }
+}
+
 bool parseDeclaration(std::string_view name, std::string_view valueText, DeclarationBlock& out,
                       std::vector<std::string>* warnings) {
-    const std::string property = lowered(trim(name));
-    std::string value = trim(valueText);
-    if (property.empty() || value.empty()) {
-        return false;
-    }
+    const std::string written = trim(name);
+    const bool custom = isCustomName(written);
+    const std::string property = custom ? written : lowered(written); // custom names are case-sensitive
+    std::string value = trim(valueText.find("/*") == std::string_view::npos ? std::string(valueText)
+                                                                            : stripComments(valueText));
 
     bool important = false;
-    const size_t bang = value.rfind('!');
-    if (bang != std::string::npos) {
-        const std::string rest = lowered(trim(std::string_view(value).substr(bang + 1)));
-        if (rest == "important") {
+    if (const size_t bang = value.rfind('!'); bang != std::string::npos) {
+        if (lowered(trim(std::string_view(value).substr(bang + 1))) == "important") {
             important = true;
             value = trim(std::string_view(value).substr(0, bang));
         }
     }
-    if (value.empty()) {
+    const bool raw = custom || containsVariables(value);
+    if (raw && !isSelfContained(value)) {
+        addWarning(warnings, "invalid value for " + property + ": " + value);
         return false;
     }
-
-    // Custom properties (--x) and unsupported at-values are ignored by design.
-    if (property.rfind("--", 0) == 0) {
-        addWarning(warnings, "custom properties are not supported: " + property);
-        return false;
-    }
-
-    ValueParser parsed;
-    if (!parsed.parse(value)) {
-        addWarning(warnings, "cannot parse value of " + property + ": " + value);
-        return false;
-    }
-
-    // Global keywords apply to any property.
-    if (parsed.components.size() == 1 && parsed.components[0].isKeyword()) {
-        const Atom& keyword = parsed.components[0].keyword;
-        if (keyword == atomOf("inherit") || keyword == atomOf("initial") || keyword == atomOf("unset") ||
-            keyword == atomOf("revert")) {
-            const PropertyId id = propertyFromName(property);
-            if (id != PropertyId::Invalid) {
-                addDeclaration(out, id, parsed.components[0], important);
-                return true;
-            }
-        }
-    }
-
-    if (const Shorthand shorthand = shorthandFromName(property); shorthand != Shorthand::None) {
-        DeclarationBlock expanded;
-        if (!expandShorthand(shorthand, parsed.components, important, expanded)) {
-            addWarning(warnings, "cannot parse shorthand " + property + ": " + value);
-            return false;
-        }
-        out.insert(out.end(), std::make_move_iterator(expanded.begin()), std::make_move_iterator(expanded.end()));
+    if (custom) {
+        // Kept as text: what it means depends on where var() puts it.
+        addDeclaration(out, PropertyId::Custom, CssValue::makeRaw(std::move(value)), important);
+        out.back().name = Atom(property);
         return true;
     }
 
     const PropertyId id = propertyFromName(property);
-    if (id == PropertyId::Invalid) {
+    const Shorthand shorthand = shorthandFromName(property);
+    if (id == PropertyId::Invalid && shorthand == Shorthand::None) {
         addWarning(warnings, "unsupported property ignored: " + property);
         return false;
     }
-    CssValue normalized;
-    // text-shadow is the one property here that is a comma separated list.
-    const bool valid = id == PropertyId::TextShadow ? normalizeTextShadow(parsed.groups, normalized)
-                                                    : normalizeValue(id, parsed.components, normalized);
-    if (!valid) {
-        addWarning(warnings, "invalid value for " + property + ": " + value);
+    if (value.empty()) {
+        addWarning(warnings, property + " has no value");
         return false;
     }
-    addDeclaration(out, id, std::move(normalized), important);
+    const auto setEach = [&](const CssValue& shared, const Atom& owner) {
+        for (const PropertyId target : id != PropertyId::Invalid ? std::vector{id} : longhandsOf(shorthand)) {
+            addDeclaration(out, target, shared, important);
+            out.back().name = owner;
+        }
+    };
+
+    if (raw) {
+        setEach(CssValue::makeRaw(value), id == PropertyId::Invalid ? Atom(property) : Atom());
+        return true;
+    }
+
+    ValueParser parsed;
+    if (!parsed.parse(value)) {
+        addWarning(warnings, "cannot parse value of " + property + ": " + value +
+                                 (parsed.error.empty() ? "" : " (" + parsed.error + ")"));
+        return false;
+    }
+
+    // Global keywords apply to any property.
+    if (parsed.groups.size() == 1 && parsed.components.size() == 1 &&
+        isKeywordIn(parsed.components[0], {"inherit", "initial", "unset", "revert"})) {
+        setEach(CssValue::makeKeyword(parsed.components[0].keyword), Atom());
+        return true;
+    }
+
+    std::string note;
+    DeclarationBlock result;
+    if (id != PropertyId::Invalid) {
+        CssValue normalized;
+        if (!normalizeGroups(id, parsed.groups, normalized, note)) {
+            addWarning(warnings, "invalid value for " + property + ": " + value);
+            return false;
+        }
+        addDeclaration(result, id, std::move(normalized), important);
+    } else if (!expandShorthand(shorthand, parsed.groups, important, result, note)) {
+        addWarning(warnings, "cannot parse shorthand " + property + ": " + value);
+        return false;
+    }
+    if (!note.empty()) {
+        addWarning(warnings, property + ": " + note);
+    }
+    for (Declaration& declaration : result) {
+        clearSourceText(declaration.value);
+        out.push_back(std::move(declaration));
+    }
     return true;
 }
 
+bool isPropertyName(std::string_view name) {
+    return isCustomName(name) || propertyFromName(name) != PropertyId::Invalid || isShorthandName(lowered(name));
+}
+
+bool setDeclaration(DeclarationBlock& block, std::string_view name, std::string_view value,
+                    std::vector<std::string>* warnings) {
+    DeclarationBlock parsed;
+    if (!parseDeclaration(name, value, parsed, warnings)) {
+        return false;
+    }
+    for (Declaration& declaration : parsed) {
+        const auto same = [&declaration](const Declaration& other) {
+            return isAbout(other, declaration.property, declaration.name);
+        };
+        const auto first = std::find_if(block.begin(), block.end(), same);
+        if (first == block.end()) {
+            block.push_back(std::move(declaration));
+            continue;
+        }
+        // A style attribute may name a property twice; from here on it is once.
+        block.erase(std::remove_if(first + 1, block.end(), same), block.end());
+        *first = std::move(declaration);
+    }
+    return true;
+}
+
+bool removeDeclaration(DeclarationBlock& block, std::string_view name) {
+    const PropertyId id = isCustomName(name) ? PropertyId::Custom : propertyFromName(name);
+    const Atom customName = id == PropertyId::Custom ? Atom(name) : Atom();
+    const std::vector<PropertyId> targets =
+        id != PropertyId::Invalid ? std::vector{id} : longhandsOf(shorthandFromName(lowered(name)));
+    return std::erase_if(block, [&](const Declaration& declaration) {
+               return std::any_of(targets.begin(), targets.end(), [&](PropertyId target) {
+                   return isAbout(declaration, target, customName);
+               });
+           }) > 0;
+}
+
+std::string declarationText(const DeclarationBlock& block, std::string_view name) {
+    const PropertyId id = isCustomName(name) ? PropertyId::Custom : propertyFromName(name);
+    if (id == PropertyId::Invalid) {
+        return {};
+    }
+    const Atom customName = id == PropertyId::Custom ? Atom(name) : Atom();
+    for (auto it = block.rbegin(); it != block.rend(); ++it) {
+        if (isAbout(*it, id, customName)) {
+            // A longhand that comes from "margin: var(--x)" has no text of its own.
+            const bool pending = id != PropertyId::Custom && !it->name.empty();
+            return pending ? std::string() : serializeValue(it->value);
+        }
+    }
+    return {};
+}
+
+namespace {
+
 // @keyframes <name> { <selector> { <declarations> } ... } where a selector is a
 // percentage, `from` or `to`, possibly several separated by commas.
-void parseKeyframes(const std::string& name, std::string_view body, StyleSheet& sheet) {
+void parseKeyframes(std::string name, std::string_view body, StyleSheet& sheet, const Reporter& report) {
+    if (name.size() >= 2 && isQuote(name.front()) && name.back() == name.front()) {
+        name = name.substr(1, name.size() - 2);
+    }
     if (name.empty()) {
+        report.add(body.data(), "@keyframes without a name ignored");
         return;
     }
     KeyframesRule rule;
@@ -1210,26 +2055,15 @@ void parseKeyframes(const std::string& name, std::string_view body, StyleSheet& 
 
     size_t position = 0;
     while (position < body.size()) {
-        const size_t brace = body.find('{', position);
-        if (brace == std::string_view::npos) {
+        const size_t brace = findOutside(body, "{", position, true);
+        if (brace == body.size()) {
             break;
         }
         const std::string selectors = trim(body.substr(position, brace - position));
-        size_t scan = brace + 1;
-        int depth = 1;
-        while (scan < body.size() && depth > 0) {
-            if (body[scan] == '{') {
-                ++depth;
-            } else if (body[scan] == '}') {
-                --depth;
-            }
-            ++scan;
-        }
-        const std::string_view declarationText =
-            body.substr(brace + 1, (depth == 0 ? scan - 1 : body.size()) - brace - 1);
-        position = scan;
-
-        DeclarationBlock declarations = parseDeclarationBlock(declarationText, &sheet.warnings);
+        const size_t end = findBlockEnd(body, brace + 1);
+        DeclarationBlock declarations;
+        parseDeclarationList(body.substr(brace + 1, end - brace - 1), declarations, report);
+        position = end + 1;
         if (declarations.empty()) {
             continue;
         }
@@ -1237,10 +2071,9 @@ void parseKeyframes(const std::string& name, std::string_view body, StyleSheet& 
 
         size_t start = 0;
         while (start <= selectors.size()) {
-            const size_t comma = selectors.find(',', start);
-            const std::string piece =
-                lowered(trim(selectors.substr(start, comma == std::string::npos ? std::string::npos : comma - start)));
-            start = comma == std::string::npos ? selectors.size() + 1 : comma + 1;
+            const size_t comma = std::min(selectors.find(',', start), selectors.size());
+            const std::string piece = lowered(trim(std::string_view(selectors).substr(start, comma - start)));
+            start = comma + 1;
             if (piece.empty()) {
                 continue;
             }
@@ -1249,137 +2082,140 @@ void parseKeyframes(const std::string& name, std::string_view body, StyleSheet& 
                 offset = 0.0f;
             } else if (piece == "to") {
                 offset = 1.0f;
-            } else if (piece.back() == '%') {
-                try {
-                    offset = std::stof(piece.substr(0, piece.size() - 1)) / 100.0f;
-                } catch (const std::exception&) {
-                    offset = -1.0f;
+            } else {
+                char* tail = nullptr;
+                const float percent = std::strtof(piece.c_str(), &tail);
+                if (tail != piece.c_str() && std::string_view(tail) == "%") {
+                    offset = percent / 100.0f;
                 }
             }
-            if (offset < 0.0f || offset > 1.0f) {
-                addWarning(&sheet.warnings, "keyframe selector ignored: " + piece);
+            if (!(offset >= 0.0f && offset <= 1.0f)) {
+                report.add(body.data() + brace, "keyframe selector ignored: " + piece);
                 continue;
             }
             rule.steps.push_back(KeyframeStep{offset, shared});
         }
     }
 
-    if (rule.steps.empty()) {
-        return;
-    }
     std::stable_sort(rule.steps.begin(), rule.steps.end(),
                      [](const KeyframeStep& a, const KeyframeStep& b) { return a.offset < b.offset; });
     sheet.keyframes.push_back(std::move(rule));
 }
 
+// The font loader reads TrueType and OpenType. Sheets made for the web list the
+// compressed formats first, so those have to be stepped over, not failed on.
+bool isLoadableFont(const Group& source) {
+    const std::string url = lowered(source.front().text);
+    if (url.ends_with(".woff") || url.ends_with(".woff2") || url.ends_with(".eot") || url.ends_with(".svg")) {
+        return false;
+    }
+    for (const CssValue& component : source) {
+        if (component.type == ValueType::Function && component.keyword.view() == "format" &&
+            !component.items.empty()) {
+            const CssValue& format = component.items.front();
+            const std::string name = lowered(format.text);
+            return name == "truetype" || name == "opentype" || name == "collection";
+        }
+    }
+    return true;
+}
+
+void parseFontFace(std::string_view body, StyleSheet& sheet, const Reporter& report) {
+    FontFaceRule rule;
+    forEachDeclaration(body, report, [&](std::string_view name, std::string_view value, const char* start) {
+        const std::string descriptor = lowered(trim(name));
+        ValueParser parsed;
+        if (!parsed.parse(value)) {
+            report.add(start, "cannot parse value of " + descriptor + ": " + trim(value));
+            return;
+        }
+        CssValue normalized;
+        if (descriptor == "font-family" && normalizeFontFamily({parsed.components}, normalized)) {
+            const CssValue& family = normalized.items.front().items.front();
+            rule.family = family.type == ValueType::String ? family.text : family.keyword.string();
+        } else if (descriptor == "src") {
+            for (const Group& source : parsed.groups) {
+                if (source.front().type == ValueType::Url && isLoadableFont(source)) {
+                    rule.sources.push_back(source.front().text);
+                }
+            }
+        } else if (descriptor == "font-weight" &&
+                   normalizeValue(PropertyId::FontWeight, {parsed.components.front()}, normalized)) {
+            rule.weight = static_cast<int>(normalized.length.value); // of a range, the lower end
+        } else if (descriptor == "font-style") {
+            rule.italic = isKeywordIn(parsed.components.front(), {"italic", "oblique"});
+        }
+        // font-display, unicode-range and the like say nothing about a local file.
+    });
+    if (rule.family.empty() || rule.sources.empty()) {
+        report.add(body.data(), "@font-face ignored: it needs a font-family and a src with the url() of a ttf or otf file");
+        return;
+    }
+    sheet.fontFaces.push_back(std::move(rule));
+}
+
+// Handles the at-rule that starts at `position` and returns where it ends.
+size_t parseAtRule(std::string_view text, size_t position, StyleSheet& sheet, const Reporter& report) {
+    const size_t stop = findOutside(text, ";{", position, true);
+    const std::string prelude = trim(text.substr(position, stop - position));
+    const bool hasBlock = stop < text.size() && text[stop] == '{';
+    const size_t end = hasBlock ? findBlockEnd(text, stop + 1) : stop;
+    const std::string_view body = hasBlock ? text.substr(stop + 1, end - stop - 1) : std::string_view();
+
+    const size_t nameEnd = std::min(prelude.find_first_of(" \t\r\n\f\"'("), prelude.size());
+    const std::string name = lowered(std::string_view(prelude).substr(0, nameEnd));
+    if (hasBlock && name == "@keyframes") {
+        parseKeyframes(trim(std::string_view(prelude).substr(nameEnd)), body, sheet, report);
+    } else if (hasBlock && name == "@font-face") {
+        parseFontFace(body, sheet, report);
+    } else if (name != "@charset") {
+        report.add(text.data() + position, "at-rule ignored: " + prelude);
+    }
+    return std::min(end + 1, text.size());
+}
+
+} // namespace
+
 DeclarationBlock parseDeclarationBlock(std::string_view text, std::vector<std::string>* warnings) {
     DeclarationBlock block;
-    parseDeclarationList(text, block, warnings);
+    const std::string cleaned = stripComments(text);
+    parseDeclarationList(cleaned, block, Reporter{warnings, {}, {}});
     return block;
 }
 
-StyleSheet parseStyleSheet(std::string_view css, Origin origin, uint32_t firstOrder) {
+StyleSheet parseStyleSheet(std::string_view css, Origin origin, uint32_t firstOrder, std::string_view source) {
+    const std::string cleaned = stripComments(css);
+    const std::string_view text = cleaned;
     StyleSheet sheet;
+    const Reporter report{&sheet.warnings, text, source};
     uint32_t order = firstOrder;
     size_t position = 0;
 
-    while (position < css.size()) {
-        // Skip whitespace and comments before a rule.
-        while (position < css.size()) {
-            const char c = css[position];
-            if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
-                ++position;
-            } else if (c == '/' && position + 1 < css.size() && css[position + 1] == '*') {
-                const size_t end = css.find("*/", position + 2);
-                position = end == std::string_view::npos ? css.size() : end + 2;
-            } else {
-                break;
-            }
-        }
-        if (position >= css.size()) {
-            break;
-        }
-
-        // At-rules are skipped whole (media queries and friends are out of scope),
-        // except @keyframes, which the animation engine needs.
-        if (css[position] == '@') {
-            const size_t brace = css.find('{', position);
-            if (brace != std::string_view::npos) {
-                const std::string prelude = trim(css.substr(position, brace - position));
-                if (prelude.size() > 10 && lowered(prelude.substr(0, 10)) == "@keyframes") {
-                    size_t scan = brace + 1;
-                    int depth = 1;
-                    while (scan < css.size() && depth > 0) {
-                        if (css[scan] == '{') {
-                            ++depth;
-                        } else if (css[scan] == '}') {
-                            --depth;
-                        }
-                        ++scan;
-                    }
-                    const std::string_view body =
-                        css.substr(brace + 1, (depth == 0 ? scan - 1 : css.size()) - brace - 1);
-                    parseKeyframes(trim(prelude.substr(10)), body, sheet);
-                    position = scan;
-                    continue;
-                }
-            }
-            const size_t semicolon = css.find(';', position);
-            if (semicolon != std::string_view::npos && (brace == std::string_view::npos || semicolon < brace)) {
-                addWarning(&sheet.warnings, "at-rule ignored: " + trim(css.substr(position, semicolon - position)));
-                position = semicolon + 1;
-                continue;
-            }
-            if (brace == std::string_view::npos) {
-                break;
-            }
-            int depth = 0;
-            size_t scan = brace;
-            for (; scan < css.size(); ++scan) {
-                if (css[scan] == '{') {
-                    ++depth;
-                } else if (css[scan] == '}') {
-                    if (--depth == 0) {
-                        ++scan;
-                        break;
-                    }
-                }
-            }
-            addWarning(&sheet.warnings, "at-rule ignored: " + trim(css.substr(position, brace - position)));
-            position = scan;
+    while ((position = text.find_first_not_of(" \t\r\n\f", position)) != std::string_view::npos) {
+        if (text[position] == '@') {
+            position = parseAtRule(text, position, sheet, report);
             continue;
         }
-
-        const size_t brace = css.find('{', position);
-        if (brace == std::string_view::npos) {
+        const char* start = text.data() + position;
+        const size_t brace = findOutside(text, "{", position, true);
+        const std::string selectorText = trim(text.substr(position, brace - position));
+        if (brace == text.size()) {
+            report.add(start, "rule without a block ignored: " + selectorText);
             break;
         }
-        const std::string selectorText = trim(css.substr(position, brace - position));
-
-        // Find the matching close brace.
-        size_t scan = brace + 1;
-        int depth = 1;
-        while (scan < css.size() && depth > 0) {
-            if (css[scan] == '{') {
-                ++depth;
-            } else if (css[scan] == '}') {
-                --depth;
-            }
-            ++scan;
-        }
-        const size_t bodyEnd = depth == 0 ? scan - 1 : css.size();
-        const std::string_view body = css.substr(brace + 1, bodyEnd - brace - 1);
-        position = depth == 0 ? scan : css.size();
+        const size_t end = findBlockEnd(text, brace + 1);
+        const std::string_view body = text.substr(brace + 1, end - brace - 1);
+        position = std::min(end + 1, text.size());
 
         std::string selectorError;
         std::optional<SelectorList> selectors = SelectorList::parse(selectorText, &selectorError);
         if (!selectors) {
-            addWarning(&sheet.warnings, "rule skipped, bad selector \"" + selectorText + "\": " + selectorError);
+            report.add(start, "rule skipped, bad selector \"" + selectorText + "\": " + selectorError);
             continue;
         }
 
         DeclarationBlock declarations;
-        parseDeclarationList(body, declarations, &sheet.warnings);
+        parseDeclarationList(body, declarations, report);
         if (declarations.empty()) {
             continue;
         }
@@ -1396,112 +2232,142 @@ StyleSheet parseStyleSheet(std::string_view css, Origin origin, uint32_t firstOr
     return sheet;
 }
 
-std::string serializeValue(const CssValue& value) {
-    std::ostringstream out;
-    switch (value.type) {
-    case ValueType::Keyword:
-        out << value.keyword.string();
-        break;
-    case ValueType::Length: {
-        const Length& length = value.length;
-        if (length.isAuto()) {
-            out << "auto";
-            break;
-        }
-        if (length.isNone()) {
-            out << "none";
-            break;
-        }
-        // Trim trailing zeros for readability.
-        std::ostringstream number;
-        number << length.value;
-        out << number.str();
-        switch (length.unit) {
-        case LengthUnit::Px:
-            out << "px";
-            break;
-        case LengthUnit::Percent:
-            out << "%";
-            break;
-        case LengthUnit::Em:
-            out << "em";
-            break;
-        case LengthUnit::Rem:
-            out << "rem";
-            break;
-        case LengthUnit::Vw:
-            out << "vw";
-            break;
-        case LengthUnit::Vh:
-            out << "vh";
-            break;
-        case LengthUnit::Vmin:
-            out << "vmin";
-            break;
-        case LengthUnit::Vmax:
-            out << "vmax";
-            break;
-        default:
-            break;
-        }
+namespace {
+
+void appendNumber(std::string& out, float value) {
+    char buffer[64];
+    const auto [end, error] = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::fixed);
+    if (error == std::errc()) {
+        out.append(buffer, end);
+    }
+}
+
+std::string_view unitName(LengthUnit unit) {
+    switch (unit) {
+    case LengthUnit::Px:
+        return "px";
+    case LengthUnit::Percent:
+        return "%";
+    case LengthUnit::Em:
+        return "em";
+    case LengthUnit::Rem:
+        return "rem";
+    case LengthUnit::Vw:
+        return "vw";
+    case LengthUnit::Vh:
+        return "vh";
+    case LengthUnit::Vmin:
+        return "vmin";
+    case LengthUnit::Vmax:
+        return "vmax";
+    case LengthUnit::Seconds:
+        return "s";
+    case LengthUnit::Auto:
+    case LengthUnit::None:
+    case LengthUnit::Number:
         break;
     }
+    return {};
+}
+
+} // namespace
+
+std::string serializeValue(const CssValue& value) {
+    std::string out;
+    const auto appendItems = [&](std::string_view separator) {
+        for (size_t i = 0; i < value.items.size(); ++i) {
+            if (i > 0) {
+                out += separator;
+            }
+            out += serializeValue(value.items[i]);
+        }
+    };
+    const auto appendQuoted = [&] {
+        out.push_back('"');
+        for (const char c : value.text) {
+            if (c == '"' || c == '\\') {
+                out.push_back('\\');
+            }
+            out.push_back(c);
+        }
+        out.push_back('"');
+    };
+    switch (value.type) {
+    case ValueType::Keyword:
+        out = value.keyword.string();
+        break;
+    case ValueType::Length:
+        if (value.length.isAuto()) {
+            out = "auto";
+        } else if (value.length.isNone()) {
+            out = "none";
+        } else {
+            appendNumber(out, value.length.value);
+            out += unitName(value.length.unit);
+        }
+        break;
     case ValueType::Color: {
         const Color& color = value.color;
+        char buffer[48];
         if (color.a == 255) {
-            char buffer[8];
             std::snprintf(buffer, sizeof(buffer), "#%02x%02x%02x", color.r, color.g, color.b);
-            out << buffer;
         } else {
-            out << "rgba(" << int(color.r) << ", " << int(color.g) << ", " << int(color.b) << ", "
-                << (static_cast<float>(color.a) / 255.0f) << ")";
+            std::snprintf(buffer, sizeof(buffer), "rgba(%d, %d, %d, %g)", color.r, color.g, color.b,
+                          static_cast<double>(static_cast<float>(color.a) / 255.0f));
         }
+        out = buffer;
         break;
     }
     case ValueType::String:
-        out << '"' << value.text << '"';
+        appendQuoted();
         break;
     case ValueType::Url:
-        out << "url(\"" << value.text << "\")";
+        out = "url(";
+        appendQuoted();
+        out.push_back(')');
         break;
     case ValueType::List:
-        for (size_t i = 0; i < value.items.size(); ++i) {
-            if (i > 0) {
-                // A list of lists is a comma separated list of layers (text-shadow).
-                out << (value.items[i].type == ValueType::List ? ", " : " ");
-            }
-            out << serializeValue(value.items[i]);
-        }
+        // A list of lists is a comma separated list of layers (text-shadow).
+        appendItems(!value.items.empty() && value.items.front().type == ValueType::List ? ", " : " ");
         break;
     case ValueType::Function:
-        out << value.keyword.string() << '(';
-        for (size_t i = 0; i < value.items.size(); ++i) {
-            if (i > 0) {
-                out << ", ";
-            }
-            out << serializeValue(value.items[i]);
-        }
-        out << ')';
+        out = value.keyword.string() + "(";
+        appendItems(", ");
+        out.push_back(')');
+        break;
+    case ValueType::Calc:
+        out = "calc(";
+        appendItems(" + ");
+        out.push_back(')');
+        break;
+    case ValueType::Raw:
+        out = value.text;
         break;
     case ValueType::Invalid:
         break;
     }
-    return out.str();
+    return out;
 }
 
 std::string serializeDeclarations(const DeclarationBlock& block) {
-    std::ostringstream out;
-    for (size_t i = 0; i < block.size(); ++i) {
-        if (i > 0) {
-            out << ' ';
+    std::string out;
+    const Declaration* previous = nullptr;
+    for (const Declaration& declaration : block) {
+        // "margin: var(--x)" is stored as four longhands and written back as one.
+        const bool shorthand = declaration.property != PropertyId::Custom && !declaration.name.empty();
+        if (shorthand && previous && previous->property != PropertyId::Custom &&
+            previous->name == declaration.name && previous->value.text == declaration.value.text) {
+            continue;
         }
-        out << propertyName(block[i].property) << ": " << serializeValue(block[i].value);
-        if (block[i].important) {
-            out << " !important";
+        previous = &declaration;
+        if (!out.empty()) {
+            out.push_back(' ');
         }
-        out << ';';
+        out += declaration.name.empty() ? propertyName(declaration.property) : declaration.name.view();
+        out += ": " + serializeValue(declaration.value);
+        out += declaration.important ? " !important;" : ";";
     }
-    return out.str();
+    return out;
 }
 
 } // namespace xgu::css

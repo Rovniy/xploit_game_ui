@@ -6,40 +6,78 @@
 
 namespace xgu::layout {
 
-LayoutBox::LayoutBox(BoxKind kind, dom::Element* element, const css::ComputedStyle* style)
-    : kind_(kind), element_(element), style_(style) {
-    yogaNode_ = YGNodeNew();
+LayoutBox::LayoutBox(BoxKind kind, dom::Element& element, YGConfigRef config, const css::LengthContext& units)
+    : kind_(kind), owner_(&element), units_(&units) {
+    yogaNode_ = YGNodeNewWithConfig(config);
     YGNodeSetContext(yogaNode_, this);
+    if (!isAnonymous()) {
+        element.setLayoutBox(this);
+        // A list that was scrolled stays scrolled when its boxes are rebuilt.
+        // The range is not known yet; setScrollSize clamps the offset to it.
+        scrollLeft_ = element.savedScrollLeft();
+        scrollTop_ = element.savedScrollTop();
+    }
 }
 
 LayoutBox::~LayoutBox() {
+    // All at once: removing them one by one searches the list every time.
+    if (YGNodeGetChildCount(yogaNode_) > 0) {
+        YGNodeRemoveAllChildren(yogaNode_);
+    }
     children_.clear();
     atomicInlines_.clear();
-    if (yogaNode_) {
-        YGNodeSetContext(yogaNode_, nullptr);
-        YGNodeSetMeasureFunc(yogaNode_, nullptr);
-        // Detach before freeing so Yoga does not touch a freed parent.
-        if (YGNodeRef owner = YGNodeGetOwner(yogaNode_)) {
-            YGNodeRemoveChild(owner, yogaNode_);
-        }
-        YGNodeFree(yogaNode_);
-        yogaNode_ = nullptr;
+    if (!isAnonymous() && owner_->layoutBox() == this) {
+        owner_->setLayoutBox(nullptr);
     }
+    YGNodeSetContext(yogaNode_, nullptr);
+    YGNodeSetMeasureFunc(yogaNode_, nullptr);
+    // Detach before freeing so Yoga does not touch a freed parent.
+    if (YGNodeRef owner = YGNodeGetOwner(yogaNode_)) {
+        YGNodeRemoveChild(owner, yogaNode_);
+    }
+    YGNodeFree(yogaNode_);
+    if (layoutRoot_) {
+        YGNodeFree(layoutRoot_);
+    }
+}
+
+void LayoutBox::detachLayout(YGConfigRef config) {
+    if (layoutRoot_) {
+        return;
+    }
+    layoutRoot_ = YGNodeNewWithConfig(config);
+    YGNodeStyleSetPositionType(layoutRoot_, YGPositionTypeRelative);
+    YGNodeStyleSetFlexDirection(layoutRoot_, YGFlexDirectionColumn);
+    // Shrink to fit, as an inline-block does; a percentage still resolves
+    // against the room the root was given.
+    YGNodeStyleSetAlignItems(layoutRoot_, YGAlignFlexStart);
+    YGNodeInsertChild(layoutRoot_, yogaNode_, 0);
 }
 
 LayoutBox& LayoutBox::addChild(std::unique_ptr<LayoutBox> child) {
     child->parent_ = this;
     LayoutBox& reference = *child;
-    YGNodeInsertChild(yogaNode_, child->yogaNode_, static_cast<size_t>(YGNodeGetChildCount(yogaNode_)));
     children_.push_back(std::move(child));
     return reference;
 }
 
-void LayoutBox::clearChildren() {
-    while (YGNodeGetChildCount(yogaNode_) > 0) {
-        YGNodeRemoveChild(yogaNode_, YGNodeGetChild(yogaNode_, 0));
+void LayoutBox::syncLayoutChildren() {
+    std::vector<YGNodeRef> nodes;
+    nodes.reserve(children_.size());
+    for (const std::unique_ptr<LayoutBox>& child : children_) {
+        if (!child->layoutRoot_) {
+            nodes.push_back(child->yogaNode_);
+        }
     }
-    children_.clear();
+    YGNodeSetChildren(yogaNode_, nodes.data(), nodes.size());
+}
+
+css::LengthContext LayoutBox::lengthContext() const {
+    css::LengthContext context = *units_;
+    if (const css::ComputedStyle* current = style()) {
+        context.fontSize = current->fontSize;
+    }
+    return context;
 }
 
 Rect LayoutBox::paddingBox() const {
@@ -81,16 +119,19 @@ bool LayoutBox::setScroll(float left, float top) {
     }
     scrollLeft_ = clampedLeft;
     scrollTop_ = clampedTop;
+    owner_->saveScroll(scrollLeft_, scrollTop_);
     return true;
 }
 
 bool LayoutBox::scrollsHorizontally() const {
-    return style_ && style_->overflowX != css::Overflow::Visible && style_->overflowX != css::Overflow::Hidden &&
+    const css::ComputedStyle* current = style();
+    return current && (current->overflowX == css::Overflow::Scroll || current->overflowX == css::Overflow::Auto) &&
            maxScrollLeft() > 0.0f;
 }
 
 bool LayoutBox::scrollsVertically() const {
-    return style_ && style_->overflowY != css::Overflow::Visible && style_->overflowY != css::Overflow::Hidden &&
+    const css::ComputedStyle* current = style();
+    return current && (current->overflowY == css::Overflow::Scroll || current->overflowY == css::Overflow::Auto) &&
            maxScrollTop() > 0.0f;
 }
 

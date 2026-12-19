@@ -6,7 +6,6 @@
 #include "dom/Element.h"
 #include "dom/TextControl.h"
 #include "paint/ImageCache.h"
-#include "text/FontManager.h"
 
 #include <yoga/YGConfig.h>
 #include <yoga/YGNode.h>
@@ -15,6 +14,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <optional>
 
 namespace xgu::layout {
 namespace {
@@ -137,6 +138,98 @@ YGOverflow toYogaOverflow(css::Overflow overflow) {
     return YGOverflowVisible;
 }
 
+void measureAtomicInlines(LayoutBox& inlineBox, float available);
+
+LayoutEngine& engineOf(const LayoutBox& box) {
+    return *static_cast<LayoutEngine*>(YGConfigGetContext(YGNodeGetConfig(box.yogaNode())));
+}
+
+// The baseline of the first line of a text box that is `width` wide. The last
+// measurement may have been for another width, where another word or a box of
+// another height is on that line.
+float baselineAt(LayoutBox& box, float width) {
+    text::InlineContent& content = *box.inlineContent();
+    if (const std::optional<float> known = content.knownBaseline(width)) {
+        return *known;
+    }
+    engineOf(box).noteMeasured(box);
+    measureAtomicInlines(box, width);
+    return content.baselineAt(width);
+}
+
+// Where the text of a box sits, from the top of its border box: the first line
+// of the first text in it. Negative when it has none.
+float textBaseline(LayoutBox& box) {
+    if (const text::InlineContent* content = box.inlineContent()) {
+        return content->empty() ? -1.0f : baselineAt(box, YGNodeLayoutGetWidth(box.yogaNode()));
+    }
+    for (const std::unique_ptr<LayoutBox>& child : box.children()) {
+        if (child->layoutRoot()) {
+            continue;
+        }
+        const float baseline = textBaseline(*child);
+        if (baseline >= 0.0f) {
+            return YGNodeLayoutGetTop(child->yogaNode()) + baseline;
+        }
+    }
+    return -1.0f;
+}
+
+// Anything wider stands for "as wide as it wants to be".
+constexpr float kUnboundedWidth = 1.0e6f;
+
+// Lays the atomic inlines of a paragraph out on their own, so it knows how much
+// room to leave for each. `available` is the width of the line: a percentage
+// resolves against it and an automatic width shrinks to fit it.
+void measureAtomicInlines(LayoutBox& inlineBox, float available) {
+    text::InlineContent* content = inlineBox.inlineContent();
+    if (!content) {
+        return;
+    }
+    for (const std::unique_ptr<LayoutBox>& child : inlineBox.atomicInlines()) {
+        YGNodeCalculateLayout(child->layoutRoot(), available >= kUnboundedWidth ? YGUndefined : available,
+                              YGUndefined, YGDirectionLTR);
+        YGNodeRef node = child->yogaNode();
+        const float top = YGNodeLayoutGetMargin(node, YGEdgeTop);
+        const float width = YGNodeLayoutGetMargin(node, YGEdgeLeft) + YGNodeLayoutGetWidth(node) +
+                            YGNodeLayoutGetMargin(node, YGEdgeRight);
+        const float height = top + YGNodeLayoutGetHeight(node) + YGNodeLayoutGetMargin(node, YGEdgeBottom);
+        // Text lines up with the text around it; anything else stands on it.
+        const float baseline = textBaseline(*child);
+        content->setPlaceholder(*child, width, height, baseline >= 0.0f ? top + baseline : height,
+                                child->style() ? child->style()->verticalAlign : css::VerticalAlign::Baseline);
+    }
+}
+
+YGSize measureReplaced(const LayoutBox& box, float width, YGMeasureMode widthMode, float height,
+                       YGMeasureMode heightMode) {
+    float resultWidth = box.intrinsicWidth();
+    float resultHeight = box.intrinsicHeight();
+    const float aspect = resultHeight > 0.0f ? resultWidth / resultHeight : 0.0f;
+    // One given side decides the other, so an image is never distorted unless
+    // the page sets both.
+    if (widthMode == YGMeasureModeExactly) {
+        resultWidth = width;
+        if (heightMode != YGMeasureModeExactly && aspect > 0.0f) {
+            resultHeight = width / aspect;
+        }
+    } else if (heightMode == YGMeasureModeExactly && aspect > 0.0f) {
+        resultWidth = height * aspect;
+    }
+    if (widthMode == YGMeasureModeAtMost && resultWidth > width) {
+        resultWidth = width;
+        if (heightMode != YGMeasureModeExactly && aspect > 0.0f) {
+            resultHeight = width / aspect;
+        }
+    }
+    if (heightMode == YGMeasureModeExactly) {
+        resultHeight = height;
+    } else if (heightMode == YGMeasureModeAtMost) {
+        resultHeight = std::min(resultHeight, height);
+    }
+    return YGSize{resultWidth, resultHeight};
+}
+
 // Measure callback for inline formatting contexts and replaced boxes.
 YGSize measureBox(YGNodeConstRef node, float width, YGMeasureMode widthMode, float height,
                   YGMeasureMode heightMode) {
@@ -144,90 +237,62 @@ YGSize measureBox(YGNodeConstRef node, float width, YGMeasureMode widthMode, flo
     if (!box) {
         return YGSize{0.0f, 0.0f};
     }
-
     if (box->kind() == BoxKind::Replaced) {
-        float resultWidth = box->intrinsicWidth();
-        float resultHeight = box->intrinsicHeight();
-        const float aspect = resultHeight > 0.0f ? resultWidth / resultHeight : 1.0f;
-        if (widthMode == YGMeasureModeExactly) {
-            resultWidth = width;
-            if (heightMode != YGMeasureModeExactly && aspect > 0.0f) {
-                resultHeight = width / aspect;
-            }
-        } else if (widthMode == YGMeasureModeAtMost) {
-            resultWidth = std::min(resultWidth, width);
-        }
-        if (heightMode == YGMeasureModeExactly) {
-            resultHeight = height;
-        } else if (heightMode == YGMeasureModeAtMost) {
-            resultHeight = std::min(resultHeight, height);
-        }
-        return YGSize{resultWidth, resultHeight};
+        return measureReplaced(*box, width, widthMode, height, heightMode);
     }
 
     text::InlineContent* content = box->inlineContent();
     if (!content || content->empty()) {
         return YGSize{0.0f, 0.0f};
     }
+    engineOf(*box).noteMeasured(*box);
     float available = width;
     if (widthMode == YGMeasureModeUndefined || std::isnan(available)) {
-        available = 1.0e6f;
+        available = kUnboundedWidth;
     }
+    measureAtomicInlines(*box, available);
     const text::InlineContent::Size size = content->layout(available);
-    float resultWidth = widthMode == YGMeasureModeExactly ? width : std::min(size.width, available);
-    float resultHeight = size.height;
-    if (heightMode == YGMeasureModeExactly) {
-        resultHeight = height;
-    }
-    return YGSize{resultWidth, resultHeight};
+    return YGSize{widthMode == YGMeasureModeExactly ? width : size.width,
+                  heightMode == YGMeasureModeExactly ? height : size.height};
 }
 
 float baselineBox(YGNodeConstRef node, float width, float height) {
     auto* box = static_cast<LayoutBox*>(YGNodeGetContext(node));
-    if (!box || !box->inlineContent()) {
+    if (!box || !box->inlineContent() || box->inlineContent()->empty()) {
         return height;
     }
-    (void)width;
-    const float baseline = box->inlineContent()->firstBaseline();
+    const float baseline = baselineAt(*box, width);
     return baseline > 0.0f ? baseline : height;
 }
 
-// True when the element's children are all inline-level (so the block gets one
-// anonymous inline formatting context instead of child boxes).
-bool hasOnlyInlineContent(const dom::Element& element) {
-    bool sawSomething = false;
-    for (size_t i = 0; i < element.childCount(); ++i) {
-        const dom::Node* child = element.childAt(i);
-        if (child->isComment()) {
-            continue;
-        }
-        if (child->isText()) {
-            sawSomething = true;
-            continue;
-        }
-        if (!child->isElement()) {
-            continue;
-        }
-        const css::ComputedStyle* style = static_cast<const dom::Element*>(child)->computedStyle();
-        if (!style || style->display == css::Display::None) {
-            continue;
-        }
-        if (!style->isInlineLevel()) {
-            return false;
-        }
-        sawSomething = true;
-    }
-    return sawSomething;
+bool isReplaced(const dom::Element& element) { return element.knownTag() == html::HtmlTag::Img; }
+
+bool isOutOfFlow(const ComputedStyle& style) {
+    return style.position == css::PositionType::Absolute || style.position == css::PositionType::Fixed;
 }
 
-bool isReplaced(const dom::Element& element) { return element.knownTag() == html::HtmlTag::Img; }
+Rect unite(const Rect& a, const Rect& b) {
+    if (a.isEmpty()) {
+        return b;
+    }
+    if (b.isEmpty()) {
+        return a;
+    }
+    const float left = std::min(a.x, b.x);
+    const float top = std::min(a.y, b.y);
+    return Rect{left, top, std::max(a.right(), b.right()) - left, std::max(a.bottom(), b.bottom()) - top};
+}
 
 } // namespace
 
 LayoutEngine::LayoutEngine(dom::Document& document) : document_(document) {
     config_ = YGConfigNew();
     YGConfigSetUseWebDefaults(config_, true);
-    YGConfigSetPointScaleFactor(config_, 1.0f);
+    YGConfigSetContext(config_, this);
+    // Yoga rounds the positions of the whole tree after every run, including the
+    // parts it did not touch, so a partial layout would drift away from a full
+    // one. It is turned off here and snap() rounds absolute coordinates instead.
+    YGConfigSetPointScaleFactor(config_, 0.0f);
 }
 
 LayoutEngine::~LayoutEngine() {
@@ -238,59 +303,92 @@ LayoutEngine::~LayoutEngine() {
     }
 }
 
-std::unique_ptr<LayoutBox> LayoutEngine::buildBox(dom::Element& element) {
-    const css::ComputedStyle* style = element.computedStyle();
-    if (!style || style->display == css::Display::None) {
-        return nullptr;
-    }
+// --- building ------------------------------------------------------------------
 
-    BoxKind kind = BoxKind::Block;
-    if (isReplaced(element)) {
-        kind = BoxKind::Replaced;
-    } else if (style->isFlexContainer()) {
-        kind = BoxKind::Flex;
-    }
-
-    auto box = std::make_unique<LayoutBox>(kind, &element, style);
-    if (kind == BoxKind::Replaced) {
-        // The width/height attributes win; otherwise the decoded image decides.
-        float width = 0.0f;
-        float height = 0.0f;
-        if (const std::string* value = element.getAttribute(Atom("width"))) {
-            width = static_cast<float>(std::atof(value->c_str()));
-        }
-        if (const std::string* value = element.getAttribute(Atom("height"))) {
-            height = static_cast<float>(std::atof(value->c_str()));
-        }
-        if ((width <= 0.0f || height <= 0.0f) && document_.assetLoader()) {
-            const std::string source = element.getAttributeOrEmpty(Atom("src"));
-            if (!source.empty()) {
-                if (sk_sp<SkImage> image =
-                        paint::ImageCache::instance().get(*document_.assetLoader(), document_.url(), source)) {
-                    const float intrinsicWidth = static_cast<float>(image->width());
-                    const float intrinsicHeight = static_cast<float>(image->height());
-                    if (width > 0.0f && height <= 0.0f) {
-                        height = width * intrinsicHeight / std::max(1.0f, intrinsicWidth);
-                    } else if (height > 0.0f && width <= 0.0f) {
-                        width = height * intrinsicWidth / std::max(1.0f, intrinsicHeight);
-                    } else {
-                        width = intrinsicWidth;
-                        height = intrinsicHeight;
-                    }
-                }
-            }
-        }
-        box->setIntrinsicSize(width, height);
+std::unique_ptr<LayoutBox> LayoutEngine::makeBox(BoxKind kind, dom::Element& element) {
+    auto box = std::make_unique<LayoutBox>(kind, element, config_, units_);
+    boxesChanged_ = true;
+    if (kind == BoxKind::InlineContext) {
         YGNodeSetMeasureFunc(box->yogaNode(), &measureBox);
-        return box;
+        YGNodeSetBaselineFunc(box->yogaNode(), &baselineBox);
+    } else if (kind == BoxKind::Replaced) {
+        YGNodeSetMeasureFunc(box->yogaNode(), &measureBox);
     }
-
-    buildChildren(element, *box);
     return box;
 }
 
+std::unique_ptr<LayoutBox> LayoutEngine::buildBox(dom::Element& element) {
+    const ComputedStyle* style = element.computedStyle();
+    if (!style || style->display == css::Display::None) {
+        return nullptr;
+    }
+    if (isReplaced(element)) {
+        std::unique_ptr<LayoutBox> box = makeBox(BoxKind::Replaced, element);
+        updateIntrinsicSize(*box);
+        return box;
+    }
+    std::unique_ptr<LayoutBox> box = makeBox(style->isFlexContainer() ? BoxKind::Flex : BoxKind::Block, element);
+    buildChildren(element, *box);
+    box->syncLayoutChildren();
+    return box;
+}
+
+void LayoutEngine::updateIntrinsicSize(LayoutBox& box) {
+    static const Atom widthAttribute("width");
+    static const Atom heightAttribute("height");
+    static const Atom srcAttribute("src");
+
+    // The width/height attributes win; otherwise the decoded image decides.
+    const dom::Element& element = box.owner();
+    const auto number = [&element](const Atom& name) {
+        const std::string* value = element.getAttribute(name);
+        return value ? static_cast<float>(std::atof(value->c_str())) : 0.0f;
+    };
+    float width = number(widthAttribute);
+    float height = number(heightAttribute);
+    if ((width <= 0.0f || height <= 0.0f) && document_.assetLoader()) {
+        const std::string* source = element.getAttribute(srcAttribute);
+        sk_sp<SkImage> image;
+        if (source && !source->empty()) {
+            image = paint::ImageCache::instance().get(*document_.assetLoader(), document_.url(), *source);
+        }
+        if (image) {
+            const float intrinsicWidth = static_cast<float>(image->width());
+            const float intrinsicHeight = static_cast<float>(image->height());
+            if (width > 0.0f) {
+                height = width * intrinsicHeight / std::max(1.0f, intrinsicWidth);
+            } else if (height > 0.0f) {
+                width = height * intrinsicWidth / std::max(1.0f, intrinsicHeight);
+            } else {
+                width = intrinsicWidth;
+                height = intrinsicHeight;
+            }
+        }
+    }
+    if (width != box.intrinsicWidth() || height != box.intrinsicHeight()) {
+        box.setIntrinsicSize(width, height);
+        YGNodeMarkDirty(box.yogaNode());
+    }
+}
+
+void LayoutEngine::addChildBox(dom::Element& child, LayoutBox& parent) {
+    if (std::unique_ptr<LayoutBox> kept = reuseBox(child, parent)) {
+        parent.addChild(std::move(kept));
+        return;
+    }
+    std::unique_ptr<LayoutBox> box = buildBox(child);
+    if (!box) {
+        return;
+    }
+    if (child.computedStyle()->position == css::PositionType::Fixed) {
+        // Painted where it is in the tree, but laid out against the viewport.
+        box->detachLayout(config_);
+    }
+    parent.addChild(std::move(box));
+}
+
 void LayoutEngine::buildChildren(dom::Element& element, LayoutBox& box) {
-    const css::ComputedStyle* style = element.computedStyle();
+    const ComputedStyle* style = element.computedStyle();
     if (!style) {
         return;
     }
@@ -298,135 +396,300 @@ void LayoutEngine::buildChildren(dom::Element& element, LayoutBox& box) {
     if (element.isTextControl()) {
         // A text control shows its own value, not DOM children. Its box is an
         // inline formatting context built from that value (or the placeholder).
-        auto inlineBox = std::make_unique<LayoutBox>(BoxKind::InlineContext, nullptr, style);
-        YGNodeSetNodeType(inlineBox->yogaNode(), YGNodeTypeText);
-        YGNodeSetMeasureFunc(inlineBox->yogaNode(), &measureBox);
-        YGNodeSetBaselineFunc(inlineBox->yogaNode(), &baselineBox);
-        dom::TextControl& control = element.ensureTextControl();
-        inlineBox->ensureInlineContent().buildLiteral(*style, dom::utf16ToUtf8(control.displayText()));
+        std::unique_ptr<LayoutBox> inlineBox = makeBox(BoxKind::InlineContext, element);
+        rebuildText(*inlineBox);
         box.addChild(std::move(inlineBox));
         return;
     }
 
-    // A flex container never makes an inline formatting context: its children
-    // are flex items, blockified, whatever their own display says.
-    if (!style->isFlexContainer() && hasOnlyInlineContent(element)) {
-        // One anonymous box carrying the whole inline formatting context.
-        auto inlineBox = std::make_unique<LayoutBox>(BoxKind::InlineContext, nullptr, style);
-        YGNodeSetNodeType(inlineBox->yogaNode(), YGNodeTypeText);
-        YGNodeSetMeasureFunc(inlineBox->yogaNode(), &measureBox);
-        YGNodeSetBaselineFunc(inlineBox->yogaNode(), &baselineBox);
-
-        // Atomic inlines (<img>, inline-block, button, input) become placeholders
-        // in the paragraph; their boxes hang off the inline box, not off Yoga.
-        std::vector<text::InlinePlaceholder> placeholders;
-        collectAtomicInlines(element, *inlineBox, placeholders);
-        inlineBox->ensureInlineContent().build(element, *style, std::move(placeholders));
-
-        if (!inlineBox->inlineContent()->empty()) {
-            box.addChild(std::move(inlineBox));
+    // Every run of inline-level children becomes one anonymous box, between the
+    // boxes of its block-level siblings. In a flex container only bare text is
+    // wrapped: an element is a flex item of its own whatever its display says.
+    const bool inFlex = box.kind() == BoxKind::Flex;
+    constexpr size_t kNone = static_cast<size_t>(-1);
+    size_t runBegin = kNone;
+    const auto closeRun = [&](size_t end) {
+        if (runBegin != kNone) {
+            buildInlineRun(element, runBegin, end, box);
+            runBegin = kNone;
         }
-        return;
-    }
-
-    for (dom::Element* child : element.childElements()) {
-        const css::ComputedStyle* childStyle = child->computedStyle();
+    };
+    for (size_t i = 0; i < element.childCount(); ++i) {
+        dom::Node* node = element.childAt(i);
+        if (node->isText()) {
+            runBegin = runBegin == kNone ? i : runBegin;
+            continue;
+        }
+        if (!node->isElement()) {
+            continue;
+        }
+        auto& child = static_cast<dom::Element&>(*node);
+        const ComputedStyle* childStyle = child.computedStyle();
         if (!childStyle || childStyle->display == css::Display::None) {
+            continue;
+        }
+        if (isOutOfFlow(*childStyle)) {
+            // The text on both sides of a positioned element is one paragraph,
+            // so an open run picks it up; see buildInlineRun.
+            if (runBegin == kNone) {
+                addChildBox(child, box);
+            }
             continue;
         }
         if (childStyle->display == css::Display::Contents) {
-            buildChildren(*child, box); // the element itself generates no box
+            closeRun(i);
+            buildChildren(child, box); // the element itself generates no box
             continue;
         }
-        if (std::unique_ptr<LayoutBox> childBox = buildBox(*child)) {
-            box.addChild(std::move(childBox));
+        if (!inFlex && childStyle->isInlineLevel()) {
+            runBegin = runBegin == kNone ? i : runBegin;
+            continue;
         }
+        closeRun(i);
+        addChildBox(child, box);
+    }
+    closeRun(element.childCount());
+}
+
+void LayoutEngine::buildInlineRun(dom::Element& container, size_t begin, size_t end, LayoutBox& parent) {
+    std::unique_ptr<LayoutBox> inlineBox = makeBox(BoxKind::InlineContext, container);
+    inlineBox->setInlineRange(begin, end);
+
+    text::InlineContent::Delegate delegate;
+    delegate.atomicInline = [&](dom::Element& element) -> LayoutBox* {
+        std::unique_ptr<LayoutBox> box = buildBox(element);
+        if (!box) {
+            return nullptr;
+        }
+        box->detachLayout(config_);
+        return &inlineBox->addAtomicInline(std::move(box));
+    };
+    delegate.outOfFlow = [&](dom::Element& element) { addChildBox(element, parent); };
+    inlineBox->ensureInlineContent().build(container, begin, end, inlineBox->lengthContext(), delegate);
+
+    // White space between blocks is not worth a box.
+    if (!inlineBox->inlineContent()->empty()) {
+        parent.addChild(std::move(inlineBox));
     }
 }
 
-void LayoutEngine::collectAtomicInlines(dom::Element& element, LayoutBox& inlineBox,
-                                        std::vector<text::InlinePlaceholder>& placeholders) {
-    for (dom::Element* child : element.childElements()) {
-        const css::ComputedStyle* childStyle = child->computedStyle();
-        if (!childStyle || childStyle->display == css::Display::None) {
-            continue;
-        }
-        if (childStyle->display == css::Display::Inline) {
-            collectAtomicInlines(*child, inlineBox, placeholders); // keep descending
-            continue;
-        }
-        std::unique_ptr<LayoutBox> childBox = buildBox(*child);
-        if (!childBox) {
-            continue;
-        }
-        LayoutBox& added = inlineBox.addAtomicInline(std::move(childBox));
-        text::InlinePlaceholder placeholder;
-        placeholder.box = &added;
-        placeholders.push_back(placeholder);
+void LayoutEngine::noteRemoved(const LayoutBox& box) {
+    if (box.hasPaintedBefore()) {
+        removedBounds_ = unite(removedBounds_, box.lastPaintedBounds());
+    }
+    for (const std::unique_ptr<LayoutBox>& child : box.children()) {
+        noteRemoved(*child);
+    }
+    for (const std::unique_ptr<LayoutBox>& child : box.atomicInlines()) {
+        noteRemoved(*child);
     }
 }
 
-// Lays an atomic inline out on its own so the paragraph knows how much room to
-// reserve for it.
-void LayoutEngine::measureAtomicInlines(LayoutBox& inlineBox) {
-    text::InlineContent* content = inlineBox.inlineContent();
-    if (!content || inlineBox.atomicInlines().empty()) {
+std::unique_ptr<LayoutBox> LayoutEngine::reuseBox(dom::Element& element, const LayoutBox& parent) {
+    LayoutBox* existing = element.layoutBox();
+    if (reusable_.empty() || !existing || existing->parent() != &parent) {
+        return nullptr;
+    }
+    const ComputedStyle* style = element.computedStyle();
+    if (!style || style->display == css::Display::None) {
+        return nullptr;
+    }
+    const BoxKind kind = isReplaced(element)        ? BoxKind::Replaced
+                         : style->isFlexContainer() ? BoxKind::Flex
+                                                    : BoxKind::Block;
+    const bool detached = style->position == css::PositionType::Fixed;
+    if (existing->kind() != kind || (existing->layoutRoot() != nullptr) != detached) {
+        return nullptr;
+    }
+    // Children rarely change places, so the next one is nearly always the one
+    // that is wanted.
+    for (size_t tried = 0; tried < reusable_.size(); ++tried) {
+        const size_t index = (reuseCursor_ + tried) % reusable_.size();
+        if (reusable_[index].get() == existing) {
+            if (index < reuseCursor_) {
+                // It comes after a former successor now, so it is painted over
+                // different things without having moved.
+                element.markDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
+            }
+            reuseCursor_ = std::max(reuseCursor_, index + 1);
+            return std::move(reusable_[index]);
+        }
+    }
+    return nullptr;
+}
+
+void LayoutEngine::rebuildChildren(LayoutBox& box) {
+    if (box.kind() == BoxKind::Replaced) {
+        return; // whatever an <img> has inside is not shown
+    }
+    reusable_ = box.takeChildren();
+    reuseCursor_ = 0;
+    buildChildren(box.owner(), box);
+    box.syncLayoutChildren();
+    for (const std::unique_ptr<LayoutBox>& leftover : reusable_) {
+        if (leftover) {
+            noteRemoved(*leftover);
+        }
+    }
+    reusable_.clear();
+    boxesChanged_ = true;
+}
+
+// --- updating --------------------------------------------------------------------
+
+LayoutBox* LayoutEngine::nearestBox(const dom::Element& element) const {
+    for (const dom::Element* current = &element; current; current = current->parentElement()) {
+        const ComputedStyle* style = current->computedStyle();
+        if (!style || style->display == css::Display::None) {
+            // Not displayed, so there is nothing to update. It may still have a
+            // box from before it was hidden.
+            return nullptr;
+        }
+        if (LayoutBox* box = current->layoutBox()) {
+            return box;
+        }
+    }
+    return nullptr;
+}
+
+void LayoutEngine::requestText(const dom::Element& element) {
+    LayoutBox* box = nearestBox(element);
+    if (!box) {
         return;
     }
-    std::vector<text::InlinePlaceholder> sizes;
-    sizes.reserve(inlineBox.atomicInlines().size());
-    for (const std::unique_ptr<LayoutBox>& child : inlineBox.atomicInlines()) {
-        applyStyles(*child);
-        YGNodeCalculateLayout(child->yogaNode(), YGUndefined, YGUndefined, YGDirectionLTR);
-        text::InlinePlaceholder placeholder;
-        placeholder.box = child.get();
-        placeholder.width = YGNodeLayoutGetWidth(child->yogaNode());
-        placeholder.height = YGNodeLayoutGetHeight(child->yogaNode());
-        sizes.push_back(placeholder);
+    // The style of a container reaches all of its text; an inline element is in
+    // one paragraph.
+    const bool isContainer = box->element() == &element;
+    bool found = false;
+    for (const std::unique_ptr<LayoutBox>& child : box->children()) {
+        if (child->isAnonymous() &&
+            (isContainer || &child->owner() == &element || child->inlineContent()->contains(element))) {
+            child->request(LayoutBox::kPendingText);
+            found = true;
+        }
     }
-    content->setPlaceholderSizes(sizes);
+    // There was no text worth a box until now: an inline element may have gained
+    // padding, or blank text started to count.
+    const bool blankCounts = box->style()->whiteSpace == css::WhiteSpace::Pre ||
+                             box->style()->whiteSpace == css::WhiteSpace::PreWrap;
+    if (!found && (!isContainer || blankCounts)) {
+        box->request(LayoutBox::kPendingChildren);
+    }
 }
 
-void LayoutEngine::applyStyles(LayoutBox& box) {
-    // A restyle hands the element a new ComputedStyle, so the pointer captured
-    // when the tree was built is stale (and, once the old style is released,
-    // dangling). Refresh it before reading anything off it. Parents are visited
-    // before their children, so an anonymous box sees the new parent style here.
-    if (dom::Element* element = box.element()) {
-        if (const ComputedStyle* current = element->computedStyle()) {
-            box.setStyle(current);
-        }
-    } else if (const LayoutBox* parent = box.parent()) {
-        box.setStyle(parent->style());
+void LayoutEngine::collectDirty(dom::Node& node) {
+    const uint16_t dirty = node.dirtyBits();
+    if ((dirty & dom::kDirtyLayoutMask) == 0) {
+        return;
     }
+    node.clearDirty(dom::kDirtyLayoutMask);
+    if (node.isElement()) {
+        auto& element = static_cast<dom::Element&>(node);
+        if (dirty & dom::kDirtyLayoutTree) {
+            if (LayoutBox* box = nearestBox(element)) {
+                box->request(LayoutBox::kPendingChildren);
+            }
+        }
+        if (dirty & dom::kDirtyLayout) {
+            if (LayoutBox* box = element.layoutBox()) {
+                box->request(LayoutBox::kPendingStyle);
+            } else {
+                requestText(element); // the padding of an inline element is in its text
+            }
+        }
+        if (dirty & dom::kDirtyText) {
+            requestText(element);
+        }
+    } else if ((dirty & dom::kDirtyText) && node.parentElement()) {
+        requestText(*node.parentElement());
+    }
+    // New nodes arrive with their own flags, below a parent that only says its
+    // boxes are out of date.
+    if (dirty & (dom::kDirtyLayoutChildren | dom::kDirtyLayoutTree)) {
+        for (dom::Node* child = node.firstChild(); child; child = child->nextSibling()) {
+            collectDirty(*child);
+        }
+    }
+}
 
+void LayoutEngine::rebuildText(LayoutBox& box) {
+    YGNodeMarkDirty(box.yogaNode());
+    dom::Element& owner = box.owner();
+    if (owner.isTextControl()) {
+        box.ensureInlineContent().buildLiteral(owner, dom::utf16ToUtf8(owner.ensureTextControl().displayText()));
+        return;
+    }
+    // The boxes inside the text are still the right ones, or the tree would
+    // have been rebuilt, so they are only looked up here.
+    text::InlineContent::Delegate delegate;
+    delegate.atomicInline = [&box](dom::Element& element) -> LayoutBox* {
+        LayoutBox* existing = element.layoutBox();
+        return existing && existing->parent() == &box ? existing : nullptr;
+    };
+    box.ensureInlineContent().build(owner, box.inlineBegin(), box.inlineEnd(), box.lengthContext(), delegate);
+}
+
+void LayoutEngine::refresh(LayoutBox& box, bool restyleAll) {
+    const uint8_t pending = box.takePending();
+    if (pending & LayoutBox::kPendingChildren) {
+        rebuildChildren(box);
+    } else if (!box.isAnonymous()) {
+        bool emptied = false;
+        for (const std::unique_ptr<LayoutBox>& child : box.children()) {
+            if (child->isAnonymous() && child->takePending(LayoutBox::kPendingText)) {
+                rebuildText(*child);
+                emptied = emptied || child->inlineContent()->empty();
+            }
+        }
+        if (emptied) {
+            rebuildChildren(box); // text that is gone takes its box with it
+        }
+    }
+    if (box.kind() == BoxKind::InlineContext) {
+        bool changed = (pending & LayoutBox::kPendingStyle) != 0;
+        // Only the edges of inline elements can be in units that changed; the
+        // text itself asks for a rebuild when its style does.
+        const bool unitsMatter = restyleAll && !changed && box.inlineContent()->hasInlineElements();
+        if (unitsMatter) {
+            rebuildText(box);
+            changed = true;
+        }
+        if (changed) {
+            // Text in a row may be squeezed and wrap, like any other flex item.
+            YGNodeStyleSetFlexShrink(box.yogaNode(), box.parent()->kind() == BoxKind::Flex ? 1.0f : 0.0f);
+        }
+        for (const std::unique_ptr<LayoutBox>& child : box.atomicInlines()) {
+            // The style also says how the box is aligned in its line.
+            changed = changed || child->isPending(LayoutBox::kPendingStyle);
+            refresh(*child, restyleAll);
+            changed = changed || YGNodeIsDirty(child->layoutRoot());
+        }
+        if (changed) {
+            YGNodeMarkDirty(box.yogaNode());
+        }
+        return;
+    }
+    if (restyleAll || (pending & LayoutBox::kPendingStyle)) {
+        applyStyle(box);
+        if (box.kind() == BoxKind::Replaced) {
+            updateIntrinsicSize(box);
+        }
+    }
+    for (const std::unique_ptr<LayoutBox>& child : box.children()) {
+        refresh(*child, restyleAll);
+    }
+}
+
+void LayoutEngine::applyStyle(LayoutBox& box) {
     const ComputedStyle* style = box.style();
     YGNodeRef node = box.yogaNode();
-    if (!style || !node) {
-        return;
-    }
-
-    if (box.kind() == BoxKind::InlineContext) {
-        // An anonymous inline formatting context borrows its parent's style only
-        // for the inherited text properties. The box model belongs to the parent
-        // element, so applying it here would inset (and size) the text twice.
-        YGNodeStyleSetDisplay(node, YGDisplayFlex);
-        YGNodeStyleSetPositionType(node, YGPositionTypeStatic);
-        YGNodeStyleSetFlexGrow(node, 0.0f);
-        YGNodeStyleSetFlexShrink(node, 0.0f);
-        YGNodeStyleSetAlignSelf(node, YGAlignAuto);
-        rebuildInlineContentIfRestyled(box);
-        measureAtomicInlines(box);
-        YGNodeMarkDirty(node);
+    if (!style) {
         return;
     }
 
     const float fontSize = style->fontSize;
-    const float rootFontSize = document_.documentElement() && document_.documentElement()->computedStyle()
-                                   ? document_.documentElement()->computedStyle()->fontSize
-                                   : 16.0f;
     const auto length = [&](const Length& value, auto setPoint, auto setPercent, auto setAuto) {
-        applyLength(value, fontSize, rootFontSize, viewportWidth_, viewportHeight_, setPoint, setPercent, setAuto);
+        applyLength(value, fontSize, units_.rootFontSize, viewportWidth_, viewportHeight_, setPoint, setPercent, setAuto);
     };
 
     YGNodeStyleSetDisplay(node, style->display == css::Display::None ? YGDisplayNone : YGDisplayFlex);
@@ -453,7 +716,7 @@ void LayoutEngine::applyStyles(LayoutBox& box) {
 
     // A block-level child of a block container does not grow or shrink.
     const LayoutBox* parent = box.parent();
-    const bool inFlexParent = parent && parent->style() && parent->style()->isFlexContainer();
+    const bool inFlexParent = parent && parent->kind() == BoxKind::Flex;
     YGNodeStyleSetFlexGrow(node, inFlexParent ? style->flexGrow : 0.0f);
     YGNodeStyleSetFlexShrink(node, inFlexParent ? style->flexShrink : 0.0f);
     if (inFlexParent) {
@@ -506,6 +769,8 @@ void LayoutEngine::applyStyles(LayoutBox& box) {
         }
     }
 
+    YGNodeStyleSetAspectRatio(node, style->aspectRatio > 0.0f ? style->aspectRatio : YGUndefined);
+
     length(
         style->rowGap, [&](float v) { YGNodeStyleSetGap(node, YGGutterRow, v); },
         [&](float v) { YGNodeStyleSetGapPercent(node, YGGutterRow, v); },
@@ -514,164 +779,205 @@ void LayoutEngine::applyStyles(LayoutBox& box) {
         style->columnGap, [&](float v) { YGNodeStyleSetGap(node, YGGutterColumn, v); },
         [&](float v) { YGNodeStyleSetGapPercent(node, YGGutterColumn, v); },
         [&] { YGNodeStyleSetGap(node, YGGutterColumn, 0.0f); });
-
-    if (box.kind() == BoxKind::Replaced) {
-        YGNodeMarkDirty(node);
-    }
-    for (const std::unique_ptr<LayoutBox>& child : box.children()) {
-        applyStyles(*child);
-    }
 }
 
-void LayoutEngine::rebuildTree() {
-    root_.reset();
-    dom::Element* documentElement = document_.documentElement();
-    if (!documentElement || !documentElement->computedStyle()) {
-        return;
-    }
-    root_ = buildBox(*documentElement);
-    treeDirty_ = false;
-}
+// --- reading the result back -------------------------------------------------------
 
-void LayoutEngine::rebuildInlineContentIfRestyled(LayoutBox& box) {
-    text::InlineContent* content = box.inlineContent();
-    const LayoutBox* parent = box.parent();
-    if (!content || !parent || !parent->element() || !box.style()) {
-        return;
-    }
-    if (box.styleUsedForText() == box.style()) {
-        return;
-    }
-    if (parent->element()->isTextControl()) {
-        box.setStyleUsedForText(box.style());
-        content->buildLiteral(*box.style(), dom::utf16ToUtf8(parent->element()->ensureTextControl().displayText()));
-        return;
-    }
-    // Every run holds a copy of its element's text properties, so a restyle has
-    // to reshape the paragraph. The placeholders keep pointing at the same
-    // atomic inline boxes; only their sizes are measured again.
-    box.setStyleUsedForText(box.style());
-    content->build(*parent->element(), *box.style(), content->placeholders());
+Rect LayoutEngine::snap(float x, float y, float width, float height, bool isText) const {
+    // Both edges are rounded, not the size, so neighbours that touch keep
+    // touching. Text is only ever given more room: losing a fraction of a pixel
+    // would wrap its last word.
+    const float scale = devicePixelRatio_;
+    constexpr float kSlack = 1.0e-3f;
+    const auto nearest = [scale](float value) { return std::floor(value * scale + 0.5f + kSlack) / scale; };
+    const auto down = [scale](float value) { return std::floor(value * scale + kSlack) / scale; };
+    const auto up = [scale](float value) { return std::ceil(value * scale - kSlack) / scale; };
+    const float left = isText ? down(x) : nearest(x);
+    const float top = isText ? down(y) : nearest(y);
+    const float right = isText ? up(x + width) : nearest(x + width);
+    const float bottom = isText ? up(y + height) : nearest(y + height);
+    return Rect{left, top, right - left, bottom - top};
 }
 
 void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) {
     YGNodeRef node = box.yogaNode();
     const float x = parentX + YGNodeLayoutGetLeft(node);
     const float y = parentY + YGNodeLayoutGetTop(node);
-    box.setBorderBox(Rect{x, y, YGNodeLayoutGetWidth(node), YGNodeLayoutGetHeight(node)});
+    if (!YGNodeGetHasNewLayout(node) && x == box.layoutX() && y == box.layoutY()) {
+        return; // neither this box nor anything in it moved
+    }
+    YGNodeSetHasNewLayout(node, false);
+    box.setLayoutPosition(x, y);
+
+    const bool isText = box.kind() == BoxKind::InlineContext;
+    box.setBorderBox(snap(x, y, YGNodeLayoutGetWidth(node), YGNodeLayoutGetHeight(node), isText));
     box.setEdges({YGNodeLayoutGetBorder(node, YGEdgeTop), YGNodeLayoutGetBorder(node, YGEdgeRight),
                   YGNodeLayoutGetBorder(node, YGEdgeBottom), YGNodeLayoutGetBorder(node, YGEdgeLeft)},
                  {YGNodeLayoutGetPadding(node, YGEdgeTop), YGNodeLayoutGetPadding(node, YGEdgeRight),
                   YGNodeLayoutGetPadding(node, YGEdgeBottom), YGNodeLayoutGetPadding(node, YGEdgeLeft)});
 
-    // Re-lay the paragraph out at the width the box actually got. Yoga caches
-    // measurements, so the last measure call is often a trial pass at a much
-    // larger width; leaving that in place would align the text (and the
-    // placeholder rects atomic inlines are positioned from) to the trial width.
+    Rect overflow = box.borderBox();
     if (text::InlineContent* content = box.inlineContent(); content && !content->empty()) {
-        content->layout(std::max(0.0f, box.contentBox().width));
-    }
-
-    for (const std::unique_ptr<LayoutBox>& child : box.children()) {
-        transferFrames(*child, x, y);
-    }
-    // How far the content reaches past the padding box is what can be scrolled.
-    // Measured after the children have their frames, so it sees the real extent.
-    if (box.style() && box.style()->clipsOverflow()) {
-        const Rect padding = box.paddingBox();
-        float right = padding.width;
-        float bottom = padding.height;
-        for (const std::unique_ptr<LayoutBox>& child : box.children()) {
-            const Rect& frame = child->borderBox();
-            right = std::max(right, frame.right() - padding.x);
-            bottom = std::max(bottom, frame.bottom() - padding.y);
+        const Rect frame = box.borderBox();
+        const text::InlineContent::Size size = settleText(box);
+        if (content->takeReshaped()) {
+            box.requestRepaint(); // the box may be where it was, the glyphs are not
         }
-        if (const text::InlineContent* inlineContent = box.inlineContent()) {
-            for (const text::InlinePlaceholder& placeholder : inlineContent->placeholders()) {
-                if (placeholder.box) {
-                    const Rect& frame = placeholder.box->borderBox();
-                    right = std::max(right, frame.right() - padding.x);
-                    bottom = std::max(bottom, frame.bottom() - padding.y);
-                }
-            }
-        }
-        box.setScrollSize(right, bottom);
-    }
-
-    // Atomic inlines sit where the paragraph placed their placeholders.
-    if (const text::InlineContent* content = box.inlineContent()) {
-        const Rect contentBox = box.contentBox();
+        overflow = unite(overflow, Rect{frame.x, frame.y, content->lineExtent(), size.height});
         for (const text::InlinePlaceholder& placeholder : content->placeholders()) {
-            if (!placeholder.box) {
-                continue;
-            }
-            YGNodeRef inner = placeholder.box->yogaNode();
-            placeholder.box->setBorderBox(Rect{contentBox.x + placeholder.x, contentBox.y + placeholder.y,
-                                               YGNodeLayoutGetWidth(inner), YGNodeLayoutGetHeight(inner)});
-            placeholder.box->setEdges(
-                {YGNodeLayoutGetBorder(inner, YGEdgeTop), YGNodeLayoutGetBorder(inner, YGEdgeRight),
-                 YGNodeLayoutGetBorder(inner, YGEdgeBottom), YGNodeLayoutGetBorder(inner, YGEdgeLeft)},
-                {YGNodeLayoutGetPadding(inner, YGEdgeTop), YGNodeLayoutGetPadding(inner, YGEdgeRight),
-                 YGNodeLayoutGetPadding(inner, YGEdgeBottom), YGNodeLayoutGetPadding(inner, YGEdgeLeft)});
-            for (const std::unique_ptr<LayoutBox>& inlineChild : placeholder.box->children()) {
-                transferFrames(*inlineChild, placeholder.box->borderBox().x, placeholder.box->borderBox().y);
+            if (placeholder.box) {
+                transferFrames(*placeholder.box, frame.x + placeholder.x, frame.y + placeholder.y);
+                overflow = unite(overflow, placeholder.box->overflowRect());
             }
         }
+    }
+    for (const std::unique_ptr<LayoutBox>& child : box.children()) {
+        if (child->layoutRoot()) {
+            continue; // fixed: laid out on its own, and not part of the content
+        }
+        transferFrames(*child, x, y);
+        overflow = unite(overflow, child->overflowRect());
+    }
+
+    // How far the content reaches past the padding box is what can be scrolled.
+    const ComputedStyle* style = box.style();
+    if (style && style->clipsOverflow()) {
+        const Rect padding = box.paddingBox();
+        box.setScrollSize(overflow.right() - padding.x, overflow.bottom() - padding.y);
+        box.setOverflowRect(box.borderBox());
+    } else {
+        box.setScrollSize(0.0f, 0.0f);
+        box.setOverflowRect(overflow);
+    }
+}
+
+text::InlineContent::Size LayoutEngine::settleText(LayoutBox& box) {
+    // The last measurement is often a trial pass at another width. Left in place,
+    // it would align the text, and the placeholders atomic inlines are positioned
+    // from, to the trial width.
+    const float width = box.borderBox().width;
+    measureAtomicInlines(box, width);
+    return box.inlineContent()->layout(width);
+}
+
+void LayoutEngine::collectFixed(LayoutBox& box) {
+    if (box.layoutRoot() && box.parent() && box.parent()->kind() != BoxKind::InlineContext) {
+        fixedBoxes_.push_back(&box);
+    }
+    for (const std::unique_ptr<LayoutBox>& child : box.children()) {
+        collectFixed(*child);
+    }
+    for (const std::unique_ptr<LayoutBox>& child : box.atomicInlines()) {
+        collectFixed(*child);
+    }
+}
+
+void LayoutEngine::layoutFixed() {
+    if (boxesChanged_) {
+        fixedBoxes_.clear();
+        collectFixed(*root_);
+        boxesChanged_ = false;
+    }
+    for (LayoutBox* box : fixedBoxes_) {
+        const ComputedStyle* style = box->style();
+        if (!style) {
+            continue;
+        }
+        YGNodeStyleSetWidth(box->layoutRoot(), viewportWidth_);
+        YGNodeStyleSetHeight(box->layoutRoot(), viewportHeight_);
+        YGNodeCalculateLayout(box->layoutRoot(), viewportWidth_, viewportHeight_, YGDirectionLTR);
+        // Without an offset on an axis the box stays where it would have been;
+        // the start of its parent is the closest this engine gets to that.
+        const Rect parent = box->parent()->contentBox();
+        const bool placedX = !style->inset[css::kLeft].isAuto() || !style->inset[css::kRight].isAuto();
+        const bool placedY = !style->inset[css::kTop].isAuto() || !style->inset[css::kBottom].isAuto();
+        transferFrames(*box, placedX ? 0.0f : parent.x, placedY ? 0.0f : parent.y);
     }
 }
 
 void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devicePixelRatio) {
+    dom::Element* documentElement = document_.documentElement();
+    if (!documentElement || !documentElement->computedStyle()) {
+        root_.reset();
+        fixedBoxes_.clear();
+        treeDirty_ = true;
+        return;
+    }
+    const float rootFontSize = documentElement->computedStyle()->fontSize;
+    const bool unitsChanged = viewportWidth != viewportWidth_ || viewportHeight != viewportHeight_ ||
+                              rootFontSize != units_.rootFontSize;
+    const bool gridChanged = devicePixelRatio != devicePixelRatio_;
+    const bool rebuild = treeDirty_ || !root_ || root_->element() != documentElement ||
+                         (document_.dirtyBits() & dom::kDirtyLayoutTree) != 0;
+    if (!rebuild && !unitsChanged && !gridChanged && (document_.dirtyBits() & dom::kDirtyLayoutMask) == 0) {
+        return;
+    }
     viewportWidth_ = viewportWidth;
     viewportHeight_ = viewportHeight;
-    devicePixelRatio_ = devicePixelRatio;
-    YGConfigSetPointScaleFactor(config_, devicePixelRatio);
+    devicePixelRatio_ = devicePixelRatio > 0.0f ? devicePixelRatio : 1.0f;
+    units_.rootFontSize = rootFontSize;
+    units_.viewportWidth = viewportWidth;
+    units_.viewportHeight = viewportHeight;
 
-    // The tree is rebuilt whenever the DOM structure changed; style-only changes
-    // reuse it (Stage 10 will make this incremental).
-    dom::Element* documentElement = document_.documentElement();
-    if (!documentElement) {
+    if (rebuild || gridChanged) {
+        // Another pixel grid moves every edge, which is as good as a new tree.
+        fixedBoxes_.clear();
         root_.reset();
-        return;
     }
-    rebuiltTree_ = treeDirty_ || !root_ || root_->element() != documentElement ||
-                   (documentElement->dirtyBits() & dom::kDirtyLayoutTree) != 0;
-    if (rebuiltTree_) {
-        rebuildTree();
-    }
+    document_.clearDirty(dom::kDirtyLayoutMask);
+    collectDirty(*documentElement);
     if (!root_) {
-        return;
+        root_ = buildBox(*documentElement);
+        treeDirty_ = false;
+        rebuiltTree_ = true;
+        removedBounds_ = Rect{};
+        if (!root_) {
+            return;
+        }
     }
 
-    applyStyles(*root_);
-    YGNodeCalculateLayout(root_->yogaNode(), viewportWidth, viewportHeight, YGDirectionLTR);
+    refresh(*root_, unitsChanged && !rebuild);
+    YGNodeCalculateLayout(root_->yogaNode(), viewportWidth_, viewportHeight_, YGDirectionLTR);
     transferFrames(*root_, 0.0f, 0.0f);
-
-    // Clear the layout dirty bits the tree consumed.
-    for (dom::Node* node = documentElement; node; node = dom::nextInTreeOrder(node, documentElement)) {
-        node->clearDirty(dom::kDirtyLayout | dom::kDirtyLayoutTree);
+    layoutFixed();
+    // Yoga may measure a box, find that its old frame still fits and leave it out
+    // of the result. Its text has to go back to the width of that frame.
+    for (size_t i = 0; i < measured_.size(); ++i) { // settling one may measure those inside it
+        settleText(*measured_[i]);
     }
+    measured_.clear();
 }
 
-LayoutBox* LayoutEngine::boxFor(const dom::Element& element) const {
-    if (!root_) {
-        return nullptr;
+LayoutBox* LayoutEngine::boxFor(const dom::Element& element) const { return root_ ? element.layoutBox() : nullptr; }
+
+std::vector<LayoutBox*> LayoutEngine::inlineBoxesFor(const dom::Element& element) const {
+    std::vector<LayoutBox*> result;
+    if (element.layoutBox()) {
+        return result;
     }
-    // Small trees: a linear walk is cheaper than maintaining a map.
-    std::vector<LayoutBox*> stack{root_.get()};
-    while (!stack.empty()) {
-        LayoutBox* box = stack.back();
-        stack.pop_back();
-        if (box->element() == &element) {
-            return box;
-        }
+    if (const LayoutBox* box = nearestBox(element)) {
         for (const std::unique_ptr<LayoutBox>& child : box->children()) {
-            stack.push_back(child.get());
-        }
-        for (const std::unique_ptr<LayoutBox>& child : box->atomicInlines()) {
-            stack.push_back(child.get());
+            if (child->kind() == BoxKind::InlineContext) {
+                result.push_back(child.get());
+            }
         }
     }
-    return nullptr;
+    return result;
+}
+
+std::vector<Rect> LayoutEngine::inlineRectsFor(const dom::Element& element) const {
+    for (const LayoutBox* box : inlineBoxesFor(element)) {
+        std::vector<Rect> rects = box->inlineContent()->rectsForElement(element);
+        if (rects.empty()) {
+            continue;
+        }
+        for (Rect& rect : rects) {
+            rect.x += box->borderBox().x;
+            rect.y += box->borderBox().y;
+        }
+        return rects;
+    }
+    return {};
 }
 
 LayoutBox* LayoutEngine::hitTest(float x, float y) const {

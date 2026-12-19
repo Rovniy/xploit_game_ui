@@ -1,14 +1,55 @@
 #include "css/Animator.h"
 
+#include "core/Log.h"
 #include "css/StyleSheet.h"
-#include "dom/Element.h"
 
 #include <algorithm>
 #include <cmath>
 
 namespace xgu::css {
+namespace {
 
-void Animator::setKeyframes(std::vector<KeyframesRule> keyframes) { keyframes_ = std::move(keyframes); }
+// The entry that decides about a property: the last one that names it. Null when
+// the property changes at once.
+const TransitionSpec* specFor(const std::vector<TransitionSpec>& specs, PropertyId property) {
+    for (auto it = specs.rbegin(); it != specs.rend(); ++it) {
+        if (it->all || it->property == property) {
+            return it->durationSeconds > 0.0f || it->delaySeconds > 0.0f ? &*it : nullptr;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+void Animator::setKeyframes(std::vector<KeyframesRule> keyframes) {
+    keyframes_.clear();
+    reportedNames_.clear();
+    for (KeyframesRule& rule : keyframes) {
+        Keyframes entry;
+        entry.steps = std::move(rule.steps);
+        for (size_t step = 0; step < entry.steps.size(); ++step) {
+            for (const Declaration& declaration : *entry.steps[step].declarations) {
+                if (!isAnimatable(declaration.property)) {
+                    continue;
+                }
+                auto track = std::find_if(entry.tracks.begin(), entry.tracks.end(), [&](const Track& other) {
+                    return other.property == declaration.property;
+                });
+                if (track == entry.tracks.end()) {
+                    track = entry.tracks.insert(entry.tracks.end(), Track{declaration.property, {}});
+                }
+                // Two steps at the same offset are one, and the later wins.
+                if (!track->steps.empty() && entry.steps[track->steps.back()].offset == entry.steps[step].offset) {
+                    track->steps.back() = step;
+                } else {
+                    track->steps.push_back(step);
+                }
+            }
+        }
+        keyframes_.insert_or_assign(rule.name, std::move(entry));
+    }
+}
 
 void Animator::forget(const dom::Element& element) {
     states_.erase(&element);
@@ -18,199 +59,199 @@ void Animator::forget(const dom::Element& element) {
 void Animator::clear() {
     states_.clear();
     running_.clear();
+    events_.clear();
 }
 
-const KeyframesRule* Animator::findKeyframes(const Atom& name) const {
-    // A later rule with the same name wins, so search backwards.
-    for (auto it = keyframes_.rbegin(); it != keyframes_.rend(); ++it) {
-        if (it->name == name) {
-            return &*it;
-        }
-    }
-    return nullptr;
-}
-
-void Animator::startTransitions(ElementState& state, const StyleValues& base, const StyleValues& presentation) {
-    if (base.transitions.empty() || !state.hasPreviousBase) {
+void Animator::startTransitions(ElementState& state, const RefPtr<ComputedStyle>& base,
+                                const RefPtr<const ComputedStyle>& shown) {
+    const std::vector<TransitionSpec>& specs = base->transitions;
+    // What is not covered any more stops where the cascade says: setting
+    // "transition: none" is how a script jumps to a value.
+    std::erase_if(state.transitions,
+                  [&](const RunningTransition& running) { return !specFor(specs, running.property); });
+    if (specs.empty() || !state.previousBase) {
         return;
     }
-    std::vector<PropertyId> single(1);
-    for (const TransitionSpec& spec : base.transitions) {
-        const std::vector<PropertyId>* properties = &animatableProperties();
-        if (!spec.all) {
-            single[0] = spec.property;
-            properties = &single;
+    const auto start = [&](PropertyId property) {
+        if (!isAnimatable(property) || propertyEquals(property, *state.previousBase, *base)) {
+            return;
         }
-        for (const PropertyId property : *properties) {
-            if (!isAnimatable(property) || propertyEquals(property, state.previousBase, base)) {
-                continue;
-            }
-            // Replace whatever is running on this property and start from where
-            // the element is showing right now, so the move stays smooth even
-            // when the target changes mid-flight.
-            state.transitions.erase(std::remove_if(state.transitions.begin(), state.transitions.end(),
-                                                   [property](const RunningTransition& running) {
-                                                       return running.property == property;
-                                                   }),
-                                    state.transitions.end());
-            RunningTransition running;
-            running.property = property;
-            running.from = presentation;
-            running.to = base;
-            running.startTime = now_ + spec.delaySeconds;
-            running.durationSeconds = spec.durationSeconds;
-            running.timing = spec.timing;
-            state.transitions.push_back(std::move(running));
+        // Replace whatever is running on this property and start from where the
+        // element is showing right now, so the move stays smooth even when the
+        // target changes mid-flight.
+        std::erase_if(state.transitions,
+                      [property](const RunningTransition& running) { return running.property == property; });
+        const TransitionSpec* spec = specFor(specs, property);
+        if (!spec || propertyEquals(property, *shown, *base)) {
+            return;
+        }
+        RunningTransition running;
+        running.property = property;
+        running.from = shown;
+        running.to = base;
+        running.startTime = now_ + spec->delaySeconds;
+        running.durationSeconds = spec->durationSeconds;
+        running.timing = spec->timing;
+        state.transitions.push_back(std::move(running));
+    };
+    if (std::any_of(specs.begin(), specs.end(), [](const TransitionSpec& spec) { return spec.all; })) {
+        for (const PropertyId property : animatableProperties()) {
+            start(property);
+        }
+        return;
+    }
+    for (size_t i = 0; i < specs.size(); ++i) {
+        const PropertyId property = specs[i].property;
+        const bool repeated = std::any_of(specs.begin(), specs.begin() + static_cast<std::ptrdiff_t>(i),
+                                          [&](const TransitionSpec& earlier) { return earlier.property == property; });
+        if (!repeated) {
+            start(property);
         }
     }
 }
 
-bool Animator::applyAnimation(ElementState& state, const StyleResolver& resolve, StyleValues& values) {
+std::optional<float> Animator::keyframeOffset(ElementState& state) const {
     const AnimationSpec& spec = state.animation;
-    if (spec.empty()) {
-        return false;
-    }
-    const KeyframesRule* rule = findKeyframes(spec.name);
-    if (!rule || rule->steps.empty()) {
-        return false;
-    }
-
-    const double elapsed = now_ - state.animationStart - spec.delaySeconds;
-    const bool beforeStart = elapsed < 0.0;
-    if (beforeStart && spec.fill != AnimationFillMode::Backwards && spec.fill != AnimationFillMode::Both) {
-        return false;
-    }
-
-    double iteration = std::max(0.0, elapsed) / spec.durationSeconds;
-    const bool infinite = spec.iterations < 0.0f;
-    bool finished = false;
-    if (!infinite && iteration >= spec.iterations) {
-        iteration = spec.iterations;
-        finished = true;
-    }
+    const double runs = (now_ - state.animationStart - spec.delaySeconds) / spec.durationSeconds;
+    const bool finished = spec.iterations >= 0.0f && runs >= spec.iterations;
     state.animationFinished = finished;
-    if (finished && spec.fill != AnimationFillMode::Forwards && spec.fill != AnimationFillMode::Both) {
-        return false; // over, and it leaves nothing behind
+
+    const bool fillsBackwards = spec.fill == AnimationFillMode::Backwards || spec.fill == AnimationFillMode::Both;
+    const bool fillsForwards = spec.fill == AnimationFillMode::Forwards || spec.fill == AnimationFillMode::Both;
+    if ((runs < 0.0 && !fillsBackwards) || (finished && !fillsForwards)) {
+        return std::nullopt;
     }
 
     // Where inside one run we are, and which way that run goes.
-    const auto wholeRuns = static_cast<long long>(std::floor(iteration));
-    double progress = iteration - static_cast<double>(wholeRuns);
-    if (finished && iteration > 0.0 && progress == 0.0) {
-        progress = 1.0; // the end of the last run, not the start of the next
+    const double position = finished ? spec.iterations : std::max(0.0, runs);
+    double run = std::floor(position);
+    double progress = position - run;
+    if (finished && progress == 0.0 && run > 0.0) {
+        // The end of the last run, not the start of one that never happens and
+        // that `alternate` would play in the other direction.
+        progress = 1.0;
+        run -= 1.0;
     }
-    bool reversed = spec.direction == AnimationDirection::Reverse;
-    if (spec.direction == AnimationDirection::Alternate) {
-        reversed = (wholeRuns % 2) != 0;
-    } else if (spec.direction == AnimationDirection::AlternateReverse) {
-        reversed = (wholeRuns % 2) == 0;
-    }
-    if (reversed) {
-        progress = 1.0 - progress;
-    }
-    const auto offset = static_cast<float>(std::clamp(progress, 0.0, 1.0));
+    const bool odd = std::fmod(run, 2.0) != 0.0;
+    const bool reversed = spec.direction == AnimationDirection::Reverse ||
+                          (spec.direction == AnimationDirection::Alternate && odd) ||
+                          (spec.direction == AnimationDirection::AlternateReverse && !odd);
+    return static_cast<float>(std::clamp(reversed ? 1.0 - progress : progress, 0.0, 1.0));
+}
 
-    // The pair of keyframes around this offset.
-    const std::vector<KeyframeStep>& steps = rule->steps;
-    size_t upper = 0;
-    while (upper < steps.size() && steps[upper].offset < offset) {
-        ++upper;
-    }
-    const KeyframeStep* before = upper == 0 ? nullptr : &steps[upper - 1];
-    const KeyframeStep* after = upper < steps.size() ? &steps[upper] : nullptr;
-    if (!before && !after) {
-        return false;
-    }
-    if (!before) {
-        before = after;
-    }
-    if (!after) {
-        after = before;
-    }
-
+void Animator::applyKeyframes(const Keyframes& keyframes, float offset, const TimingFunction& timing,
+                              const ComputedStyle& base, const StyleResolver& resolve, StyleValues& values) const {
     // Each keyframe goes through the cascade on top of the element's own rules,
     // so `50% { width: 50% }` resolves exactly as a normal declaration would.
-    RefPtr<ComputedStyle> fromStyle = resolve(before->declarations.get());
-    RefPtr<ComputedStyle> toStyle = resolve(after->declarations.get());
-    if (!fromStyle || !toStyle) {
-        return false;
-    }
-
-    const float span = after->offset - before->offset;
-    const float local = span > 0.0f ? std::clamp((offset - before->offset) / span, 0.0f, 1.0f) : 0.0f;
-    const float eased = spec.timing.evaluate(local);
-
-    std::vector<PropertyId> touched;
-    const auto collect = [&touched](const DeclarationBlock& declarations) {
-        for (const Declaration& declaration : declarations) {
-            if (isAnimatable(declaration.property) &&
-                std::find(touched.begin(), touched.end(), declaration.property) == touched.end()) {
-                touched.push_back(declaration.property);
-            }
+    std::vector<RefPtr<ComputedStyle>> resolved(keyframes.steps.size());
+    const auto styleOf = [&](size_t step) -> const ComputedStyle& {
+        if (!resolved[step]) {
+            resolved[step] = resolve(keyframes.steps[step].declarations.get());
         }
+        return *resolved[step];
     };
-    collect(*before->declarations);
-    collect(*after->declarations);
-
-    for (const PropertyId property : touched) {
-        blendProperty(property, *fromStyle, *toStyle, eased, values);
+    for (const Track& track : keyframes.tracks) {
+        // A property missing at 0% or 100% has the element's own value there.
+        std::optional<size_t> from;
+        std::optional<size_t> to;
+        for (const size_t step : track.steps) {
+            if (keyframes.steps[step].offset > offset) {
+                to = step;
+                break;
+            }
+            from = step;
+        }
+        const float start = from ? keyframes.steps[*from].offset : 0.0f;
+        const float end = to ? keyframes.steps[*to].offset : 1.0f;
+        const float local = end > start ? (offset - start) / (end - start) : 0.0f;
+        blendProperty(track.property, from ? styleOf(*from) : base, to ? styleOf(*to) : base, timing.evaluate(local),
+                      values);
     }
-    return !touched.empty();
 }
 
 RefPtr<ComputedStyle> Animator::apply(dom::Element& element, RefPtr<ComputedStyle> base,
                                       const StyleResolver& resolve) {
-    const bool wants = !base->transitions.empty() || !base->animation.empty();
+    static const Atom transitionEnd("transitionend");
+    static const Atom animationEnd("animationend");
+
     auto it = states_.find(&element);
-    if (!wants && it == states_.end()) {
-        return base; // the common case: nothing animates here
-    }
     if (it == states_.end()) {
+        if (base->transitions.empty() && base->animation.empty()) {
+            return base; // the common case: nothing animates here
+        }
         it = states_.emplace(&element, ElementState{}).first;
+        // The class that declares a transition is often the one that changes the
+        // value too, so the style before it counts. Nothing moves out of
+        // `display: none`, though.
+        const ComputedStyle* before = element.computedStyle();
+        if (before && !before->isDisplayNone()) {
+            it->second.previousBase = RefPtr<const ComputedStyle>(before);
+        }
     }
     ElementState& state = it->second;
 
-    // A different description restarts the animation.
-    if (!(state.animation == base->animation)) {
+    // What the element is showing right now, before this frame's work.
+    RefPtr<const ComputedStyle> shown(element.computedStyle());
+    if (!shown) {
+        shown = RefPtr<const ComputedStyle>(base);
+    }
+    startTransitions(state, base, shown);
+    state.previousBase = RefPtr<const ComputedStyle>(base);
+
+    // The result is only a style of its own when something shows on top.
+    RefPtr<ComputedStyle> result;
+    const auto values = [&]() -> StyleValues& {
+        if (!result) {
+            result = makeRef<ComputedStyle>(static_cast<const StyleValues&>(*base));
+        }
+        return *result;
+    };
+
+    const auto found = base->animation.empty() ? keyframes_.end() : keyframes_.find(base->animation.name);
+    const bool missing = !base->animation.empty() && found == keyframes_.end();
+    if (!(state.animation == base->animation) || (state.keyframesMissing && !missing)) {
+        // A different description restarts the animation, and so does a style
+        // sheet that brings the keyframes it was waiting for.
         state.animation = base->animation;
         state.animationStart = now_;
         state.animationFinished = false;
     }
-
-    // What the element is showing right now, before this frame's work.
-    const StyleValues presentation = element.computedStyle() ? *element.computedStyle() : *base;
-    startTransitions(state, *base, presentation);
-    state.previousBase = *base;
-    state.hasPreviousBase = true;
-
-    StyleValues values = *base;
-    bool changed = applyAnimation(state, resolve, values);
-
-    // Transitions sit on top of the animation and of the cascade.
-    for (auto running = state.transitions.begin(); running != state.transitions.end();) {
-        const double elapsed = now_ - running->startTime;
-        if (elapsed < 0.0) {
-            // Still inside the delay: hold the value it started from.
-            blendProperty(running->property, running->from, running->from, 0.0f, values);
-            changed = true;
-            ++running;
-            continue;
+    state.keyframesMissing = missing;
+    if (missing) {
+        state.animationFinished = true; // or the view would never go idle again
+        if (reportedNames_.insert(state.animation.name).second) {
+            XGU_LOG_WARNING("css: there are no @keyframes named \"%s\"", state.animation.name.c_str());
         }
-        const float linear = running->durationSeconds > 0.0
-                                 ? static_cast<float>(std::min(1.0, elapsed / running->durationSeconds))
-                                 : 1.0f;
-        blendProperty(running->property, running->from, running->to, running->timing.evaluate(linear), values);
-        if (linear >= 1.0f) {
-            running = state.transitions.erase(running);
-            continue;
+    } else if (found != keyframes_.end()) {
+        const bool wasFinished = state.animationFinished;
+        if (const std::optional<float> offset = keyframeOffset(state)) {
+            applyKeyframes(found->second, *offset, state.animation.timing, *base, resolve, values());
         }
-        changed = true;
-        ++running;
+        if (state.animationFinished && !wasFinished) {
+            events_.push_back(AnimationEvent{RefPtr<dom::Element>(&element), animationEnd,
+                                             state.animation.name.string(),
+                                             double{state.animation.iterations} * state.animation.durationSeconds});
+        }
     }
 
-    const bool stillRunning =
-        !state.transitions.empty() || (!state.animation.empty() && !state.animationFinished);
-    if (stillRunning) {
+    // Transitions sit on top of the animation and of the cascade.
+    std::erase_if(state.transitions, [&](const RunningTransition& running) {
+        const double elapsed = now_ - running.startTime;
+        if (elapsed >= running.durationSeconds && elapsed >= 0.0) {
+            events_.push_back(AnimationEvent{RefPtr<dom::Element>(&element), transitionEnd,
+                                             std::string(propertyName(running.property)), running.durationSeconds});
+            return true; // the cascade already has the final value
+        }
+        if (elapsed < 0.0) {
+            copyProperty(running.property, *running.from, values()); // waiting out the delay
+        } else {
+            const auto linear = static_cast<float>(elapsed / running.durationSeconds);
+            blendProperty(running.property, *running.from, *running.to, running.timing.evaluate(linear), values());
+        }
+        return false;
+    });
+
+    if (!state.transitions.empty() || (!state.animation.empty() && !state.animationFinished)) {
         running_.insert(&element);
     } else {
         running_.erase(&element);
@@ -221,13 +262,7 @@ RefPtr<ComputedStyle> Animator::apply(dom::Element& element, RefPtr<ComputedStyl
             states_.erase(it);
         }
     }
-
-    if (!changed) {
-        return base;
-    }
-    auto result = makeRef<ComputedStyle>();
-    result->setValues(values);
-    return result;
+    return result ? result : base;
 }
 
 } // namespace xgu::css

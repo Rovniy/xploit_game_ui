@@ -1,17 +1,16 @@
 #pragma once
 
 #include "css/ComputedStyle.h"
+#include "dom/Element.h"
 #include "layout/Rect.h"
 #include "text/InlineContent.h"
 
 #include <yoga/Yoga.h>
 
+#include <array>
 #include <memory>
+#include <utility>
 #include <vector>
-
-namespace xgu::dom {
-class Element;
-}
 
 namespace xgu::layout {
 
@@ -23,31 +22,42 @@ enum class BoxKind : uint8_t {
 };
 
 // One box of the layout tree. Owned by its parent; the root is owned by
-// LayoutTree. Every box has a Yoga node except the ones inside an inline
-// formatting context, which the paragraph positions instead.
+// LayoutEngine.
+//
+// A box keeps its element alive and reads the element's style live, so a script
+// that removes nodes between two layouts leaves stale boxes behind but never a
+// dangling pointer.
 class LayoutBox {
 public:
-    LayoutBox(BoxKind kind, dom::Element* element, const css::ComputedStyle* style);
+    // `element` is the element the box belongs to; for an anonymous inline box,
+    // the one whose children it shows. `units` is what rem and the viewport
+    // units mean; it belongs to the layout engine and outlives the box.
+    LayoutBox(BoxKind kind, dom::Element& element, YGConfigRef config, const css::LengthContext& units);
     ~LayoutBox();
 
     LayoutBox(const LayoutBox&) = delete;
     LayoutBox& operator=(const LayoutBox&) = delete;
 
     BoxKind kind() const { return kind_; }
+    bool isAnonymous() const { return kind_ == BoxKind::InlineContext; }
     // Null for anonymous boxes.
-    dom::Element* element() const { return element_; }
-    const css::ComputedStyle* style() const { return style_; }
-    void setStyle(const css::ComputedStyle* style) { style_ = style; }
-
-    const css::ComputedStyle* styleUsedForText() const { return styleUsedForText_; }
-    void setStyleUsedForText(const css::ComputedStyle* style) { styleUsedForText_ = style; }
+    dom::Element* element() const { return isAnonymous() ? nullptr : owner_.get(); }
+    // The element whose style applies and whose children are laid out here.
+    dom::Element& owner() const { return *owner_; }
+    const css::ComputedStyle* style() const { return owner_->computedStyle(); }
+    // Resolves the lengths of this box's style.
+    css::LengthContext lengthContext() const;
 
     YGNodeRef yogaNode() const { return yogaNode_; }
 
     LayoutBox* parent() const { return parent_; }
     const std::vector<std::unique_ptr<LayoutBox>>& children() const { return children_; }
     LayoutBox& addChild(std::unique_ptr<LayoutBox> child);
-    void clearChildren();
+    // Hands the children over so they can be given back with addChild(). Yoga
+    // keeps the old list until syncLayoutChildren() replaces it in one go, and
+    // what it measured for the children that stay remains valid.
+    std::vector<std::unique_ptr<LayoutBox>> takeChildren() { return std::exchange(children_, {}); }
+    void syncLayoutChildren();
 
     // Frames in document coordinates (CSS px), filled after layout.
     const Rect& borderBox() const { return borderBox_; }
@@ -63,8 +73,21 @@ public:
         paddingEdges_ = padding;
     }
 
+    // Everything the box and its descendants cover, in document coordinates,
+    // without transforms and without what a scroll container hides.
+    const Rect& overflowRect() const { return overflowRect_; }
+    void setOverflowRect(const Rect& rect) { overflowRect_ = rect; }
+
+    // --- inline formatting context -------------------------------------------
     text::InlineContent* inlineContent() const { return inlineContent_.get(); }
     text::InlineContent& ensureInlineContent();
+    // The children of owner() an anonymous box shows: [begin, end).
+    size_t inlineBegin() const { return inlineBegin_; }
+    size_t inlineEnd() const { return inlineEnd_; }
+    void setInlineRange(size_t begin, size_t end) {
+        inlineBegin_ = begin;
+        inlineEnd_ = end;
+    }
 
     // Atomic inlines (an <img>, a button, an inline-block) inside this inline
     // formatting context. They are NOT Yoga children: a node with a measure
@@ -72,13 +95,55 @@ public:
     LayoutBox& addAtomicInline(std::unique_ptr<LayoutBox> box);
     const std::vector<std::unique_ptr<LayoutBox>>& atomicInlines() const { return atomicInlines_; }
 
-    // Where this box landed on screen the last time it was painted, in device
-    // pixels. The painter compares it with the new one to work out what part of
-    // the surface has to be redrawn.
+    // --- detached layout ------------------------------------------------------
+    // Yoga lays a tree out as a whole. A box that takes part in its parent's
+    // paint order but not in its layout, such as an atomic inline or a fixed
+    // box, hangs off a root node of its own that stands for its containing block.
+    void detachLayout(YGConfigRef config);
+    YGNodeRef layoutRoot() const { return layoutRoot_; }
+
+    // --- invalidation ---------------------------------------------------------
+    // What the next layout has to do with this box. A new box needs its style.
+    enum Pending : uint8_t {
+        kPendingNone = 0,
+        kPendingStyle = 1 << 0,    // copy the style into the Yoga node
+        kPendingChildren = 1 << 1, // build the child boxes again
+        kPendingText = 1 << 2,     // collect and shape the text again
+    };
+    void request(uint8_t pending) { pending_ = static_cast<uint8_t>(pending_ | pending); }
+    bool isPending(uint8_t mask) const { return (pending_ & mask) != 0; }
+    uint8_t takePending(uint8_t mask = 0xFF) {
+        const uint8_t pending = pending_ & mask;
+        pending_ = static_cast<uint8_t>(pending_ & ~mask);
+        return pending;
+    }
+
+    // The position Yoga gave this box, before it was rounded to device pixels.
+    // Lets a layout skip a subtree that neither changed nor moved.
+    float layoutX() const { return layoutX_; }
+    float layoutY() const { return layoutY_; }
+    void setLayoutPosition(float x, float y) {
+        layoutX_ = x;
+        layoutY_ = y;
+    }
+
+    // --- damage ---------------------------------------------------------------
+    // Asks for this box alone to be painted again. An anonymous box has no
+    // element whose dirty bits could say so.
+    void requestRepaint() { repaint_ = true; }
+    bool takeRepaint() { return std::exchange(repaint_, false); }
+    // Where this box landed the last time it was painted, in device pixels: the
+    // whole of it, and the part that was visible through the clips around it.
+    // The painter compares them with the new ones to work out what part of the
+    // surface has to be redrawn.
+    const Rect& lastPaintedPosition() const { return lastPaintedPosition_; }
     const Rect& lastPaintedBounds() const { return lastPaintedBounds_; }
-    void setLastPaintedBounds(const Rect& bounds) { lastPaintedBounds_ = bounds; }
     bool hasPaintedBefore() const { return paintedBefore_; }
-    void markPainted() { paintedBefore_ = true; }
+    void markPainted(const Rect& position, const Rect& visible) {
+        lastPaintedPosition_ = position;
+        lastPaintedBounds_ = visible;
+        paintedBefore_ = true;
+    }
 
     // --- scrolling -----------------------------------------------------------
     // How far the content is scrolled, in CSS pixels. Applied when painting and
@@ -110,25 +175,31 @@ public:
 
 private:
     BoxKind kind_;
-    dom::Element* element_ = nullptr;
-    const css::ComputedStyle* style_ = nullptr;
-    // The style the inline runs were shaped from; when it no longer matches
-    // style_ the element restyled and the paragraph has to be rebuilt.
-    const css::ComputedStyle* styleUsedForText_ = nullptr;
+    bool repaint_ = false;
+    RefPtr<dom::Element> owner_;
+    const css::LengthContext* units_;
     YGNodeRef yogaNode_ = nullptr;
+    YGNodeRef layoutRoot_ = nullptr;
     LayoutBox* parent_ = nullptr;
     std::vector<std::unique_ptr<LayoutBox>> children_;
     Rect borderBox_;
+    Rect overflowRect_;
     std::array<float, 4> borderEdges_{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<float, 4> paddingEdges_{0.0f, 0.0f, 0.0f, 0.0f};
     std::unique_ptr<text::InlineContent> inlineContent_;
+    size_t inlineBegin_ = 0;
+    size_t inlineEnd_ = 0;
     std::vector<std::unique_ptr<LayoutBox>> atomicInlines_;
+    uint8_t pending_ = kPendingStyle;
+    float layoutX_ = 0.0f;
+    float layoutY_ = 0.0f;
     float intrinsicWidth_ = 0.0f;
     float intrinsicHeight_ = 0.0f;
     float scrollLeft_ = 0.0f;
     float scrollTop_ = 0.0f;
     float scrollWidth_ = 0.0f;
     float scrollHeight_ = 0.0f;
+    Rect lastPaintedPosition_;
     Rect lastPaintedBounds_;
     bool paintedBefore_ = false;
 };

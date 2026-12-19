@@ -1,7 +1,8 @@
 #include "text/InlineContent.h"
 
 #include "core/Log.h"
-#include "dom/Element.h"
+#include "dom/Document.h"
+#include "dom/TextControl.h"
 #include "text/FontManager.h"
 
 #include <include/core/SkCanvas.h>
@@ -12,7 +13,13 @@
 #include <modules/skparagraph/include/TextStyle.h>
 
 #include <algorithm>
-#include <cctype>
+#include <cmath>
+#include <limits>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 namespace xgu::text {
 namespace {
@@ -86,79 +93,89 @@ TextAlign toTextAlign(css::TextAlign align) {
     return TextAlign::kLeft;
 }
 
-// Collects text runs from the inline descendants of `container`.
-// Walks the inline content, appending text and recording where each atomic
-// inline sits. The traversal must match LayoutEngine::collectAtomicInlines
-// exactly, because the Nth offset recorded here belongs to the Nth placeholder
-// that collected.
-void collectRuns(const dom::Node& node, const css::StyleValues& inheritedStyle, std::string& text,
-                 std::vector<std::pair<size_t, css::StyleValues>>& runStarts, std::vector<size_t>& atomicOffsets,
-                 bool& lastWasSpace) {
-    for (size_t i = 0; i < node.childCount(); ++i) {
-        const dom::Node* child = node.childAt(i);
-        if (child->isComment()) {
-            continue;
-        }
-        if (child->isText()) {
-            const auto& data = static_cast<const dom::CharacterData*>(child)->data();
-            std::string piece = applyTextTransform(data, inheritedStyle.textTransform);
-            piece = processWhiteSpace(piece, inheritedStyle.whiteSpace, lastWasSpace, false);
-            if (piece.empty()) {
-                continue;
-            }
-            lastWasSpace = isHtmlSpace(piece.back());
-            runStarts.emplace_back(text.size(), inheritedStyle);
-            text += piece;
-            continue;
-        }
-        if (!child->isElement()) {
-            continue;
-        }
-        const auto& element = static_cast<const dom::Element&>(*child);
-        const css::ComputedStyle* style = element.computedStyle();
-        if (!style || style->display == css::Display::None) {
-            continue;
-        }
-        if (style->display != css::Display::Inline) {
-            // An atomic inline: remember where it belongs in the text so the
-            // paragraph can place its placeholder in document order.
-            atomicOffsets.push_back(text.size());
-            lastWasSpace = false; // a box is not collapsible white space
-            continue;
-        }
-        collectRuns(element, *style, text, runStarts, atomicOffsets, lastWasSpace);
+// Case mapping for every script, not just ASCII: a menu in Greek or Cyrillic is
+// uppercased like an English one. Windows maps one code unit to one code unit,
+// so a sharp s stays as it is.
+void mapCase(std::u16string& text, size_t start, size_t length, bool upper) {
+    if (length == 0) {
+        return;
+    }
+    std::wstring mapped(length, L'\0');
+    const int written = LCMapStringEx(LOCALE_NAME_INVARIANT,
+                                      (upper ? LCMAP_UPPERCASE : LCMAP_LOWERCASE) | LCMAP_LINGUISTIC_CASING,
+                                      reinterpret_cast<const wchar_t*>(text.data() + start), static_cast<int>(length),
+                                      mapped.data(), static_cast<int>(length), nullptr, nullptr, 0);
+    if (written == static_cast<int>(length)) {
+        std::copy(mapped.begin(), mapped.end(), text.begin() + static_cast<ptrdiff_t>(start));
     }
 }
 
+PlaceholderAlignment toPlaceholderAlignment(css::VerticalAlign align) {
+    switch (align) {
+    case css::VerticalAlign::Baseline:
+        return PlaceholderAlignment::kBaseline;
+    case css::VerticalAlign::Top:
+        return PlaceholderAlignment::kTop;
+    case css::VerticalAlign::Middle:
+        return PlaceholderAlignment::kMiddle;
+    case css::VerticalAlign::Bottom:
+        return PlaceholderAlignment::kBottom;
+    }
+    return PlaceholderAlignment::kBaseline;
+}
+
+size_t utf16Units(std::string_view utf8) {
+    size_t units = 0;
+    for (const char c : utf8) {
+        const auto byte = static_cast<unsigned char>(c);
+        if ((byte & 0xC0) == 0x80) {
+            continue; // continuation byte
+        }
+        units += byte >= 0xF0 ? 2 : 1; // outside the BMP takes a surrogate pair
+    }
+    return units;
+}
+
+// A line is never laid out wider than this; skparagraph works in floats and
+// loses pixels far away from the origin.
+constexpr float kUnboundedWidth = 1.0e6f;
+
 } // namespace
 
+InlineRole inlineRole(const dom::Element& element) {
+    const css::ComputedStyle* style = element.computedStyle();
+    if (!style || style->display == css::Display::None) {
+        return InlineRole::Hidden;
+    }
+    if (style->position == css::PositionType::Absolute || style->position == css::PositionType::Fixed) {
+        return InlineRole::OutOfFlow;
+    }
+    const bool flows = style->display == css::Display::Inline || style->display == css::Display::Contents;
+    if (flows && element.knownTag() != html::HtmlTag::Img && !element.isTextControl()) {
+        return InlineRole::Text;
+    }
+    return InlineRole::Atomic;
+}
+
 std::string applyTextTransform(std::string_view text, css::TextTransform transform) {
-    if (transform == css::TextTransform::None) {
+    if (transform == css::TextTransform::None || text.empty()) {
         return std::string(text);
     }
-    std::string result(text);
-    // ASCII-only transform; full Unicode casing is out of scope for the MVP.
-    bool atWordStart = true;
-    for (char& c : result) {
-        const unsigned char u = static_cast<unsigned char>(c);
-        switch (transform) {
-        case css::TextTransform::Uppercase:
-            c = static_cast<char>(std::toupper(u));
-            break;
-        case css::TextTransform::Lowercase:
-            c = static_cast<char>(std::tolower(u));
-            break;
-        case css::TextTransform::Capitalize:
-            if (atWordStart) {
-                c = static_cast<char>(std::toupper(u));
+    std::u16string units = dom::utf8ToUtf16(text);
+    if (transform == css::TextTransform::Capitalize) {
+        bool atWordStart = true;
+        for (size_t i = 0; i < units.size(); ++i) {
+            const char16_t c = units[i];
+            const bool space = c < 0x80 && isHtmlSpace(static_cast<char>(c));
+            if (atWordStart && !space) {
+                mapCase(units, i, 1, true);
             }
-            atWordStart = isHtmlSpace(c);
-            break;
-        case css::TextTransform::None:
-            break;
+            atWordStart = space;
         }
+    } else {
+        mapCase(units, 0, units.size(), transform == css::TextTransform::Uppercase);
     }
-    return result;
+    return dom::utf16ToUtf8(units);
 }
 
 std::string processWhiteSpace(std::string_view text, css::WhiteSpace mode, bool trimLeading, bool trimTrailing) {
@@ -203,95 +220,234 @@ std::string processWhiteSpace(std::string_view text, css::WhiteSpace mode, bool 
 InlineContent::InlineContent() = default;
 InlineContent::~InlineContent() = default;
 
-void InlineContent::build(const dom::Element& container, const css::ComputedStyle& containerStyle,
-                          std::vector<InlinePlaceholder> placeholders) {
-    text_.clear();
-    runs_.clear();
-    placeholders_ = std::move(placeholders);
-    containerStyle_ = containerStyle;
-
-    std::vector<std::pair<size_t, css::StyleValues>> runStarts;
-    std::vector<size_t> atomicOffsets;
-    bool lastWasSpace = true; // leading white space of a block is dropped
-    collectRuns(container, containerStyle, text_, runStarts, atomicOffsets, lastWasSpace);
-
-    // Trailing collapsible space at the end of a block is dropped too.
-    if (containerStyle.whiteSpace == css::WhiteSpace::Normal ||
-        containerStyle.whiteSpace == css::WhiteSpace::NoWrap) {
-        while (!text_.empty() && text_.back() == ' ') {
-            text_.pop_back();
-        }
+bool InlineContent::wraps() const {
+    if (literal_) {
+        return containerStyle_ && containerStyle_->whiteSpace == css::WhiteSpace::PreWrap;
     }
+    return !containerStyle_ || (containerStyle_->whiteSpace != css::WhiteSpace::NoWrap &&
+                                containerStyle_->whiteSpace != css::WhiteSpace::Pre);
+}
 
-    for (size_t i = 0; i < runStarts.size(); ++i) {
-        const size_t start = runStarts[i].first;
-        if (start >= text_.size()) {
+void InlineContent::addText(dom::Element& source, std::string_view text) {
+    Item item;
+    item.start = text_.size();
+    item.length = text.size();
+    item.source = &source;
+    item.style = source.computedStyleRef();
+    text_ += text;
+    items_.push_back(std::move(item));
+}
+
+void InlineContent::addEdge(dom::Element& source, float width) {
+    InlinePlaceholder edge;
+    edge.width = width;
+    Item item;
+    item.placeholder = static_cast<int>(placeholders_.size());
+    item.source = &source;
+    item.style = source.computedStyleRef();
+    placeholders_.push_back(edge);
+    items_.push_back(std::move(item));
+}
+
+void InlineContent::collect(dom::Element& parent, size_t begin, size_t end, const css::LengthContext& context,
+                            const Delegate& delegate, bool& lastWasSpace) {
+    const css::ComputedStyle& style = *parent.computedStyle();
+    for (size_t i = begin; i < end && i < parent.childCount(); ++i) {
+        dom::Node* child = parent.childAt(i);
+        if (child->isText()) {
+            const auto& data = static_cast<const dom::CharacterData*>(child)->data();
+            std::string piece = applyTextTransform(data, style.textTransform);
+            piece = processWhiteSpace(piece, style.whiteSpace, lastWasSpace, false);
+            if (!piece.empty()) {
+                lastWasSpace = isHtmlSpace(piece.back());
+                addText(parent, piece);
+            }
+            continue;
+        }
+        if (!child->isElement()) {
+            continue;
+        }
+        auto& element = static_cast<dom::Element&>(*child);
+        switch (inlineRole(element)) {
+        case InlineRole::Hidden:
+            break;
+        case InlineRole::OutOfFlow:
+            if (delegate.outOfFlow) {
+                delegate.outOfFlow(element);
+            }
+            break;
+        case InlineRole::Atomic: {
+            layout::LayoutBox* box = delegate.atomicInline ? delegate.atomicInline(element) : nullptr;
+            if (!box) {
+                break;
+            }
+            InlinePlaceholder placeholder;
+            placeholder.box = box;
+            Item item;
+            item.placeholder = static_cast<int>(placeholders_.size());
+            item.source = &element;
+            item.style = element.computedStyleRef();
+            placeholders_.push_back(placeholder);
+            items_.push_back(std::move(item));
+            lastWasSpace = false; // a box is not collapsible white space
             break;
         }
-        const size_t end = (i + 1 < runStarts.size()) ? std::min(runStarts[i + 1].first, text_.size()) : text_.size();
-        if (end > start) {
-            runs_.push_back(Run{start, end - start, runStarts[i].second});
+        case InlineRole::Text: {
+            if (element.knownTag() == html::HtmlTag::Br) {
+                addText(parent, "\n");
+                lastWasSpace = true; // the next line starts without one
+                break;
+            }
+            const css::ComputedStyle& childStyle = *element.computedStyle();
+            css::LengthContext own = context;
+            own.fontSize = childStyle.fontSize;
+            const auto px = [&](const css::Length& length) {
+                return std::max(0.0f, css::resolveLength(length, own, 0.0f));
+            };
+            const size_t index = elements_.size();
+            elements_.emplace_back();
+            InlineElement entry;
+            entry.element = &element;
+            entry.first = items_.size();
+            entry.marginBefore = px(childStyle.margin[css::kLeft]);
+            entry.marginAfter = px(childStyle.margin[css::kRight]);
+            entry.paddingTop = px(childStyle.padding[css::kTop]) + childStyle.borderWidth[css::kTop];
+            entry.paddingBottom = px(childStyle.padding[css::kBottom]) + childStyle.borderWidth[css::kBottom];
+            const float before =
+                entry.marginBefore + px(childStyle.padding[css::kLeft]) + childStyle.borderWidth[css::kLeft];
+            const float after =
+                entry.marginAfter + px(childStyle.padding[css::kRight]) + childStyle.borderWidth[css::kRight];
+            if (before > 0.0f) {
+                entry.hasEdgeBefore = true;
+                addEdge(element, before);
+            }
+            collect(element, 0, element.childCount(), context, delegate, lastWasSpace);
+            if (after > 0.0f) {
+                entry.hasEdgeAfter = true;
+                addEdge(element, after);
+            }
+            entry.last = items_.size();
+            elements_[index] = std::move(entry);
+            break;
+        }
         }
     }
+}
 
-    // Tie each placeholder to its position in the text; anything the walk did
-    // not see keeps the end of the paragraph.
-    for (size_t i = 0; i < placeholders_.size(); ++i) {
-        placeholders_[i].textOffset = i < atomicOffsets.size() ? atomicOffsets[i] : text_.size();
+void InlineContent::trimTrailingSpace() {
+    // The space at the end of a block is dropped. Only an atomic inline stops
+    // the search: the edge of an inline element is not content.
+    for (auto item = items_.rbegin(); item != items_.rend(); ++item) {
+        if (item->placeholder >= 0) {
+            if (placeholders_[static_cast<size_t>(item->placeholder)].box) {
+                return;
+            }
+            continue;
+        }
+        const css::WhiteSpace mode = item->style->whiteSpace;
+        if (mode != css::WhiteSpace::Normal && mode != css::WhiteSpace::NoWrap) {
+            return;
+        }
+        while (item->length > 0 && text_[item->start + item->length - 1] == ' ') {
+            --item->length;
+        }
+        if (item->length > 0) {
+            // Nothing but dropped spaces can follow in text_.
+            text_.resize(item->start + item->length);
+            return;
+        }
+    }
+    text_.clear();
+}
+
+void InlineContent::build(dom::Element& container, size_t begin, size_t end, const css::LengthContext& context,
+                          const Delegate& delegate) {
+    text_.clear();
+    items_.clear();
+    elements_.clear();
+    placeholders_.clear();
+    literal_ = false;
+    containerStyle_ = container.computedStyleRef();
+    if (containerStyle_) {
+        bool lastWasSpace = true; // leading white space of a block is dropped
+        collect(container, begin, end, context, delegate, lastWasSpace);
+        trimTrailingSpace();
     }
     invalidate();
 }
 
-void InlineContent::setPlaceholderSizes(const std::vector<InlinePlaceholder>& sizes) {
-    bool changed = sizes.size() != placeholders_.size();
-    for (size_t i = 0; i < sizes.size() && i < placeholders_.size(); ++i) {
-        if (placeholders_[i].width != sizes[i].width || placeholders_[i].height != sizes[i].height ||
-            placeholders_[i].box != sizes[i].box) {
-            changed = true;
-        }
+void InlineContent::buildLiteral(dom::Element& control, std::string utf8) {
+    containerStyle_ = control.computedStyleRef();
+    text_.clear();
+    items_.clear();
+    elements_.clear();
+    placeholders_.clear();
+    literal_ = true;
+    if (!utf8.empty()) {
+        addText(control, utf8);
     }
-    if (!changed) {
+    invalidate();
+}
+
+void InlineContent::setPlaceholder(const layout::LayoutBox& box, float width, float height, float baseline,
+                                   css::VerticalAlign align) {
+    for (InlinePlaceholder& placeholder : placeholders_) {
+        if (placeholder.box != &box) {
+            continue;
+        }
+        if (placeholder.width != width || placeholder.height != height || placeholder.baseline != baseline ||
+            placeholder.align != align) {
+            placeholder.width = width;
+            placeholder.height = height;
+            placeholder.baseline = baseline;
+            placeholder.align = align;
+            invalidate();
+        }
         return;
     }
-    // Only the measured size and the box change here; the text offset was
-    // recorded by build() and the caller does not know it.
-    const size_t common = std::min(sizes.size(), placeholders_.size());
-    std::vector<InlinePlaceholder> updated = sizes;
-    for (size_t i = 0; i < common; ++i) {
-        updated[i].textOffset = placeholders_[i].textOffset;
-    }
-    for (size_t i = common; i < updated.size(); ++i) {
-        updated[i].textOffset = text_.size();
-    }
-    placeholders_ = std::move(updated);
-    invalidate();
 }
 
-InlineContent::Outsets InlineContent::shadowOutsets() const {
+InlineContent::Outsets InlineContent::paintOutsets(float boxWidth, float boxHeight) const {
     Outsets outsets;
     const auto grow = [&](const css::StyleValues& style) {
+        // Italics, swashes, underlines and tight line heights all put ink
+        // outside the line; a third of an em covers them.
+        const float ink = style.fontSize * 0.35f;
+        outsets.left = std::max(outsets.left, ink);
+        outsets.right = std::max(outsets.right, ink);
+        outsets.top = std::max(outsets.top, ink);
+        outsets.bottom = std::max(outsets.bottom, ink);
         for (const css::TextShadow& shadow : style.textShadow) {
-            outsets.left = std::max(outsets.left, shadow.blur - shadow.offsetX);
-            outsets.right = std::max(outsets.right, shadow.blur + shadow.offsetX);
-            outsets.top = std::max(outsets.top, shadow.blur - shadow.offsetY);
-            outsets.bottom = std::max(outsets.bottom, shadow.blur + shadow.offsetY);
+            outsets.left = std::max(outsets.left, shadow.blur - shadow.offsetX + ink);
+            outsets.right = std::max(outsets.right, shadow.blur + shadow.offsetX + ink);
+            outsets.top = std::max(outsets.top, shadow.blur - shadow.offsetY + ink);
+            outsets.bottom = std::max(outsets.bottom, shadow.blur + shadow.offsetY + ink);
         }
     };
-    grow(containerStyle_);
-    for (const Run& run : runs_) {
-        grow(run.style);
+    for (const Item& item : items_) {
+        if (item.placeholder < 0 && item.style) {
+            grow(*item.style);
+        }
     }
+    for (const InlineElement& element : elements_) {
+        outsets.top = std::max(outsets.top, element.paddingTop);
+        outsets.bottom = std::max(outsets.bottom, element.paddingBottom);
+    }
+    outsets.right += std::max(0.0f, lineExtent_ - boxWidth);
+    outsets.bottom += std::max(0.0f, paragraphHeight_ - boxHeight);
     return outsets;
 }
 
 void InlineContent::invalidate() {
     paragraph_.reset();
     laidOutWidth_ = -1.0f;
+    naturalWidth_ = -1.0f;
+    baselineWidth_ = -1.0f;
     dirty_ = true;
 }
 
 void InlineContent::ensureParagraph() {
-    if (paragraph_ && !dirty_) {
+    if ((paragraph_ && !dirty_) || !containerStyle_) {
         return;
     }
     sk_sp<FontCollection> fonts = FontManager::instance().fontCollection();
@@ -301,13 +457,12 @@ void InlineContent::ensureParagraph() {
     }
 
     ParagraphStyle paragraphStyle;
-    paragraphStyle.setTextAlign(toTextAlign(containerStyle_.textAlign));
-    paragraphStyle.setTextStyle(toTextStyle(containerStyle_));
-    if (containerStyle_.whiteSpace == css::WhiteSpace::NoWrap ||
-        containerStyle_.whiteSpace == css::WhiteSpace::Pre) {
+    paragraphStyle.setTextAlign(toTextAlign(containerStyle_->textAlign));
+    paragraphStyle.setTextStyle(toTextStyle(*containerStyle_));
+    paragraphStyle.setReplaceTabCharacters(true);
+    if (!literal_ && containerStyle_->whiteSpace == css::WhiteSpace::NoWrap &&
+        containerStyle_->textOverflow == css::TextOverflow::Ellipsis) {
         paragraphStyle.setMaxLines(1);
-    }
-    if (containerStyle_.textOverflow == css::TextOverflow::Ellipsis) {
         paragraphStyle.setEllipsis(SkString("\xE2\x80\xA6"));
     }
 
@@ -317,46 +472,31 @@ void InlineContent::ensureParagraph() {
         return;
     }
 
-    // Text and atomic inlines are emitted in document order, merged on the byte
-    // offset each placeholder recorded.
-    size_t placeholderIndex = 0;
-    const auto emitPlaceholdersUpTo = [&](size_t offset) {
-        while (placeholderIndex < placeholders_.size() && placeholders_[placeholderIndex].textOffset <= offset) {
-            const InlinePlaceholder& placeholder = placeholders_[placeholderIndex];
-            PlaceholderStyle style(placeholder.width, placeholder.height, PlaceholderAlignment::kBaseline,
-                                   TextBaseline::kAlphabetic, 0.0f);
-            builder->addPlaceholder(style);
-            ++placeholderIndex;
+    size_t position = 0;
+    for (Item& item : items_) {
+        item.paragraphStart = position;
+        if (item.placeholder >= 0) {
+            const InlinePlaceholder& placeholder = placeholders_[static_cast<size_t>(item.placeholder)];
+            builder->addPlaceholder(PlaceholderStyle(placeholder.width, placeholder.height,
+                                                     toPlaceholderAlignment(placeholder.align), TextBaseline::kAlphabetic,
+                                                     placeholder.baseline));
+            item.paragraphLength = 1; // the object replacement character
+        } else {
+            const std::string_view piece = std::string_view(text_).substr(item.start, item.length);
+            builder->pushStyle(toTextStyle(*item.style));
+            builder->addText(piece.data(), piece.size());
+            builder->pop();
+            item.paragraphLength = utf16Units(piece);
         }
-    };
-
-    if (runs_.empty() && !text_.empty()) {
-        emitPlaceholdersUpTo(0);
-        builder->pushStyle(toTextStyle(containerStyle_));
-        builder->addText(text_.c_str(), text_.size());
-        builder->pop();
+        position += item.paragraphLength;
     }
-    for (const Run& run : runs_) {
-        emitPlaceholdersUpTo(run.start);
-        builder->pushStyle(toTextStyle(run.style));
-        builder->addText(text_.c_str() + run.start, run.length);
-        builder->pop();
-    }
-    emitPlaceholdersUpTo(text_.size());
 
     paragraph_ = builder->Build();
     dirty_ = false;
+    reshaped_ = true;
     laidOutWidth_ = -1.0f;
-}
-
-void InlineContent::buildLiteral(const css::ComputedStyle& containerStyle, std::string utf8) {
-    containerStyle_ = containerStyle;
-    // No white-space processing: a control shows exactly what it holds.
-    containerStyle_.whiteSpace = css::WhiteSpace::Pre;
-    text_ = std::move(utf8);
-    runs_.clear();
-    placeholders_.clear();
-    invalidate();
+    naturalWidth_ = -1.0f;
+    baselineWidth_ = -1.0f;
 }
 
 std::vector<layout::Rect> InlineContent::rectsForRange(size_t start, size_t end) {
@@ -408,29 +548,128 @@ size_t InlineContent::offsetAtPoint(float x, float y) {
     return static_cast<size_t>(std::max(0, position.position));
 }
 
-size_t InlineContent::utf16Length() const {
-    // The paragraph counts in UTF-16 code units; the text is stored as UTF-8.
-    size_t units = 0;
-    for (size_t i = 0; i < text_.size();) {
-        const auto byte = static_cast<unsigned char>(text_[i]);
-        const size_t length = byte < 0x80 ? 1 : (byte & 0xE0) == 0xC0 ? 2 : (byte & 0xF0) == 0xE0 ? 3 : 4;
-        units += length == 4 ? 2 : 1;
-        i += length;
+dom::Element* InlineContent::elementAtPoint(float x, float y) {
+    if (elements_.empty()) {
+        return nullptr; // plain text belongs to the block, whatever is hit
     }
-    return units;
+    // Children come after their parents, so the last match is the innermost.
+    for (auto element = elements_.rbegin(); element != elements_.rend(); ++element) {
+        for (const layout::Rect& rect : rectsForItems(*element)) {
+            if (rect.contains(x, y)) {
+                return element->element.get();
+            }
+        }
+    }
+    return nullptr;
 }
+
+bool InlineContent::contains(const dom::Element& element) const {
+    return std::any_of(elements_.begin(), elements_.end(),
+                       [&element](const InlineElement& candidate) { return candidate.element.get() == &element; });
+}
+
+std::vector<layout::Rect> InlineContent::rectsForElement(const dom::Element& element) {
+    for (const InlineElement& candidate : elements_) {
+        if (candidate.element.get() == &element) {
+            return rectsForItems(candidate);
+        }
+    }
+    return {};
+}
+
+std::vector<layout::Rect> InlineContent::rectsForItems(const InlineElement& element) {
+    // One entry per line. The edges are holes of zero height on the baseline,
+    // so a line only counts once it has text or a box in it.
+    struct Line {
+        layout::Rect rect;
+        bool solid = false;
+    };
+    std::vector<Line> lines;
+    const auto add = [&lines](const layout::Rect& rect, bool solid) {
+        if (!lines.empty()) {
+            Line& line = lines.back();
+            if (rect.y <= line.rect.bottom() && rect.bottom() >= line.rect.y && rect.right() >= line.rect.x) {
+                const float left = std::min(line.rect.x, rect.x);
+                const float right = std::max(line.rect.right(), rect.right());
+                const float top = !line.solid ? rect.y : solid ? std::min(line.rect.y, rect.y) : line.rect.y;
+                const float bottom = !line.solid ? rect.bottom()
+                                     : solid     ? std::max(line.rect.bottom(), rect.bottom())
+                                                 : line.rect.bottom();
+                line.rect = layout::Rect{left, top, right - left, bottom - top};
+                line.solid = line.solid || solid;
+                return;
+            }
+        }
+        lines.push_back(Line{rect, solid});
+    };
+
+    ensureParagraph();
+    if (!paragraph_ || laidOutWidth_ < 0.0f) {
+        return {};
+    }
+    for (size_t i = element.first; i < element.last && i < items_.size(); ++i) {
+        const Item& item = items_[i];
+        if (item.placeholder >= 0) {
+            const InlinePlaceholder& placeholder = placeholders_[static_cast<size_t>(item.placeholder)];
+            layout::Rect rect{placeholder.x, placeholder.y, placeholder.width, placeholder.height};
+            if (i == element.first && element.hasEdgeBefore) {
+                rect.x += element.marginBefore;
+                rect.width -= element.marginBefore;
+            } else if (i + 1 == element.last && element.hasEdgeAfter) {
+                rect.width -= element.marginAfter;
+            }
+            add(rect, placeholder.box != nullptr);
+            continue;
+        }
+        if (item.paragraphLength == 0) {
+            continue;
+        }
+        const std::vector<TextBox> boxes = paragraph_->getRectsForRange(
+            static_cast<unsigned>(item.paragraphStart),
+            static_cast<unsigned>(item.paragraphStart + item.paragraphLength), RectHeightStyle::kTight,
+            RectWidthStyle::kTight);
+        for (const TextBox& box : boxes) {
+            add(layout::Rect{box.rect.left(), box.rect.top(), box.rect.width(), box.rect.height()}, true);
+        }
+    }
+
+    std::vector<layout::Rect> result;
+    for (const Line& line : lines) {
+        if (line.solid) {
+            result.push_back(layout::Rect{line.rect.x, line.rect.y - element.paddingTop, line.rect.width,
+                                          line.rect.height + element.paddingTop + element.paddingBottom});
+        }
+    }
+    return result;
+}
+
+// The paragraph counts in UTF-16 code units; the text is stored as UTF-8.
+size_t InlineContent::utf16Length() const { return utf16Units(text_); }
 
 InlineContent::Size InlineContent::layout(float width) {
     ensureParagraph();
     if (!paragraph_) {
         return Size{0.0f, 0.0f};
     }
-    if (laidOutWidth_ == width) {
-        return lastSize_;
+    float target = std::clamp(width, 0.0f, kUnboundedWidth);
+    if (!wraps() && !paragraph_->didExceedMaxLines() && containerStyle_->textOverflow != css::TextOverflow::Ellipsis) {
+        // Lines that do not wrap run out of the box instead of losing their end,
+        // so the paragraph gets the width it needs. Never less than the box has:
+        // centred text still has to be centred in it.
+        if (naturalWidth_ < 0.0f) {
+            paragraph_->layout(kUnboundedWidth);
+            laidOutWidth_ = kUnboundedWidth;
+            naturalWidth_ = std::ceil(paragraph_->getMaxIntrinsicWidth()) + 1.0f;
+        }
+        target = std::max(target, naturalWidth_);
     }
-    paragraph_->layout(width);
-    laidOutWidth_ = width;
-    lastSize_ = Size{std::min(width, std::ceil(paragraph_->getLongestLine())), paragraph_->getHeight()};
+    if (laidOutWidth_ != target) {
+        paragraph_->layout(target);
+        laidOutWidth_ = target;
+    }
+    // A paragraph of nothing but line breaks has a longest line of -FLT_MAX.
+    lineExtent_ = std::max(std::ceil(paragraph_->getLongestLine()), 0.0f);
+    paragraphHeight_ = paragraph_->getHeight();
 
     // Record where the placeholders ended up so the boxes can be positioned.
     const std::vector<TextBox> boxes = paragraph_->getRectsForPlaceholders();
@@ -438,43 +677,21 @@ InlineContent::Size InlineContent::layout(float width) {
         placeholders_[i].x = boxes[i].rect.left();
         placeholders_[i].y = boxes[i].rect.top();
     }
-    return lastSize_;
+    return Size{std::min(std::max(width, 0.0f), lineExtent_), paragraphHeight_};
 }
 
-float InlineContent::maxIntrinsicWidth() {
-    ensureParagraph();
+float InlineContent::baselineAt(float width) {
+    layout(width);
     if (!paragraph_) {
         return 0.0f;
     }
-    if (laidOutWidth_ < 0.0f) {
-        paragraph_->layout(1.0e7f);
-        laidOutWidth_ = 1.0e7f;
-    }
-    return paragraph_->getMaxIntrinsicWidth();
-}
-
-float InlineContent::minIntrinsicWidth() {
-    ensureParagraph();
-    if (!paragraph_) {
-        return 0.0f;
-    }
-    if (laidOutWidth_ < 0.0f) {
-        paragraph_->layout(1.0e7f);
-        laidOutWidth_ = 1.0e7f;
-    }
-    return paragraph_->getMinIntrinsicWidth();
-}
-
-float InlineContent::firstBaseline() {
-    ensureParagraph();
-    if (!paragraph_) {
-        return 0.0f;
-    }
-    return paragraph_->getAlphabeticBaseline();
+    baseline_ = paragraph_->getAlphabeticBaseline();
+    baselineWidth_ = width;
+    return baseline_;
 }
 
 void InlineContent::paint(SkCanvas* canvas, float x, float y) {
-    if (!paragraph_ || !canvas) {
+    if (!paragraph_ || !canvas || laidOutWidth_ < 0.0f) {
         return;
     }
     paragraph_->paint(canvas, x, y);

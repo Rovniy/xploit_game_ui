@@ -1,5 +1,6 @@
 #include "dom/Element.h"
 
+#include "core/Log.h"
 #include "dom/Document.h"
 #include "dom/Serializer.h"
 #include "html/LexborHtmlParser.h"
@@ -51,7 +52,10 @@ std::vector<Atom> splitClasses(std::string_view value) {
 } // namespace
 
 Element::Element(Document* document, Atom tagName)
-    : Node(NodeType::Element, document), tagName_(tagName), knownTag_(html::tagFromAtom(tagName)) {}
+    : Node(NodeType::Element, document), tagName_(tagName), knownTag_(html::tagFromAtom(tagName)) {
+    // Born without a style, so the first pass that reaches it has to compute one.
+    markDirty(kDirtyStyleSelf);
+}
 
 std::string Element::nodeName() const {
     std::string upper = tagName_.string();
@@ -118,7 +122,22 @@ bool Element::toggleClass(std::string_view name) {
 
 bool Element::hasAttribute(const Atom& name) const { return getAttribute(name) != nullptr; }
 
+void Element::refreshStyleAttribute() const {
+    if (!styleAttributeStale_) {
+        return;
+    }
+    styleAttributeStale_ = false;
+    for (Attribute& attribute : attributes_) {
+        if (attribute.name == styleAttribute()) {
+            attribute.value = css::serializeDeclarations(*inlineStyle_);
+        }
+    }
+}
+
 const std::string* Element::getAttribute(const Atom& name) const {
+    if (name == styleAttribute()) {
+        refreshStyleAttribute();
+    }
     for (const Attribute& attribute : attributes_) {
         if (attribute.name == name) {
             return &attribute.value;
@@ -133,11 +152,15 @@ std::string Element::getAttributeOrEmpty(const Atom& name) const {
 }
 
 void Element::setAttribute(const Atom& name, std::string_view value) {
-    bool changed = true;
+    if (name == styleAttribute()) {
+        refreshStyleAttribute();
+    }
     bool found = false;
     for (Attribute& attribute : attributes_) {
         if (attribute.name == name) {
-            changed = attribute.value != value;
+            if (attribute.value == value) {
+                return;
+            }
             attribute.value.assign(value);
             found = true;
             break;
@@ -146,19 +169,25 @@ void Element::setAttribute(const Atom& name, std::string_view value) {
     if (!found) {
         attributes_.push_back(Attribute{name, std::string(value)});
     }
-    if (!changed) {
-        return;
-    }
+    attributeChanged(name, value);
+}
+
+void Element::attributeChanged(const Atom& name, std::string_view value) {
+    AttributeChange change{name};
+    std::vector<Atom> oldClasses;
+    const Atom oldId = id_;
     if (name == idAttribute()) {
         updateIdFromAttribute(value);
+        change.oldId = &oldId;
     } else if (name == classAttribute()) {
+        oldClasses = std::move(classes_);
         updateClassesFromAttribute(value);
+        change.oldClasses = &oldClasses;
     } else if (name == styleAttribute()) {
         updateInlineStyleFromAttribute(value);
     }
-    markDirty(kDirtyStyleSelf | kDirtyStyleChildren);
     if (Document* doc = document()) {
-        doc->notifyAttributeChanged(*this, name);
+        doc->notifyAttributeChanged(*this, change);
     }
 }
 
@@ -169,17 +198,10 @@ bool Element::removeAttribute(const Atom& name) {
         return false;
     }
     attributes_.erase(it);
-    if (name == idAttribute()) {
-        updateIdFromAttribute({});
-    } else if (name == classAttribute()) {
-        updateClassesFromAttribute({});
-    } else if (name == styleAttribute()) {
-        inlineStyle_.reset();
+    if (name == styleAttribute()) {
+        styleAttributeStale_ = false;
     }
-    markDirty(kDirtyStyleSelf | kDirtyStyleChildren);
-    if (Document* doc = document()) {
-        doc->notifyAttributeChanged(*this, name);
-    }
+    attributeChanged(name, {});
     return true;
 }
 
@@ -201,14 +223,15 @@ void Element::updateIdFromAttribute(std::string_view value) {
 void Element::updateClassesFromAttribute(std::string_view value) { classes_ = splitClasses(value); }
 
 void Element::updateInlineStyleFromAttribute(std::string_view value) {
-    if (syncingStyleAttribute_) {
-        return; // we wrote the attribute ourselves from the declarations
-    }
     if (value.empty()) {
         inlineStyle_.reset();
         return;
     }
-    inlineStyle_ = std::make_unique<css::DeclarationBlock>(css::parseDeclarationBlock(value));
+    std::vector<std::string> warnings;
+    inlineStyle_ = std::make_unique<css::DeclarationBlock>(css::parseDeclarationBlock(value, &warnings));
+    for (const std::string& warning : warnings) {
+        XGU_LOG_WARNING("style=\"\" of <%s>: %s", tagName().string().c_str(), warning.c_str());
+    }
 }
 
 css::DeclarationBlock& Element::ensureInlineStyle() {
@@ -219,13 +242,20 @@ css::DeclarationBlock& Element::ensureInlineStyle() {
 }
 
 void Element::syncInlineStyleAttribute() {
-    syncingStyleAttribute_ = true;
-    if (inlineStyle_ && !inlineStyle_->empty()) {
-        setAttribute(styleAttribute(), css::serializeDeclarations(*inlineStyle_));
-    } else {
+    if (!inlineStyle_ || inlineStyle_->empty()) {
         removeAttribute(styleAttribute());
+        return;
     }
-    syncingStyleAttribute_ = false;
+    const bool present = std::any_of(attributes_.begin(), attributes_.end(), [](const Attribute& attribute) {
+        return attribute.name == styleAttribute();
+    });
+    if (!present) {
+        attributes_.push_back(Attribute{styleAttribute(), {}});
+    }
+    styleAttributeStale_ = true;
+    if (Document* doc = document()) {
+        doc->notifyAttributeChanged(*this, AttributeChange{styleAttribute()});
+    }
 }
 
 void Element::didConnect() {
@@ -256,8 +286,11 @@ bool Element::setState(uint8_t bits, bool on) {
     if (updated == state_) {
         return false;
     }
+    const auto changed = static_cast<uint8_t>(state_ ^ updated);
     state_ = updated;
-    markDirty(kDirtyStyleSelf | kDirtyStyleChildren);
+    if (Document* doc = document()) {
+        doc->notifyStateChanged(*this, changed);
+    }
     return true;
 }
 
@@ -298,7 +331,7 @@ bool Element::setInnerHTML(std::string_view htmlText) {
     Node& target = templateContent() ? static_cast<Node&>(*templateContent()) : *this;
     target.removeAllChildren();
     while (Node* child = fragment->firstChild()) {
-        appendChild(*child);
+        target.appendChild(*child);
     }
     return true;
 }

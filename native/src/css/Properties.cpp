@@ -50,8 +50,10 @@ constexpr std::array<PropertyMeta, kPropertyCount> kProperties = {{
     {"border-bottom-right-radius", false, false},
     {"border-bottom-left-radius", false, false},
     {"box-sizing", false, true},
+    {"aspect-ratio", false, true},
     {"overflow-x", false, true},
     {"overflow-y", false, true},
+    {"vertical-align", false, true},
 
     {"flex-direction", false, true},
     {"flex-wrap", false, true},
@@ -70,6 +72,7 @@ constexpr std::array<PropertyMeta, kPropertyCount> kProperties = {{
     {"background-size", false, false},
     {"background-position", false, false},
     {"background-repeat", false, false},
+    {"object-fit", false, false},
     {"color", true, false},
     {"opacity", false, false},
     {"box-shadow", false, false},
@@ -94,13 +97,26 @@ constexpr std::array<PropertyMeta, kPropertyCount> kProperties = {{
     {"text-overflow", false, true},
 
     {"transition", false, false},
+    {"transition-property", false, false},
+    {"transition-duration", false, false},
+    {"transition-timing-function", false, false},
+    {"transition-delay", false, false},
     {"animation", false, false},
+    {"animation-name", false, false},
+    {"animation-duration", false, false},
+    {"animation-timing-function", false, false},
+    {"animation-delay", false, false},
+    {"animation-iteration-count", false, false},
+    {"animation-direction", false, false},
+    {"animation-fill-mode", false, false},
+
+    {"", true, false}, // Custom
 }};
 
 const std::unordered_map<std::string_view, PropertyId>& nameMap() {
     static const std::unordered_map<std::string_view, PropertyId>* map = [] {
         auto* result = new std::unordered_map<std::string_view, PropertyId>();
-        for (size_t i = 1; i < kProperties.size(); ++i) {
+        for (size_t i = 1; i < static_cast<size_t>(PropertyId::Custom); ++i) {
             result->emplace(kProperties[i].name, static_cast<PropertyId>(i));
         }
         return result;

@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -58,6 +59,9 @@ enum class FontStyle : uint8_t { Normal, Italic, Oblique };
 enum class BackgroundRepeat : uint8_t { Repeat, NoRepeat, RepeatX, RepeatY };
 enum class BackgroundSizeKind : uint8_t { Auto, Cover, Contain, Explicit };
 enum class PointerEvents : uint8_t { Auto, None };
+enum class ObjectFit : uint8_t { Fill, Contain, Cover, None, ScaleDown };
+// Where an atomic inline (an image, a button) sits on its line.
+enum class VerticalAlign : uint8_t { Baseline, Top, Middle, Bottom };
 
 enum TextDecorationLine : uint8_t {
     kDecorationNone = 0,
@@ -105,16 +109,45 @@ struct TextShadow {
 };
 
 // 2D affine transform as [a c e; b d f]; identity when `identity` is true.
+//
+// A percentage in translate() is a share of the border box, which only layout
+// knows, so it stays a coefficient: for a W x H border box the translation is
+// (e + ew * W + eh * H, f + fw * W + fh * H).
 struct Transform {
     float a = 1.0f, b = 0.0f, c = 0.0f, d = 1.0f, e = 0.0f, f = 0.0f;
+    float ew = 0.0f, eh = 0.0f, fw = 0.0f, fh = 0.0f;
     bool identity = true;
 
     void multiply(const Transform& other); // this = this * other
     bool operator==(const Transform& other) const {
         return identity == other.identity && a == other.a && b == other.b && c == other.c && d == other.d &&
-               e == other.e && f == other.f;
+               e == other.e && f == other.f && ew == other.ew && eh == other.eh && fw == other.fw &&
+               fh == other.fh;
     }
 };
+
+enum class TransformKind : uint8_t { Translate, Scale, Rotate, Skew, Matrix };
+
+// One function of a `transform` list. Painting only needs the composed matrix;
+// the list is kept because an animation has to blend function by function: the
+// matrices of rotate(0deg) and rotate(360deg) are the same.
+struct TransformOperation {
+    TransformKind kind = TransformKind::Translate;
+    // Translate: px. Scale: factors. Rotate: degrees in x. Skew: degrees.
+    float x = 0.0f;
+    float y = 0.0f;
+    // Translate only: the percentage part, 0.5 for 50%.
+    float xPercent = 0.0f;
+    float yPercent = 0.0f;
+    Transform matrix; // Matrix only
+
+    bool operator==(const TransformOperation& other) const {
+        return kind == other.kind && x == other.x && y == other.y && xPercent == other.xPercent &&
+               yPercent == other.yPercent && matrix == other.matrix;
+    }
+};
+
+Transform composeTransform(const std::vector<TransformOperation>& operations);
 
 struct BackgroundSize {
     BackgroundSizeKind kind = BackgroundSizeKind::Auto;
@@ -124,6 +157,28 @@ struct BackgroundSize {
     bool operator==(const BackgroundSize& other) const {
         return kind == other.kind && width == other.width && height == other.height;
     }
+};
+
+struct CustomProperty {
+    Atom name;         // with the leading "--"
+    std::string value; // var() already substituted
+    // False for a cycle or a reference to nothing: var() then uses its fallback.
+    bool valid = true;
+
+    bool operator==(const CustomProperty& other) const {
+        return name == other.name && value == other.value && valid == other.valid;
+    }
+};
+
+// The custom properties an element sees: its own on top of the parent's, so an
+// element that declares none shares the parent's object.
+struct CustomProperties {
+    std::shared_ptr<const CustomProperties> parent;
+    std::vector<CustomProperty> own;
+
+    // Null when the property is not set, or not valid.
+    const std::string* find(const Atom& name) const;
+    static bool equal(const CustomProperties* a, const CustomProperties* b);
 };
 
 // The resolved values themselves, kept in a plain struct so a style can be
@@ -148,8 +203,10 @@ struct StyleValues {
     std::array<Color, 4> borderColor{Color::black(), Color::black(), Color::black(), Color::black()};
     std::array<Length, 4> borderRadius{Length::zero(), Length::zero(), Length::zero(), Length::zero()};
     BoxSizing boxSizing = BoxSizing::ContentBox;
+    float aspectRatio = 0.0f; // width / height, 0 for auto
     Overflow overflowX = Overflow::Visible;
     Overflow overflowY = Overflow::Visible;
+    VerticalAlign verticalAlign = VerticalAlign::Baseline;
 
     // --- flex ---
     FlexDirection flexDirection = FlexDirection::Row;
@@ -171,10 +228,12 @@ struct StyleValues {
     BackgroundRepeat backgroundRepeat = BackgroundRepeat::Repeat;
     BackgroundSize backgroundSize;
     std::array<Length, 2> backgroundPosition{Length::percent(0.0f), Length::percent(0.0f)};
+    ObjectFit objectFit = ObjectFit::Fill;
     float opacity = 1.0f;
     std::vector<BoxShadow> boxShadow;
     Visibility visibility = Visibility::Visible;
-    Transform transform;
+    Transform transform; // always the composition of transformOperations
+    std::vector<TransformOperation> transformOperations;
     std::array<Length, 2> transformOrigin{Length::percent(50.0f), Length::percent(50.0f)};
     PointerEvents pointerEvents = PointerEvents::Auto;
     Atom cursor;
@@ -192,6 +251,9 @@ struct StyleValues {
     FontStyle fontStyle = FontStyle::Normal;
     // Resolved line height in px; <= 0 means "normal" (font metrics decide).
     float lineHeight = -1.0f;
+    // Set when line-height was a plain number. Children inherit the number and
+    // multiply it by their own font size; 0 means `lineHeight` is inherited.
+    float lineHeightFactor = 0.0f;
     float letterSpacing = 0.0f;
     TextAlign textAlign = TextAlign::Start;
     uint8_t textDecorationLine = kDecorationNone;
@@ -201,6 +263,9 @@ struct StyleValues {
     TextTransform textTransform = TextTransform::None;
     css::WhiteSpace whiteSpace = css::WhiteSpace::Normal;
     css::TextOverflow textOverflow = css::TextOverflow::Clip;
+
+    // Null when neither the element nor an ancestor declares any.
+    std::shared_ptr<const CustomProperties> customProperties;
 };
 
 // Fully resolved style of one element. Immutable once produced by StyleEngine;
@@ -226,15 +291,27 @@ public:
     bool clipsOverflow() const { return overflowX != Overflow::Visible || overflowY != Overflow::Visible; }
     float usedLineHeight() const { return lineHeight > 0.0f ? lineHeight : fontSize * 1.2f; }
 
+    // The computed value of a custom property ("--accent"), or null.
+    const std::string* customProperty(const Atom& name) const {
+        return customProperties ? customProperties->find(name) : nullptr;
+    }
+
     // Copies only the inherited properties from `parent`.
     void inheritFrom(const ComputedStyle& parent);
 
     // What changed between two styles, for invalidation.
     struct Diff {
+        // The element generates different boxes, or takes part in its parent's
+        // layout in another way: display, leaving or entering the flow.
+        bool boxes = false;
         bool layout = false; // needs a new layout pass
-        bool paint = false;  // repaint only
+        bool text = false;   // the text it contains has to be shaped or coloured again
+        bool paint = false;  // has to be redrawn
+        // Everything inside has to be redrawn with it, because it is composited,
+        // ordered or clipped together with the element.
+        bool paintSubtree = false;
         bool inheritedChanged = false;
-        bool any() const { return layout || paint || inheritedChanged; }
+        bool any() const { return boxes || layout || text || paint || paintSubtree || inheritedChanged; }
     };
     static Diff diff(const ComputedStyle& before, const ComputedStyle& after);
 

@@ -15,8 +15,9 @@ namespace xgu::paint {
 SkRect toSkRect(const layout::Rect& rect);
 
 // Rounded rectangle of `box`, shrunk by `inset` on every side when given (the
-// inner edge of a border).
-SkRRect roundedRect(const layout::Rect& box, const css::ComputedStyle& style, const float inset[4]);
+// inner edge of a border). `context` resolves the radii.
+SkRRect roundedRect(const layout::Rect& box, const css::ComputedStyle& style, const css::LengthContext& context,
+                    const float inset[4]);
 SkRRect borderBoxRRect(const layout::LayoutBox& box);
 SkRRect paddingBoxRRect(const layout::LayoutBox& box);
 

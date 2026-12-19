@@ -219,6 +219,23 @@ TEST(Dom, GetElementsByTagAndClass) {
     EXPECT_EQ(document->getElementsByClassName("nope").size(), 0u);
 }
 
+TEST(Dom, TheStyleAttributeFollowsTheInlineStyle) {
+    RefPtr<Document> document = makeDocument();
+    RefPtr<Element> div = document->createElement("div");
+    const Atom style("style");
+    div->setAttribute(style, "width:10px");
+    EXPECT_EQ(div->getAttributeOrEmpty(style), "width:10px") << "as it was written";
+
+    ASSERT_TRUE(css::setDeclaration(div->ensureInlineStyle(), "width", "20px", nullptr));
+    div->syncInlineStyleAttribute();
+    EXPECT_EQ(div->getAttributeOrEmpty(style), "width: 20px;");
+    EXPECT_NE(div->outerHTML().find("width: 20px"), std::string::npos);
+
+    css::removeDeclaration(div->ensureInlineStyle(), "width");
+    div->syncInlineStyleAttribute();
+    EXPECT_FALSE(div->hasAttribute(style));
+}
+
 TEST(Dom, ALabelKnowsItsControl) {
     RefPtr<Document> document = makeTree();
     RefPtr<Element> label = document->createElement("label");

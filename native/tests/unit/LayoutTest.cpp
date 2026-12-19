@@ -6,7 +6,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <memory>
+#include <vector>
 
 using namespace xgu;
 using namespace xgu::layout;
@@ -276,4 +278,140 @@ TEST_F(LayoutTest, ImageUsesItsAttributeSize) {
     load("<img id=\"i\" width=\"64\" height=\"32\">", "");
     EXPECT_FLOAT_EQ(frame("i").width, 64.0f);
     EXPECT_FLOAT_EQ(frame("i").height, 32.0f);
+}
+
+TEST_F(LayoutTest, BareTextInAFlexContainerIsAnItem) {
+    load("<div id='a'>PLAY</div>", "#a { display: flex; justify-content: center; align-items: center;"
+                                   "     width: 200px; height: 50px }");
+    ASSERT_EQ(box("a")->children().size(), 1u);
+    const LayoutBox& text = *box("a")->children()[0];
+    EXPECT_TRUE(text.isAnonymous());
+    EXPECT_GT(text.borderBox().width, 0.0f);
+    // Centred, whatever the font is.
+    EXPECT_NEAR(text.borderBox().x + text.borderBox().width / 2.0f, 100.0f, 1.0f);
+    EXPECT_NEAR(text.borderBox().y + text.borderBox().height / 2.0f, 25.0f, 1.0f);
+}
+
+TEST_F(LayoutTest, TextAroundABlockKeepsItsPlace) {
+    load("<div id='a'>before<div id='b'></div>after</div>", "#b { height: 20px }");
+    ASSERT_EQ(box("a")->children().size(), 3u);
+    const auto& children = box("a")->children();
+    EXPECT_EQ(children[0]->inlineContent()->text(), "before");
+    EXPECT_EQ(children[1].get(), box("b"));
+    EXPECT_EQ(children[2]->inlineContent()->text(), "after");
+    EXPECT_GE(frame("b").y, children[0]->borderBox().bottom() - 0.01f);
+    EXPECT_GE(children[2]->borderBox().y, frame("b").bottom() - 0.01f);
+}
+
+TEST_F(LayoutTest, WhiteSpaceBetweenBlocksMakesNoBox) {
+    load("<div id='a'>\n  <div id='b'></div>\n  <div id='c'></div>\n</div>", "");
+    EXPECT_EQ(box("a")->children().size(), 2u);
+}
+
+TEST_F(LayoutTest, APositionedElementDoesNotBreakTheTextAroundIt) {
+    load("<div id='a'>one <span id='p'></span>two</div>",
+         "#a { position: relative } #p { position: absolute; left: 7px; top: 9px; width: 5px; height: 5px }");
+    ASSERT_EQ(box("a")->children().size(), 2u);
+    EXPECT_FLOAT_EQ(frame("p").x, 7.0f);
+    EXPECT_FLOAT_EQ(frame("p").y, 9.0f);
+    const LayoutBox* text = nullptr;
+    for (const auto& child : box("a")->children()) {
+        text = child->isAnonymous() ? child.get() : text;
+    }
+    ASSERT_NE(text, nullptr);
+    EXPECT_EQ(text->inlineContent()->text(), "one two");
+}
+
+TEST_F(LayoutTest, AnInlineImageTakesAPercentageOfTheLine) {
+    load("<div id='d'>x <img id='i'></div>", "#d { width: 200px } #i { width: 50%; height: 20px }");
+    EXPECT_FLOAT_EQ(frame("i").width, 100.0f);
+    EXPECT_FLOAT_EQ(frame("i").height, 20.0f);
+}
+
+TEST_F(LayoutTest, MarginsOfAnInlineBlockPushItsNeighbours) {
+    load("<div><button id='a'></button><button id='b'></button></div>",
+         "button { width: 30px; height: 20px; padding: 0; border: 0 } #a { margin: 10px }");
+    EXPECT_FLOAT_EQ(frame("a").x, 10.0f);
+    EXPECT_FLOAT_EQ(frame("a").y, 10.0f);
+    EXPECT_FLOAT_EQ(frame("b").x, 50.0f);
+}
+
+TEST_F(LayoutTest, FixedIsRelativeToTheViewport) {
+    load("<div id='outer'><div id='f'></div><div id='g'></div></div>",
+         "#outer { position: relative; margin-left: 100px; margin-top: 50px; width: 100px; height: 100px }"
+         "#f { position: fixed; right: 0; bottom: 0; width: 20px; height: 10px }"
+         "#g { position: fixed; width: 20px; height: 10px }");
+    EXPECT_FLOAT_EQ(frame("f").x, 780.0f);
+    EXPECT_FLOAT_EQ(frame("f").y, 590.0f);
+    // Without an offset it stays with its parent.
+    EXPECT_FLOAT_EQ(frame("g").x, 100.0f);
+    EXPECT_FLOAT_EQ(frame("g").y, 50.0f);
+    relayout(400.0f, 300.0f);
+    EXPECT_FLOAT_EQ(frame("f").x, 380.0f);
+    EXPECT_FLOAT_EQ(frame("f").y, 290.0f);
+}
+
+TEST_F(LayoutTest, TextThatDoesNotWrapOverflowsItsBox) {
+    load("<div id='a'>several words in a narrow box</div><div id='b'>one\ntwo\nthree</div><div id='c'>one</div>",
+         "#a { width: 10px; white-space: nowrap } #b { white-space: pre }");
+    EXPECT_FLOAT_EQ(frame("a").width, 10.0f);
+    EXPECT_GT(box("a")->overflowRect().width, 50.0f);
+    EXPECT_NEAR(frame("a").height, frame("c").height, 0.01f) << "one line";
+    EXPECT_NEAR(frame("b").height, frame("c").height * 3.0f, 1.5f) << "three lines";
+}
+
+TEST_F(LayoutTest, AspectRatioFillsInTheMissingSide) {
+    load("<div id='a'></div>", "#a { width: 160px; aspect-ratio: 16 / 9 }");
+    EXPECT_FLOAT_EQ(frame("a").height, 90.0f);
+}
+
+TEST_F(LayoutTest, FramesAreWholeDevicePixels) {
+    load("<div id='row'><div id='a'></div><div id='b'></div><div id='c'></div></div>",
+         "#row { display: flex; width: 100px } #row div { flex: 1; height: 10px }");
+    for (const char* id : {"a", "b", "c"}) {
+        EXPECT_FLOAT_EQ(frame(id).x, std::round(frame(id).x)) << id;
+        EXPECT_FLOAT_EQ(frame(id).right(), std::round(frame(id).right())) << id;
+    }
+    EXPECT_FLOAT_EQ(frame("a").right(), frame("b").x) << "no gap and no overlap";
+    EXPECT_FLOAT_EQ(frame("b").right(), frame("c").x);
+    EXPECT_FLOAT_EQ(frame("c").right(), 100.0f);
+}
+
+TEST_F(LayoutTest, AnInlineElementKnowsWhereItsTextIs) {
+    load("<div id='d'>before <span id='s'>inside</span> after</div>", "#s { padding: 0 4px }");
+    dom::Element& span = *document_->getElementById("s");
+    EXPECT_EQ(layoutEngine_->boxFor(span), nullptr);
+    const std::vector<Rect> rects = layoutEngine_->inlineRectsFor(span);
+    ASSERT_EQ(rects.size(), 1u);
+    EXPECT_GT(rects[0].x, 0.0f);
+    EXPECT_GT(rects[0].width, 8.0f);
+    const std::vector<LayoutBox*> boxes = layoutEngine_->inlineBoxesFor(span);
+    ASSERT_EQ(boxes.size(), 1u);
+    const Rect origin = boxes[0]->borderBox();
+    const float x = rects[0].x + rects[0].width / 2.0f - origin.x;
+    const float y = rects[0].y + rects[0].height / 2.0f - origin.y;
+    EXPECT_EQ(boxes[0]->inlineContent()->elementAtPoint(x, y), &span);
+    EXPECT_EQ(boxes[0]->inlineContent()->elementAtPoint(1.0f, y), nullptr) << "over the plain text";
+}
+
+TEST_F(LayoutTest, AScrolledListStaysScrolledWhenItIsRebuilt) {
+    load("<div id='list'><div class='r'></div><div class='r'></div><div class='r'></div></div>",
+         "#list { height: 50px; overflow: auto } .r { height: 40px }");
+    ASSERT_TRUE(box("list")->setScroll(0.0f, 30.0f));
+    dom::Element& list = *document_->getElementById("list");
+    list.appendChild(*document_->createElement("p"));
+    layoutEngine_->invalidateTree();
+    relayout();
+    EXPECT_FLOAT_EQ(box("list")->scrollTop(), 30.0f);
+}
+
+TEST_F(LayoutTest, ABoxKeepsItsElementAlive) {
+    load("<div id='a'><div id='b'></div></div>", "#b { height: 10px }");
+    LayoutBox* inner = box("b");
+    ASSERT_NE(inner, nullptr);
+    document_->getElementById("a")->removeChild(*document_->getElementById("b"));
+    // Until the next layout the box is stale, but it can still be looked at.
+    EXPECT_EQ(inner->element()->id().string(), "b");
+    relayout();
+    EXPECT_TRUE(box("a")->children().empty());
 }

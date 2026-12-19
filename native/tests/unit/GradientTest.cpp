@@ -172,6 +172,14 @@ TEST_F(GradientTest, AMalformedGradientPaintsNothing) {
     EXPECT_GT(at(50, 2).r, 200);
 }
 
+TEST_F(GradientTest, TheBackgroundShorthandTakesAGradient) {
+    render("<style>html,body{margin:0;width:100%;height:100%;background:transparent}"
+           "#box{position:absolute;left:0;top:0;width:100px;height:100px;"
+           "background:linear-gradient(to right, #ff0000, #0000ff)}</style><div id=\"box\"></div>");
+    EXPECT_GT(at(2, 50).r, 200);
+    EXPECT_GT(at(97, 50).b, 200);
+}
+
 TEST_F(GradientTest, CurrentColorResolvesAgainstTheElement) {
     render("<style>html,body{margin:0;width:100%;height:100%;background:transparent}"
            "#box{position:absolute;left:0;top:0;width:100px;height:100px;color:#ff0000;"

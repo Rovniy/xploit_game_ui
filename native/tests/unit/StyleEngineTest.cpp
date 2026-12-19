@@ -1,3 +1,4 @@
+#include "core/AssetLoader.h"
 #include "css/StyleEngine.h"
 #include "dom/Document.h"
 #include "dom/Element.h"
@@ -5,12 +6,34 @@
 
 #include <gtest/gtest.h>
 
+#include <map>
 #include <memory>
 
 using namespace xgu;
 using namespace xgu::css;
 
 namespace {
+
+// Files that only exist in the test.
+class MemoryAssetLoader final : public IAssetLoader {
+public:
+    std::optional<std::string> resolve(std::string_view, std::string_view reference) const override {
+        return std::string(reference);
+    }
+    std::optional<std::string> read(std::string_view path) const override {
+        reads.emplace_back(path);
+        const auto it = files.find(std::string(path));
+        return it == files.end() ? std::nullopt : std::optional<std::string>(it->second);
+    }
+    bool exists(std::string_view path) const override { return files.count(std::string(path)) != 0; }
+    const std::string& root() const override { return root_; }
+
+    std::map<std::string, std::string> files;
+    mutable std::vector<std::string> reads;
+
+private:
+    std::string root_;
+};
 
 class StyleEngineTest : public ::testing::Test {
 protected:
@@ -32,8 +55,35 @@ protected:
 
     dom::Element* element(std::string_view id) { return document_->getElementById(id); }
 
+    // Like load(), but the way a view does it: with the sheets the page names.
+    void loadPage(std::string_view html) {
+        document_ = makeRef<dom::Document>();
+        document_->setAssetLoader(&files_);
+        engine_ = std::make_unique<StyleEngine>(*document_);
+        html::LexborHtmlParser parser;
+        ASSERT_TRUE(parser.parseDocument(html, *document_));
+        engine_->reloadStyleSheets();
+        recalc();
+    }
+
     void recalc() { engine_->recalcStyles(800.0f, 600.0f); }
 
+    // The style of #d with the clock at the given time.
+    const ComputedStyle& at(double seconds) {
+        engine_->recalcStyles(800.0f, 600.0f, seconds);
+        return *styleOf("d");
+    }
+
+    bool warned(std::string_view text) const {
+        for (const std::string& warning : engine_->warnings()) {
+            if (warning.find(text) != std::string::npos) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    MemoryAssetLoader files_;
     RefPtr<dom::Document> document_;
     std::unique_ptr<StyleEngine> engine_;
 };
@@ -276,4 +326,479 @@ TEST_F(StyleEngineTest, UnsupportedPropertiesAreReported) {
         }
     }
     EXPECT_TRUE(reported);
+}
+
+// --- the order of the cascade ----------------------------------------------------
+
+TEST_F(StyleEngineTest, InlineImportantBeatsAuthorImportant) {
+    load("<div id=\"d\" style=\"color: #050505 !important\">x</div>", "#d { color: #010101 !important; }");
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(5, 5, 5));
+}
+
+TEST_F(StyleEngineTest, ColorAndFontSizeApplyBeforeWhatDependsOnThem) {
+    load("<div id=\"d\"></div>",
+         "#d { border: 1px solid; box-shadow: 1em 0 currentcolor; background: currentcolor; line-height: 2em;"
+         "     font-size: 10px; color: #ff0000 }");
+    const ComputedStyle& style = *styleOf("d");
+    const Color red = Color::rgba(255, 0, 0);
+    EXPECT_EQ(style.borderColor[kTop], red) << "a border takes the text colour unless told otherwise";
+    EXPECT_EQ(style.backgroundColor, red);
+    EXPECT_FLOAT_EQ(style.lineHeight, 20.0f);
+    ASSERT_EQ(style.boxShadow.size(), 1u);
+    EXPECT_EQ(style.boxShadow[0].color, red);
+    EXPECT_FLOAT_EQ(style.boxShadow[0].offsetX, 10.0f);
+}
+
+TEST_F(StyleEngineTest, ABorderWithoutAWidthIsMedium) {
+    load("<div id=\"d\"></div>", "#d { border-style: solid }");
+    EXPECT_FLOAT_EQ(styleOf("d")->borderWidth[kTop], 3.0f);
+}
+
+TEST_F(StyleEngineTest, ABlackTextDecorationStaysBlack) {
+    load("<div id=\"d\"></div>", "#d { color: #ff0000; text-decoration: underline #000000 }");
+    EXPECT_EQ(styleOf("d")->textDecorationColor, Color::black());
+}
+
+TEST_F(StyleEngineTest, UnitlessLineHeightIsInheritedAsAFactor) {
+    load("<div id=\"outer\"><div id=\"big\">x</div></div><div id=\"fixed\"><div id=\"same\">x</div></div>",
+         "#outer { font-size: 10px; line-height: 1.5 } #big { font-size: 40px }"
+         "#fixed { font-size: 10px; line-height: 150% } #same { font-size: 40px }");
+    EXPECT_FLOAT_EQ(styleOf("outer")->lineHeight, 15.0f);
+    EXPECT_FLOAT_EQ(styleOf("big")->lineHeight, 60.0f);
+    EXPECT_FLOAT_EQ(styleOf("same")->lineHeight, 15.0f) << "a percentage is inherited as a length";
+}
+
+TEST_F(StyleEngineTest, GlobalKeywordsWorkOnEveryProperty) {
+    load("<div id=\"outer\"><div id=\"a\"></div><div id=\"b\"></div></div>",
+         "#outer { display: flex; width: 40px; border: 2px solid #ff0000; opacity: 0.5; color: #00ff00;"
+         "         transform: rotate(10deg); box-shadow: 1px 1px #0000ff }"
+         "#a { display: inherit; width: inherit; border: inherit; opacity: inherit; transform: inherit;"
+         "     box-shadow: inherit }"
+         "#b { color: initial; width: 5px; width: unset; border: 4px solid red; border: initial }");
+    const ComputedStyle& a = *styleOf("a");
+    EXPECT_EQ(a.display, Display::Flex);
+    EXPECT_EQ(a.width, Length::px(40.0f));
+    EXPECT_FLOAT_EQ(a.borderWidth[kLeft], 2.0f);
+    EXPECT_EQ(a.borderColor[kLeft], Color::rgba(255, 0, 0));
+    EXPECT_FLOAT_EQ(a.opacity, 0.5f);
+    EXPECT_TRUE(a.transform == styleOf("outer")->transform);
+    EXPECT_EQ(a.boxShadow.size(), 1u);
+    const ComputedStyle& b = *styleOf("b");
+    EXPECT_EQ(b.color, Color::black()) << "initial, although color is inherited";
+    EXPECT_TRUE(b.width.isAuto());
+    EXPECT_FLOAT_EQ(b.borderWidth[kTop], 0.0f);
+}
+
+TEST_F(StyleEngineTest, AnExplicitlyInheritedPropertyFollowsItsParent) {
+    load("<div id=\"outer\"><div id=\"inner\"></div></div>", "#outer { width: 10px } #inner { width: inherit }");
+    element("outer")->setAttribute(Atom("style"), "width: 20px");
+    recalc();
+    EXPECT_EQ(styleOf("inner")->width, Length::px(20.0f));
+}
+
+// --- values ------------------------------------------------------------------------
+
+TEST_F(StyleEngineTest, EveryBoxShadowOfTheListCounts) {
+    load("<div id=\"d\"></div>", "#d { box-shadow: 1px 2px 3px red, inset 0 0 0 4px #00ff00 }");
+    const std::vector<BoxShadow>& shadows = styleOf("d")->boxShadow;
+    ASSERT_EQ(shadows.size(), 2u);
+    EXPECT_FALSE(shadows[0].inset);
+    EXPECT_FLOAT_EQ(shadows[0].blur, 3.0f);
+    EXPECT_TRUE(shadows[1].inset);
+    EXPECT_FLOAT_EQ(shadows[1].spread, 4.0f);
+    EXPECT_EQ(shadows[1].color, Color::rgba(0, 255, 0));
+}
+
+TEST_F(StyleEngineTest, FontFamilyKeepsItsFallbacks) {
+    load("<div id=\"d\"></div>", "#d { font-family: \"Press Start\", Inter, sans-serif }");
+    EXPECT_EQ(styleOf("d")->fontFamily, (std::vector<std::string>{"Press Start", "Inter", "sans-serif"}));
+}
+
+TEST_F(StyleEngineTest, TransitionListsAndLonghands) {
+    load("<div id=\"a\"></div><div id=\"b\"></div><div id=\"c\"></div><div id=\"d\"></div>",
+         "#a { transition: opacity 200ms, left 1s ease-in 2s }"
+         "#b { transition-property: opacity, width; transition-duration: 1s }"
+         "#c { transition: border-color 1s }"
+         "#d { transition: all 1s; transition-duration: 0s }");
+    const std::vector<TransitionSpec>& a = styleOf("a")->transitions;
+    ASSERT_EQ(a.size(), 2u);
+    EXPECT_EQ(a[0].property, PropertyId::Opacity);
+    EXPECT_FLOAT_EQ(a[0].durationSeconds, 0.2f);
+    EXPECT_EQ(a[1].property, PropertyId::Left);
+    EXPECT_FLOAT_EQ(a[1].delaySeconds, 2.0f);
+    const std::vector<TransitionSpec>& b = styleOf("b")->transitions;
+    ASSERT_EQ(b.size(), 2u);
+    EXPECT_EQ(b[1].property, PropertyId::Width);
+    EXPECT_FLOAT_EQ(b[1].durationSeconds, 1.0f) << "a short list repeats";
+    EXPECT_EQ(styleOf("c")->transitions.size(), 4u) << "a shorthand stands for its four sides";
+    EXPECT_TRUE(styleOf("d")->transitions.empty()) << "the longhand takes the duration away";
+}
+
+TEST_F(StyleEngineTest, AnimationLonghandsOverrideTheShorthand) {
+    load("<div id=\"d\" class=\"slow\"></div>",
+         "@keyframes Spin { to { left: 1px } }"
+         ".slow { animation-duration: 4s; animation-iteration-count: infinite }"
+         "div { animation: Spin 1s linear }");
+    const AnimationSpec& spec = styleOf("d")->animation;
+    EXPECT_EQ(spec.name.string(), "Spin");
+    EXPECT_FLOAT_EQ(spec.durationSeconds, 4.0f);
+    EXPECT_LT(spec.iterations, 0.0f);
+}
+
+TEST_F(StyleEngineTest, PercentTranslateKeepsItsFactors) {
+    load("<div id=\"d\"></div>", "#d { transform: scale(2) translate(-50%, calc(1px + 2px)) }");
+    const Transform& transform = styleOf("d")->transform;
+    EXPECT_FLOAT_EQ(transform.ew, -1.0f) << "half the width, doubled by the scale before it";
+    EXPECT_FLOAT_EQ(transform.e, 0.0f);
+    EXPECT_FLOAT_EQ(transform.fh, 0.0f);
+    EXPECT_FLOAT_EQ(transform.f, 6.0f);
+}
+
+TEST_F(StyleEngineTest, OriginAndPositionKeywords) {
+    load("<div id=\"d\"></div>", "#d { transform-origin: top left; background-position: right }");
+    EXPECT_EQ(styleOf("d")->transformOrigin[0], Length::percent(0.0f));
+    EXPECT_EQ(styleOf("d")->transformOrigin[1], Length::percent(0.0f));
+    EXPECT_EQ(styleOf("d")->backgroundPosition[0], Length::percent(100.0f));
+    EXPECT_EQ(styleOf("d")->backgroundPosition[1], Length::percent(50.0f));
+}
+
+TEST_F(StyleEngineTest, CalcResolvesInTheCascade) {
+    load("<div id=\"outer\"><div id=\"d\"></div></div>",
+         "#outer { font-size: 10px }"
+         "#d { font-size: calc(1em + 10px); width: calc(2em + 5px); padding-left: calc(1px - 1em);"
+         "     left: calc(1px - 1em); height: calc(50vh - 100px) }");
+    const ComputedStyle& style = *styleOf("d");
+    EXPECT_FLOAT_EQ(style.fontSize, 20.0f) << "em in font-size is the parent's";
+    EXPECT_EQ(style.width, Length::px(45.0f));
+    EXPECT_EQ(style.padding[kLeft], Length::px(0.0f)) << "out of range values are clamped";
+    EXPECT_EQ(style.inset[kLeft], Length::px(-19.0f));
+    EXPECT_EQ(style.height, Length::px(200.0f));
+}
+
+TEST_F(StyleEngineTest, AspectRatioObjectFitAndVerticalAlign) {
+    load("<div id=\"d\"></div>", "#d { aspect-ratio: 16 / 8; object-fit: cover; vertical-align: middle }");
+    EXPECT_FLOAT_EQ(styleOf("d")->aspectRatio, 2.0f);
+    EXPECT_EQ(styleOf("d")->objectFit, ObjectFit::Cover);
+    EXPECT_EQ(styleOf("d")->verticalAlign, VerticalAlign::Middle);
+}
+
+TEST_F(StyleEngineTest, TheHighestZIndexIsTheHighest) {
+    load("<div id=\"d\"></div>", "#d { position: relative; z-index: 2147483647 }");
+    EXPECT_GT(styleOf("d")->zIndex, 2000000000);
+}
+
+// --- custom properties -----------------------------------------------------------
+
+TEST_F(StyleEngineTest, CustomPropertiesAreInheritedAndSubstituted) {
+    load("<div id=\"outer\"><div id=\"inner\"></div></div>",
+         ":root { --accent: #ff0000; --gap: 4px } #outer { --gap: 6px }"
+         "#inner { color: var(--accent); margin: var(--gap) calc(var(--gap) * 2); width: var(--none, 9px) }");
+    const ComputedStyle& style = *styleOf("inner");
+    EXPECT_EQ(style.color, Color::rgba(255, 0, 0));
+    EXPECT_EQ(style.margin[kTop], Length::px(6.0f)) << "the nearest ancestor wins";
+    EXPECT_EQ(style.margin[kLeft], Length::px(12.0f));
+    EXPECT_EQ(style.width, Length::px(9.0f));
+}
+
+TEST_F(StyleEngineTest, CustomPropertiesMayReferToEachOtherInAnyOrder) {
+    load("<div id=\"d\"></div>", "#d { --a: var(--b); --b: calc(var(--c) + 1px); --c: 2px; width: var(--a) }");
+    EXPECT_EQ(styleOf("d")->width, Length::px(3.0f));
+}
+
+TEST_F(StyleEngineTest, ACycleOfCustomPropertiesIsInvalid) {
+    load("<div id=\"d\"></div>",
+         "#d { --a: var(--b, 1px); --b: var(--a); --self: var(--self, 2px); --ok: var(--a, 3px);"
+         "     width: var(--a, 4px); height: var(--self, 5px); left: var(--ok) }");
+    EXPECT_EQ(styleOf("d")->width, Length::px(4.0f));
+    EXPECT_EQ(styleOf("d")->height, Length::px(5.0f));
+    EXPECT_EQ(styleOf("d")->inset[kLeft], Length::px(3.0f)) << "pointing at a cycle is not being on it";
+}
+
+TEST_F(StyleEngineTest, AnUnusableVariableLeavesThePropertyUnset) {
+    load("<div id=\"outer\"><div id=\"d\"></div></div>",
+         "#outer { color: #00ff00 } #d { width: 10px; color: #ff0000 }"
+         "#d { --size: red; width: var(--size); color: var(--missing) }");
+    EXPECT_TRUE(styleOf("d")->width.isAuto()) << "the weaker rule is gone by the time the value is known";
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(0, 255, 0)) << "an inherited property goes back to its parent";
+    EXPECT_TRUE(warned("--missing"));
+}
+
+TEST_F(StyleEngineTest, ChangingACustomPropertyRestylesWhatInheritsIt) {
+    load("<div id=\"outer\"><p><span id=\"deep\">x</span></p></div>",
+         "#outer { --c: #ff0000 } #deep { color: var(--c) }");
+    EXPECT_EQ(styleOf("deep")->color, Color::rgba(255, 0, 0));
+    element("outer")->setAttribute(Atom("style"), "--c: #0000ff");
+    recalc();
+    EXPECT_EQ(styleOf("deep")->color, Color::rgba(0, 0, 255));
+}
+
+TEST_F(StyleEngineTest, PagesWithoutCustomPropertiesCarryNone) {
+    load("<div id=\"d\">x</div>", "#d { color: red }");
+    EXPECT_EQ(styleOf("d")->customProperties, nullptr);
+}
+
+// --- selectors and invalidation ---------------------------------------------------
+
+TEST_F(StyleEngineTest, NthChildFollowsTheListAsItChanges) {
+    load("<ul id=\"list\"><li id=\"a\"></li><li id=\"b\"></li><li id=\"c\"></li></ul>",
+         "li { width: 1px } li:nth-child(odd) { width: 2px } li:nth-last-child(1) { height: 3px }");
+    EXPECT_EQ(styleOf("b")->width, Length::px(1.0f));
+    element("a")->remove();
+    recalc();
+    EXPECT_EQ(styleOf("b")->width, Length::px(2.0f)) << "now the first";
+    EXPECT_EQ(styleOf("c")->width, Length::px(1.0f));
+    element("c")->remove();
+    recalc();
+    EXPECT_EQ(styleOf("b")->height, Length::px(3.0f)) << "now the last";
+}
+
+TEST_F(StyleEngineTest, AClassInsideIsInvalidates) {
+    load("<div id=\"outer\"><p id=\"d\"></p></div>", ":is(.on, .active) p { width: 5px }");
+    element("outer")->addClass("active");
+    recalc();
+    EXPECT_EQ(styleOf("d")->width, Length::px(5.0f));
+}
+
+// --- style sheets at runtime --------------------------------------------------------
+
+TEST_F(StyleEngineTest, AStyleElementAddedLaterApplies) {
+    loadPage("<style>#d { color: #010101 }</style><div id=\"d\">x</div>");
+    document_->clearDirtyFlag();
+    RefPtr<dom::Element> style = document_->createElement("style");
+    style->setTextContent("#d { color: #020202 }");
+    document_->head()->appendChild(*style);
+    EXPECT_TRUE(document_->dirty()) << "or no frame would come to notice";
+    recalc();
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(2, 2, 2));
+
+    style->setTextContent("#d { color: #030303 }");
+    recalc();
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(3, 3, 3)) << "edited";
+
+    style->remove();
+    recalc();
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(1, 1, 1)) << "removed";
+}
+
+TEST_F(StyleEngineTest, ALinkCanPointSomewhereElse) {
+    files_.files["day.css"] = "#d { color: #010101 }";
+    files_.files["night.css"] = "#d { color: #020202 }";
+    loadPage("<link id=\"theme\" rel=\"stylesheet\" href=\"day.css\"><div id=\"d\">x</div>");
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(1, 1, 1));
+    element("theme")->setAttribute(Atom("href"), "night.css");
+    recalc();
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(2, 2, 2));
+}
+
+TEST_F(StyleEngineTest, AddedSheetsSurviveAReload) {
+    loadPage("<style>#d { color: #010101 }</style><div id=\"d\">x</div>");
+    engine_->addStyleSheet("#d { color: #050505 }");
+    engine_->reloadStyleSheets();
+    recalc();
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(5, 5, 5));
+}
+
+TEST_F(StyleEngineTest, FontFacesLoadTheFirstFileThatCanBeRead) {
+    files_.files["b.ttf"] = "not really a font"; // which the font manager reports and ignores
+    files_.files["c.ttf"] = "not a font either";
+    loadPage("<style id=\"s\">@font-face { font-family: Pixel; src: url(a.ttf), url(b.ttf), url(c.ttf) }</style>");
+    EXPECT_EQ(files_.reads, (std::vector<std::string>{"a.ttf", "b.ttf"}));
+
+    files_.reads.clear();
+    RefPtr<dom::Element> style = document_->createElement("style");
+    document_->head()->appendChild(*style);
+    recalc();
+    EXPECT_EQ(files_.reads, (std::vector<std::string>{"a.ttf"})) << "fonts are not read again for an unrelated sheet";
+
+    files_.reads.clear();
+    engine_->reloadStyleSheets();
+    EXPECT_EQ(files_.reads.back(), "b.ttf") << "but a reload picks up a changed file";
+}
+
+TEST_F(StyleEngineTest, WarningsSayWhereTheProblemIs) {
+    files_.files["menu.css"] = "#d {\n  widht: 1px;\n}";
+    loadPage("<link rel=\"stylesheet\" href=\"menu.css\"><style>#d { colr: red }</style><div id=\"d\">x</div>");
+    EXPECT_TRUE(warned("menu.css:2: "));
+    EXPECT_TRUE(warned("<style>:1: "));
+}
+
+// --- transitions and animations ---------------------------------------------------
+
+TEST_F(StyleEngineTest, AMissingStartOrEndIsTheElementsOwnValue) {
+    load("<div id=\"d\"></div>",
+         "@keyframes go { 50% { left: 100px } } #d { left: 0px; animation: go 1s linear }");
+    EXPECT_FLOAT_EQ(at(0.0).inset[kLeft].value, 0.0f);
+    EXPECT_FLOAT_EQ(at(0.25).inset[kLeft].value, 50.0f);
+    EXPECT_FLOAT_EQ(at(0.5).inset[kLeft].value, 100.0f);
+    EXPECT_FLOAT_EQ(at(0.75).inset[kLeft].value, 50.0f);
+}
+
+TEST_F(StyleEngineTest, EachPropertyMovesBetweenItsOwnKeyframes) {
+    load("<div id=\"d\"></div>",
+         "@keyframes go { 0% { opacity: 0; left: 0px } 50% { left: 100px } 100% { opacity: 1; left: 100px } }"
+         "#d { animation: go 1s linear }");
+    EXPECT_FLOAT_EQ(at(0.0).opacity, 0.0f);
+    EXPECT_FLOAT_EQ(at(0.25).opacity, 0.25f);
+    EXPECT_FLOAT_EQ(at(0.5).opacity, 0.5f) << "the keyframe at 50% says nothing about the opacity";
+    EXPECT_FLOAT_EQ(at(0.5).inset[kLeft].value, 100.0f);
+}
+
+TEST_F(StyleEngineTest, TheLastRunDecidesWhereAnAnimationEnds) {
+    const auto end = [this](const char* options) {
+        load("<div id=\"d\"></div>", std::string("@keyframes go { from { left: 0px } to { left: 100px } }"
+                                               "#d { animation: go 1s linear forwards ") + options + " }");
+        at(0.0);
+        return at(9.0).inset[kLeft].value;
+    };
+    EXPECT_FLOAT_EQ(end("1"), 100.0f);
+    EXPECT_FLOAT_EQ(end("2"), 100.0f);
+    EXPECT_FLOAT_EQ(end("2 alternate"), 0.0f);
+    EXPECT_FLOAT_EQ(end("3 alternate"), 100.0f);
+    EXPECT_FLOAT_EQ(end("2 alternate-reverse"), 100.0f);
+    EXPECT_FLOAT_EQ(end("1.5"), 50.0f);
+}
+
+TEST_F(StyleEngineTest, AnUnknownAnimationDoesNotKeepTheViewAwake) {
+    load("<div id=\"d\"></div>", "#d { left: 1px; animation: later 1s linear infinite }");
+    EXPECT_FLOAT_EQ(at(0.0).inset[kLeft].value, 1.0f);
+    EXPECT_FALSE(engine_->hasRunningAnimations());
+
+    engine_->addStyleSheet("@keyframes later { from { left: 0px } to { left: 100px } }");
+    EXPECT_FLOAT_EQ(at(5.0).inset[kLeft].value, 0.0f) << "it starts when its keyframes arrive";
+    EXPECT_FLOAT_EQ(at(5.5).inset[kLeft].value, 50.0f);
+    EXPECT_TRUE(engine_->hasRunningAnimations());
+}
+
+TEST_F(StyleEngineTest, AClassCanBringTheTransitionWithTheNewValue) {
+    load("<div id=\"d\"></div>", "#d { opacity: 1 } #d.out { opacity: 0; transition: opacity 1s linear }");
+    element("d")->addClass("out");
+    EXPECT_FLOAT_EQ(at(0.0).opacity, 1.0f) << "it moves, it does not jump";
+    EXPECT_FLOAT_EQ(at(0.5).opacity, 0.5f);
+    EXPECT_FLOAT_EQ(at(1.0).opacity, 0.0f);
+    EXPECT_FALSE(engine_->hasRunningAnimations());
+}
+
+TEST_F(StyleEngineTest, TransitionNoneJumpsToTheTarget) {
+    load("<div id=\"d\"></div>",
+         "#d { opacity: 1; transition: opacity 1s linear } #d.out { opacity: 0 } #d.still { transition: none }");
+    element("d")->addClass("out");
+    at(0.0);
+    EXPECT_FLOAT_EQ(at(0.5).opacity, 0.5f);
+    element("d")->addClass("still");
+    EXPECT_FLOAT_EQ(at(0.6).opacity, 0.0f);
+    EXPECT_FALSE(engine_->hasRunningAnimations());
+}
+
+TEST_F(StyleEngineTest, AFadeStaysVisibleUntilItIsOver) {
+    load("<div id=\"d\"><p><span id=\"deep\">x</span></p></div>",
+         "#d { opacity: 0; visibility: hidden; transition: opacity 1s linear, visibility 1s linear }"
+         "#d.open { opacity: 1; visibility: visible }");
+    element("d")->addClass("open");
+    at(0.0);
+    EXPECT_EQ(at(0.25).visibility, Visibility::Visible) << "fading in";
+    EXPECT_EQ(styleOf("deep")->visibility, Visibility::Visible) << "what inherits it follows";
+    at(1.0);
+    EXPECT_FALSE(engine_->hasRunningAnimations());
+
+    element("d")->removeClass("open");
+    EXPECT_EQ(at(2.0).visibility, Visibility::Visible);
+    EXPECT_EQ(at(2.75).visibility, Visibility::Visible) << "fading out";
+    EXPECT_FLOAT_EQ(styleOf("d")->opacity, 0.25f);
+    EXPECT_EQ(styleOf("deep")->visibility, Visibility::Visible);
+    EXPECT_EQ(at(3.0).visibility, Visibility::Hidden);
+    EXPECT_EQ(styleOf("deep")->visibility, Visibility::Hidden);
+    EXPECT_FALSE(engine_->hasRunningAnimations());
+}
+
+TEST_F(StyleEngineTest, VisibilityCanWaitForTheFadeWithADelay) {
+    load("<div id=\"d\" class=\"open\"><span id=\"deep\">x</span></div>",
+         "#d { opacity: 0; visibility: hidden; transition: opacity 1s linear, visibility 0s 1s }"
+         "#d.open { opacity: 1; visibility: visible; transition: opacity 1s linear, visibility 0s }");
+    element("d")->removeClass("open");
+    EXPECT_EQ(at(0.0).visibility, Visibility::Visible);
+    EXPECT_EQ(at(0.9).visibility, Visibility::Visible);
+    EXPECT_EQ(styleOf("deep")->visibility, Visibility::Visible);
+    EXPECT_EQ(at(1.0).visibility, Visibility::Hidden);
+    EXPECT_EQ(styleOf("deep")->visibility, Visibility::Hidden);
+
+    element("d")->addClass("open");
+    EXPECT_EQ(at(2.0).visibility, Visibility::Visible) << "without a delay it shows at once";
+}
+
+TEST_F(StyleEngineTest, KeyframesAnimateVisibility) {
+    const auto shownAt = [this](const char* keyframes, double seconds) {
+        load("<div id=\"d\"></div>", std::string("@keyframes go {") + keyframes + "} #d { animation: go 1s linear forwards }");
+        at(0.0);
+        return at(seconds).visibility;
+    };
+    constexpr const char* kOut = "to { visibility: hidden }";
+    EXPECT_EQ(shownAt(kOut, 0.9), Visibility::Visible);
+    EXPECT_EQ(shownAt(kOut, 1.0), Visibility::Hidden);
+    constexpr const char* kIn = "from { visibility: hidden }";
+    EXPECT_EQ(shownAt(kIn, 0.0), Visibility::Hidden);
+    EXPECT_EQ(shownAt(kIn, 0.1), Visibility::Visible);
+    constexpr const char* kBlink = "0%, 49% { visibility: visible } 50%, 100% { visibility: hidden }";
+    EXPECT_EQ(shownAt(kBlink, 0.25), Visibility::Visible);
+    EXPECT_EQ(shownAt(kBlink, 0.75), Visibility::Hidden) << "hidden at both ends of the interval";
+}
+
+TEST_F(StyleEngineTest, HidingAnElementForgetsWhatWasRunning) {
+    load("<div id=\"d\"></div>",
+         "@keyframes go { from { left: 0px } to { left: 100px } }"
+         "#d { opacity: 1; transition: opacity 1s; animation: go 1s linear infinite } #d.off { display: none; opacity: 0 }");
+    at(0.0);
+    element("d")->addClass("off");
+    at(0.5);
+    EXPECT_FALSE(engine_->hasRunningAnimations());
+    element("d")->removeClass("off");
+    const ComputedStyle& shown = at(0.75);
+    EXPECT_FLOAT_EQ(shown.inset[kLeft].value, 0.0f) << "shown again, it starts over";
+    EXPECT_FLOAT_EQ(shown.opacity, 1.0f) << "and nothing moves out of display: none";
+}
+
+TEST_F(StyleEngineTest, AFullTurnActuallyTurns) {
+    // As matrices 0deg and 360deg are the same, and a blend of the two stands still.
+    load("<div id=\"d\"></div>", "@keyframes spin { to { transform: rotate(360deg) } } #d { animation: spin 1s linear }");
+    at(0.0);
+    const Transform half = at(0.5).transform;
+    EXPECT_NEAR(half.a, -1.0f, 1e-5f);
+    EXPECT_NEAR(half.d, -1.0f, 1e-5f);
+}
+
+TEST_F(StyleEngineTest, KeyframesTakeVariablesAndPercentTranslates) {
+    load("<div id=\"d\"></div>",
+         "@keyframes in { from { transform: translateX(var(--from)) } } #d { --from: 100%; animation: in 1s linear }");
+    EXPECT_FLOAT_EQ(at(0.0).transform.ew, 1.0f);
+    EXPECT_FLOAT_EQ(at(0.5).transform.ew, 0.5f);
+}
+
+TEST_F(StyleEngineTest, AnAnimatedFontSizeTakesItsLineHeightAlong) {
+    load("<div id=\"d\"></div>",
+         "@keyframes grow { from { font-size: 10px } to { font-size: 20px } } #d { line-height: 2; animation: grow 1s linear }");
+    at(0.0);
+    EXPECT_FLOAT_EQ(at(0.5).lineHeight, 30.0f);
+}
+
+TEST_F(StyleEngineTest, TransitionsAndAnimationsReportTheirEnd) {
+    load("<div id=\"d\"></div>",
+         "@keyframes Grow { to { width: 9px } }"
+         "#d { opacity: 1; transition: opacity 1s; animation: Grow 2s }");
+    element("d")->setAttribute(Atom("style"), "opacity: 0");
+    at(0.0);
+    EXPECT_TRUE(engine_->takeAnimationEvents().empty());
+    at(1.5);
+    std::vector<AnimationEvent> events = engine_->takeAnimationEvents();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].target.get(), element("d"));
+    EXPECT_EQ(events[0].type, Atom("transitionend"));
+    EXPECT_EQ(events[0].name, "opacity");
+    EXPECT_DOUBLE_EQ(events[0].elapsedSeconds, 1.0);
+    at(2.5);
+    events = engine_->takeAnimationEvents();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].type, Atom("animationend"));
+    EXPECT_EQ(events[0].name, "Grow");
+    EXPECT_FALSE(engine_->hasRunningAnimations());
+    at(3.0);
+    EXPECT_TRUE(engine_->takeAnimationEvents().empty()) << "each is reported once";
 }

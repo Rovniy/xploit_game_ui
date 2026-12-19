@@ -11,6 +11,10 @@
 #include <string>
 #include <vector>
 
+namespace xgu::layout {
+class LayoutBox;
+}
+
 namespace xgu::dom {
 
 struct Attribute {
@@ -49,12 +53,14 @@ public:
 
     uint8_t state() const { return state_; }
     bool hasState(uint8_t bits) const { return (state_ & bits) != 0; }
-    // Returns true when the state actually changed. A change invalidates this
-    // element and its subtree, because a descendant selector such as
-    // ".panel:hover .label" can depend on an ancestor's state.
+    // Returns true when the state actually changed. The style engine then decides
+    // what that invalidates: nothing at all when no selector looks at the state.
     bool setState(uint8_t bits, bool on);
 
-    const std::vector<Attribute>& attributes() const { return attributes_; }
+    const std::vector<Attribute>& attributes() const {
+        refreshStyleAttribute();
+        return attributes_;
+    }
     bool hasAttribute(const Atom& name) const;
     const std::string* getAttribute(const Atom& name) const;
     std::string getAttributeOrEmpty(const Atom& name) const;
@@ -68,12 +74,32 @@ public:
     // Declarations of the style="" attribute (null when there are none).
     const css::DeclarationBlock* inlineStyle() const { return inlineStyle_.get(); }
     css::DeclarationBlock& ensureInlineStyle();
-    // Rewrites the style="" attribute from the current declarations.
+    // Tells that the declarations have changed. The style="" attribute is written
+    // from them when somebody reads it: a script that animates an element changes
+    // them every frame, and hardly ever reads the attribute.
     void syncInlineStyleAttribute();
 
     // Filled by css::StyleEngine; null until the first style recalculation.
     const css::ComputedStyle* computedStyle() const { return computedStyle_.get(); }
+    // For whoever has to keep the style after the element moves on to another one.
+    const RefPtr<css::ComputedStyle>& computedStyleRef() const { return computedStyle_; }
     void setComputedStyle(RefPtr<css::ComputedStyle> style) { computedStyle_ = std::move(style); }
+
+    // --- layout --------------------------------------------------------------
+    // The box this element generated, or null when it has none. Owned by the
+    // layout tree; a box registers itself here and clears the pointer when it
+    // goes away, which makes looking one up free.
+    layout::LayoutBox* layoutBox() const { return layoutBox_; }
+    void setLayoutBox(layout::LayoutBox* box) { layoutBox_ = box; }
+
+    // The scroll offset outlives the box: rebuilding the boxes, or hiding the
+    // element and showing it again, must not send a list back to the top.
+    float savedScrollLeft() const { return scrollLeft_; }
+    float savedScrollTop() const { return scrollTop_; }
+    void saveScroll(float left, float top) {
+        scrollLeft_ = left;
+        scrollTop_ = top;
+    }
 
     // --- form controls -------------------------------------------------------
     bool isTextControl() const {
@@ -90,9 +116,9 @@ public:
 
     // Both are about the content in the case of a <template>.
     std::string innerHTML() const;
-    std::string outerHTML() const;
     // Replaces the children with the parsed fragment. Returns false on a parse error.
     bool setInnerHTML(std::string_view html);
+    std::string outerHTML() const;
 
     // Closest ancestor-or-self matching the predicate; used by the event and
     // selector code.
@@ -111,21 +137,26 @@ protected:
     void didDisconnect() override;
 
 private:
+    void attributeChanged(const Atom& name, std::string_view value);
     void updateIdFromAttribute(std::string_view value);
     void updateClassesFromAttribute(std::string_view value);
     void updateInlineStyleFromAttribute(std::string_view value);
+    void refreshStyleAttribute() const;
 
     Atom tagName_;
     html::HtmlTag knownTag_;
     Atom id_;
     uint8_t state_ = kStateNone;
     std::vector<Atom> classes_;
-    std::vector<Attribute> attributes_;
+    mutable std::vector<Attribute> attributes_;
     std::unique_ptr<css::DeclarationBlock> inlineStyle_;
     std::unique_ptr<TextControl> textControl_;
     RefPtr<DocumentFragment> templateContent_;
     RefPtr<css::ComputedStyle> computedStyle_;
-    bool syncingStyleAttribute_ = false;
+    layout::LayoutBox* layoutBox_ = nullptr;
+    float scrollLeft_ = 0.0f;
+    float scrollTop_ = 0.0f;
+    mutable bool styleAttributeStale_ = false;
 };
 
 } // namespace xgu::dom

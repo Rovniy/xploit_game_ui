@@ -3,6 +3,74 @@
 #include <cmath>
 
 namespace xgu::css {
+namespace {
+
+constexpr float kDegreesToRadians = 3.14159265358979323846f / 180.0f;
+
+Transform toMatrix(const TransformOperation& operation) {
+    Transform result;
+    result.identity = false;
+    switch (operation.kind) {
+    case TransformKind::Translate:
+        result.e = operation.x;
+        result.f = operation.y;
+        result.ew = operation.xPercent;
+        result.fh = operation.yPercent;
+        break;
+    case TransformKind::Scale:
+        result.a = operation.x;
+        result.d = operation.y;
+        break;
+    case TransformKind::Rotate: {
+        const float radians = operation.x * kDegreesToRadians;
+        result.a = std::cos(radians);
+        result.b = std::sin(radians);
+        result.c = -result.b;
+        result.d = result.a;
+        break;
+    }
+    case TransformKind::Skew:
+        result.c = std::tan(operation.x * kDegreesToRadians);
+        result.b = std::tan(operation.y * kDegreesToRadians);
+        break;
+    case TransformKind::Matrix:
+        result = operation.matrix;
+        break;
+    }
+    return result;
+}
+
+} // namespace
+
+Transform composeTransform(const std::vector<TransformOperation>& operations) {
+    Transform result;
+    for (const TransformOperation& operation : operations) {
+        result.multiply(toMatrix(operation));
+    }
+    return result;
+}
+
+const std::string* CustomProperties::find(const Atom& name) const {
+    for (const CustomProperties* level = this; level; level = level->parent.get()) {
+        for (const CustomProperty& property : level->own) {
+            if (property.name == name) {
+                return property.valid ? &property.value : nullptr;
+            }
+        }
+    }
+    return nullptr;
+}
+
+bool CustomProperties::equal(const CustomProperties* a, const CustomProperties* b) {
+    while (a != b) {
+        if (!a || !b || !(a->own == b->own)) {
+            return false;
+        }
+        a = a->parent.get();
+        b = b->parent.get();
+    }
+    return true;
+}
 
 void Transform::multiply(const Transform& other) {
     if (other.identity) {
@@ -18,12 +86,20 @@ void Transform::multiply(const Transform& other) {
     const float nd = b * other.c + d * other.d;
     const float ne = a * other.e + c * other.f + e;
     const float nf = b * other.e + d * other.f + f;
+    const float nextEw = a * other.ew + c * other.fw + ew;
+    const float nextEh = a * other.eh + c * other.fh + eh;
+    const float nextFw = b * other.ew + d * other.fw + fw;
+    const float nextFh = b * other.eh + d * other.fh + fh;
     a = na;
     b = nb;
     c = nc;
     d = nd;
     e = ne;
     f = nf;
+    ew = nextEw;
+    eh = nextEh;
+    fw = nextFw;
+    fh = nextFh;
     identity = false;
 }
 
@@ -55,6 +131,7 @@ void ComputedStyle::inheritFrom(const ComputedStyle& parent) {
     fontWeight = parent.fontWeight;
     fontStyle = parent.fontStyle;
     lineHeight = parent.lineHeight;
+    lineHeightFactor = parent.lineHeightFactor;
     letterSpacing = parent.letterSpacing;
     textAlign = parent.textAlign;
     textShadow = parent.textShadow;
@@ -63,6 +140,7 @@ void ComputedStyle::inheritFrom(const ComputedStyle& parent) {
     visibility = parent.visibility;
     pointerEvents = parent.pointerEvents;
     cursor = parent.cursor;
+    customProperties = parent.customProperties;
 }
 
 const ComputedStyle& ComputedStyle::initial() {
@@ -76,9 +154,15 @@ const ComputedStyle& ComputedStyle::initial() {
 
 ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const ComputedStyle& after) {
     Diff result;
+    const auto outOfFlow = [](const ComputedStyle& style) {
+        return style.position == PositionType::Absolute || style.position == PositionType::Fixed;
+    };
 
-    const bool layoutChanged =
-        before.display != after.display || before.position != after.position || before.inset != after.inset ||
+    result.boxes = before.display != after.display || outOfFlow(before) != outOfFlow(after) ||
+                   (before.position == PositionType::Fixed) != (after.position == PositionType::Fixed);
+
+    const bool boxModelChanged =
+        result.boxes || before.position != after.position || before.inset != after.inset ||
         before.width != after.width || before.height != after.height || before.minWidth != after.minWidth ||
         before.minHeight != after.minHeight || before.maxWidth != after.maxWidth ||
         before.maxHeight != after.maxHeight || before.margin != after.margin || before.padding != after.padding ||
@@ -89,36 +173,50 @@ ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const Compu
         before.alignSelf != after.alignSelf || before.alignContent != after.alignContent ||
         before.flexGrow != after.flexGrow || before.flexShrink != after.flexShrink ||
         before.flexBasis != after.flexBasis || before.rowGap != after.rowGap ||
-        before.columnGap != after.columnGap || before.fontSize != after.fontSize ||
-        before.fontWeight != after.fontWeight || before.fontStyle != after.fontStyle ||
-        before.fontFamily != after.fontFamily || before.lineHeight != after.lineHeight ||
-        before.letterSpacing != after.letterSpacing || before.textAlign != after.textAlign ||
-        before.textTransform != after.textTransform || before.whiteSpace != after.whiteSpace ||
-        before.textOverflow != after.textOverflow;
-    result.layout = layoutChanged;
+        before.columnGap != after.columnGap || before.aspectRatio != after.aspectRatio ||
+        before.verticalAlign != after.verticalAlign;
 
-    result.paint = layoutChanged || before.backgroundColor != after.backgroundColor ||
+    const bool textMetricsChanged =
+        before.fontSize != after.fontSize || before.fontWeight != after.fontWeight ||
+        before.fontStyle != after.fontStyle || before.fontFamily != after.fontFamily ||
+        before.lineHeight != after.lineHeight || before.letterSpacing != after.letterSpacing ||
+        before.textAlign != after.textAlign || before.textTransform != after.textTransform ||
+        before.whiteSpace != after.whiteSpace || before.textOverflow != after.textOverflow;
+
+    result.layout = boxModelChanged || textMetricsChanged;
+
+    // The paragraph carries the colours of its runs, so a colour is a text
+    // change even though nothing moves.
+    result.text = textMetricsChanged || before.color != after.color ||
+                  before.textDecorationLine != after.textDecorationLine ||
+                  before.textDecorationColor != after.textDecorationColor || before.textShadow != after.textShadow;
+
+    result.paint = result.layout || result.text || before.backgroundColor != after.backgroundColor ||
                    before.backgroundImage != after.backgroundImage ||
                    !(before.backgroundGradient == after.backgroundGradient) ||
                    before.backgroundRepeat != after.backgroundRepeat ||
-                   before.backgroundSize != after.backgroundSize ||
-                   before.backgroundPosition != after.backgroundPosition || before.opacity != after.opacity ||
+                   !(before.backgroundSize == after.backgroundSize) ||
+                   before.backgroundPosition != after.backgroundPosition ||
                    before.boxShadow != after.boxShadow || before.visibility != after.visibility ||
-                   !(before.transform == after.transform) || before.transformOrigin != after.transformOrigin ||
-                   before.color != after.color || before.borderColor != after.borderColor ||
-                   before.borderStyle != after.borderStyle || before.borderRadius != after.borderRadius ||
-                   before.textDecorationLine != after.textDecorationLine ||
-                   before.textDecorationColor != after.textDecorationColor ||
-                   before.textShadow != after.textShadow || before.zIndex != after.zIndex ||
-                   before.zIndexAuto != after.zIndexAuto;
+                   before.borderColor != after.borderColor || before.borderStyle != after.borderStyle ||
+                   before.borderRadius != after.borderRadius || before.objectFit != after.objectFit;
+
+    result.paintSubtree = before.opacity != after.opacity || !(before.transform == after.transform) ||
+                          before.transformOrigin != after.transformOrigin || before.zIndex != after.zIndex ||
+                          before.zIndexAuto != after.zIndexAuto || before.position != after.position ||
+                          before.overflowX != after.overflowX || before.overflowY != after.overflowY ||
+                          (after.clipsOverflow() && before.borderRadius != after.borderRadius);
 
     result.inheritedChanged =
         before.color != after.color || before.fontFamily != after.fontFamily || before.fontSize != after.fontSize ||
         before.fontWeight != after.fontWeight || before.fontStyle != after.fontStyle ||
-        before.lineHeight != after.lineHeight || before.letterSpacing != after.letterSpacing ||
+        before.lineHeight != after.lineHeight || before.lineHeightFactor != after.lineHeightFactor ||
+        before.letterSpacing != after.letterSpacing ||
         before.textAlign != after.textAlign || before.textTransform != after.textTransform ||
         before.textShadow != after.textShadow || before.whiteSpace != after.whiteSpace ||
-        before.visibility != after.visibility || before.pointerEvents != after.pointerEvents || before.cursor != after.cursor;
+        before.visibility != after.visibility || before.pointerEvents != after.pointerEvents ||
+        before.cursor != after.cursor ||
+        !CustomProperties::equal(before.customProperties.get(), after.customProperties.get());
 
     return result;
 }

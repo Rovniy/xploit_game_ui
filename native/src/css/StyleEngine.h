@@ -9,9 +9,28 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace xgu::css {
+
+// The names and states selectors test in one position. Answers "could anything
+// depend on this change" without matching a single selector.
+struct SelectorFeatures {
+    std::unordered_set<Atom> classes;
+    std::unordered_set<Atom> ids;
+    std::unordered_set<Atom> attributes;
+    uint8_t states = 0; // dom::Element::State bits
+    // A pseudo-class that depends on the position among the siblings, or on
+    // having children at all.
+    bool structural = false;
+
+    bool empty() const {
+        return classes.empty() && ids.empty() && attributes.empty() && states == 0 && !structural;
+    }
+    // True when the change touches something recorded here.
+    bool reacts(const dom::Element& element, const dom::AttributeChange& change) const;
+};
 
 // Buckets the rules of all active stylesheets by the rightmost compound so a
 // candidate lookup touches a handful of rules instead of all of them.
@@ -24,22 +43,27 @@ public:
     void collect(const dom::Element& element, std::vector<const StyleRule*>& out) const;
 
     size_t ruleCount() const { return ruleCount_; }
-    // True when any selector uses the given dynamic pseudo-class.
-    bool usesHover() const { return usesHover_; }
-    bool usesActive() const { return usesActive_; }
-    bool usesFocus() const { return usesFocus_; }
+
+    // What the selectors look at on the element they style, on its ancestors
+    // (".open .item") and on its earlier siblings (".on + .label"). A change is
+    // only worth a restyle when one of these mentions it, and which one says how
+    // far the restyle has to reach.
+    const SelectorFeatures& onSubject() const { return subject_; }
+    const SelectorFeatures& onAncestors() const { return ancestors_; }
+    const SelectorFeatures& onSiblings() const { return siblings_; }
 
 private:
-    void note(const Selector& selector);
+    void note(const Selector& selector, SelectorFeatures& rightmost);
+    void note(const CompoundSelector& compound, SelectorFeatures& features);
 
     std::unordered_map<Atom, std::vector<const StyleRule*>> byId_;
     std::unordered_map<Atom, std::vector<const StyleRule*>> byClass_;
     std::unordered_map<Atom, std::vector<const StyleRule*>> byTag_;
     std::vector<const StyleRule*> universal_;
     size_t ruleCount_ = 0;
-    bool usesHover_ = false;
-    bool usesActive_ = false;
-    bool usesFocus_ = false;
+    SelectorFeatures subject_;
+    SelectorFeatures ancestors_;
+    SelectorFeatures siblings_;
 };
 
 // Owns the stylesheets of one document and resolves computed styles.
@@ -53,10 +77,12 @@ public:
 
     // Replaces the author stylesheets with the ones found in the document
     // (<style> elements and <link rel=stylesheet>), reading files through the
-    // document's asset loader. Safe to call after every load.
+    // document's asset loader. A page that adds, removes or edits one later does
+    // not need it: the next recalcStyles() notices.
     void reloadStyleSheets();
 
-    // Adds an author stylesheet directly (tests, C# API).
+    // Adds an author stylesheet directly (tests, C# API). It comes after the
+    // document's own and survives reloadStyleSheets().
     void addStyleSheet(std::string_view css, Origin origin = Origin::Author);
     void clearAuthorStyleSheets();
 
@@ -68,6 +94,9 @@ public:
     // True when a transition or an animation is still moving, so the next frame
     // has to restyle even if nothing else changed.
     bool hasRunningAnimations() const { return animator_.hasRunning(); }
+    // The transitions and animations that ended in the last recalcStyles(). Take
+    // them before the next one: what nobody wants is dropped there.
+    std::vector<AnimationEvent> takeAnimationEvents() { return animator_.takeEvents(); }
     // Forces a full recalculation on the next recalcStyles().
     void invalidateAll();
 
@@ -75,33 +104,77 @@ public:
     const std::vector<std::string>& warnings() const { return warnings_; }
     size_t ruleCount() const { return index_.ruleCount(); }
 
-
-
     // dom::MutationSink
     void onNodeInserted(dom::Node& node) override;
-    void onNodeRemoved(dom::Node& node, dom::Node& formerParent) override;
-    void onAttributeChanged(dom::Element& element, const Atom& name) override;
+    void onNodeRemoved(dom::Node& node, dom::Node& formerParent, dom::Node* formerNext) override;
+    void onAttributeChanged(dom::Element& element, const dom::AttributeChange& change) override;
+    void onStateChanged(dom::Element& element, uint8_t changed) override;
     void onTextChanged(dom::CharacterData& node) override;
 
 private:
+    StyleSheet parseSheet(std::string_view css, Origin origin, std::string_view source);
+    void warn(const std::string& message);
+    // Rules or keyframes are not what they were: everything has to be restyled.
+    void sheetsChanged();
+    void collectDocumentSheets();
+    void loadFontFaces(const StyleSheet& sheet);
+    // The text of `node`, or the node itself, changed inside a <style>.
+    void styleTextChanged(const dom::Node& node);
+    void documentSheetsChanged();
     void rebuildIndex();
-    // Gathers the @keyframes of every sheet for the animator.
-    void collectKeyframes();
-    void recalcSubtree(dom::Element& element, const ComputedStyle& parentStyle, bool force);
+    // How much of an element its parent asks to be recomputed.
+    enum class Recalc : uint8_t {
+        IfDirty, // only what carries a dirty flag
+        Self,    // an inherited value changed above
+        Subtree, // a selector or a unit everything below may depend on changed
+    };
+    void recalcSubtree(dom::Element& element, const ComputedStyle& parentStyle, Recalc recalc);
+    // Marks what a child list change means for the neighbours and the parent.
+    void childListChanged(dom::Node& parent, dom::Node* previous, dom::Node* next);
+    // Drops the styles and the running animations below an element that stopped
+    // being displayed.
+    void dropStylesBelow(dom::Element& element);
     RefPtr<ComputedStyle> computeStyle(dom::Element& element, const ComputedStyle& parentStyle,
                                       const DeclarationBlock* extra = nullptr);
 
+    // What a cascade contains, so that a page without custom properties does
+    // not look for them twice.
+    struct CascadeContents {
+        bool custom = false;    // declarations of custom properties
+        bool variables = false; // values with var() in them
+    };
+    // Fills cascade_ with the declarations that apply to the element, the
+    // strongest last. `extra` goes on top of the style attribute.
+    CascadeContents collectCascade(const dom::Element& element, const DeclarationBlock* extra);
+    // Puts the values of the custom properties in place of every var().
+    void substituteCascade(const ComputedStyle& style, std::vector<std::unique_ptr<DeclarationBlock>>& storage);
+
+    struct Match {
+        uint64_t key = 0; // origin, specificity, order
+        const StyleRule* rule = nullptr;
+    };
+
     dom::Document& document_;
     StyleSheet userAgentSheet_;
-    std::vector<StyleSheet> authorSheets_;
+    std::vector<StyleSheet> documentSheets_;
+    std::vector<StyleSheet> addedSheets_;
     RuleIndex index_;
     SelectorMatcher matcher_;
     Animator animator_;
     std::vector<std::string> warnings_;
+    std::unordered_set<std::string> reportedVariables_; // so that each is logged once
+    std::unordered_set<std::string> loadedFonts_; // so that editing a <style> does not read the files again
     LengthContext lengthContext_;
+    // Scratch space of computeStyle(), kept so that a restyle does not allocate.
+    std::vector<const StyleRule*> candidates_;
+    std::vector<Match> matches_;
+    std::vector<const Declaration*> cascade_;
+    bool documentSheetsDirty_ = false;
     bool indexDirty_ = true;
     bool forceFullRecalc_ = true;
-    uint32_t nextRuleOrder_ = 0;
+    // Some element takes a property that does not normally inherit from its
+    // parent with an explicit `inherit`.
+    bool explicitInherit_ = false;
 };
 
 // The built-in user-agent stylesheet (game-UI flavoured defaults).

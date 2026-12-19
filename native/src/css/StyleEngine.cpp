@@ -3,9 +3,11 @@
 #include "core/AssetLoader.h"
 #include "core/Log.h"
 #include "dom/Element.h"
+#include "text/FontManager.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace xgu::css {
 namespace {
@@ -49,20 +51,8 @@ button:focus, input:focus, textarea:focus { border-color: #0078d4; }
 button[disabled], input[disabled], textarea[disabled] { color: #808080; background-color: #f0f0f0; cursor: auto; }
 )CSS";
 
-const Atom& atomFor(const char* name) {
-    static thread_local std::vector<std::pair<const char*, Atom>> cache;
-    for (const auto& [key, atom] : cache) {
-        if (key == name) {
-            return atom;
-        }
-    }
-    cache.emplace_back(name, Atom(name));
-    return cache.back().second;
-}
-
-bool keywordIs(const CssValue& value, const char* name) {
-    return value.isKeyword() && value.keyword == atomFor(name);
-}
+// The parser lowercases keywords, so comparing the text is enough.
+bool keywordIs(const CssValue& value, std::string_view name) { return value.isKeyword(name); }
 
 // --- value -> typed field conversions ---------------------------------------
 
@@ -100,112 +90,189 @@ bool isTimingKeyword(const CssValue& value) {
 
 bool isTime(const CssValue& value) { return value.isLength() && value.length.unit == LengthUnit::Seconds; }
 
+// The whole value of `transition` or `animation` and its longhands, by position
+// from the shorthand. They are only put together once the cascade is through,
+// because a longhand may come from another rule than the shorthand.
+constexpr size_t kTimingPartCount =
+    static_cast<size_t>(PropertyId::AnimationFillMode) - static_cast<size_t>(PropertyId::Transition) + 1;
+
+struct TimingParts {
+    std::array<const CssValue*, kTimingPartCount> values{};
+
+    static bool covers(PropertyId property) {
+        return property >= PropertyId::Transition && property <= PropertyId::AnimationFillMode;
+    }
+    const CssValue*& operator[](PropertyId property) {
+        return values[static_cast<size_t>(property) - static_cast<size_t>(PropertyId::Transition)];
+    }
+    void reset(PropertyId first, PropertyId last) {
+        for (size_t i = static_cast<size_t>(first); i <= static_cast<size_t>(last); ++i) {
+            (*this)[static_cast<PropertyId>(i)] = nullptr;
+        }
+    }
+    void set(PropertyId property, const CssValue* value) {
+        if (property == PropertyId::Transition) {
+            reset(PropertyId::Transition, PropertyId::TransitionDelay);
+        } else if (property == PropertyId::Animation) {
+            reset(PropertyId::Animation, PropertyId::AnimationFillMode);
+        }
+        (*this)[property] = value;
+    }
+    bool any(PropertyId first, PropertyId last) {
+        for (size_t i = static_cast<size_t>(first); i <= static_cast<size_t>(last); ++i) {
+            if ((*this)[static_cast<PropertyId>(i)]) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+// The single component of entry `index` of a comma separated longhand. Short
+// lists repeat, as CSS asks.
+const CssValue* listEntry(const CssValue* list, size_t index) {
+    return list && !list->items.empty() ? &list->items[index % list->items.size()].items.front() : nullptr;
+}
+
 // transition: <property> <duration> [<timing>] [<delay>], ...
-//
-// The parser drops the commas, which is fine: a property name always starts the
-// next entry and nothing else in this syntax is a bare property name.
-std::vector<TransitionSpec> toTransitions(const CssValue& value) {
+std::vector<TransitionSpec> toTransitions(TimingParts& parts) {
+    struct Entry {
+        std::string_view name = "all";
+        TransitionSpec timing;
+    };
+    std::vector<Entry> entries;
+    if (const CssValue* whole = parts[PropertyId::Transition]; whole && !keywordIs(*whole, "none")) {
+        for (const CssValue& layer : whole->items) {
+            Entry& entry = entries.emplace_back();
+            bool sawDuration = false;
+            for (const CssValue& item : layer.items) {
+                if (isTime(item)) {
+                    // The first time is the duration, the second the delay.
+                    (sawDuration ? entry.timing.delaySeconds : entry.timing.durationSeconds) = item.length.value;
+                    sawDuration = true;
+                } else if (isTimingKeyword(item)) {
+                    entry.timing.timing = toTimingFunction(item);
+                } else if (item.isKeyword()) {
+                    entry.name = item.keyword.view();
+                }
+            }
+        }
+    }
+    if (entries.empty()) {
+        Entry& entry = entries.emplace_back();
+        if (parts[PropertyId::Transition]) {
+            entry.name = "none";
+        }
+    }
+    if (const CssValue* names = parts[PropertyId::TransitionProperty]) {
+        const size_t count = entries.size();
+        for (size_t i = count; i < names->items.size(); ++i) {
+            entries.push_back(entries[i % count]);
+        }
+        entries.resize(names->items.size());
+        for (size_t i = 0; i < entries.size(); ++i) {
+            entries[i].name = listEntry(names, i)->keyword.view();
+        }
+    }
+
     std::vector<TransitionSpec> result;
-    const std::vector<CssValue>& items = value.type == ValueType::List ? value.items
-                                                                       : std::vector<CssValue>{};
-    std::vector<CssValue> single;
-    const std::vector<CssValue>* list = &items;
-    if (value.type != ValueType::List) {
-        single.push_back(value);
-        list = &single;
-    }
+    bool moves = false;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        TransitionSpec spec = entries[i].timing;
+        if (const CssValue* duration = listEntry(parts[PropertyId::TransitionDuration], i)) {
+            spec.durationSeconds = duration->length.value;
+        }
+        if (const CssValue* timing = listEntry(parts[PropertyId::TransitionTimingFunction], i)) {
+            spec.timing = toTimingFunction(*timing);
+        }
+        if (const CssValue* delay = listEntry(parts[PropertyId::TransitionDelay], i)) {
+            spec.delaySeconds = delay->length.value;
+        }
+        moves = moves || spec.durationSeconds > 0.0f || spec.delaySeconds > 0.0f;
 
-    for (const CssValue& item : *list) {
-        const bool startsEntry =
-            item.isKeyword() && !isTimingKeyword(item) &&
-            (item.keyword.equalsIgnoringCase("all") || propertyFromName(item.keyword.view()) !=
-                                                            PropertyId::Invalid);
-        if (startsEntry || result.empty()) {
-            TransitionSpec spec;
-            if (item.isKeyword() && item.keyword.equalsIgnoringCase("all")) {
-                spec.all = true;
-            } else if (startsEntry) {
-                spec.property = propertyFromName(item.keyword.view());
-            } else {
-                spec.all = true; // a duration with no property means "all"
-            }
+        const std::string_view name = entries[i].name;
+        if (name == "all") {
+            spec.all = true;
             result.push_back(spec);
-            if (startsEntry) {
-                continue;
+        } else if (const PropertyId property = propertyFromName(name); property != PropertyId::Invalid) {
+            spec.property = property;
+            result.push_back(spec);
+        } else {
+            for (const PropertyId longhand : longhandsOf(name)) { // "border-color"
+                spec.property = longhand;
+                result.push_back(spec);
             }
-        }
-        TransitionSpec& spec = result.back();
-        if (isTime(item)) {
-            // The first time is the duration, the second the delay.
-            if (spec.durationSeconds == 0.0f) {
-                spec.durationSeconds = item.length.value;
-            } else {
-                spec.delaySeconds = item.length.value;
-            }
-        } else if (isTimingKeyword(item)) {
-            spec.timing = toTimingFunction(item);
         }
     }
-
-    // Entries with no duration animate nothing.
-    result.erase(std::remove_if(result.begin(), result.end(),
-                                [](const TransitionSpec& spec) { return spec.durationSeconds <= 0.0f; }),
-                 result.end());
+    // An entry without a duration still overrides an earlier "all", but alone it
+    // animates nothing.
+    if (!moves) {
+        result.clear();
+    }
     return result;
 }
 
-// animation: <name> <duration> [<timing>] [<delay>] [<count>] [<direction>] [<fill>]
-AnimationSpec toAnimation(const CssValue& value) {
-    AnimationSpec spec;
-    std::vector<CssValue> single;
-    const std::vector<CssValue>* list = &value.items;
-    if (value.type != ValueType::List) {
-        single.push_back(value);
-        list = &single;
+// One word of `animation`, or the value of one of its longhands. Returns false
+// when the word says nothing about the direction, the fill mode or the count.
+bool applyAnimationKeyword(const CssValue& item, AnimationSpec& spec) {
+    if (item.isLength() && item.length.unit == LengthUnit::Number) {
+        spec.iterations = item.length.value;
+    } else if (keywordIs(item, "infinite")) {
+        spec.iterations = -1.0f;
+    } else if (keywordIs(item, "normal")) {
+        spec.direction = AnimationDirection::Normal;
+    } else if (keywordIs(item, "reverse")) {
+        spec.direction = AnimationDirection::Reverse;
+    } else if (keywordIs(item, "alternate")) {
+        spec.direction = AnimationDirection::Alternate;
+    } else if (keywordIs(item, "alternate-reverse")) {
+        spec.direction = AnimationDirection::AlternateReverse;
+    } else if (keywordIs(item, "none")) {
+        spec.fill = AnimationFillMode::None;
+    } else if (keywordIs(item, "forwards")) {
+        spec.fill = AnimationFillMode::Forwards;
+    } else if (keywordIs(item, "backwards")) {
+        spec.fill = AnimationFillMode::Backwards;
+    } else if (keywordIs(item, "both")) {
+        spec.fill = AnimationFillMode::Both;
+    } else {
+        return false;
     }
+    return true;
+}
 
-    for (const CssValue& item : *list) {
-        if (isTime(item)) {
-            if (spec.durationSeconds == 0.0f) {
-                spec.durationSeconds = item.length.value;
-            } else {
-                spec.delaySeconds = item.length.value;
+// animation: <name> <duration> [<timing>] [<delay>] [<count>] [<direction>] [<fill>]
+AnimationSpec toAnimation(TimingParts& parts) {
+    AnimationSpec spec;
+    if (const CssValue* whole = parts[PropertyId::Animation]) {
+        bool sawDuration = false;
+        for (const CssValue& item : whole->items) {
+            if (isTime(item)) {
+                (sawDuration ? spec.delaySeconds : spec.durationSeconds) = item.length.value;
+                sawDuration = true;
+            } else if (isTimingKeyword(item)) {
+                spec.timing = toTimingFunction(item);
+            } else if (!applyAnimationKeyword(item, spec) && item.isKeyword() && !keywordIs(item, "running")) {
+                spec.name = item.keyword;
             }
-            continue;
         }
-        if (isTimingKeyword(item)) {
-            spec.timing = toTimingFunction(item);
-            continue;
-        }
-        if (item.isLength() && item.length.unit == LengthUnit::Number) {
-            spec.iterations = item.length.value;
-            continue;
-        }
-        if (!item.isKeyword()) {
-            continue;
-        }
-        const Atom& word = item.keyword;
-        if (word.equalsIgnoringCase("infinite")) {
-            spec.iterations = -1.0f;
-        } else if (word.equalsIgnoringCase("normal")) {
-            spec.direction = AnimationDirection::Normal;
-        } else if (word.equalsIgnoringCase("reverse")) {
-            spec.direction = AnimationDirection::Reverse;
-        } else if (word.equalsIgnoringCase("alternate")) {
-            spec.direction = AnimationDirection::Alternate;
-        } else if (word.equalsIgnoringCase("alternate-reverse")) {
-            spec.direction = AnimationDirection::AlternateReverse;
-        } else if (word.equalsIgnoringCase("forwards")) {
-            spec.fill = AnimationFillMode::Forwards;
-        } else if (word.equalsIgnoringCase("backwards")) {
-            spec.fill = AnimationFillMode::Backwards;
-        } else if (word.equalsIgnoringCase("both")) {
-            spec.fill = AnimationFillMode::Both;
-        } else if (word.equalsIgnoringCase("none")) {
-            // `none` as a fill mode; as a name it would mean no animation, and
-            // an empty name already says that.
-        } else if (spec.name.view().empty()) {
-            spec.name = word; // the first unrecognised keyword is the name
+    }
+    if (const CssValue* name = listEntry(parts[PropertyId::AnimationName], 0)) {
+        spec.name = keywordIs(*name, "none") ? Atom() : name->keyword;
+    }
+    if (const CssValue* duration = listEntry(parts[PropertyId::AnimationDuration], 0)) {
+        spec.durationSeconds = duration->length.value;
+    }
+    if (const CssValue* timing = listEntry(parts[PropertyId::AnimationTimingFunction], 0)) {
+        spec.timing = toTimingFunction(*timing);
+    }
+    if (const CssValue* delay = listEntry(parts[PropertyId::AnimationDelay], 0)) {
+        spec.delaySeconds = delay->length.value;
+    }
+    for (const PropertyId property :
+         {PropertyId::AnimationIterationCount, PropertyId::AnimationDirection, PropertyId::AnimationFillMode}) {
+        if (const CssValue* word = listEntry(parts[property], 0)) {
+            applyAnimationKeyword(*word, spec);
         }
     }
     return spec;
@@ -417,135 +484,97 @@ BackgroundRepeat toBackgroundRepeat(const CssValue& value) {
     return BackgroundRepeat::Repeat;
 }
 
-float degreesOf(const Length& length, const char* unit) {
-    // The tokenizer keeps deg/rad/turn as unknown dimensions, so transforms use
-    // plain numbers plus the unit recorded in the function name handling below.
-    (void)unit;
-    return length.value;
+ObjectFit toObjectFit(const CssValue& value) {
+    if (keywordIs(value, "contain")) return ObjectFit::Contain;
+    if (keywordIs(value, "cover")) return ObjectFit::Cover;
+    if (keywordIs(value, "none")) return ObjectFit::None;
+    if (keywordIs(value, "scale-down")) return ObjectFit::ScaleDown;
+    return ObjectFit::Fill;
 }
 
-// Builds a 2D transform from the parsed function list.
-Transform toTransform(const CssValue& value, const LengthContext& context) {
-    Transform result;
-    if (value.type != ValueType::List) {
-        return result;
-    }
+VerticalAlign toVerticalAlign(const CssValue& value) {
+    if (keywordIs(value, "top")) return VerticalAlign::Top;
+    if (keywordIs(value, "middle")) return VerticalAlign::Middle;
+    if (keywordIs(value, "bottom")) return VerticalAlign::Bottom;
+    return VerticalAlign::Baseline;
+}
+
+// The parser only lets the functions handled here through.
+std::vector<TransformOperation> toTransform(const CssValue& value, const LengthContext& context) {
+    std::vector<TransformOperation> result;
     for (const CssValue& function : value.items) {
-        if (function.type != ValueType::Function) {
-            continue;
-        }
-        const std::string name = function.keyword.string();
-        const auto argument = [&](size_t index, float fallback = 0.0f) -> float {
-            if (index >= function.items.size() || !function.items[index].isLength()) {
-                return fallback;
-            }
-            const Length& length = function.items[index].length;
-            if (length.unit == LengthUnit::Number || length.unit == LengthUnit::Percent) {
-                return length.value;
-            }
-            return resolveLength(length, context, 0.0f);
+        const std::string_view name = function.keyword.view();
+        // An angle has been turned into degrees by the parser.
+        const auto number = [&](size_t index, float fallback = 0.0f) {
+            return index < function.items.size() ? resolveLength(function.items[index].length, context, fallback)
+                                                 : fallback;
         };
-        Transform step;
-        if (name == "translate" || name == "translatex" || name == "translatey") {
-            step.identity = false;
-            if (name == "translatey") {
-                step.f = argument(0);
+        const auto translate = [&](size_t index, float& px, float& percent) {
+            if (index < function.items.size() && function.items[index].length.isPercent()) {
+                percent = function.items[index].length.value / 100.0f;
             } else {
-                step.e = argument(0);
-                step.f = name == "translate" ? argument(1) : 0.0f;
+                px = number(index);
+            }
+        };
+        const auto factor = [&](size_t index) {
+            const Length& length = function.items[index].length;
+            return length.isPercent() ? length.value / 100.0f : length.value;
+        };
+        TransformOperation operation;
+        if (name == "translate" || name == "translatex" || name == "translatey") {
+            operation.kind = TransformKind::Translate;
+            if (name != "translatey") {
+                translate(0, operation.x, operation.xPercent);
+            }
+            if (name != "translatex") {
+                translate(name == "translatey" ? 0 : 1, operation.y, operation.yPercent);
             }
         } else if (name == "scale" || name == "scalex" || name == "scaley") {
-            step.identity = false;
-            const float x = argument(0, 1.0f);
-            if (name == "scalex") {
-                step.a = x;
-            } else if (name == "scaley") {
-                step.d = x;
-            } else {
-                step.a = x;
-                step.d = function.items.size() > 1 ? argument(1, 1.0f) : x;
-            }
-        } else if (name == "rotate" || name == "rotatez") {
-            step.identity = false;
-            float degrees = 0.0f;
-            if (!function.items.empty() && function.items[0].isLength()) {
-                const Length& length = function.items[0].length;
-                degrees = degreesOf(length, "deg");
-            }
-            const float radians = degrees * 3.14159265358979323846f / 180.0f;
-            step.a = std::cos(radians);
-            step.b = std::sin(radians);
-            step.c = -std::sin(radians);
-            step.d = std::cos(radians);
-        } else if (name == "skewx" || name == "skewy" || name == "skew") {
-            step.identity = false;
-            const float x = argument(0) * 3.14159265358979323846f / 180.0f;
-            const float y = (name == "skew" && function.items.size() > 1 ? argument(1) : 0.0f) *
-                            3.14159265358979323846f / 180.0f;
-            if (name == "skewy") {
-                step.b = std::tan(x);
-            } else {
-                step.c = std::tan(x);
-                step.b = std::tan(y);
-            }
-        } else if (name == "matrix" && function.items.size() >= 6) {
-            step.identity = false;
-            step.a = argument(0, 1.0f);
-            step.b = argument(1);
-            step.c = argument(2);
-            step.d = argument(3, 1.0f);
-            step.e = argument(4);
-            step.f = argument(5);
+            operation.kind = TransformKind::Scale;
+            operation.x = name == "scaley" ? 1.0f : factor(0);
+            operation.y = name == "scalex" ? 1.0f : factor(function.items.size() > 1 ? 1 : 0);
+        } else if (name == "rotate") {
+            operation.kind = TransformKind::Rotate;
+            operation.x = number(0);
+        } else if (name == "skew" || name == "skewx" || name == "skewy") {
+            operation.kind = TransformKind::Skew;
+            operation.x = name == "skewy" ? 0.0f : number(0);
+            operation.y = name == "skewy" ? number(0) : name == "skew" ? number(1) : 0.0f;
         } else {
-            continue; // 3D transforms and perspective are out of scope
+            operation.kind = TransformKind::Matrix;
+            operation.matrix.identity = false;
+            operation.matrix.a = number(0);
+            operation.matrix.b = number(1);
+            operation.matrix.c = number(2);
+            operation.matrix.d = number(3);
+            operation.matrix.e = number(4);
+            operation.matrix.f = number(5);
         }
-        result.multiply(step);
+        result.push_back(operation);
     }
     return result;
 }
 
+// Like text-shadow below, with the spread as a fourth length and `inset`.
 std::vector<BoxShadow> toBoxShadows(const CssValue& value, const LengthContext& context, const Color& currentColor) {
     std::vector<BoxShadow> shadows;
-    if (value.type != ValueType::List) {
-        return shadows;
-    }
-    BoxShadow shadow;
-    shadow.color = currentColor;
-    int lengthIndex = 0;
-    bool any = false;
-    for (const CssValue& component : value.items) {
-        if (keywordIs(component, "inset")) {
-            shadow.inset = true;
-            any = true;
+    for (const CssValue& layer : value.items) {
+        if (layer.items.size() < 4) {
             continue;
         }
-        if (component.isColor()) {
-            shadow.color = component.color;
-            any = true;
-            continue;
-        }
-        if (component.isLength()) {
-            const float px = resolveLength(component.length, context, 0.0f);
-            switch (lengthIndex++) {
-            case 0:
-                shadow.offsetX = px;
-                break;
-            case 1:
-                shadow.offsetY = px;
-                break;
-            case 2:
-                shadow.blur = std::max(0.0f, px);
-                break;
-            case 3:
-                shadow.spread = px;
-                break;
-            default:
-                break;
+        BoxShadow shadow;
+        shadow.offsetX = resolveLength(layer.items[0].length, context);
+        shadow.offsetY = resolveLength(layer.items[1].length, context);
+        shadow.blur = std::max(0.0f, resolveLength(layer.items[2].length, context));
+        shadow.spread = resolveLength(layer.items[3].length, context);
+        shadow.color = currentColor;
+        for (size_t i = 4; i < layer.items.size(); ++i) {
+            if (layer.items[i].isColor()) {
+                shadow.color = layer.items[i].color;
+            } else {
+                shadow.inset = true;
             }
-            any = true;
         }
-    }
-    if (any && lengthIndex >= 2) {
         shadows.push_back(shadow);
     }
     return shadows;
@@ -575,43 +604,202 @@ std::vector<TextShadow> toTextShadows(const CssValue& value, const LengthContext
     return shadows;
 }
 
+// Every entry is a list of one name, a string or an identifier.
 std::vector<std::string> toFontFamilies(const CssValue& value) {
     std::vector<std::string> families;
-    const auto push = [&](const CssValue& item) {
-        if (item.type == ValueType::String) {
-            families.push_back(item.text);
-        } else if (item.isKeyword()) {
-            families.push_back(item.keyword.string());
-        }
-    };
-    if (value.type == ValueType::List) {
-        // Space separated parts of one unquoted family name join back together.
-        std::string current;
-        for (const CssValue& item : value.items) {
-            if (item.type == ValueType::String) {
-                if (!current.empty()) {
-                    families.push_back(current);
-                    current.clear();
-                }
-                families.push_back(item.text);
-                continue;
-            }
-            if (!item.isKeyword()) {
-                continue;
-            }
-            if (!current.empty()) {
-                current.push_back(' ');
-            }
-            current += item.keyword.string();
-        }
-        if (!current.empty()) {
-            families.push_back(current);
-        }
-    } else {
-        push(value);
+    families.reserve(value.items.size());
+    for (const CssValue& entry : value.items) {
+        const CssValue& name = entry.items.front();
+        families.push_back(name.type == ValueType::String ? name.text : name.keyword.string());
     }
     return families;
 }
+
+enum class GlobalKeyword : uint8_t { None, Inherit, Initial };
+
+// What a global keyword comes down to for this property. `revert` would go back
+// to the user-agent sheet; for a game page `unset` is close enough.
+GlobalKeyword globalKeyword(PropertyId property, const CssValue& value) {
+    if (!value.isKeyword()) {
+        return GlobalKeyword::None;
+    }
+    if (keywordIs(value, "inherit")) return GlobalKeyword::Inherit;
+    if (keywordIs(value, "initial")) return GlobalKeyword::Initial;
+    if (keywordIs(value, "unset") || keywordIs(value, "revert")) {
+        return propertyIsInherited(property) ? GlobalKeyword::Inherit : GlobalKeyword::Initial;
+    }
+    return GlobalKeyword::None;
+}
+
+// Only a calc() can still come out negative here: a plain value was checked when
+// it was parsed, but a calc() has no value before the cascade.
+bool allowsNegative(PropertyId property) {
+    switch (property) {
+    case PropertyId::Width:
+    case PropertyId::Height:
+    case PropertyId::MinWidth:
+    case PropertyId::MinHeight:
+    case PropertyId::MaxWidth:
+    case PropertyId::MaxHeight:
+    case PropertyId::PaddingTop:
+    case PropertyId::PaddingRight:
+    case PropertyId::PaddingBottom:
+    case PropertyId::PaddingLeft:
+    case PropertyId::BorderTopWidth:
+    case PropertyId::BorderRightWidth:
+    case PropertyId::BorderBottomWidth:
+    case PropertyId::BorderLeftWidth:
+    case PropertyId::BorderTopLeftRadius:
+    case PropertyId::BorderTopRightRadius:
+    case PropertyId::BorderBottomRightRadius:
+    case PropertyId::BorderBottomLeftRadius:
+    case PropertyId::FlexBasis:
+    case PropertyId::RowGap:
+    case PropertyId::ColumnGap:
+    case PropertyId::FontSize:
+    case PropertyId::LineHeight:
+        return false;
+    default:
+        return true;
+    }
+}
+
+constexpr float kMediumBorder = 3.0f;
+
+// Initial values that ComputedStyle::initial() cannot hold: `currentcolor` is
+// the element's own, and a `medium` border only counts once it has a style.
+void setDependentInitial(PropertyId property, ComputedStyle& style) {
+    switch (property) {
+    case PropertyId::BorderTopWidth:
+    case PropertyId::BorderRightWidth:
+    case PropertyId::BorderBottomWidth:
+    case PropertyId::BorderLeftWidth:
+        style.borderWidth[static_cast<size_t>(property) - static_cast<size_t>(PropertyId::BorderTopWidth)] =
+            kMediumBorder;
+        break;
+    case PropertyId::BorderTopColor:
+    case PropertyId::BorderRightColor:
+    case PropertyId::BorderBottomColor:
+    case PropertyId::BorderLeftColor:
+        style.borderColor[static_cast<size_t>(property) - static_cast<size_t>(PropertyId::BorderTopColor)] =
+            style.color;
+        break;
+    case PropertyId::TextDecorationColor:
+        style.textDecorationColor = style.color;
+        break;
+    default:
+        break;
+    }
+}
+
+// Computes the custom properties one element declares. They may refer to each
+// other in any order, and to themselves by mistake.
+class CustomPropertyResolver {
+public:
+    CustomPropertyResolver(const std::vector<const Declaration*>& cascade,
+                           std::shared_ptr<const CustomProperties> inherited)
+        : inherited_(std::move(inherited)), level_(std::make_shared<CustomProperties>()) {
+        for (const Declaration* declaration : cascade) {
+            if (declaration->property != PropertyId::Custom) {
+                continue;
+            }
+            const auto same = std::find_if(entries_.begin(), entries_.end(), [&](const Entry& entry) {
+                return entry.declaration->name == declaration->name;
+            });
+            if (same != entries_.end()) {
+                same->declaration = declaration; // the later one wins
+            } else {
+                entries_.push_back(Entry{declaration});
+            }
+        }
+        // `--x: inherit` is the same as not declaring it.
+        std::erase_if(entries_, [](const Entry& entry) {
+            const std::string& text = entry.declaration->value.text;
+            return text == "inherit" || text == "unset" || text == "revert";
+        });
+    }
+
+    std::shared_ptr<const CustomProperties> resolve() {
+        if (entries_.empty()) {
+            return inherited_;
+        }
+        level_->parent = inherited_;
+        // References into this vector are handed out below, so it must not grow.
+        level_->own.resize(entries_.size());
+        for (size_t i = 0; i < entries_.size(); ++i) {
+            compute(i, 0);
+        }
+        return level_;
+    }
+
+private:
+    static constexpr int kNoCycle = std::numeric_limits<int>::max();
+    static constexpr int kMaxDepth = 128;
+
+    struct Entry {
+        const Declaration* declaration = nullptr;
+        int depth = -1; // in the chain being computed, -1 when not in it
+        bool done = false;
+    };
+
+    void compute(size_t index, int depth) {
+        Entry& entry = entries_[index];
+        if (entry.done) {
+            return;
+        }
+        entry.depth = depth;
+        CustomProperty& result = level_->own[index];
+        result.name = entry.declaration->name;
+        const std::string& text = entry.declaration->value.text;
+        if (text == "initial") {
+            result.valid = false;
+        } else if (!containsVariables(text)) {
+            result.value = text;
+        } else {
+            std::string value;
+            result.valid = substituteVariables(
+                text, [this, depth](const Atom& name) { return lookup(name, depth + 1); }, value);
+            // Everything on a cycle is invalid, whatever its fallbacks say.
+            if (cycleStart_ <= depth) {
+                result.valid = false;
+                if (cycleStart_ == depth) {
+                    cycleStart_ = kNoCycle;
+                }
+            }
+            if (result.valid) {
+                const size_t first = value.find_first_not_of(' ');
+                const size_t last = value.find_last_not_of(' ');
+                result.value = first == std::string::npos ? std::string() : value.substr(first, last - first + 1);
+            }
+        }
+        entry.depth = -1;
+        entry.done = true;
+    }
+
+    const std::string* lookup(const Atom& name, int depth) {
+        for (size_t i = 0; i < entries_.size(); ++i) {
+            Entry& entry = entries_[i];
+            if (entry.declaration->name != name) {
+                continue;
+            }
+            if (entry.depth >= 0) {
+                cycleStart_ = std::min(cycleStart_, entry.depth);
+                return nullptr;
+            }
+            if (depth > kMaxDepth) {
+                return nullptr;
+            }
+            compute(i, depth);
+            return level_->own[i].valid ? &level_->own[i].value : nullptr;
+        }
+        return inherited_ ? inherited_->find(name) : nullptr;
+    }
+
+    std::shared_ptr<const CustomProperties> inherited_;
+    std::shared_ptr<CustomProperties> level_;
+    std::vector<Entry> entries_;
+    int cycleStart_ = kNoCycle;
+};
 
 } // namespace
 
@@ -619,24 +807,87 @@ std::string_view userAgentStyleSheet() { return kUserAgentCss; }
 
 // --- RuleIndex ---------------------------------------------------------------
 
-void RuleIndex::note(const Selector& selector) {
-    for (const CompoundSelector& compound : selector.compounds) {
-        for (const PseudoSelector& pseudo : compound.pseudos) {
-            switch (pseudo.kind) {
-            case PseudoClass::Hover:
-                usesHover_ = true;
-                break;
-            case PseudoClass::Active:
-                usesActive_ = true;
-                break;
-            case PseudoClass::Focus:
-            case PseudoClass::FocusWithin:
-                usesFocus_ = true;
-                break;
-            default:
-                break;
-            }
+bool SelectorFeatures::reacts(const dom::Element& element, const dom::AttributeChange& change) const {
+    if (attributes.count(change.name) != 0) {
+        return true;
+    }
+    if (change.oldClasses && !classes.empty()) {
+        // Only the classes that were added or removed matter.
+        const std::vector<Atom>& before = *change.oldClasses;
+        const std::vector<Atom>& after = element.classList();
+        const auto differs = [this](const std::vector<Atom>& from, const std::vector<Atom>& other) {
+            return std::any_of(from.begin(), from.end(), [&](const Atom& name) {
+                return classes.count(name) != 0 && std::find(other.begin(), other.end(), name) == other.end();
+            });
+        };
+        return differs(before, after) || differs(after, before);
+    }
+    if (change.oldId) {
+        return ids.count(*change.oldId) != 0 || ids.count(element.id()) != 0;
+    }
+    return false;
+}
+
+void RuleIndex::note(const CompoundSelector& compound, SelectorFeatures& features) {
+    static const Atom disabledAttribute("disabled");
+    static const Atom checkedAttribute("checked");
+
+    features.classes.insert(compound.classes.begin(), compound.classes.end());
+    if (!compound.id.empty()) {
+        features.ids.insert(compound.id);
+    }
+    for (const AttributeSelector& attribute : compound.attributes) {
+        features.attributes.insert(attribute.name);
+    }
+    for (const PseudoSelector& pseudo : compound.pseudos) {
+        switch (pseudo.kind) {
+        case PseudoClass::Hover:
+            features.states |= dom::Element::kStateHover;
+            break;
+        case PseudoClass::Active:
+            features.states |= dom::Element::kStateActive;
+            break;
+        case PseudoClass::Focus:
+            features.states |= dom::Element::kStateFocus;
+            break;
+        case PseudoClass::FocusWithin:
+            features.states |= dom::Element::kStateFocus | dom::Element::kStateFocusWithin;
+            break;
+        case PseudoClass::Disabled:
+        case PseudoClass::Enabled:
+            features.attributes.insert(disabledAttribute);
+            break;
+        case PseudoClass::Checked:
+            features.attributes.insert(checkedAttribute);
+            break;
+        case PseudoClass::Root:
+        case PseudoClass::Not:
+        case PseudoClass::Is:
+        case PseudoClass::Where:
+        case PseudoClass::Unknown:
+            break;
+        default:
+            // Everything else is about the position among the siblings.
+            features.structural = true;
+            break;
         }
+        // The last compound of a nested selector is tested on the same element
+        // as the compound that holds it.
+        for (const Selector& nested : pseudo.arguments) {
+            note(nested, features);
+        }
+    }
+}
+
+void RuleIndex::note(const Selector& selector, SelectorFeatures& rightmost) {
+    for (size_t i = 0; i < selector.compounds.size(); ++i) {
+        if (i + 1 == selector.compounds.size()) {
+            note(selector.compounds[i], rightmost);
+            continue;
+        }
+        const Combinator combinator = selector.compounds[i + 1].combinatorToLeft;
+        const bool sibling = combinator == Combinator::NextSibling || combinator == Combinator::SubsequentSibling;
+        note(selector.compounds[i], sibling ? siblings_ : ancestors_);
     }
 }
 
@@ -645,7 +896,7 @@ void RuleIndex::add(const StyleRule& rule) {
         return;
     }
     ++ruleCount_;
-    note(rule.selector);
+    note(rule.selector, subject_);
     const CompoundSelector& rightmost = rule.selector.rightmost();
     if (!rightmost.id.empty()) {
         byId_[rightmost.id].push_back(&rule);
@@ -668,7 +919,9 @@ void RuleIndex::clear() {
     byTag_.clear();
     universal_.clear();
     ruleCount_ = 0;
-    usesHover_ = usesActive_ = usesFocus_ = false;
+    subject_ = {};
+    ancestors_ = {};
+    siblings_ = {};
 }
 
 void RuleIndex::collect(const dom::Element& element, std::vector<const StyleRule*>& out) const {
@@ -691,8 +944,7 @@ void RuleIndex::collect(const dom::Element& element, std::vector<const StyleRule
 // --- StyleEngine ---------------------------------------------------------------
 
 StyleEngine::StyleEngine(dom::Document& document) : document_(document) {
-    userAgentSheet_ = parseStyleSheet(kUserAgentCss, Origin::UserAgent, 0);
-    nextRuleOrder_ = static_cast<uint32_t>(userAgentSheet_.rules.size());
+    userAgentSheet_ = parseStyleSheet(kUserAgentCss, Origin::UserAgent);
     document_.setMutationSink(this);
 }
 
@@ -703,32 +955,61 @@ StyleEngine::~StyleEngine() {
 }
 
 void StyleEngine::addStyleSheet(std::string_view css, Origin origin) {
-    StyleSheet sheet = parseStyleSheet(css, origin, nextRuleOrder_);
-    nextRuleOrder_ += static_cast<uint32_t>(sheet.rules.size()) + 1;
-    for (const std::string& warning : sheet.warnings) {
-        if (warnings_.size() < 64) {
-            warnings_.push_back(warning);
-        }
-        XGU_LOG_WARNING("css: %s", warning.c_str());
-    }
-    authorSheets_.push_back(std::move(sheet));
-    indexDirty_ = true;
-    forceFullRecalc_ = true;
-    collectKeyframes();
+    addedSheets_.push_back(parseSheet(css, origin, {}));
+    loadFontFaces(addedSheets_.back());
+    sheetsChanged();
 }
 
 void StyleEngine::clearAuthorStyleSheets() {
-    authorSheets_.clear();
+    documentSheets_.clear();
+    addedSheets_.clear();
     warnings_.clear();
-    nextRuleOrder_ = static_cast<uint32_t>(userAgentSheet_.rules.size());
+    sheetsChanged();
+}
+
+StyleSheet StyleEngine::parseSheet(std::string_view css, Origin origin, std::string_view source) {
+    StyleSheet sheet = parseStyleSheet(css, origin, 0, source);
+    for (const std::string& warning : sheet.warnings) {
+        warn(warning);
+    }
+    return sheet;
+}
+
+void StyleEngine::warn(const std::string& message) {
+    if (warnings_.size() < 64) {
+        warnings_.push_back(message);
+    }
+    XGU_LOG_WARNING("css: %s", message.c_str());
+}
+
+void StyleEngine::sheetsChanged() {
     indexDirty_ = true;
     forceFullRecalc_ = true;
-    collectKeyframes();
+    reportedVariables_.clear();
+
+    std::vector<KeyframesRule> keyframes;
+    for (const std::vector<StyleSheet>* sheets : {&documentSheets_, &addedSheets_}) {
+        for (const StyleSheet& sheet : *sheets) {
+            keyframes.insert(keyframes.end(), sheet.keyframes.begin(), sheet.keyframes.end());
+        }
+    }
+    animator_.setKeyframes(std::move(keyframes));
 }
 
 void StyleEngine::reloadStyleSheets() {
-    clearAuthorStyleSheets();
+    loadedFonts_.clear(); // the files may have changed since
+    collectDocumentSheets();
+}
+
+void StyleEngine::collectDocumentSheets() {
+    static const Atom relAttribute("rel");
+    static const Atom hrefAttribute("href");
+
+    documentSheetsDirty_ = false;
+    documentSheets_.clear();
+    warnings_.clear();
     IAssetLoader* loader = document_.assetLoader();
+    int styleCount = 0;
 
     for (dom::Node* node = &document_; node; node = dom::nextInTreeOrder(node, &document_)) {
         if (!node->isElement()) {
@@ -736,17 +1017,16 @@ void StyleEngine::reloadStyleSheets() {
         }
         auto& element = static_cast<dom::Element&>(*node);
         if (element.knownTag() == html::HtmlTag::Style) {
-            addStyleSheet(element.textContent());
+            ++styleCount;
+            const std::string source = styleCount == 1 ? "<style>" : "<style #" + std::to_string(styleCount) + ">";
+            documentSheets_.push_back(parseSheet(element.textContent(), Origin::Author, source));
             continue;
         }
-        if (element.knownTag() != html::HtmlTag::Link) {
+        if (element.knownTag() != html::HtmlTag::Link ||
+            !Atom(element.getAttributeOrEmpty(relAttribute)).equalsIgnoringCase("stylesheet")) {
             continue;
         }
-        const std::string rel = element.getAttributeOrEmpty(atomFor("rel"));
-        if (!Atom(rel).equalsIgnoringCase("stylesheet")) {
-            continue;
-        }
-        const std::string href = element.getAttributeOrEmpty(atomFor("href"));
+        const std::string href = element.getAttributeOrEmpty(hrefAttribute);
         if (href.empty()) {
             continue;
         }
@@ -764,186 +1044,407 @@ void StyleEngine::reloadStyleSheets() {
             XGU_LOG_ERROR("css: cannot read stylesheet \"%s\"", resolved->c_str());
             continue;
         }
-        addStyleSheet(*contents);
+        documentSheets_.push_back(parseSheet(*contents, Origin::Author, *resolved));
     }
-    collectKeyframes();
+    for (const StyleSheet& sheet : documentSheets_) {
+        loadFontFaces(sheet);
+    }
+    sheetsChanged();
 }
 
-void StyleEngine::collectKeyframes() {
-    std::vector<KeyframesRule> all;
-    for (const KeyframesRule& rule : userAgentSheet_.keyframes) {
-        all.push_back(rule);
-    }
-    for (const StyleSheet& sheet : authorSheets_) {
-        for (const KeyframesRule& rule : sheet.keyframes) {
-            all.push_back(rule);
+void StyleEngine::loadFontFaces(const StyleSheet& sheet) {
+    const IAssetLoader* loader = document_.assetLoader();
+    bool added = false;
+    for (const FontFaceRule& face : sheet.fontFaces) {
+        bool loaded = false;
+        for (const std::string& source : face.sources) {
+            const std::optional<std::string> path = loader ? loader->resolve(document_.url(), source) : std::nullopt;
+            if (!path) {
+                continue;
+            }
+            const std::string key = face.family + '|' + std::to_string(face.weight) +
+                                    (face.italic ? "|italic|" : "|normal|") + *path;
+            if (loadedFonts_.count(key) != 0) {
+                loaded = true;
+                break;
+            }
+            std::optional<std::string> bytes = loader->read(*path);
+            if (!bytes) {
+                continue;
+            }
+            text::FontManager::instance().registerFontFace(face.family, face.weight, face.italic, std::move(*bytes));
+            loadedFonts_.insert(key);
+            loaded = added = true;
+            break;
+        }
+        if (!loaded) {
+            XGU_LOG_ERROR("css: @font-face \"%s\": none of its files can be read", face.family.c_str());
         }
     }
-    animator_.setKeyframes(std::move(all));
+    // Text that is already shaped used a fallback for the new family.
+    if (dom::Element* root = document_.documentElement(); added && root && root->computedStyle()) {
+        dom::forEachElement(*root, [](dom::Element& element) { element.markDirty(dom::kDirtyText); });
+    }
 }
 
 void StyleEngine::rebuildIndex() {
     index_.clear();
-    for (const StyleRule& rule : userAgentSheet_.rules) {
-        index_.add(rule);
-    }
-    for (const StyleSheet& sheet : authorSheets_) {
-        for (const StyleRule& rule : sheet.rules) {
+    uint32_t order = 0;
+    const auto add = [&](StyleSheet& sheet) {
+        for (StyleRule& rule : sheet.rules) {
+            rule.order = order++;
             index_.add(rule);
         }
+    };
+    add(userAgentSheet_);
+    for (StyleSheet& sheet : documentSheets_) {
+        add(sheet);
+    }
+    for (StyleSheet& sheet : addedSheets_) {
+        add(sheet);
     }
     indexDirty_ = false;
 }
 
+void StyleEngine::styleTextChanged(const dom::Node& node) {
+    const dom::Node* owner = node.isElement() ? &node : node.parentNode();
+    if (owner && owner->isConnected() && owner->isElement() &&
+        static_cast<const dom::Element*>(owner)->knownTag() == html::HtmlTag::Style) {
+        documentSheetsChanged();
+    }
+}
+
+void StyleEngine::documentSheetsChanged() {
+    documentSheetsDirty_ = true;
+    // Nothing else may be dirty, and then no frame would come to notice this.
+    if (dom::Element* root = document_.documentElement()) {
+        root->markDirty(dom::kDirtyStyleSelf);
+    }
+}
+
 void StyleEngine::invalidateAll() { forceFullRecalc_ = true; }
 
+void StyleEngine::childListChanged(dom::Node& parent, dom::Node* previous, dom::Node* next) {
+    const SelectorFeatures& subject = index_.onSubject();
+    const SelectorFeatures& ancestors = index_.onAncestors();
+    const SelectorFeatures& siblings = index_.onSiblings();
+    const bool structural = subject.structural || ancestors.structural || siblings.structural;
+    if (!structural && siblings.empty()) {
+        return;
+    }
+    const uint16_t reach = ancestors.structural ? dom::kDirtyStyleSubtree : dom::kDirtyStyleSelf;
+    if (structural && parent.isElement()) {
+        parent.markDirty(reach); // :empty
+    }
+    // The neighbours carry :first-child and :last-child, and everything after
+    // the change can be counted by :nth-child or reached by "+" and "~". Earlier
+    // siblings only matter to the selectors that count from the end.
+    if (structural) {
+        for (dom::Node* node = previous; node; node = node->previousSibling()) {
+            if (node->isElement()) {
+                node->markDirty(reach);
+            }
+        }
+    }
+    for (dom::Node* node = next; node; node = node->nextSibling()) {
+        if (node->isElement()) {
+            node->markDirty(siblings.empty() ? reach : dom::kDirtyStyleSubtree);
+        }
+    }
+}
+
+namespace {
+
+bool holdsStyleSheet(dom::Node& subtree) {
+    for (dom::Node* node = &subtree; node; node = dom::nextInTreeOrder(node, &subtree)) {
+        if (node->isElement()) {
+            const html::HtmlTag tag = static_cast<dom::Element*>(node)->knownTag();
+            if (tag == html::HtmlTag::Style || tag == html::HtmlTag::Link) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
 void StyleEngine::onNodeInserted(dom::Node& node) {
-    if (dom::Element* parent = node.parentElement()) {
-        parent->markDirty(dom::kDirtyStyleChildren);
-    }
-    node.markDirty(dom::kDirtyStyleSelf | dom::kDirtyStyleChildren);
-}
-
-void StyleEngine::onNodeRemoved(dom::Node& node, dom::Node& formerParent) {
     if (node.isElement()) {
-        animator_.forget(static_cast<dom::Element&>(node));
+        // It may have been styled somewhere else, under other ancestors.
+        node.markDirty(dom::kDirtyStyleSubtree);
     }
-    formerParent.markDirty(dom::kDirtyStyleChildren | dom::kDirtyLayoutTree);
+    if (dom::Node* parent = node.parentNode()) {
+        childListChanged(*parent, node.previousSibling(), node.nextSibling());
+        styleTextChanged(*parent);
+    }
+    if (node.isConnected() && holdsStyleSheet(node)) {
+        documentSheetsChanged();
+    }
 }
 
-void StyleEngine::onAttributeChanged(dom::Element& element, const Atom& name) {
-    element.markDirty(dom::kDirtyStyleSelf | dom::kDirtyStyleChildren);
-    (void)name;
+void StyleEngine::onNodeRemoved(dom::Node& node, dom::Node& formerParent, dom::Node* formerNext) {
+    // The whole subtree left, and the animator must not keep pointers into it.
+    dom::forEachElement(node, [this](dom::Element& element) { animator_.forget(element); });
+    childListChanged(formerParent, formerNext ? formerNext->previousSibling() : formerParent.lastChild(), formerNext);
+    styleTextChanged(formerParent);
+    if ((formerParent.isConnected() || formerParent.isDocument()) && holdsStyleSheet(node)) {
+        documentSheetsChanged();
+    }
 }
 
-void StyleEngine::onTextChanged(dom::CharacterData& node) {
-    node.markDirty(dom::kDirtyLayout | dom::kDirtyPaintSelf);
-    if (dom::Element* parent = node.parentElement()) {
-        parent->markDirty(dom::kDirtyLayout);
+void StyleEngine::onTextChanged(dom::CharacterData& node) { styleTextChanged(node); }
+
+void StyleEngine::onAttributeChanged(dom::Element& element, const dom::AttributeChange& change) {
+    static const Atom styleAttribute("style");
+    static const Atom srcAttribute("src");
+    static const Atom widthAttribute("width");
+    static const Atom heightAttribute("height");
+
+    // An attribute selectors can see always restyles the element itself when a
+    // rule ends in it; the other two lists decide about everybody else.
+    if (change.name == styleAttribute || index_.onSubject().reacts(element, change)) {
+        element.markDirty(dom::kDirtyStyleSelf);
+    }
+    if (index_.onAncestors().reacts(element, change)) {
+        element.markDirty(dom::kDirtyStyleSubtree);
+    }
+    if (index_.onSiblings().reacts(element, change)) {
+        for (dom::Element* next = element.nextElementSibling(); next; next = next->nextElementSibling()) {
+            next->markDirty(dom::kDirtyStyleSubtree);
+        }
+    }
+    if (element.knownTag() == html::HtmlTag::Link && element.isConnected()) {
+        documentSheetsChanged(); // href or rel
+    }
+    // Attributes that change what the element shows rather than its style.
+    if (element.knownTag() == html::HtmlTag::Img) {
+        if (change.name == srcAttribute || change.name == widthAttribute || change.name == heightAttribute) {
+            element.markDirty(dom::kDirtyLayout | dom::kDirtyPaintSelf);
+        }
+    } else if (element.isTextControl()) {
+        element.markDirty(dom::kDirtyLayoutTree | dom::kDirtyPaintSelf);
+    }
+}
+
+void StyleEngine::onStateChanged(dom::Element& element, uint8_t changed) {
+    if (index_.onSubject().states & changed) {
+        element.markDirty(dom::kDirtyStyleSelf);
+    }
+    if (index_.onAncestors().states & changed) {
+        element.markDirty(dom::kDirtyStyleSubtree);
+    }
+    if (index_.onSiblings().states & changed) {
+        for (dom::Element* next = element.nextElementSibling(); next; next = next->nextElementSibling()) {
+            next->markDirty(dom::kDirtyStyleSubtree);
+        }
+    }
+    // The caret and the selection follow the focus without any rule saying so.
+    if ((changed & dom::Element::kStateFocus) && element.isTextControl()) {
+        element.markDirty(dom::kDirtyPaintSelf);
+    }
+}
+
+StyleEngine::CascadeContents StyleEngine::collectCascade(const dom::Element& element, const DeclarationBlock* extra) {
+    candidates_.clear();
+    matches_.clear();
+    cascade_.clear();
+
+    index_.collect(element, candidates_);
+    for (const StyleRule* rule : candidates_) {
+        if (matcher_.matches(element, rule->selector)) {
+            const uint64_t author = rule->origin == Origin::UserAgent ? 0 : 1;
+            matches_.push_back(Match{(author << 62) | (static_cast<uint64_t>(rule->selector.specificity) << 32) |
+                                         rule->order,
+                                     rule});
+        }
+    }
+    std::sort(matches_.begin(), matches_.end(), [](const Match& a, const Match& b) { return a.key < b.key; });
+
+    // From the weakest to the strongest: the user agent's and the author's rules,
+    // the style attribute, the keyframes of an animation, and then everything
+    // !important, where the user agent has the last word.
+    CascadeContents contents;
+    bool important = false;
+    const auto add = [&](const Declaration& declaration) {
+        contents.custom = contents.custom || declaration.property == PropertyId::Custom;
+        contents.variables = contents.variables || (declaration.value.type == ValueType::Raw &&
+                                                    declaration.property != PropertyId::Custom);
+        cascade_.push_back(&declaration);
+    };
+    const auto addNormal = [&](const DeclarationBlock& block) {
+        for (const Declaration& declaration : block) {
+            if (declaration.important) {
+                important = true;
+            } else {
+                add(declaration);
+            }
+        }
+    };
+    const auto addImportant = [&](const DeclarationBlock& block) {
+        for (const Declaration& declaration : block) {
+            if (declaration.important) {
+                add(declaration);
+            }
+        }
+    };
+    const DeclarationBlock* inlineStyle = element.inlineStyle();
+
+    for (const Match& match : matches_) {
+        addNormal(*match.rule->declarations);
+    }
+    if (inlineStyle) {
+        addNormal(*inlineStyle);
+    }
+    if (extra) {
+        for (const Declaration& declaration : *extra) {
+            add(declaration);
+        }
+    }
+    if (important) {
+        for (const Origin origin : {Origin::Author, Origin::Inline, Origin::UserAgent}) {
+            if (origin == Origin::Inline) {
+                if (inlineStyle) {
+                    addImportant(*inlineStyle);
+                }
+                continue;
+            }
+            for (const Match& match : matches_) {
+                if (match.rule->origin == origin) {
+                    addImportant(*match.rule->declarations);
+                }
+            }
+        }
+    }
+    return contents;
+}
+
+void StyleEngine::substituteCascade(const ComputedStyle& style, std::vector<std::unique_ptr<DeclarationBlock>>& storage) {
+    const auto lookup = [&style](const Atom& name) { return style.customProperty(name); };
+    // The longhands of one shorthand follow each other, so the last result is
+    // usually the next one too.
+    const Declaration* previous = nullptr;
+    const DeclarationBlock* parsed = nullptr;
+
+    for (const Declaration*& slot : cascade_) {
+        const Declaration& raw = *slot;
+        if (raw.value.type != ValueType::Raw || raw.property == PropertyId::Custom) {
+            continue;
+        }
+        const bool sameShorthand = previous && !raw.name.empty() && previous->name == raw.name &&
+                                   previous->value.text == raw.value.text;
+        if (!sameShorthand) {
+            const std::string_view name = raw.name.empty() ? propertyName(raw.property) : raw.name.view();
+            std::string text;
+            std::string missing;
+            std::vector<std::string> problems;
+            auto block = std::make_unique<DeclarationBlock>();
+            if (!substituteVariables(raw.value.text, lookup, text, &missing)) {
+                problems.push_back(missing.empty() ? "the value is too long" : missing + " is not set");
+            } else {
+                parseDeclaration(name, text, *block, &problems);
+            }
+            if (!problems.empty()) {
+                const std::string what = std::string(name) + ": " + raw.value.text;
+                if (reportedVariables_.insert(what).second) {
+                    warn(what + ": " + problems.front());
+                }
+            }
+            parsed = block.get();
+            storage.push_back(std::move(block));
+        }
+        previous = &raw;
+
+        const auto match = std::find_if(parsed->begin(), parsed->end(), [&raw](const Declaration& declaration) {
+            return declaration.property == raw.property && declaration.value.type != ValueType::Raw;
+        });
+        if (match != parsed->end()) {
+            slot = &*match;
+            continue;
+        }
+        // Too late to fall back to a weaker rule: the property counts as unset.
+        static const CssValue unset = CssValue::makeKeyword(Atom("unset"));
+        storage.push_back(std::make_unique<DeclarationBlock>(1, Declaration{raw.property, unset, false, Atom()}));
+        slot = &storage.back()->front();
     }
 }
 
 RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const ComputedStyle& parentStyle,
                                                 const DeclarationBlock* extra) {
-    // 1. Inherit, then apply the initial values of non-inherited properties.
+    // 1. Everything starts at its initial value, except what is inherited.
     RefPtr<ComputedStyle> style = makeRef<ComputedStyle>();
-    style->setValues(ComputedStyle::initial());
     style->inheritFrom(parentStyle);
 
-    // 2. Collect the declarations that apply, sorted by cascade order.
-    struct Candidate {
-        const Declaration* declaration;
-        uint64_t key;
-    };
-    std::vector<Candidate> candidates;
-
-    std::vector<const StyleRule*> rules;
-    index_.collect(element, rules);
-    for (const StyleRule* rule : rules) {
-        if (!matcher_.matches(element, rule->selector)) {
-            continue;
-        }
-        for (const Declaration& declaration : *rule->declarations) {
-            // key: origin/important layer (8) | specificity (32) | order (24)
-            const uint64_t layer = declaration.important
-                                       ? (rule->origin == Origin::UserAgent ? 5ull : 4ull)
-                                       : (rule->origin == Origin::UserAgent ? 0ull : 1ull);
-            const uint64_t key = (layer << 56) | (static_cast<uint64_t>(rule->selector.specificity) << 24) |
-                                 (rule->order & 0xFFFFFFull);
-            candidates.push_back(Candidate{&declaration, key});
-        }
+    // 2. The declarations that apply, in the order they win.
+    const CascadeContents contents = collectCascade(element, extra);
+    std::vector<std::unique_ptr<DeclarationBlock>> substituted; // keeps what cascade_ points to
+    if (contents.custom) {
+        style->customProperties = CustomPropertyResolver(cascade_, style->customProperties).resolve();
     }
-    // Inline styles sit above author rules (and below !important author rules).
-    if (const DeclarationBlock* inlineStyle = element.inlineStyle()) {
-        for (const Declaration& declaration : *inlineStyle) {
-            const uint64_t layer = declaration.important ? 4ull : 3ull;
-            candidates.push_back(Candidate{&declaration, (layer << 56) | 0xFFFFFFFFFFull});
-        }
+    if (contents.variables) {
+        substituteCascade(*style, substituted);
     }
 
-    // Keyframe declarations sit above everything else in the cascade, which is
-    // what an animation means; they arrive already sorted among themselves.
-    if (extra) {
-        // Layer 3 is the inline layer; the maximum low part puts animations
-        // above inline styles and still below anything !important (layer 4).
-        for (const Declaration& declaration : *extra) {
-            candidates.push_back(Candidate{&declaration, (3ull << 56) | 0xFFFFFFFFFFFFFFull});
-        }
-    }
-
-    std::stable_sort(candidates.begin(), candidates.end(),
-                     [](const Candidate& a, const Candidate& b) { return a.key < b.key; });
-
-    // 3. Apply in order; later declarations win.
+    // 3. font-size and color come first, wherever they stand: every em depends on
+    // the one and every currentcolor on the other.
     LengthContext context = lengthContext_;
-    context.fontSize = parentStyle.fontSize; // em resolves against the parent until font-size is known
-
-    // font-size first, because em/rem of every other property depends on it.
-    for (const Candidate& candidate : candidates) {
-        if (candidate.declaration->property != PropertyId::FontSize) {
+    context.fontSize = parentStyle.fontSize;
+    for (const Declaration* declaration : cascade_) {
+        const PropertyId property = declaration->property;
+        if (property != PropertyId::FontSize && property != PropertyId::Color) {
             continue;
         }
-        const CssValue& value = candidate.declaration->value;
-        if (keywordIs(value, "inherit")) {
-            style->fontSize = parentStyle.fontSize;
-        } else if (keywordIs(value, "initial") || keywordIs(value, "unset") || keywordIs(value, "revert")) {
-            style->fontSize = ComputedStyle::initial().fontSize;
+        const CssValue& value = declaration->value;
+        if (const GlobalKeyword global = globalKeyword(property, value); global != GlobalKeyword::None) {
+            copyProperty(property, global == GlobalKeyword::Inherit ? parentStyle : ComputedStyle::initial(), *style);
+        } else if (property == PropertyId::Color) {
+            // The only keyword left is currentcolor, which here is the parent's.
+            style->color = value.isColor() ? value.color : parentStyle.color;
+        } else if (value.isCalc()) {
+            style->fontSize = resolveCalc(value, context).length.value;
         } else if (value.isLength()) {
-            if (value.length.isPercent()) {
-                style->fontSize = parentStyle.fontSize * value.length.value / 100.0f;
-            } else {
-                style->fontSize = resolveLength(value.length, context, style->fontSize);
-            }
+            style->fontSize = value.length.isPercent() ? parentStyle.fontSize * value.length.value / 100.0f
+                                                       : resolveLength(value.length, context, style->fontSize);
         }
     }
     style->fontSize = std::max(1.0f, style->fontSize);
     context.fontSize = style->fontSize;
+    style->borderWidth.fill(kMediumBorder);
+    style->borderColor.fill(style->color);
+    style->textDecorationColor = style->color;
 
     const auto resolvePx = [&](const Length& length, float fallback = 0.0f) {
         return resolveLength(length, context, fallback);
     };
 
-    for (const Candidate& candidate : candidates) {
-        const Declaration& declaration = *candidate.declaration;
-        const PropertyId property = declaration.property;
-        const CssValue& value = declaration.value;
-        if (property == PropertyId::FontSize) {
-            continue; // already applied
+    // 4. Everything else; later declarations win.
+    TimingParts timing;
+    for (const Declaration* declaration : cascade_) {
+        const PropertyId property = declaration->property;
+        if (property == PropertyId::FontSize || property == PropertyId::Color || property == PropertyId::Custom) {
+            continue;
         }
-
-        // Global keywords.
-        if (value.isKeyword()) {
-            const bool isInherit = keywordIs(value, "inherit");
-            const bool isInitial = keywordIs(value, "initial") || keywordIs(value, "unset") ||
-                                   keywordIs(value, "revert");
-            if (isInherit || isInitial) {
-                const ComputedStyle& source = isInherit ? parentStyle : ComputedStyle::initial();
-                // Only the properties where this is actually useful.
-                switch (property) {
-                case PropertyId::Color:
-                    style->color = source.color;
-                    break;
-                case PropertyId::Display:
-                    style->display = isInherit ? source.display : ComputedStyle::initial().display;
-                    break;
-                case PropertyId::BackgroundColor:
-                    style->backgroundColor = source.backgroundColor;
-                    break;
-                case PropertyId::FontWeight:
-                    style->fontWeight = source.fontWeight;
-                    break;
-                case PropertyId::FontFamily:
-                    style->fontFamily = source.fontFamily;
-                    break;
-                case PropertyId::TextShadow:
-                    style->textShadow = source.textShadow;
-                    break;
-                default:
-                    break;
-                }
-                continue;
+        if (const GlobalKeyword global = globalKeyword(property, declaration->value); global != GlobalKeyword::None) {
+            if (TimingParts::covers(property)) {
+                timing.set(property, nullptr);
+            }
+            if (global == GlobalKeyword::Inherit) {
+                copyProperty(property, parentStyle, *style);
+                explicitInherit_ = explicitInherit_ || !propertyIsInherited(property);
+            } else {
+                copyProperty(property, ComputedStyle::initial(), *style);
+                setDependentInitial(property, *style);
+            }
+            continue;
+        }
+        CssValue resolved;
+        if (containsCalc(declaration->value)) {
+            resolved = resolveCalc(declaration->value, context);
+            if (declaration->value.isCalc() && !allowsNegative(property)) {
+                resolved.length.value = std::max(0.0f, resolved.length.value);
             }
         }
+        const CssValue& value = resolved.valid() ? resolved : declaration->value;
 
         switch (property) {
         case PropertyId::Display:
@@ -970,7 +1471,9 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
                 style->zIndex = 0;
             } else {
                 style->zIndexAuto = false;
-                style->zIndex = static_cast<int>(value.length.value);
+                // 2147483647, the z-index of everything that has to be on top, is
+                // rounded up by a float and would come out negative.
+                style->zIndex = static_cast<int>(std::clamp(value.length.value, -2147483648.0f, 2147483520.0f));
             }
             break;
         case PropertyId::Width:
@@ -1028,7 +1531,7 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
         case PropertyId::BorderBottomColor:
         case PropertyId::BorderLeftColor: {
             const size_t side = static_cast<size_t>(property) - static_cast<size_t>(PropertyId::BorderTopColor);
-            style->borderColor[side] = keywordIs(value, "currentcolor") ? style->color : value.color;
+            style->borderColor[side] = value.isColor() ? value.color : style->color;
             break;
         }
         case PropertyId::BorderTopLeftRadius:
@@ -1043,11 +1546,17 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
         case PropertyId::BoxSizing:
             style->boxSizing = keywordIs(value, "border-box") ? BoxSizing::BorderBox : BoxSizing::ContentBox;
             break;
+        case PropertyId::AspectRatio:
+            style->aspectRatio = value.isLength() ? value.length.value : 0.0f;
+            break;
         case PropertyId::OverflowX:
             style->overflowX = toOverflow(value);
             break;
         case PropertyId::OverflowY:
             style->overflowY = toOverflow(value);
+            break;
+        case PropertyId::VerticalAlign:
+            style->verticalAlign = toVerticalAlign(value);
             break;
 
         case PropertyId::FlexDirection:
@@ -1087,13 +1596,22 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
             break;
 
         case PropertyId::BackgroundColor:
-            style->backgroundColor = keywordIs(value, "currentcolor") ? style->color : value.color;
+            style->backgroundColor = value.isColor() ? value.color : style->color;
             break;
         case PropertyId::Transition:
-            style->transitions = keywordIs(value, "none") ? std::vector<TransitionSpec>{} : toTransitions(value);
-            break;
+        case PropertyId::TransitionProperty:
+        case PropertyId::TransitionDuration:
+        case PropertyId::TransitionTimingFunction:
+        case PropertyId::TransitionDelay:
         case PropertyId::Animation:
-            style->animation = keywordIs(value, "none") ? AnimationSpec{} : toAnimation(value);
+        case PropertyId::AnimationName:
+        case PropertyId::AnimationDuration:
+        case PropertyId::AnimationTimingFunction:
+        case PropertyId::AnimationDelay:
+        case PropertyId::AnimationIterationCount:
+        case PropertyId::AnimationDirection:
+        case PropertyId::AnimationFillMode:
+            timing.set(property, &declaration->value);
             break;
         case PropertyId::BackgroundImage:
             style->backgroundImage = value.type == ValueType::Url ? value.text : std::string();
@@ -1102,8 +1620,13 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
         case PropertyId::BackgroundRepeat:
             style->backgroundRepeat = toBackgroundRepeat(value);
             break;
+        case PropertyId::ObjectFit:
+            style->objectFit = toObjectFit(value);
+            break;
         case PropertyId::BackgroundSize:
-            if (keywordIs(value, "cover")) {
+            if (keywordIs(value, "auto")) {
+                style->backgroundSize = BackgroundSize{};
+            } else if (keywordIs(value, "cover")) {
                 style->backgroundSize = BackgroundSize{BackgroundSizeKind::Cover, Length::automatic(),
                                                        Length::automatic()};
             } else if (keywordIs(value, "contain")) {
@@ -1122,36 +1645,13 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
             }
             break;
         case PropertyId::BackgroundPosition:
-            if (value.type == ValueType::List) {
-                const auto axis = [&](size_t index, bool horizontal) -> Length {
-                    if (index >= value.items.size()) {
-                        return Length::percent(horizontal ? 0.0f : 50.0f);
-                    }
-                    const CssValue& item = value.items[index];
-                    if (item.isLength()) {
-                        return item.length;
-                    }
-                    if (keywordIs(item, "center")) {
-                        return Length::percent(50.0f);
-                    }
-                    if (keywordIs(item, "right") || keywordIs(item, "bottom")) {
-                        return Length::percent(100.0f);
-                    }
-                    return Length::percent(0.0f);
-                };
-                style->backgroundPosition[0] = axis(0, true);
-                style->backgroundPosition[1] = axis(1, false);
-            }
-            break;
-        case PropertyId::Color:
-            style->color = value.isColor() ? value.color : style->color;
+            style->backgroundPosition = {value.items[0].length, value.items[1].length};
             break;
         case PropertyId::Opacity:
             style->opacity = std::clamp(value.length.value, 0.0f, 1.0f);
             break;
         case PropertyId::BoxShadow:
-            style->boxShadow = keywordIs(value, "none") ? std::vector<BoxShadow>()
-                                                        : toBoxShadows(value, context, style->color);
+            style->boxShadow = toBoxShadows(value, context, style->color); // empty for `none`
             break;
         case PropertyId::TextShadow:
             style->textShadow = keywordIs(value, "none") ? std::vector<TextShadow>() : toTextShadows(value, context);
@@ -1162,29 +1662,11 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
                                                                : Visibility::Visible;
             break;
         case PropertyId::Transform:
-            style->transform = keywordIs(value, "none") ? Transform() : toTransform(value, context);
+            style->transformOperations = toTransform(value, context); // empty for `none`
+            style->transform = composeTransform(style->transformOperations);
             break;
         case PropertyId::TransformOrigin:
-            if (value.type == ValueType::List) {
-                const auto axis = [&](size_t index) -> Length {
-                    if (index >= value.items.size()) {
-                        return Length::percent(50.0f);
-                    }
-                    const CssValue& item = value.items[index];
-                    if (item.isLength()) {
-                        return item.length;
-                    }
-                    if (keywordIs(item, "left") || keywordIs(item, "top")) {
-                        return Length::percent(0.0f);
-                    }
-                    if (keywordIs(item, "right") || keywordIs(item, "bottom")) {
-                        return Length::percent(100.0f);
-                    }
-                    return Length::percent(50.0f);
-                };
-                style->transformOrigin[0] = axis(0);
-                style->transformOrigin[1] = axis(1);
-            }
+            style->transformOrigin = {value.items[0].length, value.items[1].length};
             break;
         case PropertyId::PointerEvents:
             style->pointerEvents = keywordIs(value, "none") ? PointerEvents::None : PointerEvents::Auto;
@@ -1197,7 +1679,7 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
             style->fontFamily = toFontFamilies(value);
             break;
         case PropertyId::FontWeight:
-            style->fontWeight = std::clamp(static_cast<int>(value.length.value), 1, 1000);
+            style->fontWeight = static_cast<int>(std::clamp(value.length.value, 1.0f, 1000.0f));
             break;
         case PropertyId::FontStyle:
             style->fontStyle = keywordIs(value, "italic")    ? FontStyle::Italic
@@ -1205,10 +1687,12 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
                                                              : FontStyle::Normal;
             break;
         case PropertyId::LineHeight:
+            style->lineHeightFactor = 0.0f;
             if (keywordIs(value, "normal")) {
                 style->lineHeight = -1.0f;
             } else if (value.length.unit == LengthUnit::Number) {
-                style->lineHeight = value.length.value * style->fontSize;
+                style->lineHeightFactor = value.length.value;
+                style->lineHeight = 0.0f; // the factor decides, see below
             } else if (value.length.isPercent()) {
                 style->lineHeight = value.length.value / 100.0f * style->fontSize;
             } else {
@@ -1239,7 +1723,7 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
             break;
         }
         case PropertyId::TextDecorationColor:
-            style->textDecorationColor = keywordIs(value, "currentcolor") ? style->color : value.color;
+            style->textDecorationColor = value.isColor() ? value.color : style->color;
             break;
         case PropertyId::TextTransform:
             style->textTransform = keywordIs(value, "uppercase")    ? TextTransform::Uppercase
@@ -1255,21 +1739,28 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
             break;
 
         case PropertyId::FontSize:
+        case PropertyId::Color:
+        case PropertyId::Custom:
         case PropertyId::Invalid:
         case PropertyId::Count:
             break;
         }
     }
 
-    // 4. Used values that depend on other properties.
+    // 5. Used values that depend on other properties.
+    if (timing.any(PropertyId::Transition, PropertyId::TransitionDelay)) {
+        style->transitions = toTransitions(timing);
+    }
+    if (timing.any(PropertyId::Animation, PropertyId::AnimationFillMode)) {
+        style->animation = toAnimation(timing);
+    }
+    if (style->lineHeightFactor > 0.0f) {
+        style->lineHeight = style->lineHeightFactor * style->fontSize;
+    }
     for (size_t side = 0; side < 4; ++side) {
         if (style->borderStyle[side] == BorderStyle::None || style->borderStyle[side] == BorderStyle::Hidden) {
             style->borderWidth[side] = 0.0f;
         }
-    }
-    if (style->textDecorationColor == ComputedStyle::initial().textDecorationColor &&
-        style->textDecorationLine != kDecorationNone) {
-        style->textDecorationColor = style->color;
     }
     // Absolutely positioned and floated boxes are blockified.
     if (style->position == PositionType::Absolute || style->position == PositionType::Fixed) {
@@ -1282,52 +1773,100 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
     return style;
 }
 
-void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& parentStyle, bool force) {
-    const bool selfDirty = force || (element.dirtyBits() & dom::kDirtyStyleSelf) != 0;
-    const bool childrenDirty = force || (element.dirtyBits() & dom::kDirtyStyleChildren) != 0;
-    if (!selfDirty && !childrenDirty && !animator_.hasRunning()) {
+void StyleEngine::dropStylesBelow(dom::Element& element) {
+    for (dom::Node* child = element.firstChild(); child; child = child->nextSibling()) {
+        if (!child->isElement()) {
+            continue;
+        }
+        auto& descendant = static_cast<dom::Element&>(*child);
+        descendant.clearDirty(dom::kDirtyStyleMask);
+        if (!descendant.computedStyle()) {
+            continue; // never styled, so nothing below it was either
+        }
+        animator_.forget(descendant);
+        descendant.setComputedStyle(nullptr);
+        dropStylesBelow(descendant);
+    }
+}
+
+void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& parentStyle, Recalc recalc) {
+    const uint16_t dirty = element.dirtyBits();
+    const bool subtree = recalc == Recalc::Subtree || (dirty & dom::kDirtyStyleSubtree) != 0;
+    const bool self = subtree || recalc == Recalc::Self || (dirty & dom::kDirtyStyleSelf) != 0 ||
+                      !element.computedStyle();
+    if (!self && (dirty & dom::kDirtyStyleChildren) == 0) {
         return;
     }
+    element.clearDirty(dom::kDirtyStyleMask);
 
-    // An element with something running restyles every frame, even when nothing
-    // else touched it.
-    const bool animating = animator_.hasRunning() && animator_.isAnimating(element);
-
-    bool inheritedChanged = force;
-    if (selfDirty || animating || !element.computedStyle()) {
+    Recalc forChildren = subtree ? Recalc::Subtree : Recalc::IfDirty;
+    if (self) {
         RefPtr<ComputedStyle> computed = computeStyle(element, parentStyle);
-        // Transitions and animations turn the cascade's result into what is
-        // actually shown this frame.
-        computed = animator_.apply(element, std::move(computed),
-                                   [this, &element, &parentStyle](const DeclarationBlock* extra) {
-                                       return computeStyle(element, parentStyle, extra);
-                                   });
-        const ComputedStyle* previous = element.computedStyle();
-        if (previous) {
+        if (computed->isDisplayNone()) {
+            // Nothing that is not shown animates; showing it again starts over.
+            animator_.forget(element);
+        } else {
+            // Transitions and animations turn the cascade's result into what is
+            // actually shown this frame.
+            computed = animator_.apply(element, std::move(computed),
+                                       [this, &element, &parentStyle](const DeclarationBlock* extra) {
+                                           return computeStyle(element, parentStyle, extra);
+                                       });
+        }
+        if (const ComputedStyle* previous = element.computedStyle()) {
             const ComputedStyle::Diff difference = ComputedStyle::diff(*previous, *computed);
+            uint16_t bits = dom::kDirtyNone;
+            if (difference.boxes) {
+                // Whether and how the element takes part in its parent's layout
+                // changed, so it is the parent's boxes that are out of date.
+                if (dom::Node* parent = element.parentNode()) {
+                    parent->markDirty(dom::kDirtyLayoutTree);
+                }
+            }
             if (difference.layout) {
-                element.markDirty(dom::kDirtyLayout | dom::kDirtyLayoutTree);
+                bits |= dom::kDirtyLayout;
+            }
+            if (difference.text) {
+                bits |= dom::kDirtyText;
             }
             if (difference.paint) {
-                element.markDirty(dom::kDirtyPaintSelf);
+                bits |= dom::kDirtyPaintSelf;
             }
-            inheritedChanged = inheritedChanged || difference.inheritedChanged;
-        } else {
-            element.markDirty(dom::kDirtyLayout | dom::kDirtyLayoutTree | dom::kDirtyPaintSelf);
-            inheritedChanged = true;
+            if (difference.paintSubtree) {
+                bits |= dom::kDirtyPaintChildren;
+            }
+            if (bits != dom::kDirtyNone) {
+                element.markDirty(bits);
+            }
+            if (forChildren == Recalc::IfDirty &&
+                (difference.inheritedChanged || (explicitInherit_ && difference.any()))) {
+                forChildren = Recalc::Self;
+            }
         }
         element.setComputedStyle(std::move(computed));
     }
 
-    const ComputedStyle& style = *element.computedStyle();
-    for (dom::Element* child : element.childElements()) {
-        recalcSubtree(*child, style, force || inheritedChanged);
+    // The children of an element that is not displayed have no boxes, and most
+    // of a game's screens are hidden most of the time: styling them is put off
+    // until they are shown.
+    if (element.computedStyle()->isDisplayNone()) {
+        dropStylesBelow(element);
+        return;
     }
-    element.clearDirty(dom::kDirtyStyleSelf | dom::kDirtyStyleChildren);
+    const ComputedStyle& style = *element.computedStyle();
+    for (dom::Node* child = element.firstChild(); child; child = child->nextSibling()) {
+        if (child->isElement()) {
+            recalcSubtree(static_cast<dom::Element&>(*child), style, forChildren);
+        }
+    }
 }
 
 void StyleEngine::recalcStyles(float viewportWidth, float viewportHeight, double timeSeconds) {
     animator_.setTime(timeSeconds);
+    animator_.dropEvents(); // nobody asked for the previous ones
+    if (documentSheetsDirty_) {
+        collectDocumentSheets();
+    }
     if (indexDirty_) {
         rebuildIndex();
     }
@@ -1338,21 +1877,32 @@ void StyleEngine::recalcStyles(float viewportWidth, float viewportHeight, double
         return;
     }
 
-    lengthContext_.viewportWidth = viewportWidth;
-    lengthContext_.viewportHeight = viewportHeight;
-    lengthContext_.rootFontSize = ComputedStyle::initial().fontSize;
-    lengthContext_.fontSize = lengthContext_.rootFontSize;
-
-    // The root's own style first, so rem resolves against it.
-    const bool force = forceFullRecalc_;
-    if (force || (root->dirtyBits() & dom::kDirtyStyleSelf) != 0 || !root->computedStyle()) {
-        RefPtr<ComputedStyle> rootStyle = computeStyle(*root, ComputedStyle::initial());
-        root->setComputedStyle(rootStyle);
+    if (lengthContext_.viewportWidth != viewportWidth || lengthContext_.viewportHeight != viewportHeight) {
+        // vw and vh are already pixels in a computed style (font sizes, shadows,
+        // transforms), so a resize has to compute them again.
+        lengthContext_.viewportWidth = viewportWidth;
+        lengthContext_.viewportHeight = viewportHeight;
+        forceFullRecalc_ = true;
     }
-    lengthContext_.rootFontSize = root->computedStyle()->fontSize;
 
-    recalcSubtree(*root, ComputedStyle::initial(), force);
-    document_.clearDirty(dom::kDirtyStyleSelf | dom::kDirtyStyleChildren);
+    // An element with something running restyles every frame, even when nothing
+    // else touched it. Marking it lets the walk below go straight there.
+    animator_.forEachRunning([](dom::Element& element) { element.markDirty(dom::kDirtyStyleSelf); });
+
+    bool force = forceFullRecalc_;
+    if (force || (root->dirtyBits() & (dom::kDirtyStyleSelf | dom::kDirtyStyleSubtree)) != 0 ||
+        !root->computedStyle()) {
+        // rem is the root's font size, so that has to be known before anything
+        // below is computed, and everything may depend on it.
+        lengthContext_.fontSize = ComputedStyle::initial().fontSize;
+        const float before = lengthContext_.rootFontSize;
+        lengthContext_.rootFontSize = ComputedStyle::initial().fontSize;
+        lengthContext_.rootFontSize = computeStyle(*root, ComputedStyle::initial())->fontSize;
+        force = force || lengthContext_.rootFontSize != before;
+    }
+
+    recalcSubtree(*root, ComputedStyle::initial(), force ? Recalc::Subtree : Recalc::IfDirty);
+    document_.clearDirty(dom::kDirtyStyleMask);
     forceFullRecalc_ = false;
 }
 

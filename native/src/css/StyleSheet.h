@@ -5,6 +5,7 @@
 #include "css/Animation.h"
 #include "css/Selector.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -19,6 +20,10 @@ struct Declaration {
     PropertyId property = PropertyId::Invalid;
     CssValue value;
     bool important = false;
+    // What the property id cannot say: the name of a custom property, or the
+    // shorthand a Raw value belongs to ("margin: var(--gap)" is stored once for
+    // every longhand, because only the cascade can tell which one wins).
+    Atom name;
 };
 
 // Declarations of one rule (or of a style="" attribute), in source order.
@@ -32,11 +37,21 @@ struct StyleRule {
     Origin origin = Origin::Author;
 };
 
+// @font-face. Only files are looked at; local() names a system font, which is
+// available without asking for it.
+struct FontFaceRule {
+    std::string family;
+    std::vector<std::string> sources; // url() targets in order of preference
+    int weight = 400;
+    bool italic = false;
+};
+
 // A parsed stylesheet: one flattened rule per selector.
 struct StyleSheet {
     std::vector<StyleRule> rules;
     // @keyframes blocks, in source order. A later one with the same name wins.
     std::vector<KeyframesRule> keyframes;
+    std::vector<FontFaceRule> fontFaces;
     // Diagnostics collected while parsing (unknown properties, bad values).
     std::vector<std::string> warnings;
 
@@ -45,7 +60,9 @@ struct StyleSheet {
 
 // Parses a stylesheet. `origin` and `firstOrder` position its rules in the
 // cascade; `firstOrder` should continue the numbering of earlier sheets.
-StyleSheet parseStyleSheet(std::string_view css, Origin origin = Origin::Author, uint32_t firstOrder = 0);
+// `source` names the sheet in the warnings ("menu.css:12: ...").
+StyleSheet parseStyleSheet(std::string_view css, Origin origin = Origin::Author, uint32_t firstOrder = 0,
+                           std::string_view source = {});
 
 // Parses the contents of a style="" attribute (no selectors, no braces).
 DeclarationBlock parseDeclarationBlock(std::string_view text, std::vector<std::string>* warnings = nullptr);
@@ -54,11 +71,36 @@ DeclarationBlock parseDeclarationBlock(std::string_view text, std::vector<std::s
 // Shorthands have no PropertyId of their own, so callers that gate on
 // propertyFromName have to ask this as well.
 bool isShorthandName(std::string_view name);
+// The longhands a shorthand sets, empty for any other name.
+std::vector<PropertyId> longhandsOf(std::string_view shorthand);
 
 // Parses one "name: value" pair, expanding shorthands. Returns false when the
 // property is unknown or the value cannot be parsed.
 bool parseDeclaration(std::string_view name, std::string_view value, DeclarationBlock& out,
                       std::vector<std::string>* warnings = nullptr);
+
+// --- element.style -------------------------------------------------------------
+// `name` is a longhand, a shorthand or a custom property ("--accent").
+
+bool isPropertyName(std::string_view name);
+// Sets a property where it already stands, or at the end. False leaves the block
+// as it was: the name is unknown or the value is not valid.
+bool setDeclaration(DeclarationBlock& block, std::string_view name, std::string_view value,
+                    std::vector<std::string>* warnings = nullptr);
+// Takes a property out; a shorthand takes out all of its longhands. Returns
+// whether there was anything to take out.
+bool removeDeclaration(DeclarationBlock& block, std::string_view name);
+// The value as text, empty when it is not set. A shorthand has no value of its own.
+std::string declarationText(const DeclarationBlock& block, std::string_view name);
+
+// --- var() -----------------------------------------------------------------------
+
+bool containsVariables(std::string_view text);
+// Replaces every var() in `text`. `lookup` gives the value of a custom property
+// or null. False when a reference has neither a value nor a fallback; `missing`
+// then holds its name.
+bool substituteVariables(std::string_view text, const std::function<const std::string*(const Atom&)>& lookup,
+                         std::string& out, std::string* missing = nullptr);
 
 // Serialises a declaration block back to CSS text (style attribute round trip).
 std::string serializeDeclarations(const DeclarationBlock& block);

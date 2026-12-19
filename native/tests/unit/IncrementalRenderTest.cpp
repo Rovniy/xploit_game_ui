@@ -1,0 +1,355 @@
+// Style, layout and painting all update in place. These tests change a page at
+// random and check after every step that the result is the one a page built from
+// scratch would have, so a missed invalidation shows up as a difference here and
+// not as a glitch in somebody's game.
+
+#include "css/StyleEngine.h"
+#include "dom/Document.h"
+#include "dom/Element.h"
+#include "html/LexborHtmlParser.h"
+#include "layout/LayoutEngine.h"
+#include "paint/Painter.h"
+
+#include <include/core/SkBitmap.h>
+#include <include/core/SkCanvas.h>
+#include <include/core/SkPicture.h>
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <iterator>
+#include <memory>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace xgu;
+
+namespace {
+
+constexpr int kWidth = 320;
+constexpr int kHeight = 240;
+
+// Left out on purpose: an inline-block with a width in per cent inside a box that
+// shrinks to fit. Yoga reuses what the text measured at almost the same width,
+// so such a box can be a pixel off from the one in a page built anew.
+constexpr const char* kStyleSheet = R"css(
+    html, body { margin: 0 }
+    body { font-size: 12px; color: #202020 }
+    .row { display: flex; gap: 3px }
+    .row > span { color: #0000c0 }
+    .pad { padding: 4px 6px; background: #e0e0ff }
+    .narrow { width: 90px }
+    body > .half { width: 50% }
+    .big { font-size: 18px }
+    .big b { letter-spacing: 1px }
+    .theme span { color: #c00000; font-size: 15px }
+    .sel + div { margin-top: 7px }
+    .sel ~ p { background: #ffe0e0 }
+    div:first-child { border-top: 2px solid #008000 }
+    div:last-child { border-bottom: 1px solid #800000 }
+    .hide { display: none }
+    .ghost { visibility: hidden }
+    .abs { position: absolute; left: 40px; top: 30px }
+    .fix { position: fixed; right: 5px; bottom: 5px }
+    .rel { position: relative; left: 5px; top: 3px }
+    .fade { opacity: 0.5 }
+    .gone { opacity: 0 }
+    .spin { transform: rotate(10deg) scale(1.1) }
+    .shadow { box-shadow: 3px 3px 6px 1px #000000; text-shadow: 2px 2px 3px #00ff00 }
+    .clip { overflow: hidden; height: 25px; border-radius: 6px }
+    .top { position: relative; z-index: 3; background: #ffff00 }
+    .under { position: relative; z-index: -1; background: #00ffff }
+    .ib { display: inline-block; width: 30px; height: 12px; margin: 2px; background: #808080 }
+    .nowrap { white-space: nowrap }
+    .contents { display: contents }
+    .wide { display: inline-block; width: 24px; aspect-ratio: 2; vertical-align: middle; background: #a0c0a0 }
+    .centred { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 40% }
+    .inset { box-shadow: inset 0 2px 4px #800080, 0 0 0 2px #00ffff; height: 2em }
+    .tint { background: linear-gradient(to right, #ff0000, #0000ff); width: 4em; border-radius: 1em }
+    .vars { --c: #123456; --w: 60px }
+    .vars .vars, .big { --c: #654321 }
+    .pad span, .rel { color: var(--c, #111111) }
+    .narrow > * { max-width: var(--w, 90px); line-height: 1.5 }
+    .sel { border: 1px solid }
+    div:nth-child(2n+1) { padding-left: 2px }
+    span:nth-last-child(2) { color: #008080 }
+    p:first-of-type { margin-left: 3px }
+    span:last-of-type { letter-spacing: 1px }
+    div:nth-of-type(3) { background: #f0f0f0 }
+    :is(.pad, .big) b { color: #804000 }
+    :where(.row, .half) > p { padding-top: 2px }
+)css";
+
+constexpr const char* kClasses[] = {"row",  "pad",  "narrow", "half",  "big",    "theme", "sel",   "hide",   "ghost",
+                                    "abs",  "fix",  "rel",    "fade",  "gone",   "spin",  "shadow", "clip",  "top",
+                                    "under", "ib",  "nowrap", "contents", "centred", "inset", "tint", "vars",  "wide"};
+constexpr const char* kTags[] = {"div", "div", "div", "p", "span", "span", "b", "button"};
+constexpr const char* kTexts[] = {"a", "two words", "a longer piece of text that has to wrap somewhere", " ", "",
+                                  "  spaced  "};
+
+struct Page {
+    RefPtr<dom::Document> document;
+    std::unique_ptr<css::StyleEngine> style;
+    std::unique_ptr<layout::LayoutEngine> layout;
+
+    explicit Page(RefPtr<dom::Document> source) : document(std::move(source)) {
+        style = std::make_unique<css::StyleEngine>(*document);
+        style->addStyleSheet(kStyleSheet);
+        layout = std::make_unique<layout::LayoutEngine>(*document);
+    }
+    void update() {
+        style->recalcStyles(static_cast<float>(kWidth), static_cast<float>(kHeight));
+        layout->layout(static_cast<float>(kWidth), static_cast<float>(kHeight), 1.0f);
+    }
+};
+
+void copyChildren(const dom::Node& from, dom::Node& to, dom::Document& document) {
+    for (const dom::Node* child = from.firstChild(); child; child = child->nextSibling()) {
+        if (child->isText()) {
+            to.appendChild(*document.createTextNode(static_cast<const dom::CharacterData*>(child)->data()));
+        } else if (child->isElement()) {
+            const auto& element = static_cast<const dom::Element&>(*child);
+            RefPtr<dom::Element> copy = document.createElement(element.tagName().string());
+            for (const dom::Attribute& attribute : element.attributes()) {
+                copy->setAttribute(attribute.name, attribute.value);
+            }
+            to.appendChild(*copy);
+            copyChildren(element, *copy, document);
+        }
+    }
+}
+
+RefPtr<dom::Document> parse(std::string_view html) {
+    RefPtr<dom::Document> document = makeRef<dom::Document>();
+    html::LexborHtmlParser parser;
+    EXPECT_TRUE(parser.parseDocument(html, *document));
+    return document;
+}
+
+void describe(const layout::LayoutBox& box, int depth, std::ostream& out) {
+    const auto round = [](float value) { return std::round(value * 100.0f) / 100.0f; };
+    const auto rect = [&](const layout::Rect& value) {
+        out << ' ' << round(value.x) << ',' << round(value.y) << ' ' << round(value.width) << 'x'
+            << round(value.height);
+    };
+    out << std::string(static_cast<size_t>(depth) * 2, ' ')
+        << (box.isAnonymous() ? "text" : box.owner().tagName().string().c_str());
+    if (!box.isAnonymous()) {
+        out << " ." << box.owner().getAttributeOrEmpty(Atom("class"));
+    }
+    rect(box.borderBox());
+    rect(box.overflowRect());
+    out << " scroll " << round(box.scrollWidth()) << 'x' << round(box.scrollHeight());
+    if (const text::InlineContent* content = box.inlineContent()) {
+        out << " \"" << content->text() << '"';
+    }
+    out << '\n';
+    for (const auto& child : box.children()) {
+        describe(*child, depth + 1, out);
+    }
+    for (const auto& child : box.atomicInlines()) {
+        describe(*child, depth + 1, out);
+    }
+}
+
+std::string describe(const Page& page) {
+    std::ostringstream out;
+    if (const layout::LayoutBox* root = page.layout->root()) {
+        describe(*root, 0, out);
+    }
+    return out.str();
+}
+
+void collectElements(dom::Node& node, std::vector<dom::Element*>& out) {
+    for (dom::Node* child = node.firstChild(); child; child = child->nextSibling()) {
+        if (child->isElement()) {
+            out.push_back(static_cast<dom::Element*>(child));
+            collectElements(*child, out);
+        }
+    }
+}
+
+// One random edit below <body>. Returns what it did, for the failure message.
+std::string mutate(dom::Document& document, std::mt19937& random) {
+    const auto pick = [&random](size_t count) { return static_cast<size_t>(random() % count); };
+    dom::Element& body = *document.body();
+    std::vector<dom::Element*> elements;
+    collectElements(body, elements);
+    dom::Element& target = elements.empty() ? body : *elements[pick(elements.size())];
+    const std::string where = target.tagName().string() + "." + target.getAttributeOrEmpty(Atom("class"));
+    const char* name = kClasses[pick(std::size(kClasses))];
+
+    switch (elements.size() < 6 ? 0 : pick(9)) {
+    case 0:
+    case 1: { // a new element, with some text in it
+        dom::Element& parent = pick(3) == 0 ? body : target;
+        RefPtr<dom::Element> child = document.createElement(kTags[pick(std::size(kTags))]);
+        if (pick(2) == 0) {
+            child->setAttribute(Atom("class"), name);
+        }
+        child->appendChild(*document.createTextNode(kTexts[pick(std::size(kTexts))]));
+        parent.insertBefore(*child, parent.childCount() ? parent.childAt(pick(parent.childCount())) : nullptr);
+        return "insert into " + where + " class " + name;
+    }
+    case 2: // remove
+        if (dom::Node* parent = target.parentNode()) {
+            parent->removeChild(target);
+        }
+        return "remove " + where;
+    case 3: // move to the end of the page
+        body.appendChild(target);
+        return "move " + where;
+    case 4: { // the text of one node
+        for (dom::Node* child = target.firstChild(); child; child = child->nextSibling()) {
+            if (child->isText()) {
+                static_cast<dom::CharacterData*>(child)->setData(kTexts[pick(std::size(kTexts))]);
+                break;
+            }
+        }
+        return "text of " + where;
+    }
+    case 5: { // an inline style
+        constexpr const char* kStyles[] = {"", "width: 70px", "background: #ff8000", "color: #ff00ff",
+                                           "padding: 3px", "font-size: 14px", "height: 30px; border: 2px solid #000",
+                                           "--c: #00aa00", "--w: 33px; color: var(--c, red)"};
+        const char* style = kStyles[pick(std::size(kStyles))];
+        target.setAttribute(Atom("style"), style);
+        return "style of " + where + ": " + style;
+    }
+    default: { // toggle a class
+        std::string classes = target.getAttributeOrEmpty(Atom("class"));
+        if (classes == name) {
+            target.removeAttribute(Atom("class"));
+        } else {
+            target.setAttribute(Atom("class"), pick(3) == 0 ? classes + " " + name : std::string(name));
+        }
+        return "class of " + where + " -> " + name;
+    }
+    }
+}
+
+constexpr const char* kStart =
+    "<body><div class='pad'>hello <span class='pad'>inline</span> world</div>"
+    "<div class='row'><span>one</span><span>two</span>three</div>"
+    "<div class='clip'><p>clipped text</p><p>more</p></div>"
+    "<p>before <button>go</button> after</p></body>";
+
+SkBitmap makeBitmap() {
+    SkBitmap bitmap;
+    bitmap.allocN32Pixels(kWidth, kHeight);
+    bitmap.eraseColor(SK_ColorTRANSPARENT);
+    return bitmap;
+}
+
+// By more than the rounding of a translucent layer, which depends on its size.
+// Takes premultiplied pixels: undoing that blows one step up to several where
+// there is little alpha.
+bool apart(SkPMColor a, SkPMColor b) {
+    for (int shift = 0; shift < 32; shift += 8) {
+        if (std::abs(static_cast<int>((a >> shift) & 0xFF) - static_cast<int>((b >> shift) & 0xFF)) > 2) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The first pixel outside `damage` that is not what it was, or an empty string.
+std::string firstMissed(const SkBitmap& before, const SkBitmap& after, const SkIRect& damage) {
+    for (int y = 0; y < kHeight; ++y) {
+        for (int x = 0; x < kWidth; ++x) {
+            if (apart(*before.getAddr32(x, y), *after.getAddr32(x, y)) && !damage.contains(x, y)) {
+                std::ostringstream out;
+                out << "pixel " << x << ',' << y << " went from " << std::hex << *before.getAddr32(x, y) << " to "
+                    << *after.getAddr32(x, y);
+                return out.str();
+            }
+        }
+    }
+    return {};
+}
+
+class IncrementalRenderTest : public ::testing::TestWithParam<unsigned> {};
+
+} // namespace
+
+TEST_P(IncrementalRenderTest, LayoutMatchesAPageBuiltFromScratch) {
+    std::mt19937 random(GetParam());
+    Page page(parse(kStart));
+    page.update();
+    std::string history;
+    for (int step = 0; step < 60; ++step) {
+        const size_t edits = 1 + random() % 3;
+        for (size_t i = 0; i < edits; ++i) {
+            history += std::to_string(step) + ": " + mutate(*page.document, random) + "\n";
+        }
+        page.update();
+
+        RefPtr<dom::Document> copy = parse("<body></body>");
+        copyChildren(*page.document->body(), *copy->body(), *copy);
+        Page fresh(copy);
+        fresh.update();
+        ASSERT_EQ(describe(page), describe(fresh)) << "after\n" << history;
+    }
+}
+
+TEST_P(IncrementalRenderTest, TheDamageCoversEveryPixelThatChanged) {
+    std::mt19937 random(GetParam() + 1000);
+    Page page(parse(kStart));
+    paint::Painter painter(*page.document, *page.layout);
+    SkBitmap before = makeBitmap();
+    std::string treeBefore;
+    std::string history;
+    for (int step = 0; step < 60; ++step) {
+        page.update();
+        const render::DisplayList list =
+            painter.paint(kWidth, kHeight, 1.0f, static_cast<uint64_t>(step) + 1, step == 0);
+        ASSERT_TRUE(list.picture);
+
+        // Every frame is drawn whole here. A provider draws only the damage over
+        // the frame before, so nothing may have changed anywhere else.
+        SkBitmap after = makeBitmap();
+        SkCanvas canvas(after);
+        canvas.drawPicture(list.picture);
+        ASSERT_EQ(firstMissed(before, after, list.dirtyPx), "")
+            << "damage " << list.dirtyPx.x() << ',' << list.dirtyPx.y() << ' ' << list.dirtyPx.width() << 'x'
+            << list.dirtyPx.height() << " after\n"
+            << history << "from\n"
+            << treeBefore << "to\n"
+            << describe(page);
+        before = after;
+        treeBefore = describe(page);
+
+        history += std::to_string(step) + ": " + mutate(*page.document, random) + "\n";
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(Seeds, IncrementalRenderTest, ::testing::Range(1u, 41u));
+
+TEST(IncrementalRenderTest, AnUnchangedPageIsNotLaidOutAgain) {
+    Page page(parse(kStart));
+    page.update();
+    EXPECT_TRUE(page.layout->takeRebuiltTree());
+    const uint16_t before = page.document->dirtyBits();
+    EXPECT_EQ(before & (dom::kDirtyStyleMask | dom::kDirtyLayoutMask), 0);
+    page.update();
+    EXPECT_FALSE(page.layout->takeRebuiltTree());
+}
+
+TEST(IncrementalRenderTest, AddingARowKeepsTheBoxesOfTheOthers) {
+    Page page(parse("<body><div id='list'><p id='a'>a</p><p id='b'>b</p></div></body>"));
+    page.update();
+    dom::Element* list = page.document->getElementById("list");
+    const layout::LayoutBox* a = page.document->getElementById("a")->layoutBox();
+    const layout::LayoutBox* b = page.document->getElementById("b")->layoutBox();
+    ASSERT_NE(a, nullptr);
+
+    RefPtr<dom::Element> row = page.document->createElement("p");
+    list->insertBefore(*row, page.document->getElementById("b"));
+    page.update();
+    EXPECT_EQ(page.document->getElementById("a")->layoutBox(), a);
+    EXPECT_EQ(page.document->getElementById("b")->layoutBox(), b);
+    ASSERT_NE(row->layoutBox(), nullptr);
+    EXPECT_EQ(list->layoutBox()->children()[1].get(), row->layoutBox());
+}

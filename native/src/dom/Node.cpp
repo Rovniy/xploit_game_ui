@@ -125,6 +125,11 @@ bool Node::insertBefore(Node& child, Node* referenceChild) {
     if (referenceChild && referenceChild->parent_ != this) {
         return false;
     }
+    // Inserting a node before itself leaves it where it is; without this the
+    // removal below would lose the position it is asked to take.
+    if (referenceChild == &child) {
+        referenceChild = child.nextSibling();
+    }
     // Keep the node alive while it moves between parents.
     RefPtr<Node> protector(&child);
     if (child.parent_) {
@@ -141,9 +146,10 @@ bool Node::insertBefore(Node& child, Node* referenceChild) {
     if (nowConnected) {
         child.setConnectedRecursive(true);
     }
-    markDirty(kDirtyLayoutTree | kDirtyStyleChildren | kDirtyPaintChildren);
+    markDirty(kDirtyLayoutTree | kDirtyStyleChildren);
     if (Document* doc = document_ ? document_ : (isDocument() ? static_cast<Document*>(this) : nullptr)) {
         doc->bumpTreeVersion();
+        doc->childListChanged(*this);
         doc->notifyInserted(child);
     }
     return true;
@@ -158,16 +164,18 @@ bool Node::removeChild(Node& child) {
     if (Document* doc = child.document_; doc && doc->focusController()) {
         doc->focusController()->subtreeWillDetach(child);
     }
+    Node* next = child.nextSibling();
     const size_t index = child.indexInParent_;
     children_.erase(children_.begin() + static_cast<ptrdiff_t>(index));
     child.parent_ = nullptr;
     child.indexInParent_ = 0;
     child.setConnectedRecursive(false);
     reindexFrom(index);
-    markDirty(kDirtyLayoutTree | kDirtyStyleChildren | kDirtyPaintChildren);
+    markDirty(kDirtyLayoutTree | kDirtyStyleChildren);
     if (Document* doc = child.document_) {
         doc->bumpTreeVersion();
-        doc->notifyRemoved(child, *this);
+        doc->childListChanged(*this);
+        doc->notifyRemoved(child, *this, next);
     }
     return true;
 }
@@ -203,6 +211,13 @@ void Node::setTextContent(std::string_view text) {
         static_cast<CharacterData*>(this)->setData(text);
         return;
     }
+    // A HUD writes the same counter every frame. Keeping the text node means the
+    // paragraph is reshaped at most, and nothing at all happens when the text is
+    // what it already was.
+    if (children_.size() == 1 && children_.front()->isText() && !text.empty()) {
+        static_cast<Text*>(children_.front().get())->setData(text);
+        return;
+    }
     removeAllChildren();
     if (text.empty()) {
         return;
@@ -215,24 +230,29 @@ void Node::setTextContent(std::string_view text) {
     appendChild(*node);
 }
 
-void Node::markDirty(uint8_t bits) {
-    dirty_ = static_cast<uint8_t>(dirty_ | bits);
+void Node::markDirty(uint16_t bits) {
+    dirty_ = static_cast<uint16_t>(dirty_ | bits);
     if (document_) {
         // One flag on the document answers "does this frame need producing at
         // all", without walking the tree to find out.
         document_->noteDirty();
     }
-    // Propagate the "children changed" flags towards the root so a style or
-    // layout pass can skip clean subtrees.
-    constexpr uint8_t kPropagated = kDirtyStyleChildren | kDirtyPaintChildren | kDirtyLayoutTree;
-    const uint8_t propagate = static_cast<uint8_t>(bits & kPropagated);
-    if (propagate == 0) {
+    // Tell the ancestors there is work below, which is how the style and layout
+    // passes find it. Paint has no such flag: it walks every box anyway.
+    uint16_t propagate = kDirtyNone;
+    if (bits & kDirtyStyleMask) {
+        propagate |= kDirtyStyleChildren;
+    }
+    if (bits & kDirtyLayoutMask) {
+        propagate |= kDirtyLayoutChildren;
+    }
+    if (propagate == kDirtyNone) {
         return;
     }
     // No early-out when an ancestor already carries the flags: clearDirty may be
     // called on any node, so "an ancestor has it" does not imply the root does.
     for (Node* ancestor = parent_; ancestor; ancestor = ancestor->parent_) {
-        ancestor->dirty_ = static_cast<uint8_t>(ancestor->dirty_ | propagate);
+        ancestor->dirty_ = static_cast<uint16_t>(ancestor->dirty_ | propagate);
     }
 }
 
@@ -240,8 +260,19 @@ void CharacterData::setData(std::string_view data) {
     if (data_ == data) {
         return;
     }
+    // White space between blocks generates no box, so text that becomes blank or
+    // stops being blank adds or removes one; anything else only reshapes.
+    const auto isBlank = [](std::string_view text) {
+        return text.find_first_not_of(" \t\n\r\f") == std::string_view::npos;
+    };
+    const bool boxesChange = isBlank(data_) != isBlank(data);
     data_.assign(data);
-    markDirty(kDirtyLayout | kDirtyPaintSelf);
+    if (isText()) {
+        markDirty(kDirtyText);
+        if (boxesChange && parentNode()) {
+            parentNode()->markDirty(kDirtyLayoutTree);
+        }
+    }
     if (Document* doc = document()) {
         doc->notifyTextChanged(*this);
     }

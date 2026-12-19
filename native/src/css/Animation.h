@@ -98,8 +98,8 @@ bool isAnimatable(PropertyId property);
 // Returns false when the property is not animatable, leaving `out` untouched.
 bool blendProperty(PropertyId property, const StyleValues& from, const StyleValues& to, float t, StyleValues& out);
 
-// Copies one property's value across, used to apply a keyframe that the
-// animation holds at its start or end.
+// Copies the value of any property across, animatable or not. This is what
+// `inherit`, `initial` and `unset` are made of.
 void copyProperty(PropertyId property, const StyleValues& from, StyleValues& out);
 
 // True when the two styles hold the same value for this property. Comparing the

@@ -54,8 +54,10 @@ enum class PropertyId : uint8_t {
     BorderBottomRightRadius,
     BorderBottomLeftRadius,
     BoxSizing,
+    AspectRatio,
     OverflowX,
     OverflowY,
+    VerticalAlign,
 
     // flexbox
     FlexDirection,
@@ -76,6 +78,7 @@ enum class PropertyId : uint8_t {
     BackgroundSize,
     BackgroundPosition,
     BackgroundRepeat,
+    ObjectFit,
     Color,
     Opacity,
     BoxShadow,
@@ -100,10 +103,24 @@ enum class PropertyId : uint8_t {
     WhiteSpace,
     TextOverflow,
 
-    // Animation. The list-valued ones hold a whole transition or animation each,
-    // because the cascade needs them as one unit.
+    // Animation. The first of each group holds the whole value, because reading
+    // it back has to give it in one piece; the others override a part of it.
     Transition,
+    TransitionProperty,
+    TransitionDuration,
+    TransitionTimingFunction,
+    TransitionDelay,
     Animation,
+    AnimationName,
+    AnimationDuration,
+    AnimationTimingFunction,
+    AnimationDelay,
+    AnimationIterationCount,
+    AnimationDirection,
+    AnimationFillMode,
+
+    // Every "--name": the declaration says which.
+    Custom,
 
     Count,
 };

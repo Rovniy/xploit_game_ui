@@ -341,3 +341,83 @@ TEST_F(PaintTest, DevicePixelRatioScalesTheRecording) {
     xgu_view_release_pixels(view);
     xgu_view_destroy(view);
 }
+
+TEST_F(PaintTest, ATranslucentBoxKeepsItsShadowAndWhatSticksOut) {
+    const Frame frame = paint(
+        "<div style='position:absolute;left:40px;top:40px;width:20px;height:20px;background:#0000ff;opacity:0.5;"
+        "box-shadow:0 0 0 10px #ff0000'>"
+        "<div style='position:absolute;left:60px;top:0;width:10px;height:10px;background:#00ff00'></div></div>");
+    EXPECT_GT(frame.at(35, 50).a, 100) << "the shadow outside the border box";
+    EXPECT_GT(frame.at(105, 45).a, 100) << "the child outside its parent";
+    EXPECT_EQ(frame.at(50, 50).a, 128);
+}
+
+TEST_F(PaintTest, InsetShadowDarkensTheInsideOnly) {
+    const Frame frame = paint(
+        "<div style='position:absolute;left:20px;top:20px;width:60px;height:60px;background:#ffffff;"
+        "box-shadow:inset 0 0 0 5px #ff0000'></div>");
+    EXPECT_EQ(frame.at(22, 50), kRed);
+    EXPECT_EQ(frame.at(50, 50), (Pixel{255, 255, 255, 255}));
+    EXPECT_EQ(frame.at(18, 50), kTransparent);
+}
+
+TEST_F(PaintTest, TheFirstBoxShadowIsOnTop) {
+    const Frame frame = paint(
+        "<div style='position:absolute;left:40px;top:40px;width:20px;height:20px;"
+        "box-shadow:0 0 0 5px #ff0000, 0 0 0 10px #0000ff'></div>");
+    EXPECT_EQ(frame.at(37, 50), kRed);
+    EXPECT_EQ(frame.at(32, 50), kBlue);
+}
+
+TEST_F(PaintTest, OneBorderSideFollowsTheRoundCorner) {
+    const Frame frame = paint(
+        "<div style='position:absolute;left:0;top:0;width:60px;height:60px;border-left:4px solid #ff0000;"
+        "border-radius:20px'></div>");
+    EXPECT_EQ(frame.at(1, 30), kRed);
+    EXPECT_EQ(frame.at(0, 0), kTransparent) << "cut off by the radius";
+    EXPECT_EQ(frame.at(30, 1), kTransparent) << "there is no top border";
+}
+
+TEST_F(PaintTest, BordersOfDifferentColoursMeetOnTheDiagonal) {
+    const Frame frame = paint(
+        "<div style='position:absolute;left:0;top:0;width:40px;height:40px;border:10px solid #ff0000;"
+        "border-left-color:#0000ff'></div>");
+    EXPECT_EQ(frame.at(30, 3), kRed);
+    EXPECT_EQ(frame.at(3, 30), kBlue);
+    EXPECT_EQ(frame.at(8, 3), kRed) << "above the diagonal";
+    EXPECT_EQ(frame.at(3, 8), kBlue) << "below the diagonal";
+}
+
+TEST_F(PaintTest, AnInlineElementHasABackgroundAndABorder) {
+    const Frame frame = paint(
+        "<div style='position:absolute;left:10px;top:10px;width:180px;font-size:20px;line-height:20px'>"
+        "<span style='background:#0000ff;color:#0000ff;padding:0 10px;border-left:5px solid #ff0000'>x</span></div>");
+    EXPECT_EQ(frame.at(12, 20), kRed);
+    EXPECT_EQ(frame.at(20, 20), kBlue) << "the padding";
+}
+
+TEST_F(PaintTest, TheBodyBackgroundFillsTheView) {
+    const Frame frame = paint("<style>body{height:auto;background:#ff0000}</style><div style='height:10px'></div>");
+    EXPECT_EQ(frame.at(100, 5), kRed);
+    EXPECT_EQ(frame.at(199, 119), kRed);
+}
+
+TEST_F(PaintTest, TranslateInPercentIsRelativeToTheBox) {
+    const Frame frame = paint(
+        "<div style='position:absolute;left:100px;top:60px;width:40px;height:20px;background:#ff0000;"
+        "transform:translate(-50%,-50%)'></div>");
+    EXPECT_EQ(frame.at(81, 51), kRed);
+    EXPECT_EQ(frame.at(118, 68), kRed);
+    EXPECT_EQ(frame.at(121, 60), kTransparent);
+    EXPECT_EQ(frame.at(78, 60), kTransparent);
+}
+
+TEST_F(PaintTest, RemIsTheRootFontSizeInEveryProperty) {
+    // The radius used to be 1rem = 60px here, which turned the box into a circle.
+    const Frame frame = paint(
+        "<style>html{font-size:10px}</style>"
+        "<div style='position:absolute;left:0;top:0;width:100px;height:100px;font-size:60px;border-radius:1rem;"
+        "background:#ff0000'></div>");
+    EXPECT_EQ(frame.at(0, 0), kTransparent);
+    EXPECT_EQ(frame.at(5, 5), kRed);
+}

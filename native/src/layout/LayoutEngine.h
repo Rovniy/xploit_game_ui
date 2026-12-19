@@ -4,10 +4,12 @@
 #include "layout/LayoutBox.h"
 
 #include <memory>
+#include <vector>
 
 namespace xgu::dom {
 class Document;
 class Element;
+class Node;
 } // namespace xgu::dom
 
 namespace xgu::layout {
@@ -15,20 +17,29 @@ namespace xgu::layout {
 // Builds the box tree from the styled DOM and runs Yoga over it.
 //
 // Block containers are laid out as column flex containers (documented deviation
-// in docs/css-support.md); inline content of a block becomes one anonymous
-// InlineContext box measured through skparagraph.
+// in docs/css-support.md); each run of inline content in a block becomes one
+// anonymous InlineContext box measured through skparagraph.
+//
+// Work is proportional to what changed. The DOM says where the changes are
+// (kDirtyLayoutTree, kDirtyLayout, kDirtyText), only those boxes are rebuilt,
+// restyled or reshaped, Yoga reuses what it measured for the rest, and frames
+// are read back only from the nodes it touched.
 class LayoutEngine final : public dom::BoxProvider {
 public:
     explicit LayoutEngine(dom::Document& document);
     ~LayoutEngine();
 
-    // Rebuilds the box tree where the DOM marked it dirty, then lays everything
-    // out for the given viewport (CSS px). Safe to call every frame.
+    // Brings the box tree up to date with the DOM and lays it out for the given
+    // viewport (CSS px). Returns right away when nothing changed, so it is safe
+    // to call every frame and before every geometry read.
     void layout(float viewportWidth, float viewportHeight, float devicePixelRatio = 1.0f);
 
     LayoutBox* root() const { return root_.get(); }
     // Box of an element, or nullptr when it generates none (display:none).
     LayoutBox* boxFor(const dom::Element& element) const override;
+    std::vector<Rect> inlineRectsFor(const dom::Element& element) const override;
+    // The anonymous boxes that may hold the text of an inline element.
+    std::vector<LayoutBox*> inlineBoxesFor(const dom::Element& element) const;
 
     // Topmost box containing the point, in document coordinates.
     LayoutBox* hitTest(float x, float y) const;
@@ -36,25 +47,62 @@ public:
     float viewportWidth() const { return viewportWidth_; }
     float viewportHeight() const { return viewportHeight_; }
 
+    // Rounds a rectangle to whole device pixels, edge by edge.
+    Rect snapToPixels(const Rect& rect) const { return snap(rect.x, rect.y, rect.width, rect.height, false); }
+
+    // Called by the measure callback for every text box Yoga asks about.
+    void noteMeasured(LayoutBox& box) { measured_.push_back(&box); }
+
     // Forces a full rebuild on the next layout() call.
     void invalidateTree() { treeDirty_ = true; }
 
-    // True when the last layout threw the box tree away and built a new one.
-    // Boxes that disappeared leave pixels behind, so the painter cannot trust
-    // its per-box damage that frame.
-    bool rebuiltTree() const { return rebuiltTree_; }
+    // What boxes that no longer exist left on the surface, in device pixels,
+    // since the last call. The painter has to redraw it: nobody else remembers.
+    Rect takeRemovedBounds() {
+        const Rect bounds = removedBounds_;
+        removedBounds_ = Rect{};
+        return bounds;
+    }
+    // True once after the whole tree was replaced.
+    bool takeRebuiltTree() {
+        const bool rebuilt = rebuiltTree_;
+        rebuiltTree_ = false;
+        return rebuilt;
+    }
 
 private:
-    void rebuildTree();
+    // --- building -------------------------------------------------------------
+    std::unique_ptr<LayoutBox> makeBox(BoxKind kind, dom::Element& element);
     std::unique_ptr<LayoutBox> buildBox(dom::Element& element);
     void buildChildren(dom::Element& element, LayoutBox& box);
-    void collectAtomicInlines(dom::Element& element, LayoutBox& inlineBox,
-                              std::vector<text::InlinePlaceholder>& placeholders);
-    void measureAtomicInlines(LayoutBox& inlineBox);
-    void applyStyles(LayoutBox& box);
-    // Reshapes an anonymous inline box's paragraph after its element restyled.
-    void rebuildInlineContentIfRestyled(LayoutBox& box);
+    // Builds the children again, keeping the boxes that can stay: adding a row
+    // to a list costs one row.
+    void rebuildChildren(LayoutBox& box);
+    std::unique_ptr<LayoutBox> reuseBox(dom::Element& element, const LayoutBox& parent);
+    void buildInlineRun(dom::Element& container, size_t begin, size_t end, LayoutBox& parent);
+    void addChildBox(dom::Element& child, LayoutBox& parent);
+    void noteRemoved(const LayoutBox& box);
+    void updateIntrinsicSize(LayoutBox& box);
+
+    // --- updating -------------------------------------------------------------
+    // Walks the dirty part of the DOM and leaves requests on the boxes.
+    void collectDirty(dom::Node& node);
+    // The box that holds what `element` contributes: its own, or the one of the
+    // nearest ancestor for an inline element.
+    LayoutBox* nearestBox(const dom::Element& element) const;
+    void requestText(const dom::Element& element);
+    // Carries the requests out, from the root down.
+    void refresh(LayoutBox& box, bool restyleAll);
+    void rebuildText(LayoutBox& box);
+    void applyStyle(LayoutBox& box);
+
+    // --- reading the result back ----------------------------------------------
     void transferFrames(LayoutBox& box, float parentX, float parentY);
+    // Lays the text of a box out at the width the box ended up with.
+    text::InlineContent::Size settleText(LayoutBox& box);
+    void collectFixed(LayoutBox& box);
+    void layoutFixed();
+    Rect snap(float x, float y, float width, float height, bool isText) const;
 
     dom::Document& document_;
     std::unique_ptr<LayoutBox> root_;
@@ -62,8 +110,17 @@ private:
     float viewportWidth_ = 0.0f;
     float viewportHeight_ = 0.0f;
     float devicePixelRatio_ = 1.0f;
+    css::LengthContext units_; // what rem, vw and vh mean right now
     bool treeDirty_ = true;
     bool rebuiltTree_ = false;
+    // Boxes came or went, so fixedBoxes_ is out of date.
+    bool boxesChanged_ = false;
+    std::vector<LayoutBox*> fixedBoxes_;
+    std::vector<LayoutBox*> measured_;
+    // The former children of the box rebuildChildren() is working on.
+    std::vector<std::unique_ptr<LayoutBox>> reusable_;
+    size_t reuseCursor_ = 0;
+    Rect removedBounds_;
 };
 
 } // namespace xgu::layout

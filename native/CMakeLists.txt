@@ -146,6 +146,7 @@ add_library(xgu_layout STATIC
     src/paint/BoxGeometry.cpp
     src/paint/ImageCache.cpp
     src/paint/Painter.cpp
+    src/input/ElementGeometry.cpp
     src/input/HitTester.cpp
     src/input/InputRouter.cpp)
 # LayoutBox.h exposes YGNodeRef, so Yoga is part of the public interface.
@@ -279,6 +280,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/FontManagerTest.cpp
         tests/unit/CpuProviderTest.cpp
         tests/unit/D3D12ProviderTest.cpp
+        tests/unit/IncrementalRenderTest.cpp
         tests/unit/DevToolsTest.cpp)
     target_compile_definitions(xgu_tests PRIVATE
         XGU_STATIC

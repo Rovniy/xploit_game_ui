@@ -5,6 +5,7 @@
 #include "dom/FocusController.h"
 #include "dom/Node.h"
 
+#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -22,16 +23,30 @@ namespace xgu::dom {
 
 class Document;
 
-// Notified on every tree change so the style engine, layout and the JavaScript
-// bindings can invalidate what they cache. Stage 4 attaches the style engine.
+// What an attribute held before it changed, for the two attributes selectors look
+// at by value. The other attributes only need their name.
+struct AttributeChange {
+    const Atom& name;
+    const std::vector<Atom>* oldClasses = nullptr; // set when `name` is "class"
+    const Atom* oldId = nullptr;                   // set when `name` is "id"
+};
+
+// Notified on every tree change. The style engine is the one listener: it knows
+// which selectors exist, so it decides how far a change reaches.
 class MutationSink {
 public:
     virtual ~MutationSink() = default;
     virtual void onNodeInserted(Node& node) {}
-    virtual void onNodeRemoved(Node& node, Node& formerParent) {}
-    virtual void onAttributeChanged(Element& element, const Atom& name) {}
+    // `formerNext` is the sibling that followed the node, or null.
+    virtual void onNodeRemoved(Node& node, Node& formerParent, Node* formerNext) {}
+    virtual void onAttributeChanged(Element& element, const AttributeChange& change) {}
+    // `changed` holds the Element::State bits that flipped.
+    virtual void onStateChanged(Element& element, uint8_t changed) {}
     virtual void onTextChanged(CharacterData& node) {}
 };
+
+// document.readyState.
+enum class ReadyState : uint8_t { Loading, Interactive, Complete };
 
 class Document final : public Node {
 public:
@@ -45,6 +60,17 @@ public:
     Element* body() const { return body_; }
     // Re-scans <html>/<head>/<body> after a parse.
     void updateWellKnownElements();
+
+    // Keeps the three pointers above right when a script replaces <html>, <head>
+    // or <body>. Called by Node for every change of a child list.
+    void childListChanged(const Node& parent) {
+        if (&parent == this || &parent == documentElement_) {
+            updateWellKnownElements();
+        }
+    }
+
+    ReadyState readyState() const { return readyState_; }
+    void setReadyState(ReadyState state) { readyState_ = state; }
 
     // Path of this document relative to the UI root ("UI/Menu/index.html").
     const std::string& url() const { return url_; }
@@ -79,6 +105,18 @@ public:
     const BoxProvider* boxProvider() const { return boxes_; }
     void setBoxProvider(const BoxProvider* provider) { boxes_ = provider; }
 
+    // Runs style and layout now when something changed since they last ran.
+    // Everything that reads geometry calls it first: a script that writes a style
+    // and measures the element, and an input event that arrives before the next
+    // frame. Costs a flag test when there is nothing to do. The view installs the
+    // updater; it must not run script.
+    void setLayoutUpdater(std::function<void()> updater) { layoutUpdater_ = std::move(updater); }
+    void updateLayout() {
+        if (layoutUpdater_ && (dirtyBits() & (kDirtyStyleMask | kDirtyLayoutMask)) != 0) {
+            layoutUpdater_();
+        }
+    }
+
     RefPtr<Element> createElement(std::string_view tagName);
     RefPtr<Text> createTextNode(std::string_view data);
     RefPtr<Comment> createComment(std::string_view data);
@@ -97,8 +135,9 @@ public:
     void registerId(const Atom& id, Element& element);
     void unregisterId(const Atom& id, Element& element);
     void notifyInserted(Node& node);
-    void notifyRemoved(Node& node, Node& formerParent);
-    void notifyAttributeChanged(Element& element, const Atom& name);
+    void notifyRemoved(Node& node, Node& formerParent, Node* formerNext);
+    void notifyAttributeChanged(Element& element, const AttributeChange& change);
+    void notifyStateChanged(Element& element, uint8_t changed);
     void notifyTextChanged(CharacterData& node);
 
 private:
@@ -111,7 +150,9 @@ private:
     const css::ElementStateProvider* elementState_ = nullptr;
     FocusController* focus_ = nullptr;
     const BoxProvider* boxes_ = nullptr;
+    std::function<void()> layoutUpdater_;
     bool dirty_ = true;
+    ReadyState readyState_ = ReadyState::Loading;
     uint64_t treeVersion_ = 0;
     // Documents may hold several elements with the same id; the first in tree
     // order wins, matching browsers.

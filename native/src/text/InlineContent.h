@@ -1,21 +1,21 @@
 #pragma once
 
+#include "core/RefCounted.h"
 #include "css/ComputedStyle.h"
+#include "dom/Element.h"
 #include "layout/Rect.h"
 
 #include <modules/skparagraph/include/Paragraph.h>
 
 #include <cstddef>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 class SkCanvas;
-
-namespace xgu::dom {
-class Element;
-class Node;
-} // namespace xgu::dom
 
 namespace xgu::layout {
 class LayoutBox;
@@ -23,15 +23,24 @@ class LayoutBox;
 
 namespace xgu::text {
 
-// One atomic inline (an <img>, a button, an inline-block) placed inside the text
-// as a placeholder of a fixed size.
+// What a child element contributes to the inline formatting context it is in.
+enum class InlineRole : uint8_t {
+    Hidden,    // nothing at all
+    Text,      // its text flows with the rest
+    Atomic,    // one indivisible box: an image, a button, an inline-block
+    OutOfFlow, // positioned; the text closes up as if it were not there
+};
+InlineRole inlineRole(const dom::Element& element);
+
+// A hole in the text. Either an atomic inline, whose box the layout engine
+// measures, or the horizontal padding, border and margin of an inline element.
 struct InlinePlaceholder {
-    layout::LayoutBox* box = nullptr;
+    layout::LayoutBox* box = nullptr; // null for the edge of an inline element
     float width = 0.0f;
     float height = 0.0f;
-    // Byte offset in the container's text where this box belongs, so the
-    // paragraph puts it in document order rather than at the end.
-    size_t textOffset = 0;
+    // From the top of the hole to the baseline it sits on.
+    float baseline = 0.0f;
+    css::VerticalAlign align = css::VerticalAlign::Baseline;
     // Filled after layout: position relative to the paragraph origin.
     float x = 0.0f;
     float y = 0.0f;
@@ -44,34 +53,44 @@ public:
     InlineContent();
     ~InlineContent();
 
-    // Rebuilds the runs from `container`'s inline descendants. `containerStyle`
-    // supplies the inherited text properties.
-    void build(const dom::Element& container, const css::ComputedStyle& containerStyle,
-               std::vector<InlinePlaceholder> placeholders);
+    // What the collected children need from the layout engine.
+    struct Delegate {
+        // The box of an atomic inline, or null to leave it out.
+        std::function<layout::LayoutBox*(dom::Element&)> atomicInline;
+        // A positioned element found inside the text.
+        std::function<void(dom::Element&)> outOfFlow;
+    };
+
+    // Rebuilds the runs from the children [begin, end) of `container`, whose
+    // style supplies the text properties. `context` resolves the units of inline
+    // padding and margins.
+    void build(dom::Element& container, size_t begin, size_t end, const css::LengthContext& context,
+               const Delegate& delegate);
 
     // Builds from one literal string, with no white-space collapsing: the value
     // of a text control is shown exactly as it is.
-    void buildLiteral(const css::ComputedStyle& containerStyle, std::string utf8);
+    void buildLiteral(dom::Element& control, std::string utf8);
 
-    bool empty() const { return text_.empty() && placeholders_.empty(); }
+    // A text control is never empty: it keeps the height of a line.
+    bool empty() const { return text_.empty() && placeholders_.empty() && !literal_; }
     const std::string& text() const { return text_; }
 
     // Lays the paragraph out at `width` (in CSS px) and returns its size.
-    // Results are cached for the last two widths.
     struct Size {
         float width = 0.0f;
         float height = 0.0f;
     };
     Size layout(float width);
 
-    // Width the content needs without any wrapping, and the widest unbreakable
-    // piece; Yoga uses these for min/max content sizing.
-    float maxIntrinsicWidth();
-    float minIntrinsicWidth();
     // Baseline of the first line, measured from the top.
-    float firstBaseline();
+    float baselineAt(float width);
+    // What baselineAt() returned for this width, unless the content or a box in
+    // it has changed since.
+    std::optional<float> knownBaseline(float width) const {
+        return baselineWidth_ == width ? std::optional<float>(baseline_) : std::nullopt;
+    }
 
-    // Paints the last laid-out paragraph (Stage 5 uses this).
+    // Paints the last laid-out paragraph.
     void paint(SkCanvas* canvas, float x, float y);
 
     // --- caret and selection geometry, in UTF-16 code units -----------------
@@ -82,47 +101,104 @@ public:
     // Offset nearest to a point given relative to the paragraph origin.
     size_t offsetAtPoint(float x, float y);
 
-    const std::vector<InlinePlaceholder>& placeholders() const { return placeholders_; }
-    // Updates the reserved sizes (the boxes are measured by the layout engine).
-    void setPlaceholderSizes(const std::vector<InlinePlaceholder>& sizes);
+    // --- inline elements ----------------------------------------------------
+    // Inline elements have no box of their own; the paragraph knows where their
+    // text landed. Everything is relative to the paragraph origin.
+    //
+    // The innermost inline element whose text is under the point, or null.
+    dom::Element* elementAtPoint(float x, float y);
+    // One rectangle per line the element's content occupies, padding included.
+    std::vector<layout::Rect> rectsForElement(const dom::Element& element);
+    bool hasInlineElements() const { return !elements_.empty(); }
+    bool contains(const dom::Element& element) const;
+    // Every inline element in the text, parents before their children.
+    template <typename Visitor>
+    void forEachInlineElement(Visitor visitor) {
+        for (const InlineElement& inlineElement : elements_) {
+            visitor(*inlineElement.element);
+        }
+    }
 
-    // How far the text shadows of any run can reach past the glyphs, in CSS px;
-    // painting has to damage that much more than the box itself.
+    const std::vector<InlinePlaceholder>& placeholders() const { return placeholders_; }
+    // Updates the room reserved for an atomic inline after it was measured.
+    void setPlaceholder(const layout::LayoutBox& box, float width, float height, float baseline,
+                        css::VerticalAlign align);
+
+    // How far the painted text reaches past a box of the given size: shadows,
+    // glyphs that lean out of their line, lines that do not wrap or do not fit.
     struct Outsets {
         float left = 0.0f;
         float top = 0.0f;
         float right = 0.0f;
         float bottom = 0.0f;
     };
-    Outsets shadowOutsets() const;
+    Outsets paintOutsets(float boxWidth, float boxHeight) const;
+    // Width of the longest line of the last layout.
+    float lineExtent() const { return lineExtent_; }
 
     // Invalidates the shaped paragraph (text or style changed).
     void invalidate();
+    // True once after the paragraph was shaped again.
+    bool takeReshaped() { return std::exchange(reshaped_, false); }
 
     // Length of the text in UTF-16 code units, which is what the paragraph and
     // the text controls count in.
     size_t utf16Length() const;
 
 private:
+    // The text and the holes in it, in document order.
+    struct Item {
+        size_t start = 0;  // byte range in text_, when it is text
+        size_t length = 0;
+        int placeholder = -1; // index into placeholders_ otherwise
+        RefPtr<dom::Element> source;
+        RefPtr<css::ComputedStyle> style;
+        // Where the item starts in the paragraph, in UTF-16 units. A placeholder
+        // takes one unit there, so this is not the offset in text_.
+        size_t paragraphStart = 0;
+        size_t paragraphLength = 0;
+    };
+    // An inline element covers the items [first, last).
+    struct InlineElement {
+        RefPtr<dom::Element> element;
+        size_t first = 0;
+        size_t last = 0;
+        float marginBefore = 0.0f;
+        float marginAfter = 0.0f;
+        float paddingTop = 0.0f; // with the border; painted, but takes no room
+        float paddingBottom = 0.0f;
+        bool hasEdgeBefore = false; // the first item is the element's own edge
+        bool hasEdgeAfter = false;
+    };
+
+    void collect(dom::Element& parent, size_t begin, size_t end, const css::LengthContext& context,
+                 const Delegate& delegate, bool& lastWasSpace);
+    void addText(dom::Element& source, std::string_view text);
+    void addEdge(dom::Element& source, float width);
+    void trimTrailingSpace();
     void ensureParagraph();
+    bool wraps() const;
+    std::vector<layout::Rect> rectsForItems(const InlineElement& element);
 
     std::string text_; // UTF-8, after white-space processing
-    struct Run {
-        size_t start = 0; // byte offset into text_
-        size_t length = 0;
-        css::StyleValues style;
-    };
-    std::vector<Run> runs_;
+    std::vector<Item> items_;
+    std::vector<InlineElement> elements_;
     std::vector<InlinePlaceholder> placeholders_;
-    css::StyleValues containerStyle_;
+    RefPtr<css::ComputedStyle> containerStyle_;
     std::unique_ptr<skia::textlayout::Paragraph> paragraph_;
     float laidOutWidth_ = -1.0f;
-    Size lastSize_;
+    float naturalWidth_ = -1.0f;
+    float baselineWidth_ = -1.0f;
+    float baseline_ = 0.0f;
+    float lineExtent_ = 0.0f;
+    float paragraphHeight_ = 0.0f;
+    bool literal_ = false;
     bool dirty_ = true;
+    bool reshaped_ = false;
 };
 
 // White-space processing per CSS `white-space`. Returns the text that should be
-// shaped; `collapsed` reports whether spaces were collapsed.
+// shaped; leading and trailing collapsible space is dropped on request.
 std::string processWhiteSpace(std::string_view text, css::WhiteSpace mode, bool trimLeading, bool trimTrailing);
 
 // Applies `text-transform`.

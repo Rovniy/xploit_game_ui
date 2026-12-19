@@ -2,9 +2,17 @@
 
 #include "render/DisplayList.h"
 
+#include <include/core/SkRRect.h>
+#include <include/core/SkRect.h>
+
+#include <array>
 #include <cstdint>
 
 class SkCanvas;
+
+namespace xgu::css {
+class ComputedStyle;
+}
 
 namespace xgu::dom {
 class Document;
@@ -27,9 +35,7 @@ namespace xgu::paint {
 // Paint order follows a simplified CSS 2.1 Appendix E: a stacking context draws
 // its own decorations, then negative z-index contexts, in-flow descendants,
 // inline content, positioned descendants with z-index auto/0, and finally
-// positive z-index contexts. What the MVP leaves out is listed in
-// docs/css-support.md (no per-box picture caching, no dirty regions, no inset
-// shadows or gradients).
+// positive z-index contexts. What is left out is listed in docs/css-support.md.
 class Painter {
 public:
     Painter(dom::Document& document, layout::LayoutEngine& layout);
@@ -46,17 +52,25 @@ public:
 
 private:
     void paintStackingContext(SkCanvas& canvas, layout::LayoutBox& box);
-    void paintBoxAndDescendants(SkCanvas& canvas, layout::LayoutBox& box, bool isStackingContextRoot);
+    void paintBoxAndDescendants(SkCanvas& canvas, layout::LayoutBox& box, bool repaint = false);
     void paintDecorations(SkCanvas& canvas, layout::LayoutBox& box);
-    void paintBackgroundGradient(SkCanvas& canvas, layout::LayoutBox& box);
-    void paintBackgroundImage(SkCanvas& canvas, layout::LayoutBox& box);
-    void paintBorders(SkCanvas& canvas, layout::LayoutBox& box);
-    void paintShadows(SkCanvas& canvas, layout::LayoutBox& box);
-    void paintReplaced(SkCanvas& canvas, layout::LayoutBox& box);
-    void paintChildren(SkCanvas& canvas, layout::LayoutBox& box);
-    // Notes where a box landed this frame and adds it to the damage when that
-    // differs from where it was, or when its element asked for a repaint.
-    void trackDamage(SkCanvas& canvas, layout::LayoutBox& box);
+    // The background of the root element (or of <body>) covers the whole view.
+    void paintCanvasBackground(SkCanvas& canvas);
+    void paintBackground(SkCanvas& canvas, const layout::LayoutBox& box, const layout::Rect& area,
+                         const SkRRect& outer, const SkRRect& inner);
+    void paintBackgroundGradient(SkCanvas& canvas, const css::ComputedStyle& style, const layout::Rect& area,
+                                 const SkRRect& clip);
+    void paintBackgroundImage(SkCanvas& canvas, const layout::LayoutBox& box, const layout::Rect& area,
+                              const SkRRect& clip);
+    void paintBorders(SkCanvas& canvas, const css::ComputedStyle& style, const std::array<float, 4>& widths,
+                      const SkRRect& outer, const SkRRect& inner);
+    void paintOuterShadows(SkCanvas& canvas, const layout::LayoutBox& box);
+    void paintInsetShadows(SkCanvas& canvas, const layout::LayoutBox& box);
+    void paintReplaced(SkCanvas& canvas, const layout::LayoutBox& box);
+    void paintChildren(SkCanvas& canvas, layout::LayoutBox& box, bool repaintText);
+    void paintInlineContent(SkCanvas& canvas, layout::LayoutBox& box);
+    // Backgrounds and borders of <span>s and the like, one piece per line.
+    void paintInlineDecorations(SkCanvas& canvas, layout::LayoutBox& box);
     // A thin thumb for each axis that actually overflows.
     void paintScrollbars(SkCanvas& canvas, layout::LayoutBox& box);
     // Selection highlight (before the glyphs) and caret (after them) for a
@@ -64,11 +78,26 @@ private:
     void paintTextControl(SkCanvas& canvas, layout::LayoutBox& box, text::InlineContent& content,
                           const layout::Rect& frame, bool beforeText);
 
+    // What the box itself draws, without its descendants; empty when that is
+    // nothing, so a bare wrapper that changes size damages no pixels.
+    SkRect paintedBounds(const layout::LayoutBox& box) const;
+    // The same for everything inside as well, in the box's own coordinates.
+    SkRect subtreeBounds(const layout::LayoutBox& box) const;
+    // Notes where a box landed this frame and adds it to the damage when that
+    // differs from where it was, or when a repaint was asked for. False when the
+    // box draws nothing on the surface.
+    bool trackDamage(SkCanvas& canvas, layout::LayoutBox& box, bool repaint);
+
     dom::Document& document_;
     layout::LayoutEngine& layout_;
     // Union of what changed this frame, in device pixels.
     SkIRect damage_ = SkIRect::MakeEmpty();
     bool damageEverything_ = true;
+    // Inside a subtree that has to be redrawn as a whole.
+    bool damageSubtree_ = false;
+    // Inside a subtree that is fully transparent: tracked, but not drawn.
+    bool invisible_ = false;
+    const layout::LayoutBox* canvasBackground_ = nullptr;
 };
 
 } // namespace xgu::paint

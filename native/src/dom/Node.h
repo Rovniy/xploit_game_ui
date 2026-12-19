@@ -25,16 +25,37 @@ enum class NodeType : uint8_t {
     DocumentFragment = 11,
 };
 
-// Invalidation flags. Style/layout/paint stages consume them from Stage 4 on.
-enum DirtyBits : uint8_t {
+// Invalidation flags. Most of them describe the node they sit on; the two
+// "somewhere below" flags are set on every ancestor, so the style and layout
+// stages can walk straight to what changed and never look at a clean subtree.
+enum DirtyBits : uint16_t {
     kDirtyNone = 0,
+
+    // This element has to run the cascade again.
     kDirtyStyleSelf = 1 << 0,
+    // Somewhere below there is an element to restyle. Set on ancestors.
     kDirtyStyleChildren = 1 << 1,
-    kDirtyLayoutTree = 1 << 2,
-    kDirtyLayout = 1 << 3,
-    kDirtyPaintSelf = 1 << 4,
-    kDirtyPaintChildren = 1 << 5,
+    // This element and everything below it: a selector looked at something here
+    // to decide the style of a descendant (".open .item", ":hover .label").
+    kDirtyStyleSubtree = 1 << 2,
+
+    // The boxes this node's children generate have to be built again.
+    kDirtyLayoutTree = 1 << 3,
+    // The box model of this element changed; the box itself stays.
+    kDirtyLayout = 1 << 4,
+    // The paragraph that shows this node has to be shaped again.
+    kDirtyText = 1 << 5,
+    // Somewhere below there is layout work. Set on ancestors.
+    kDirtyLayoutChildren = 1 << 6,
+
+    // This element's box has to be redrawn.
+    kDirtyPaintSelf = 1 << 7,
+    // The box and everything it contains: opacity, stacking, scrolling.
+    kDirtyPaintChildren = 1 << 8,
 };
+
+constexpr uint16_t kDirtyStyleMask = kDirtyStyleSelf | kDirtyStyleChildren | kDirtyStyleSubtree;
+constexpr uint16_t kDirtyLayoutMask = kDirtyLayoutTree | kDirtyLayout | kDirtyText | kDirtyLayoutChildren;
 
 // Base class of every node. Children are owned by their parent (strong), the
 // parent pointer is raw. Single-threaded: runtime thread only.
@@ -82,9 +103,9 @@ public:
     std::string textContent() const;
     void setTextContent(std::string_view text);
 
-    uint8_t dirtyBits() const { return dirty_; }
-    void markDirty(uint8_t bits);
-    void clearDirty(uint8_t bits) { dirty_ = static_cast<uint8_t>(dirty_ & ~bits); }
+    uint16_t dirtyBits() const { return dirty_; }
+    void markDirty(uint16_t bits);
+    void clearDirty(uint16_t bits) { dirty_ = static_cast<uint16_t>(dirty_ & ~bits); }
 
     WrapperSlot& wrapperSlot() { return wrapper_; }
 
@@ -116,7 +137,7 @@ private:
     Node* parent_ = nullptr;
     size_t indexInParent_ = 0;
     bool connected_ = false;
-    uint8_t dirty_ = kDirtyNone;
+    uint16_t dirty_ = kDirtyNone;
     std::vector<RefPtr<Node>> children_;
     WrapperSlot wrapper_;
     // Allocated on the first addEventListener: most nodes never have one.

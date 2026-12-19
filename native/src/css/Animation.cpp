@@ -3,6 +3,7 @@
 #include "css/ComputedStyle.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace xgu::css {
@@ -71,10 +72,7 @@ Length blendLength(const Length& a, const Length& b, float t) {
     return t < 0.5f ? a : b;
 }
 
-Transform blendTransform(const Transform& a, const Transform& b, float t) {
-    // The matrices are blended entry by entry. That is not the decomposed
-    // interpolation the spec asks for, but for the translate, scale and rotate
-    // a game UI animates the difference is not visible.
+Transform blendMatrix(const Transform& a, const Transform& b, float t) {
     Transform result;
     result.a = lerp(a.a, b.a, t);
     result.b = lerp(a.b, b.b, t);
@@ -82,7 +80,58 @@ Transform blendTransform(const Transform& a, const Transform& b, float t) {
     result.d = lerp(a.d, b.d, t);
     result.e = lerp(a.e, b.e, t);
     result.f = lerp(a.f, b.f, t);
+    result.ew = lerp(a.ew, b.ew, t);
+    result.eh = lerp(a.eh, b.eh, t);
+    result.fw = lerp(a.fw, b.fw, t);
+    result.fh = lerp(a.fh, b.fh, t);
     result.identity = a.identity && b.identity;
+    return result;
+}
+
+using TransformList = std::vector<TransformOperation>;
+
+// The same functions with no effect: what `none` stands for in a blend.
+TransformList neutral(TransformList operations) {
+    for (TransformOperation& operation : operations) {
+        const float value = operation.kind == TransformKind::Scale ? 1.0f : 0.0f;
+        operation = TransformOperation{operation.kind, value, value, 0.0f, 0.0f, Transform{}};
+    }
+    return operations;
+}
+
+TransformList blendTransform(const TransformList& a, const TransformList& b, float t) {
+    if (a == b || t == 0.0f) {
+        return a;
+    }
+    if (t == 1.0f) {
+        return b;
+    }
+    if (a.empty()) {
+        return blendTransform(neutral(b), b, t);
+    }
+    if (b.empty()) {
+        return blendTransform(a, neutral(a), t);
+    }
+    const bool sameFunctions =
+        std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                   [](const TransformOperation& x, const TransformOperation& y) { return x.kind == y.kind; });
+    if (!sameFunctions) {
+        // Entry by entry. Not the decomposition CSS asks for, which only shows
+        // when the two lists also rotate by different angles.
+        TransformOperation matrix;
+        matrix.kind = TransformKind::Matrix;
+        matrix.matrix = blendMatrix(composeTransform(a), composeTransform(b), t);
+        return {matrix};
+    }
+    TransformList result(a.size());
+    for (size_t i = 0; i < a.size(); ++i) {
+        result[i].kind = a[i].kind;
+        result[i].x = lerp(a[i].x, b[i].x, t);
+        result[i].y = lerp(a[i].y, b[i].y, t);
+        result[i].xPercent = lerp(a[i].xPercent, b[i].xPercent, t);
+        result[i].yPercent = lerp(a[i].yPercent, b[i].yPercent, t);
+        result[i].matrix = blendMatrix(a[i].matrix, b[i].matrix, t);
+    }
     return result;
 }
 
@@ -122,14 +171,20 @@ const std::vector<PropertyId>& animatableProperties() {
         PropertyId::BorderTopRightRadius, PropertyId::BorderBottomRightRadius,
         PropertyId::BorderBottomLeftRadius, PropertyId::FontSize, PropertyId::LetterSpacing,
         PropertyId::Transform,      PropertyId::FlexGrow,       PropertyId::FlexShrink,
-        PropertyId::RowGap,         PropertyId::ColumnGap,
+        PropertyId::RowGap,         PropertyId::ColumnGap,      PropertyId::Visibility,
     };
     return properties;
 }
 
 bool isAnimatable(PropertyId property) {
-    const std::vector<PropertyId>& list = animatableProperties();
-    return std::find(list.begin(), list.end(), property) != list.end();
+    static const std::array<bool, kPropertyCount> flags = [] {
+        std::array<bool, kPropertyCount> result{};
+        for (const PropertyId id : animatableProperties()) {
+            result[static_cast<size_t>(id)] = true;
+        }
+        return result;
+    }();
+    return flags[static_cast<size_t>(property)];
 }
 
 bool blendProperty(PropertyId property, const StyleValues& from, const StyleValues& to, float t, StyleValues& out) {
@@ -235,12 +290,16 @@ bool blendProperty(PropertyId property, const StyleValues& from, const StyleValu
         return true;
     case PropertyId::FontSize:
         out.fontSize = lerp(from.fontSize, to.fontSize, t);
+        if (out.lineHeightFactor > 0.0f) {
+            out.lineHeight = out.lineHeightFactor * out.fontSize;
+        }
         return true;
     case PropertyId::LetterSpacing:
         out.letterSpacing = lerp(from.letterSpacing, to.letterSpacing, t);
         return true;
     case PropertyId::Transform:
-        out.transform = blendTransform(from.transform, to.transform, t);
+        out.transformOperations = blendTransform(from.transformOperations, to.transformOperations, t);
+        out.transform = composeTransform(out.transformOperations);
         return true;
     case PropertyId::FlexGrow:
         out.flexGrow = lerp(from.flexGrow, to.flexGrow, t);
@@ -254,14 +313,162 @@ bool blendProperty(PropertyId property, const StyleValues& from, const StyleValu
     case PropertyId::ColumnGap:
         out.columnGap = blendLength(from.columnGap, to.columnGap, t);
         return true;
+    case PropertyId::Visibility:
+        // Shown for as long as either end is, or a menu would vanish at the start
+        // of its fade instead of at the end.
+        if (t > 0.0f && t < 1.0f && (from.visibility == Visibility::Visible || to.visibility == Visibility::Visible)) {
+            out.visibility = Visibility::Visible;
+        } else {
+            out.visibility = t < 0.5f ? from.visibility : to.visibility;
+        }
+        return true;
     default:
         return false;
     }
 }
 
 void copyProperty(PropertyId property, const StyleValues& from, StyleValues& out) {
-    // Copying is blending fully towards the source.
-    blendProperty(property, from, from, 0.0f, out);
+    // For an animatable property, copying is a blend that has not started.
+    if (blendProperty(property, from, from, 0.0f, out)) {
+        return;
+    }
+    switch (property) {
+    case PropertyId::Display:
+        out.display = from.display;
+        break;
+    case PropertyId::Position:
+        out.position = from.position;
+        break;
+    case PropertyId::ZIndex:
+        out.zIndexAuto = from.zIndexAuto;
+        out.zIndex = from.zIndex;
+        break;
+    case PropertyId::BorderTopStyle:
+    case PropertyId::BorderRightStyle:
+    case PropertyId::BorderBottomStyle:
+    case PropertyId::BorderLeftStyle: {
+        const size_t side = static_cast<size_t>(property) - static_cast<size_t>(PropertyId::BorderTopStyle);
+        out.borderStyle[side] = from.borderStyle[side];
+        break;
+    }
+    case PropertyId::BoxSizing:
+        out.boxSizing = from.boxSizing;
+        break;
+    case PropertyId::AspectRatio:
+        out.aspectRatio = from.aspectRatio;
+        break;
+    case PropertyId::OverflowX:
+        out.overflowX = from.overflowX;
+        break;
+    case PropertyId::OverflowY:
+        out.overflowY = from.overflowY;
+        break;
+    case PropertyId::VerticalAlign:
+        out.verticalAlign = from.verticalAlign;
+        break;
+    case PropertyId::FlexDirection:
+        out.flexDirection = from.flexDirection;
+        break;
+    case PropertyId::FlexWrap:
+        out.flexWrap = from.flexWrap;
+        break;
+    case PropertyId::JustifyContent:
+        out.justifyContent = from.justifyContent;
+        break;
+    case PropertyId::AlignItems:
+        out.alignItems = from.alignItems;
+        break;
+    case PropertyId::AlignSelf:
+        out.alignSelf = from.alignSelf;
+        break;
+    case PropertyId::AlignContent:
+        out.alignContent = from.alignContent;
+        break;
+    case PropertyId::FlexBasis:
+        out.flexBasis = from.flexBasis;
+        break;
+    case PropertyId::BackgroundImage:
+        out.backgroundImage = from.backgroundImage;
+        out.backgroundGradient = from.backgroundGradient;
+        break;
+    case PropertyId::BackgroundSize:
+        out.backgroundSize = from.backgroundSize;
+        break;
+    case PropertyId::BackgroundPosition:
+        out.backgroundPosition = from.backgroundPosition;
+        break;
+    case PropertyId::BackgroundRepeat:
+        out.backgroundRepeat = from.backgroundRepeat;
+        break;
+    case PropertyId::ObjectFit:
+        out.objectFit = from.objectFit;
+        break;
+    case PropertyId::BoxShadow:
+        out.boxShadow = from.boxShadow;
+        break;
+    case PropertyId::TransformOrigin:
+        out.transformOrigin = from.transformOrigin;
+        break;
+    case PropertyId::PointerEvents:
+        out.pointerEvents = from.pointerEvents;
+        break;
+    case PropertyId::Cursor:
+        out.cursor = from.cursor;
+        break;
+    case PropertyId::FontFamily:
+        out.fontFamily = from.fontFamily;
+        break;
+    case PropertyId::FontWeight:
+        out.fontWeight = from.fontWeight;
+        break;
+    case PropertyId::FontStyle:
+        out.fontStyle = from.fontStyle;
+        break;
+    case PropertyId::LineHeight:
+        out.lineHeight = from.lineHeight;
+        out.lineHeightFactor = from.lineHeightFactor;
+        break;
+    case PropertyId::TextAlign:
+        out.textAlign = from.textAlign;
+        break;
+    case PropertyId::TextDecorationLine:
+        out.textDecorationLine = from.textDecorationLine;
+        break;
+    case PropertyId::TextDecorationColor:
+        out.textDecorationColor = from.textDecorationColor;
+        break;
+    case PropertyId::TextShadow:
+        out.textShadow = from.textShadow;
+        break;
+    case PropertyId::TextTransform:
+        out.textTransform = from.textTransform;
+        break;
+    case PropertyId::WhiteSpace:
+        out.whiteSpace = from.whiteSpace;
+        break;
+    case PropertyId::TextOverflow:
+        out.textOverflow = from.textOverflow;
+        break;
+    case PropertyId::Transition:
+    case PropertyId::TransitionProperty:
+    case PropertyId::TransitionDuration:
+    case PropertyId::TransitionTimingFunction:
+    case PropertyId::TransitionDelay:
+        out.transitions = from.transitions;
+        break;
+    case PropertyId::Animation:
+    case PropertyId::AnimationName:
+    case PropertyId::AnimationDuration:
+    case PropertyId::AnimationTimingFunction:
+    case PropertyId::AnimationDelay:
+    case PropertyId::AnimationIterationCount:
+    case PropertyId::AnimationDirection:
+    case PropertyId::AnimationFillMode:
+        out.animation = from.animation;
+        break;
+    default:
+        break; // animatable, or not a property with a value of its own
+    }
 }
 
 bool propertyEquals(PropertyId property, const StyleValues& a, const StyleValues& b) {
@@ -337,7 +544,8 @@ bool propertyEquals(PropertyId property, const StyleValues& a, const StyleValues
     case PropertyId::LetterSpacing:
         return a.letterSpacing == b.letterSpacing;
     case PropertyId::Transform:
-        return a.transform == b.transform;
+        // Not the matrices: rotate(0deg) and rotate(360deg) share one.
+        return a.transformOperations == b.transformOperations;
     case PropertyId::FlexGrow:
         return a.flexGrow == b.flexGrow;
     case PropertyId::FlexShrink:
@@ -346,6 +554,8 @@ bool propertyEquals(PropertyId property, const StyleValues& a, const StyleValues
         return a.rowGap == b.rowGap;
     case PropertyId::ColumnGap:
         return a.columnGap == b.columnGap;
+    case PropertyId::Visibility:
+        return a.visibility == b.visibility;
     default:
         return true; // not animatable, so never "changed" for our purposes
     }

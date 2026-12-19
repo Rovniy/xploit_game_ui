@@ -97,4 +97,23 @@ float resolveLength(const Length& length, const LengthContext& context, float fa
     return fallback;
 }
 
+bool containsCalc(const CssValue& value) {
+    return value.isCalc() || std::any_of(value.items.begin(), value.items.end(), containsCalc);
+}
+
+CssValue resolveCalc(const CssValue& value, const LengthContext& context) {
+    if (value.isCalc()) {
+        float sum = 0.0f;
+        for (const CssValue& term : value.items) {
+            sum += resolveLength(term.length, context);
+        }
+        return CssValue::makeLength(Length::px(sum));
+    }
+    CssValue result = value;
+    for (CssValue& item : result.items) {
+        item = resolveCalc(item, context);
+    }
+    return result;
+}
+
 } // namespace xgu::css

@@ -1,22 +1,28 @@
 #pragma once
 
+#include "core/Atom.h"
 #include "core/RefCounted.h"
 #include "css/Animation.h"
 #include "css/ComputedStyle.h"
+#include "dom/Element.h"
 
 #include <functional>
+#include <optional>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
-
-namespace xgu::dom {
-class Element;
-}
 
 namespace xgu::css {
 
-struct Declaration;
-using DeclarationBlock = std::vector<Declaration>;
+// Something that ran to its end, for `transitionend` and `animationend`.
+struct AnimationEvent {
+    RefPtr<dom::Element> target;
+    Atom type;        // the DOM event type
+    std::string name; // the property, or the name of the keyframes
+    double elapsedSeconds = 0.0;
+};
 
 // Runs CSS transitions and @keyframes animations.
 //
@@ -34,7 +40,8 @@ public:
     // it when `extra` is null.
     using StyleResolver = std::function<RefPtr<ComputedStyle>(const DeclarationBlock* extra)>;
 
-    // Replaces the keyframes animations can name.
+    // Replaces the keyframes animations can name. Of two with the same name the
+    // later one wins.
     void setKeyframes(std::vector<KeyframesRule> keyframes);
     bool hasKeyframes() const { return !keyframes_.empty(); }
 
@@ -48,39 +55,69 @@ public:
     // True when something is still moving, so the next frame has to recompute.
     bool hasRunning() const { return !running_.empty(); }
     bool isAnimating(const dom::Element& element) const { return running_.count(&element) != 0; }
+    // Visits the elements that need a new style this frame. They are only in the
+    // set while they are in the tree: forget() takes them out.
+    template <typename Visitor>
+    void forEachRunning(Visitor visitor) const {
+        for (const dom::Element* element : running_) {
+            visitor(const_cast<dom::Element&>(*element));
+        }
+    }
 
     // Drops the state of an element that left the tree.
     void forget(const dom::Element& element);
     void clear();
 
+    // What has ended since the events were last taken or dropped.
+    std::vector<AnimationEvent> takeEvents() { return std::exchange(events_, {}); }
+    void dropEvents() { events_.clear(); }
+
 private:
+    // One property of a @keyframes rule with the steps that set it, in order.
+    // Every property moves between its own steps, whatever the others do.
+    struct Track {
+        PropertyId property = PropertyId::Invalid;
+        std::vector<size_t> steps;
+    };
+    struct Keyframes {
+        std::vector<KeyframeStep> steps;
+        std::vector<Track> tracks;
+    };
+
     struct RunningTransition {
         PropertyId property = PropertyId::Invalid;
-        // Whole styles, because one property can live in several fields.
-        StyleValues from;
-        StyleValues to;
+        // Whole styles, because one property can live in several fields. They
+        // are immutable, so holding on to them costs a reference.
+        RefPtr<const ComputedStyle> from;
+        RefPtr<const ComputedStyle> to;
         double startTime = 0.0;
         double durationSeconds = 0.0;
         TimingFunction timing;
     };
 
     struct ElementState {
-        // What the cascade said last time, to notice what moved.
-        StyleValues previousBase;
-        bool hasPreviousBase = false;
+        // What the cascade said last time, to notice what moved. Null until then.
+        RefPtr<const ComputedStyle> previousBase;
         std::vector<RunningTransition> transitions;
         AnimationSpec animation;
         double animationStart = 0.0;
         bool animationFinished = false;
+        bool keyframesMissing = false;
     };
 
-    const KeyframesRule* findKeyframes(const Atom& name) const;
-    bool applyAnimation(ElementState& state, const StyleResolver& resolve, StyleValues& values);
-    void startTransitions(ElementState& state, const StyleValues& base, const StyleValues& presentation);
+    void startTransitions(ElementState& state, const RefPtr<ComputedStyle>& base,
+                          const RefPtr<const ComputedStyle>& shown);
+    // Where in its keyframes the animation stands, 0 to 1, or nothing when it
+    // does not show at this time. Also notices that the animation has ended.
+    std::optional<float> keyframeOffset(ElementState& state) const;
+    void applyKeyframes(const Keyframes& keyframes, float offset, const TimingFunction& timing,
+                        const ComputedStyle& base, const StyleResolver& resolve, StyleValues& values) const;
 
-    std::vector<KeyframesRule> keyframes_;
+    std::unordered_map<Atom, Keyframes> keyframes_;
+    std::unordered_set<Atom> reportedNames_; // unknown ones, so that each is logged once
     std::unordered_map<const dom::Element*, ElementState> states_;
     std::unordered_set<const dom::Element*> running_;
+    std::vector<AnimationEvent> events_;
     double now_ = 0.0;
 };
 

@@ -155,18 +155,67 @@ TEST_F(DamageTest, ATextShadowIsInsideTheDamage) {
     EXPECT_GE(after.damage_y + after.damage_height, 130);
 }
 
-TEST_F(DamageTest, AddingAnElementRedrawsEverything) {
-    // A new box tree loses the boxes that went away, so their pixels can only be
-    // cleaned up by redrawing the surface.
-    load(R"html(<div id="host" style="position:absolute;left:0;top:0;width:100px;height:100px"></div>)html");
+TEST_F(DamageTest, AddingAnElementRedrawsOnlyWhereItLands) {
+    load(R"html(
+      <style>#host > div { width: 20px; height: 10px; background: #ff0000 }</style>
+      <div id="host" style="position:absolute;left:50px;top:50px;width:100px;height:100px"><div></div></div>)html");
 
     xgu_tick(0.0);
     run("document.getElementById('host').appendChild(document.createElement('div'));");
     xgu_tick(1.0);
 
     const xgu_frame_stats after = stats();
-    EXPECT_EQ(after.damage_width, 200);
-    EXPECT_EQ(after.damage_height, 200);
+    EXPECT_EQ(after.damage_x, 49);
+    EXPECT_EQ(after.damage_y, 59);
+    EXPECT_EQ(after.damage_width, 22);
+    EXPECT_EQ(after.damage_height, 12);
+}
+
+TEST_F(DamageTest, RemovingAnElementRedrawsWhereItWas) {
+    load(R"html(
+      <div id="box" style="position:absolute;left:50px;top:60px;width:20px;height:10px;background:#ff0000"></div>)html");
+
+    xgu_tick(0.0);
+    run("document.getElementById('box').remove();");
+    xgu_tick(1.0);
+
+    const xgu_frame_stats after = stats();
+    EXPECT_EQ(after.damage_x, 49);
+    EXPECT_EQ(after.damage_y, 59);
+    EXPECT_EQ(after.damage_width, 22);
+    EXPECT_EQ(after.damage_height, 12);
+}
+
+TEST_F(DamageTest, ChangingOneTextLeavesTheRestAlone) {
+    load(R"html(
+      <div style="height:100px;background:#202020"></div>
+      <div id="hp" style="width:50px;height:20px;font-size:12px;line-height:20px">100</div>)html");
+
+    xgu_tick(0.0);
+    run("document.getElementById('hp').textContent = '99';");
+    xgu_tick(1.0);
+
+    const xgu_frame_stats after = stats();
+    EXPECT_GT(after.damage_width, 0);
+    EXPECT_GE(after.damage_y, 90);
+    EXPECT_LE(after.damage_height, 40);
+}
+
+TEST_F(DamageTest, AnAnimationNobodyCanSeeProducesNoFrames) {
+    load(R"html(
+      <style>@keyframes spin { to { transform: rotate(360deg) } }
+      .s { width: 20px; height: 20px; background: #ff0000; animation: spin 1s linear infinite }</style>
+      <div style="display:none"><div class="s"></div></div>
+      <div id="parent"><div class="s"></div></div>)html");
+
+    xgu_tick(0.0);
+    run("document.getElementById('parent').remove();");
+    xgu_tick(0.1);
+    const uint64_t before = stats().frames_published;
+    for (int i = 0; i < 20; ++i) {
+        xgu_tick(0.2 + static_cast<double>(i) / 60.0);
+    }
+    EXPECT_EQ(stats().frames_published, before);
 }
 
 TEST_F(DamageTest, AResizeRedrawsEverything) {
@@ -213,8 +262,9 @@ TEST_F(DamageTest, AnAnimationKeepsProducingFrames) {
       </style>
       <div id="box"></div>)html");
 
+    xgu_tick(0.0); // the first tick after a load only starts the page's clock
     const uint64_t before = stats().frames_published;
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 1; i <= 20; ++i) {
         xgu_tick(static_cast<double>(i) / 60.0);
     }
     EXPECT_GE(stats().frames_published, before + 20) << "an animation asks for a frame every tick";

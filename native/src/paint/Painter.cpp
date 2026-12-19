@@ -11,32 +11,55 @@
 #include "paint/BoxGeometry.h"
 #include "paint/ImageCache.h"
 
+#include <include/core/SkBlurTypes.h>
 #include <include/core/SkCanvas.h>
 #include <include/core/SkColor.h>
-#include <include/core/SkBlurTypes.h>
 #include <include/core/SkMaskFilter.h>
 #include <include/core/SkPaint.h>
 #include <include/core/SkPath.h>
 #include <include/core/SkPathBuilder.h>
 #include <include/core/SkPictureRecorder.h>
-#include <include/core/SkRRect.h>
-#include <include/core/SkRect.h>
 #include <include/core/SkSamplingOptions.h>
 #include <include/core/SkTileMode.h>
+#include <include/effects/SkDashPathEffect.h>
 #include <include/effects/SkGradient.h>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace xgu::paint {
 namespace {
 
 using css::ComputedStyle;
+using layout::BoxKind;
 using layout::LayoutBox;
 using layout::Rect;
 
 SkColor toSkColor(const css::Color& color) { return static_cast<SkColor>(color.toArgb()); }
+
+// Icons are usually drawn smaller than the file; without mipmaps they shimmer.
+const SkSamplingOptions kImageSampling(SkFilterMode::kLinear, SkMipmapMode::kLinear);
+
+bool hasBackground(const ComputedStyle& style) {
+    return !style.backgroundColor.isTransparent() || style.backgroundGradient.valid() || !style.backgroundImage.empty();
+}
+
+std::array<float, 4> borderWidths(const LayoutBox& box) {
+    return {box.borderEdge(css::kTop), box.borderEdge(css::kRight), box.borderEdge(css::kBottom),
+            box.borderEdge(css::kLeft)};
+}
+
+Rect fromDevice(const SkIRect& rect) {
+    return Rect{static_cast<float>(rect.left()), static_cast<float>(rect.top()), static_cast<float>(rect.width()),
+                static_cast<float>(rect.height())};
+}
+
+SkIRect toDevice(const Rect& rect) {
+    return SkIRect::MakeXYWH(static_cast<int>(rect.x), static_cast<int>(rect.y), static_cast<int>(rect.width),
+                             static_cast<int>(rect.height));
+}
 
 } // namespace
 
@@ -48,10 +71,10 @@ render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_
     if (widthPx <= 0 || heightPx <= 0 || dpr <= 0.0f || !layout_.root()) {
         return list;
     }
-    damage_ = SkIRect::MakeEmpty();
-    // A rebuilt box tree loses the boxes that went away, and their pixels are
-    // still on the surface, so nothing per-box can be trusted that frame.
-    damageEverything_ = fullDamage || layout_.rebuiltTree();
+    // Boxes that are gone left their pixels behind. After the whole tree was
+    // replaced nothing per box can be trusted, so that frame redraws everything.
+    damage_ = toDevice(layout_.takeRemovedBounds());
+    damageEverything_ = layout_.takeRebuiltTree() || fullDamage;
 
     SkPictureRecorder recorder;
     SkCanvas* canvas = recorder.beginRecording(SkRect::MakeIWH(widthPx, heightPx));
@@ -63,7 +86,7 @@ render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_
     const SkIRect whole = SkIRect::MakeWH(widthPx, heightPx);
     if (damageEverything_) {
         list.dirtyPx = whole;
-    } else {
+    } else if (!damage_.isEmpty()) {
         // One pixel of slack absorbs the rounding of anti-aliased edges.
         damage_.outset(1, 1);
         if (!damage_.intersect(whole)) {
@@ -78,9 +101,26 @@ render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_
 }
 
 void Painter::paintInto(SkCanvas& canvas) {
-    if (LayoutBox* root = layout_.root()) {
-        paintStackingContext(canvas, *root);
+    LayoutBox* root = layout_.root();
+    if (!root || !root->style()) {
+        return;
     }
+    damageSubtree_ = false;
+    invisible_ = false;
+    // As in a browser, the root element's background fills the view whatever the
+    // size of its box, and <body> lends its own when the root has none.
+    canvasBackground_ = nullptr;
+    if (hasBackground(*root->style())) {
+        canvasBackground_ = root;
+    } else if (const dom::Element* body = document_.body()) {
+        const LayoutBox* box = body->layoutBox();
+        if (box && box->style() && hasBackground(*box->style())) {
+            canvasBackground_ = box;
+        }
+    }
+    paintCanvasBackground(canvas);
+    paintStackingContext(canvas, *root);
+    canvasBackground_ = nullptr;
 }
 
 void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
@@ -91,47 +131,74 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
 
     const bool hasTransform = !style->transform.identity;
     const bool hasOpacity = style->opacity < 1.0f;
+    const bool wasInvisible = invisible_;
     SkAutoCanvasRestore restore(&canvas, hasTransform || hasOpacity);
     if (hasTransform) {
         canvas.concat(transformMatrix(box));
     }
-    if (hasOpacity) {
-        const SkRect bounds = toSkRect(box.borderBox());
+    if (style->opacity <= 0.0f) {
+        invisible_ = true;
+    } else if (hasOpacity && !invisible_) {
+        // The layer has to hold everything inside: descendants overflow, and
+        // shadows reach past the box.
+        const SkRect bounds = subtreeBounds(box);
         canvas.saveLayerAlphaf(&bounds, style->opacity);
     }
-    paintBoxAndDescendants(canvas, box, true);
+    paintBoxAndDescendants(canvas, box);
+    invisible_ = wasInvisible;
 }
 
-void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool isStackingContextRoot) {
+void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repaint) {
     const ComputedStyle* style = box.style();
     if (!style || style->display == css::Display::None) {
         return;
     }
-    (void)isStackingContextRoot;
 
-    paintDecorations(canvas, box);
+    const bool wasDamagingSubtree = damageSubtree_;
+    if (dom::Element* element = box.element()) {
+        const uint16_t dirty = element->dirtyBits();
+        repaint = repaint || (dirty & (dom::kDirtyPaintSelf | dom::kDirtyPaintChildren)) != 0;
+        damageSubtree_ = damageSubtree_ || (dirty & dom::kDirtyPaintChildren) != 0;
+        // Painting is what these bits were asking for, so they are answered now.
+        element->clearDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
+    } else if (text::InlineContent* content = box.inlineContent()) {
+        // Inline elements have no box to look at their bits for them.
+        content->forEachInlineElement([&repaint](dom::Element& inlineElement) {
+            repaint = repaint || (inlineElement.dirtyBits() & (dom::kDirtyPaintSelf | dom::kDirtyPaintChildren)) != 0;
+            inlineElement.clearDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
+        });
+    }
+    if (box.takeRepaint()) {
+        repaint = true;
+    }
+
+    if (trackDamage(canvas, box, repaint || damageSubtree_)) {
+        if (box.isAnonymous()) {
+            paintInlineContent(canvas, box);
+        } else {
+            paintDecorations(canvas, box);
+        }
+    }
 
     // overflow: hidden clips every descendant (including out-of-flow ones, a
-    // documented deviation).
-    const bool clips = style->clipsOverflow();
-    SkAutoCanvasRestore restore(&canvas, clips);
-    if (clips) {
-        canvas.clipRRect(paddingBoxRRect(box), true);
-    }
+    // documented deviation). An anonymous box borrows the style of its
+    // container, which has clipped already.
+    const bool clips = !box.isAnonymous() && style->clipsOverflow();
     {
-        // Scrolling is a translation of the content inside the clip, so nothing
-        // below has to know the box scrolls.
-        const bool scrolled = box.scrollLeft() != 0.0f || box.scrollTop() != 0.0f;
-        SkAutoCanvasRestore scrollRestore(&canvas, scrolled);
-        if (scrolled) {
+        SkAutoCanvasRestore restore(&canvas, clips);
+        if (clips) {
+            canvas.clipRRect(paddingBoxRRect(box), true);
+            // Scrolling is a translation of the content inside the clip, so
+            // nothing below has to know the box scrolls.
             canvas.translate(-box.scrollLeft(), -box.scrollTop());
         }
-        paintChildren(canvas, box);
+        paintChildren(canvas, box, repaint);
     }
-    if (clips) {
+    if (clips && !invisible_ && isVisible(box)) {
         // The bars sit on top of the content and do not scroll with it.
         paintScrollbars(canvas, box);
     }
+    damageSubtree_ = wasDamagingSubtree;
 }
 
 void Painter::paintScrollbars(SkCanvas& canvas, LayoutBox& box) {
@@ -167,112 +234,196 @@ void Painter::paintScrollbars(SkCanvas& canvas, LayoutBox& box) {
     }
 }
 
-void Painter::trackDamage(SkCanvas& canvas, LayoutBox& box) {
-    // The bounds and the dirty bits are recorded even on a frame that redraws
-    // everything: without that, the next frame would see every box as brand new
-    // and damage the whole surface again.
+SkRect Painter::paintedBounds(const LayoutBox& box) const {
     const ComputedStyle* style = box.style();
-    if (!style) {
-        return;
+    if (!style || !isVisible(box)) {
+        return SkRect::MakeEmpty();
+    }
+    const SkRect border = toSkRect(box.borderBox());
+    if (box.isAnonymous()) {
+        const text::InlineContent* content = box.inlineContent();
+        if (!content || content->empty()) {
+            return SkRect::MakeEmpty();
+        }
+        const text::InlineContent::Outsets outsets = content->paintOutsets(box.borderBox().width, box.borderBox().height);
+        return SkRect::MakeLTRB(border.left() - outsets.left, border.top() - outsets.top,
+                                border.right() + outsets.right, border.bottom() + outsets.bottom);
     }
 
-    // What the box can touch: its border box, grown by the reach of its shadows.
-    SkRect local = toSkRect(box.borderBox());
-    for (const css::BoxShadow& shadow : style->boxShadow) {
-        if (shadow.inset) {
-            continue;
-        }
-        SkRect shape = toSkRect(box.borderBox());
-        shape.outset(shadow.spread + shadow.blur, shadow.spread + shadow.blur);
-        shape.offset(shadow.offsetX, shadow.offsetY);
-        local.join(shape);
+    const bool insetShadow = std::any_of(style->boxShadow.begin(), style->boxShadow.end(),
+                                         [](const css::BoxShadow& shadow) { return shadow.inset; });
+    SkRect bounds = SkRect::MakeEmpty();
+    if (hasBackground(*style) || style->hasVisibleBorder() || insetShadow || box.kind() == BoxKind::Replaced ||
+        box.scrollsHorizontally() || box.scrollsVertically()) {
+        bounds = border;
     }
-    // Text shadows reach past the glyphs, which may reach past the box. The text
-    // sits in anonymous children that have no element and so are never dirty
-    // themselves: the element they belong to has to cover their shadows.
-    const auto joinTextShadows = [&](const LayoutBox& textBox) {
-        const text::InlineContent* content = textBox.inlineContent();
-        if (!content) {
+    if (&box == canvasBackground_) {
+        bounds.join(SkRect::MakeWH(layout_.viewportWidth(), layout_.viewportHeight()));
+    }
+    for (const css::BoxShadow& shadow : style->boxShadow) {
+        if (!shadow.inset && !shadow.color.isTransparent()) {
+            // A blur of b fades out over b pixels on both sides of the edge, and
+            // Skia draws the tail of it a little further.
+            const float reach = shadow.spread + shadow.blur * 1.5f;
+            bounds.join(border.makeOutset(reach, reach).makeOffset(shadow.offsetX, shadow.offsetY));
+        }
+    }
+    return bounds;
+}
+
+SkRect Painter::subtreeBounds(const LayoutBox& box) const {
+    SkRect inside = SkRect::MakeEmpty();
+    const auto add = [&](const LayoutBox& child) {
+        const ComputedStyle* style = child.style();
+        if (!style || style->display == css::Display::None) {
             return;
         }
-        const text::InlineContent::Outsets outsets = content->shadowOutsets();
-        const SkRect border = toSkRect(textBox.borderBox());
-        local.join(SkRect::MakeLTRB(border.left() - outsets.left, border.top() - outsets.top,
-                                    border.right() + outsets.right, border.bottom() + outsets.bottom));
+        const SkRect bounds = subtreeBounds(child);
+        inside.join(child.isAnonymous() || style->transform.identity ? bounds
+                                                                     : transformMatrix(child).mapRect(bounds));
     };
-    joinTextShadows(box);
     for (const std::unique_ptr<LayoutBox>& child : box.children()) {
-        if (child->kind() == layout::BoxKind::InlineContext) {
-            joinTextShadows(*child);
+        add(*child);
+    }
+    for (const std::unique_ptr<LayoutBox>& child : box.atomicInlines()) {
+        add(*child);
+    }
+    if (!inside.isEmpty() && !box.isAnonymous() && box.style() && box.style()->clipsOverflow()) {
+        inside = toSkRect(box.paddingBox());
+    }
+    SkRect bounds = paintedBounds(box);
+    bounds.join(inside);
+    return bounds;
+}
+
+bool Painter::trackDamage(SkCanvas& canvas, LayoutBox& box, bool repaint) {
+    // The bounds are recorded even on a frame that redraws everything: without
+    // that, the next frame would see every box as brand new and damage the whole
+    // surface again.
+    SkIRect device = SkIRect::MakeEmpty();
+    SkRect mapped = SkRect::MakeEmpty();
+    const SkRect local = invisible_ ? SkRect::MakeEmpty() : paintedBounds(box);
+    if (!local.isEmpty()) {
+        // The canvas already carries the device scale, every ancestor transform
+        // and every clip, so mapping through it gives exactly where this lands.
+        mapped = canvas.getTotalMatrix().mapRect(local);
+        device = mapped.roundOut();
+        if (!device.intersect(canvas.getDeviceClipBounds())) {
+            device = SkIRect::MakeEmpty();
         }
     }
 
-    // The canvas already carries the device scale, every ancestor transform and
-    // every clip, so mapping through it gives exactly where this lands.
-    SkRect mapped = canvas.getTotalMatrix().mapRect(local);
-    SkIRect device = mapped.roundOut();
-    if (!device.intersect(canvas.getDeviceClipBounds())) {
-        device = SkIRect::MakeEmpty();
-    }
-
-    const layout::Rect bounds{static_cast<float>(device.left()), static_cast<float>(device.top()),
-                              static_cast<float>(device.width()), static_cast<float>(device.height())};
-    const bool moved = !box.hasPaintedBefore() || !(bounds == box.lastPaintedBounds());
-    bool repaint = false;
-    if (dom::Element* element = box.element()) {
-        repaint = (element->dirtyBits() & (dom::kDirtyPaintSelf | dom::kDirtyPaintChildren)) != 0;
-        // Painting is what these bits were asking for, so they are answered now.
-        // Nothing else reads them, and leaving them set would mark every element
-        // dirty for ever and damage the whole surface on every frame.
-        element->clearDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
-    }
-    if ((moved || repaint) && !damageEverything_) {
+    // Compared before clipping: a box can move inside a clip it fills.
+    const Rect position{mapped.left(), mapped.top(), mapped.width(), mapped.height()};
+    const bool moved = !box.hasPaintedBefore() || !(position == box.lastPaintedPosition()) ||
+                       !(fromDevice(device) == box.lastPaintedBounds());
+    if (!damageEverything_ && (repaint || moved)) {
         if (box.hasPaintedBefore()) {
             // Both where it was and where it is now have to be redrawn.
-            const layout::Rect& before = box.lastPaintedBounds();
-            damage_.join(SkIRect::MakeXYWH(static_cast<int>(before.x), static_cast<int>(before.y),
-                                           static_cast<int>(before.width), static_cast<int>(before.height)));
+            damage_.join(toDevice(box.lastPaintedBounds()));
         }
         damage_.join(device);
     }
-    box.setLastPaintedBounds(bounds);
-    box.markPainted();
+    box.markPainted(position, fromDevice(device));
+    return !device.isEmpty();
 }
 
-void Painter::paintDecorations(SkCanvas& canvas, LayoutBox& box) {
+void Painter::paintCanvasBackground(SkCanvas& canvas) {
+    if (!canvasBackground_ || !isVisible(*canvasBackground_)) {
+        return;
+    }
+    const Rect view{0.0f, 0.0f, layout_.viewportWidth(), layout_.viewportHeight()};
+    const SkRRect area = SkRRect::MakeRect(toSkRect(view));
+    paintBackground(canvas, *canvasBackground_, view, area, area);
+}
+
+void Painter::paintBackground(SkCanvas& canvas, const LayoutBox& box, const Rect& area, const SkRRect& outer,
+                              const SkRRect& inner) {
     const ComputedStyle& style = *box.style();
-    trackDamage(canvas, box);
-    if (box.borderBox().isEmpty()) {
-        return;
-    }
-    if (box.kind() == layout::BoxKind::InlineContext) {
-        // Anonymous box: it only carries text. Its style pointer is the parent's,
-        // so painting a background or a border here would draw them twice.
-        return;
-    }
-    if (!isVisible(box)) {
-        return; // visibility: hidden still lays out and still clips
-    }
-
-    paintShadows(canvas, box);
-
     if (!style.backgroundColor.isTransparent()) {
         SkPaint paint;
         paint.setAntiAlias(true);
         paint.setColor(toSkColor(style.backgroundColor));
-        canvas.drawRRect(borderBoxRRect(box), paint);
+        canvas.drawRRect(outer, paint);
     }
+    if (area.isEmpty()) {
+        return;
+    }
+    // Images and gradients paint over the padding box, inside the border, as CSS
+    // says for the default background-origin.
     if (style.backgroundGradient.valid()) {
-        paintBackgroundGradient(canvas, box);
+        paintBackgroundGradient(canvas, style, area, inner);
     }
     if (!style.backgroundImage.empty()) {
-        paintBackgroundImage(canvas, box);
+        paintBackgroundImage(canvas, box, area, inner);
     }
-    paintBorders(canvas, box);
+}
 
-    if (box.kind() == layout::BoxKind::Replaced) {
+void Painter::paintDecorations(SkCanvas& canvas, LayoutBox& box) {
+    const ComputedStyle& style = *box.style();
+    if (box.borderBox().isEmpty() || !isVisible(box)) {
+        return; // visibility: hidden still lays out and still clips
+    }
+    paintOuterShadows(canvas, box);
+    const SkRRect inner = paddingBoxRRect(box);
+    if (&box != canvasBackground_) {
+        paintBackground(canvas, box, box.paddingBox(), borderBoxRRect(box), inner);
+    }
+    paintInsetShadows(canvas, box);
+    paintBorders(canvas, style, borderWidths(box), borderBoxRRect(box), inner);
+    if (box.kind() == BoxKind::Replaced) {
         paintReplaced(canvas, box);
     }
+}
+
+void Painter::paintInlineContent(SkCanvas& canvas, LayoutBox& box) {
+    text::InlineContent* content = box.inlineContent();
+    if (!content || !isVisible(box)) {
+        return;
+    }
+    const Rect& frame = box.borderBox();
+    if (content->hasInlineElements()) {
+        paintInlineDecorations(canvas, box);
+    }
+    paintTextControl(canvas, box, *content, frame, true);
+    content->paint(&canvas, frame.x, frame.y);
+    paintTextControl(canvas, box, *content, frame, false);
+}
+
+void Painter::paintInlineDecorations(SkCanvas& canvas, LayoutBox& box) {
+    text::InlineContent& content = *box.inlineContent();
+    const Rect& origin = box.borderBox();
+    content.forEachInlineElement([&](dom::Element& element) {
+        const ComputedStyle* style = element.computedStyle();
+        if (!style || style->visibility != css::Visibility::Visible ||
+            (style->backgroundColor.isTransparent() && !style->backgroundGradient.valid() &&
+             !style->hasVisibleBorder())) {
+            return;
+        }
+        const std::vector<Rect> lines = content.rectsForElement(element);
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const Rect frame = layout_.snapToPixels(
+                Rect{origin.x + lines[i].x, origin.y + lines[i].y, lines[i].width, lines[i].height});
+            // An element broken over lines is cut, not repeated: only the first
+            // piece has a left border and only the last one a right one.
+            std::array<float, 4> widths = style->borderWidth;
+            widths[css::kLeft] = i == 0 ? widths[css::kLeft] : 0.0f;
+            widths[css::kRight] = i + 1 == lines.size() ? widths[css::kRight] : 0.0f;
+            const css::LengthContext context = box.lengthContext();
+            const SkRRect outer = roundedRect(frame, *style, context, nullptr);
+            const SkRRect inner = roundedRect(frame, *style, context, widths.data());
+            if (!style->backgroundColor.isTransparent()) {
+                SkPaint paint;
+                paint.setAntiAlias(true);
+                paint.setColor(toSkColor(style->backgroundColor));
+                canvas.drawRRect(outer, paint);
+            }
+            if (style->backgroundGradient.valid()) {
+                paintBackgroundGradient(canvas, *style, frame, inner);
+            }
+            paintBorders(canvas, *style, widths, outer, inner);
+        }
+    });
 }
 
 void Painter::paintTextControl(SkCanvas& canvas, LayoutBox& box, text::InlineContent& content, const Rect& frame,
@@ -281,7 +432,7 @@ void Painter::paintTextControl(SkCanvas& canvas, LayoutBox& box, text::InlineCon
     LayoutBox* parent = box.parent();
     dom::Element* element = parent ? parent->element() : nullptr;
     dom::TextControl* control = element ? element->textControl() : nullptr;
-    if (!control || !control->isEditable()) {
+    if (!control || !control->acceptsText()) {
         return;
     }
     const css::ElementStateProvider* state = document_.elementStateProvider();
@@ -303,8 +454,9 @@ void Painter::paintTextControl(SkCanvas& canvas, LayoutBox& box, text::InlineCon
         return;
     }
 
-    // The caret goes on top, and only when nothing is selected.
-    if (control->hasSelection()) {
+    // The caret goes on top, and only when nothing is selected. A read-only field has
+    // none.
+    if (control->hasSelection() || !control->isEditable()) {
         return;
     }
     const Rect caret = control->showingPlaceholder() ? content.caretRect(0) : content.caretRect(control->caret());
@@ -314,43 +466,68 @@ void Painter::paintTextControl(SkCanvas& canvas, LayoutBox& box, text::InlineCon
                     paint);
 }
 
-void Painter::paintShadows(SkCanvas& canvas, LayoutBox& box) {
+void Painter::paintOuterShadows(SkCanvas& canvas, const LayoutBox& box) {
     const ComputedStyle& style = *box.style();
-    if (style.boxShadow.empty()) {
-        return;
-    }
-    const SkRRect borderRRect = borderBoxRRect(box);
-    for (const css::BoxShadow& shadow : style.boxShadow) {
-        if (shadow.inset || shadow.color.isTransparent()) {
-            continue; // inset shadows are out of scope for the MVP
+    const SkRRect border = borderBoxRRect(box);
+    // The first shadow of the list is the one on top.
+    for (auto shadow = style.boxShadow.rbegin(); shadow != style.boxShadow.rend(); ++shadow) {
+        if (shadow->inset || shadow->color.isTransparent()) {
+            continue;
         }
-        SkRRect shape = borderRRect;
-        if (shadow.spread != 0.0f) {
-            shape.outset(shadow.spread, shadow.spread);
+        SkRRect shape = border;
+        if (shadow->spread != 0.0f) {
+            shape.outset(shadow->spread, shadow->spread);
         }
-        shape.offset(shadow.offsetX, shadow.offsetY);
+        shape.offset(shadow->offsetX, shadow->offsetY);
 
         SkPaint paint;
         paint.setAntiAlias(true);
-        paint.setColor(toSkColor(shadow.color));
-        if (shadow.blur > 0.0f) {
+        paint.setColor(toSkColor(shadow->color));
+        if (shadow->blur > 0.0f) {
             // CSS blur radius is roughly two standard deviations.
-            paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, shadow.blur / 2.0f));
+            paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, shadow->blur / 2.0f));
         }
         // The shadow is not drawn under the box itself.
         SkAutoCanvasRestore restore(&canvas, true);
-        canvas.clipRRect(borderRRect, SkClipOp::kDifference, true);
+        canvas.clipRRect(border, SkClipOp::kDifference, true);
         canvas.drawRRect(shape, paint);
     }
 }
 
-void Painter::paintBackgroundGradient(SkCanvas& canvas, LayoutBox& box) {
-    const css::Gradient& gradient = box.style()->backgroundGradient;
-    const Rect frame = box.paddingBox();
-    if (frame.isEmpty()) {
-        return;
-    }
+void Painter::paintInsetShadows(SkCanvas& canvas, const LayoutBox& box) {
+    const ComputedStyle& style = *box.style();
+    for (auto shadow = style.boxShadow.rbegin(); shadow != style.boxShadow.rend(); ++shadow) {
+        if (!shadow->inset || shadow->color.isTransparent()) {
+            continue;
+        }
+        // The shadow is cast by a frame around the padding box: everything
+        // outside the hole, blurred and clipped to the inside.
+        const SkRRect inner = paddingBoxRRect(box);
+        SkRRect hole = inner;
+        hole.inset(shadow->spread, shadow->spread);
+        hole.offset(shadow->offsetX, shadow->offsetY);
+        const float reach = shadow->blur * 2.0f + std::fabs(shadow->spread) + std::fabs(shadow->offsetX) +
+                            std::fabs(shadow->offsetY) + 1.0f;
+        SkPathBuilder builder;
+        builder.setFillType(SkPathFillType::kEvenOdd);
+        builder.addRect(inner.rect().makeOutset(reach, reach));
+        builder.addRRect(hole);
 
+        SkPaint paint;
+        paint.setAntiAlias(true);
+        paint.setColor(toSkColor(shadow->color));
+        if (shadow->blur > 0.0f) {
+            paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, shadow->blur / 2.0f));
+        }
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.clipRRect(inner, true);
+        canvas.drawPath(builder.detach(), paint);
+    }
+}
+
+void Painter::paintBackgroundGradient(SkCanvas& canvas, const ComputedStyle& style, const Rect& frame,
+                                      const SkRRect& clip) {
+    const css::Gradient& gradient = style.backgroundGradient;
     std::vector<SkColor4f> colors;
     std::vector<float> positions;
     colors.reserve(gradient.stops.size());
@@ -391,24 +568,17 @@ void Painter::paintBackgroundGradient(SkCanvas& canvas, LayoutBox& box) {
     SkPaint paint;
     paint.setAntiAlias(true);
     paint.setShader(std::move(shader));
-    // The gradient paints over the padding box, inside the border, as CSS says
-    // for the default background-origin.
-    canvas.drawRRect(paddingBoxRRect(box), paint);
+    canvas.drawRRect(clip, paint);
 }
 
-void Painter::paintBackgroundImage(SkCanvas& canvas, LayoutBox& box) {
+void Painter::paintBackgroundImage(SkCanvas& canvas, const LayoutBox& box, const Rect& area, const SkRRect& clip) {
     const ComputedStyle& style = *box.style();
     IAssetLoader* loader = document_.assetLoader();
     if (!loader) {
         return;
     }
-    sk_sp<SkImage> image = ImageCache::instance().get(*loader, document_.url(), style.backgroundImage);
+    const sk_sp<SkImage> image = ImageCache::instance().get(*loader, document_.url(), style.backgroundImage);
     if (!image) {
-        return;
-    }
-
-    const Rect padding = box.paddingBox();
-    if (padding.isEmpty()) {
         return;
     }
     const float imageWidth = static_cast<float>(image->width());
@@ -417,14 +587,16 @@ void Painter::paintBackgroundImage(SkCanvas& canvas, LayoutBox& box) {
         return;
     }
 
+    const css::LengthContext context = box.lengthContext();
+
     // background-size
     float drawWidth = imageWidth;
     float drawHeight = imageHeight;
     switch (style.backgroundSize.kind) {
     case css::BackgroundSizeKind::Cover:
     case css::BackgroundSizeKind::Contain: {
-        const float scaleX = padding.width / imageWidth;
-        const float scaleY = padding.height / imageHeight;
+        const float scaleX = area.width / imageWidth;
+        const float scaleY = area.height / imageHeight;
         const float scale = style.backgroundSize.kind == css::BackgroundSizeKind::Cover ? std::max(scaleX, scaleY)
                                                                                        : std::min(scaleX, scaleY);
         drawWidth = imageWidth * scale;
@@ -432,17 +604,14 @@ void Painter::paintBackgroundImage(SkCanvas& canvas, LayoutBox& box) {
         break;
     }
     case css::BackgroundSizeKind::Explicit: {
-        css::LengthContext context;
-        context.fontSize = style.fontSize;
-        context.rootFontSize = style.fontSize;
         const css::Length& width = style.backgroundSize.width;
         const css::Length& height = style.backgroundSize.height;
-        drawWidth = width.isPercent() ? width.value / 100.0f * padding.width
+        drawWidth = width.isPercent() ? width.value / 100.0f * area.width
                                       : css::resolveLength(width, context, imageWidth);
         if (height.isAuto()) {
             drawHeight = drawWidth * imageHeight / imageWidth;
         } else {
-            drawHeight = height.isPercent() ? height.value / 100.0f * padding.height
+            drawHeight = height.isPercent() ? height.value / 100.0f * area.height
                                             : css::resolveLength(height, context, imageHeight);
         }
         break;
@@ -460,20 +629,16 @@ void Painter::paintBackgroundImage(SkCanvas& canvas, LayoutBox& box) {
         if (length.isPercent()) {
             return length.value / 100.0f * (extent - imageExtent);
         }
-        css::LengthContext context;
-        context.fontSize = style.fontSize;
-        context.rootFontSize = style.fontSize;
         return css::resolveLength(length, context, 0.0f);
     };
-    const float x = padding.x + position(0, padding.width, drawWidth);
-    const float y = padding.y + position(1, padding.height, drawHeight);
+    const float x = area.x + position(0, area.width, drawWidth);
+    const float y = area.y + position(1, area.height, drawHeight);
 
     SkAutoCanvasRestore restore(&canvas, true);
-    canvas.clipRRect(paddingBoxRRect(box), true);
+    canvas.clipRRect(clip, true);
 
-    const SkSamplingOptions sampling(SkFilterMode::kLinear, SkMipmapMode::kLinear);
-    if (style.backgroundRepeat == css::BackgroundRepeat::NoRepeat) {
-        canvas.drawImageRect(image, SkRect::MakeXYWH(x, y, drawWidth, drawHeight), sampling);
+        if (style.backgroundRepeat == css::BackgroundRepeat::NoRepeat) {
+        canvas.drawImageRect(image, SkRect::MakeXYWH(x, y, drawWidth, drawHeight), kImageSampling);
         return;
     }
     // Tiling: a shader repeats the scaled image across the padding box.
@@ -489,172 +654,206 @@ void Painter::paintBackgroundImage(SkCanvas& canvas, LayoutBox& box) {
     local.preScale(drawWidth / imageWidth, drawHeight / imageHeight);
     SkPaint paint;
     paint.setAntiAlias(true);
-    paint.setShader(image->makeShader(tileX, tileY, sampling, &local));
-    canvas.drawRect(toSkRect(padding), paint);
+    paint.setShader(image->makeShader(tileX, tileY, kImageSampling, &local));
+    canvas.drawRect(clip.rect(), paint);
 }
 
-void Painter::paintBorders(SkCanvas& canvas, LayoutBox& box) {
-    const ComputedStyle& style = *box.style();
+void Painter::paintBorders(SkCanvas& canvas, const ComputedStyle& style, const std::array<float, 4>& widths,
+                           const SkRRect& outer, const SkRRect& inner) {
     if (!style.hasVisibleBorder()) {
         return;
     }
-    const float widths[4] = {box.borderEdge(css::kTop), box.borderEdge(css::kRight), box.borderEdge(css::kBottom),
-                             box.borderEdge(css::kLeft)};
-
-    const bool uniformColor = style.borderColor[0] == style.borderColor[1] &&
-                              style.borderColor[1] == style.borderColor[2] &&
-                              style.borderColor[2] == style.borderColor[3];
-    const bool uniformWidth = widths[0] == widths[1] && widths[1] == widths[2] && widths[2] == widths[3];
-
-    if (uniformColor && uniformWidth) {
-        SkPaint paint;
-        paint.setAntiAlias(true);
-        paint.setColor(toSkColor(style.borderColor[0]));
-        canvas.drawDRRect(borderBoxRRect(box), paddingBoxRRect(box), paint);
+    const auto visible = [&](size_t side) {
+        return widths[side] > 0.0f && !style.borderColor[side].isTransparent() &&
+               style.borderStyle[side] != css::BorderStyle::None && style.borderStyle[side] != css::BorderStyle::Hidden;
+    };
+    // A side of width zero takes no part; one that only has no colour does, as a
+    // gap in the ring.
+    int first = -1;
+    bool oneColor = true;
+    bool oneStyle = true;
+    bool oneWidth = true;
+    for (size_t side = 0; side < 4; ++side) {
+        if (widths[side] <= 0.0f) {
+            oneWidth = false;
+            continue;
+        }
+        if (first < 0) {
+            first = static_cast<int>(side);
+        }
+        const auto reference = static_cast<size_t>(first);
+        oneColor = oneColor && visible(side) && style.borderColor[side] == style.borderColor[reference];
+        oneStyle = oneStyle && style.borderStyle[side] == style.borderStyle[reference];
+        oneWidth = oneWidth && widths[side] == widths[reference];
+    }
+    if (first < 0) {
         return;
     }
+    const auto reference = static_cast<size_t>(first);
 
-    // Per-side borders: drawn as trapezoids so adjacent colours meet on the
-    // diagonal, the way browsers do it. Radii are ignored in this path.
-    const Rect& frame = box.borderBox();
-    const float left = frame.x;
-    const float top = frame.y;
-    const float right = frame.right();
-    const float bottom = frame.bottom();
-    const float innerLeft = left + widths[css::kLeft];
-    const float innerTop = top + widths[css::kTop];
-    const float innerRight = right - widths[css::kRight];
-    const float innerBottom = bottom - widths[css::kBottom];
-
-    const auto drawSide = [&](css::Side side, const SkPoint points[4]) {
-        if (widths[side] <= 0.0f || style.borderColor[side].isTransparent() ||
-            style.borderStyle[side] == css::BorderStyle::None ||
-            style.borderStyle[side] == css::BorderStyle::Hidden) {
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    if (oneColor) {
+        paint.setColor(toSkColor(style.borderColor[reference]));
+        const css::BorderStyle line = style.borderStyle[reference];
+        const float width = widths[reference];
+        if (oneStyle && oneWidth && (line == css::BorderStyle::Dashed || line == css::BorderStyle::Dotted)) {
+            SkRRect middle = outer;
+            middle.inset(width * 0.5f, width * 0.5f);
+            const bool dotted = line == css::BorderStyle::Dotted;
+            // Round caps of zero length are dots.
+            const float dash[2] = {dotted ? 0.0f : width * 3.0f, dotted ? width * 2.0f : width * 2.0f};
+            paint.setStyle(SkPaint::kStroke_Style);
+            paint.setStrokeWidth(width);
+            paint.setStrokeCap(dotted ? SkPaint::kRound_Cap : SkPaint::kButt_Cap);
+            paint.setPathEffect(SkDashPathEffect::Make(SkSpan<const SkScalar>(dash, 2), 0.0f));
+            canvas.drawPath(SkPath::RRect(middle), paint);
             return;
         }
-        SkPathBuilder builder;
-        builder.moveTo(points[0]);
-        builder.lineTo(points[1]);
-        builder.lineTo(points[2]);
-        builder.lineTo(points[3]);
-        builder.close();
-        const SkPath path = builder.detach();
-        SkPaint paint;
-        paint.setAntiAlias(true);
-        paint.setColor(toSkColor(style.borderColor[side]));
-        canvas.drawPath(path, paint);
-    };
+        if (oneStyle && oneWidth && line == css::BorderStyle::Double && width >= 3.0f) {
+            const float third = width / 3.0f;
+            SkRRect outerGap = outer;
+            outerGap.inset(third, third);
+            SkRRect innerGap = outer;
+            innerGap.inset(width - third, width - third);
+            canvas.drawDRRect(outer, outerGap, paint);
+            canvas.drawDRRect(innerGap, inner, paint);
+            return;
+        }
+        // The ring between the two outlines is the border, whatever the widths
+        // of its sides and however round its corners are.
+        canvas.drawDRRect(outer, inner, paint);
+        return;
+    }
 
-    const SkPoint topSide[4] = {{left, top}, {right, top}, {innerRight, innerTop}, {innerLeft, innerTop}};
-    const SkPoint rightSide[4] = {{right, top}, {right, bottom}, {innerRight, innerBottom}, {innerRight, innerTop}};
-    const SkPoint bottomSide[4] = {
-        {right, bottom}, {left, bottom}, {innerLeft, innerBottom}, {innerRight, innerBottom}};
-    const SkPoint leftSide[4] = {{left, bottom}, {left, top}, {innerLeft, innerTop}, {innerLeft, innerBottom}};
-    drawSide(css::kTop, topSide);
-    drawSide(css::kRight, rightSide);
-    drawSide(css::kBottom, bottomSide);
-    drawSide(css::kLeft, leftSide);
+    // Sides of different colours meet on the line through the outer and the inner
+    // corner. Each side is cut out of the ring with a polygon that follows those
+    // lines up to the middle of the box, so it also covers the round corners.
+    const SkRect frame = outer.rect();
+    const auto corner = [&](bool right, bool bottom) {
+        const float horizontal = widths[right ? css::kRight : css::kLeft];
+        const float vertical = widths[bottom ? css::kBottom : css::kTop];
+        const float reachX = horizontal > 0.0f ? frame.width() * 0.5f / horizontal : std::numeric_limits<float>::max();
+        const float reachY = vertical > 0.0f ? frame.height() * 0.5f / vertical : std::numeric_limits<float>::max();
+        const float reach = horizontal > 0.0f || vertical > 0.0f ? std::min(reachX, reachY) : 0.0f;
+        return SkPoint::Make(right ? frame.right() - horizontal * reach : frame.left() + horizontal * reach,
+                             bottom ? frame.bottom() - vertical * reach : frame.top() + vertical * reach);
+    };
+    const SkPoint outerCorners[4] = {{frame.left(), frame.top()},
+                                     {frame.right(), frame.top()},
+                                     {frame.right(), frame.bottom()},
+                                     {frame.left(), frame.bottom()}};
+    const SkPoint innerCorners[4] = {corner(false, false), corner(true, false), corner(true, true),
+                                     corner(false, true)};
+    SkPathBuilder ring;
+    ring.setFillType(SkPathFillType::kEvenOdd);
+    ring.addRRect(outer);
+    ring.addRRect(inner);
+    SkAutoCanvasRestore restore(&canvas, true);
+    canvas.clipPath(ring.detach(), true);
+    for (size_t side = 0; side < 4; ++side) {
+        if (!visible(side)) {
+            continue;
+        }
+        const size_t next = (side + 1) % 4; // top, right, bottom, left: clockwise from the top left corner
+        const SkPoint points[4] = {outerCorners[side], outerCorners[next], innerCorners[next], innerCorners[side]};
+        paint.setColor(toSkColor(style.borderColor[side]));
+        canvas.drawPath(SkPath::Polygon(SkSpan<const SkPoint>(points, 4), true), paint);
+    }
 }
 
-void Painter::paintReplaced(SkCanvas& canvas, LayoutBox& box) {
-    dom::Element* element = box.element();
+void Painter::paintReplaced(SkCanvas& canvas, const LayoutBox& box) {
+    static const Atom srcAttribute("src");
     IAssetLoader* loader = document_.assetLoader();
-    if (!element || !loader) {
+    const std::string* source = box.owner().getAttribute(srcAttribute);
+    const Rect content = box.contentBox();
+    if (!loader || !source || source->empty() || content.isEmpty()) {
         return;
     }
-    const std::string source = element->getAttributeOrEmpty(Atom("src"));
-    if (source.empty()) {
-        return;
-    }
-    sk_sp<SkImage> image = ImageCache::instance().get(*loader, document_.url(), source);
+    const sk_sp<SkImage> image = ImageCache::instance().get(*loader, document_.url(), *source);
     if (!image) {
         return;
     }
-    const Rect content = box.contentBox();
-    if (content.isEmpty()) {
-        return;
+    const css::ObjectFit fit = box.style()->objectFit;
+    float width = content.width;
+    float height = content.height;
+    if (fit != css::ObjectFit::Fill) {
+        const float scaleX = content.width / static_cast<float>(image->width());
+        const float scaleY = content.height / static_cast<float>(image->height());
+        float scale = 1.0f;
+        if (fit == css::ObjectFit::Cover) {
+            scale = std::max(scaleX, scaleY);
+        } else if (fit == css::ObjectFit::Contain) {
+            scale = std::min(scaleX, scaleY);
+        } else if (fit == css::ObjectFit::ScaleDown) {
+            scale = std::min({1.0f, scaleX, scaleY});
+        }
+        width = static_cast<float>(image->width()) * scale;
+        height = static_cast<float>(image->height()) * scale;
     }
-    SkAutoCanvasRestore restore(&canvas, box.style()->hasBorderRadius());
-    if (box.style()->hasBorderRadius()) {
+    const bool overflows = width > content.width || height > content.height;
+    const bool rounded = box.style()->hasBorderRadius();
+    SkAutoCanvasRestore restore(&canvas, rounded || overflows);
+    if (rounded) {
         canvas.clipRRect(paddingBoxRRect(box), true);
     }
-    canvas.drawImageRect(image, toSkRect(content), SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear));
+    if (overflows) {
+        canvas.clipRect(toSkRect(content), true);
+    }
+    canvas.drawImageRect(image,
+                         SkRect::MakeXYWH(content.x + (content.width - width) * 0.5f,
+                                          content.y + (content.height - height) * 0.5f, width, height),
+                         kImageSampling);
 }
 
-void Painter::paintChildren(SkCanvas& canvas, LayoutBox& box) {
-    // Buckets in CSS 2.1 Appendix E order.
-    std::vector<LayoutBox*> negative;
-    std::vector<LayoutBox*> inFlow;
-    std::vector<LayoutBox*> positioned;
-    std::vector<LayoutBox*> positive;
-
-    const auto bucket = [&](LayoutBox* child) {
-        if (!child->style() || child->style()->display == css::Display::None) {
-            return;
-        }
-        if (createsStackingContext(*child)) {
-            const int order = stackingOrder(*child);
-            if (order < 0) {
-                negative.push_back(child);
-            } else if (order > 0) {
-                positive.push_back(child);
-            } else {
-                positioned.push_back(child);
-            }
-            return;
-        }
-        if (isPositioned(*child)) {
-            positioned.push_back(child);
-            return;
-        }
-        inFlow.push_back(child);
-    };
-
-    for (const std::unique_ptr<LayoutBox>& child : box.children()) {
-        bucket(child.get());
-    }
-
-    const auto byOrder = [](const LayoutBox* a, const LayoutBox* b) {
-        return stackingOrder(*a) < stackingOrder(*b);
-    };
-    std::stable_sort(negative.begin(), negative.end(), byOrder);
-    std::stable_sort(positive.begin(), positive.end(), byOrder);
-
-    const auto paintChild = [&](LayoutBox* child) {
-        if (createsStackingContext(*child)) {
-            paintStackingContext(canvas, *child);
+void Painter::paintChildren(SkCanvas& canvas, LayoutBox& box, bool repaintText) {
+    const auto paintChild = [&](LayoutBox& child) {
+        if (child.isAnonymous()) {
+            // Its style is the container's, and so is what makes it dirty.
+            paintBoxAndDescendants(canvas, child, repaintText);
+        } else if (createsStackingContext(child)) {
+            paintStackingContext(canvas, child);
         } else {
-            paintBoxAndDescendants(canvas, *child, false);
+            paintBoxAndDescendants(canvas, child);
         }
     };
 
-    for (LayoutBox* child : negative) {
-        paintChild(child);
-    }
-    for (LayoutBox* child : inFlow) {
-        paintChild(child);
+    for (const std::unique_ptr<LayoutBox>& atomic : box.atomicInlines()) {
+        paintChild(*atomic);
     }
 
-    // Inline content of this box, then the atomic inlines sitting in the text.
-    if (text::InlineContent* content = box.inlineContent()) {
-        if (isVisible(box)) {
-            // The paragraph origin is the content box: that is the width it was
-            // laid out at, and what the placeholder rects are relative to.
-            const Rect frame = box.contentBox();
-            paintTextControl(canvas, box, *content, frame, true);
-            content->paint(&canvas, frame.x, frame.y);
-            paintTextControl(canvas, box, *content, frame, false);
+    const auto outOfOrder = [](const LayoutBox& child) {
+        return !child.isAnonymous() && (createsStackingContext(child) || isPositioned(child));
+    };
+    if (std::none_of(box.children().begin(), box.children().end(),
+                     [&](const std::unique_ptr<LayoutBox>& child) { return outOfOrder(*child); })) {
+        for (const std::unique_ptr<LayoutBox>& child : box.children()) {
+            paintChild(*child);
         }
-        for (const std::unique_ptr<LayoutBox>& atomic : box.atomicInlines()) {
-            paintChild(atomic.get());
-        }
+        return;
     }
 
-    for (LayoutBox* child : positioned) {
-        paintChild(child);
+    // CSS 2.1 Appendix E: negative z-index, in flow, positioned, positive.
+    struct Ordered {
+        int layer;
+        int order;
+        LayoutBox* box;
+    };
+    std::vector<Ordered> ordered;
+    ordered.reserve(box.children().size());
+    for (const std::unique_ptr<LayoutBox>& child : box.children()) {
+        if (!outOfOrder(*child)) {
+            ordered.push_back({1, 0, child.get()});
+            continue;
+        }
+        const int order = createsStackingContext(*child) ? stackingOrder(*child) : 0;
+        ordered.push_back({order < 0 ? 0 : order > 0 ? 3 : 2, order, child.get()});
     }
-    for (LayoutBox* child : positive) {
-        paintChild(child);
+    std::stable_sort(ordered.begin(), ordered.end(), [](const Ordered& a, const Ordered& b) {
+        return a.layer != b.layer ? a.layer < b.layer : a.order < b.order;
+    });
+    for (const Ordered& entry : ordered) {
+        paintChild(*entry.box);
     }
 }
 

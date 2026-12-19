@@ -6,16 +6,13 @@
 namespace xgu::paint {
 namespace {
 // Resolves a border radius against the box it rounds.
-float resolveRadius(const css::Length& radius, float boxWidth, float boxHeight, float fontSize) {
+float resolveRadius(const css::Length& radius, float boxWidth, float boxHeight, const css::LengthContext& context) {
     if (radius.isPercent()) {
         // CSS resolves horizontal radii against the width and vertical ones
         // against the height; the engine keeps corners circular, so the smaller
         // dimension wins.
         return radius.value / 100.0f * std::min(boxWidth, boxHeight);
     }
-    css::LengthContext context;
-    context.fontSize = fontSize;
-    context.rootFontSize = fontSize;
     return std::max(0.0f, css::resolveLength(radius, context, 0.0f));
 }
 
@@ -27,7 +24,8 @@ SkRect toSkRect(const layout::Rect& rect) {
 
 // Rounded rectangle of a box, shrunk by `inset` on every side (used for the
 // inner edge of a border).
-SkRRect roundedRect(const layout::Rect& box, const css::ComputedStyle& style, const float inset[4]) {
+SkRRect roundedRect(const layout::Rect& box, const css::ComputedStyle& style, const css::LengthContext& context,
+                    const float inset[4]) {
     SkRect rect = toSkRect(box);
     if (inset) {
         rect.fLeft += inset[css::kLeft];
@@ -46,23 +44,19 @@ SkRRect roundedRect(const layout::Rect& box, const css::ComputedStyle& style, co
     }
     const float width = box.width;
     const float height = box.height;
-    float radii[4];
-    for (int corner = 0; corner < 4; ++corner) {
-        radii[corner] = resolveRadius(style.borderRadius[static_cast<size_t>(corner)], width, height, style.fontSize);
-        if (inset) {
-            // The inner curve is the outer one minus the border it sits behind.
-            const float shrink = corner == css::kTopLeft      ? std::min(inset[css::kTop], inset[css::kLeft])
-                                 : corner == css::kTopRight   ? std::min(inset[css::kTop], inset[css::kRight])
-                                 : corner == css::kBottomRight ? std::min(inset[css::kBottom], inset[css::kRight])
-                                                                : std::min(inset[css::kBottom], inset[css::kLeft]);
-            radii[corner] = std::max(0.0f, radii[corner] - shrink);
-        }
-    }
-    SkVector corners[4] = {
-        {radii[css::kTopLeft], radii[css::kTopLeft]},
-        {radii[css::kTopRight], radii[css::kTopRight]},
-        {radii[css::kBottomRight], radii[css::kBottomRight]},
-        {radii[css::kBottomLeft], radii[css::kBottomLeft]},
+    // The inner curve is the outer one minus the border it sits behind. With
+    // borders of different widths that makes an ellipse, not a circle.
+    const auto corner = [&](css::Corner which, css::Side vertical, css::Side horizontal) {
+        const float radius =
+            resolveRadius(style.borderRadius[static_cast<size_t>(which)], width, height, context);
+        return SkVector{std::max(0.0f, radius - (inset ? inset[horizontal] : 0.0f)),
+                        std::max(0.0f, radius - (inset ? inset[vertical] : 0.0f))};
+    };
+    const SkVector corners[4] = {
+        corner(css::kTopLeft, css::kTop, css::kLeft),
+        corner(css::kTopRight, css::kTop, css::kRight),
+        corner(css::kBottomRight, css::kBottom, css::kRight),
+        corner(css::kBottomLeft, css::kBottom, css::kLeft),
     };
     SkRRect result;
     result.setRectRadii(rect, corners);
@@ -70,13 +64,13 @@ SkRRect roundedRect(const layout::Rect& box, const css::ComputedStyle& style, co
 }
 
 SkRRect borderBoxRRect(const layout::LayoutBox& box) {
-    return roundedRect(box.borderBox(), *box.style(), nullptr);
+    return roundedRect(box.borderBox(), *box.style(), box.lengthContext(), nullptr);
 }
 
 SkRRect paddingBoxRRect(const layout::LayoutBox& box) {
     const float inset[4] = {box.borderEdge(css::kTop), box.borderEdge(css::kRight), box.borderEdge(css::kBottom),
                             box.borderEdge(css::kLeft)};
-    return roundedRect(box.borderBox(), *box.style(), inset);
+    return roundedRect(box.borderBox(), *box.style(), box.lengthContext(), inset);
 }
 
 bool contains(const SkRRect& rrect, float x, float y) {
@@ -125,16 +119,17 @@ SkMatrix transformMatrix(const layout::LayoutBox& box) {
         if (length.isPercent()) {
             return length.value / 100.0f * extent;
         }
-        css::LengthContext context;
-        context.fontSize = style.fontSize;
-        context.rootFontSize = style.fontSize;
-        return css::resolveLength(length, context, extent / 2.0f);
+        return css::resolveLength(length, box.lengthContext(), extent / 2.0f);
     };
     const float originX = frame.x + axis(0, frame.width);
     const float originY = frame.y + axis(1, frame.height);
 
-    SkMatrix matrix = SkMatrix::MakeAll(style.transform.a, style.transform.c, style.transform.e, style.transform.b,
-                                        style.transform.d, style.transform.f, 0.0f, 0.0f, 1.0f);
+    // A translation in per cent is relative to the size of the box itself.
+    const css::Transform& transform = style.transform;
+    const float moveX = transform.e + transform.ew * frame.width + transform.eh * frame.height;
+    const float moveY = transform.f + transform.fw * frame.width + transform.fh * frame.height;
+    SkMatrix matrix = SkMatrix::MakeAll(transform.a, transform.c, moveX, transform.b, transform.d, moveY, 0.0f,
+                                        0.0f, 1.0f);
     SkMatrix result = SkMatrix::Translate(originX, originY);
     result.preConcat(matrix);
     result.preTranslate(-originX, -originY);

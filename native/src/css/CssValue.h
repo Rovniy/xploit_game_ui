@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace xgu::css {
@@ -93,6 +94,8 @@ enum class ValueType : uint8_t {
     Url,    // url(...)
     List,   // comma or space separated
     Function,
+    Calc, // a calc() that mixes units: the sum of the lengths in `items`
+    Raw,  // source text with var() in it, parsed once the variables are known
 };
 
 // Parse-time representation. The cascade turns these into the typed fields of
@@ -102,14 +105,18 @@ struct CssValue {
     Atom keyword;              // Keyword, and the name for Function
     css::Length length;        // Length
     css::Color color;          // Color
-    std::string text;          // String, Url
-    std::vector<CssValue> items; // List, Function arguments
+    // String, Url, Raw. While parsing, also an identifier as it was written,
+    // because names (fonts, keyframes) keep their case and keywords do not.
+    std::string text;
+    std::vector<CssValue> items; // List, Function arguments, Calc terms
 
     bool valid() const { return type != ValueType::Invalid; }
     bool isKeyword() const { return type == ValueType::Keyword; }
     bool isKeyword(const Atom& name) const { return type == ValueType::Keyword && keyword == name; }
+    bool isKeyword(std::string_view name) const { return type == ValueType::Keyword && keyword.view() == name; }
     bool isLength() const { return type == ValueType::Length; }
     bool isColor() const { return type == ValueType::Color; }
+    bool isCalc() const { return type == ValueType::Calc; }
 
     static CssValue makeKeyword(const Atom& name) {
         CssValue value;
@@ -155,7 +162,23 @@ struct CssValue {
         value.items = std::move(arguments);
         return value;
     }
+    static CssValue makeCalc(std::vector<CssValue> terms) {
+        CssValue value;
+        value.type = ValueType::Calc;
+        value.items = std::move(terms);
+        return value;
+    }
+    static CssValue makeRaw(std::string text) {
+        CssValue value;
+        value.type = ValueType::Raw;
+        value.text = std::move(text);
+        return value;
+    }
 };
+
+// Replaces every calc() in `value` with the px length it stands for.
+bool containsCalc(const CssValue& value);
+CssValue resolveCalc(const CssValue& value, const LengthContext& context);
 
 // Named CSS colours the engine knows, plus "transparent" and "currentcolor".
 // Returns false for unknown names.

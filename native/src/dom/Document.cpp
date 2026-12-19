@@ -144,15 +144,26 @@ void Document::notifyInserted(Node& node) {
     }
 }
 
-void Document::notifyRemoved(Node& node, Node& formerParent) {
+void Document::notifyRemoved(Node& node, Node& formerParent, Node* formerNext) {
     if (sink_) {
-        sink_->onNodeRemoved(node, formerParent);
+        sink_->onNodeRemoved(node, formerParent, formerNext);
     }
 }
 
-void Document::notifyAttributeChanged(Element& element, const Atom& name) {
+void Document::notifyAttributeChanged(Element& element, const AttributeChange& change) {
     if (sink_) {
-        sink_->onAttributeChanged(element, name);
+        sink_->onAttributeChanged(element, change);
+    } else {
+        // Nobody knows the selectors yet, so anything could depend on it.
+        element.markDirty(kDirtyStyleSubtree);
+    }
+}
+
+void Document::notifyStateChanged(Element& element, uint8_t changed) {
+    if (sink_) {
+        sink_->onStateChanged(element, changed);
+    } else {
+        element.markDirty(kDirtyStyleSubtree);
     }
 }
 
