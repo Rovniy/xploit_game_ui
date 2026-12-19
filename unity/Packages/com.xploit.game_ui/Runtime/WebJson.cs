@@ -23,7 +23,7 @@ namespace Xploit.GameUI
         public static string Serialize(object value)
         {
             var builder = new StringBuilder(64);
-            WriteValue(builder, value, 0);
+            WriteValue(builder, value, new List<object>());
             return builder.ToString();
         }
 
@@ -38,6 +38,7 @@ namespace Xploit.GameUI
                 return null; // no payload at all
             }
             var builder = new StringBuilder(64);
+            var path = new List<object>();
             builder.Append('[');
             for (int i = 0; i < values.Length; i++)
             {
@@ -45,7 +46,7 @@ namespace Xploit.GameUI
                 {
                     builder.Append(',');
                 }
-                WriteValue(builder, values[i], 0);
+                WriteValue(builder, values[i], path);
             }
             builder.Append(']');
             return builder.ToString();
@@ -78,14 +79,37 @@ namespace Xploit.GameUI
 
         const int MaxDepth = 32;
 
-        static void WriteValue(StringBuilder builder, object value, int depth)
+        static bool s_cutOffReported;
+
+        // Steps into a collection unless that would never end. `path` holds the
+        // collections around it.
+        static bool Enter(StringBuilder builder, object collection, List<object> path)
         {
-            if (depth > MaxDepth)
+            var reason = path.Count >= MaxDepth ? $"it is nested more than {MaxDepth} levels deep" : null;
+            foreach (var outer in path)
             {
-                // Cycles would otherwise recurse for ever.
-                builder.Append("null");
-                return;
+                if (ReferenceEquals(outer, collection))
+                {
+                    reason = "it contains itself";
+                    break;
+                }
             }
+            if (reason == null)
+            {
+                path.Add(collection);
+                return true;
+            }
+            builder.Append("null");
+            if (!s_cutOffReported)
+            {
+                s_cutOffReported = true;
+                Debug.LogWarning($"[xploit_game_ui] {collection.GetType()} reaches the page as null: {reason}");
+            }
+            return false;
+        }
+
+        static void WriteValue(StringBuilder builder, object value, List<object> path)
+        {
             switch (value)
             {
                 case null:
@@ -140,13 +164,13 @@ namespace Xploit.GameUI
                     builder.Append(web.ToJson());
                     return;
                 case WebArguments arguments:
-                    WriteArray(builder, arguments.ToArray(), depth);
+                    WriteArray(builder, arguments.ToArray(), path);
                     return;
                 case IDictionary dictionary:
-                    WriteObject(builder, dictionary, depth);
+                    WriteObject(builder, dictionary, path);
                     return;
                 case IEnumerable sequence:
-                    WriteArray(builder, sequence, depth);
+                    WriteArray(builder, sequence, path);
                     return;
             }
 
@@ -185,8 +209,12 @@ namespace Xploit.GameUI
             }
         }
 
-        static void WriteArray(StringBuilder builder, IEnumerable sequence, int depth)
+        static void WriteArray(StringBuilder builder, IEnumerable sequence, List<object> path)
         {
+            if (!Enter(builder, sequence, path))
+            {
+                return;
+            }
             builder.Append('[');
             var first = true;
             foreach (var item in sequence)
@@ -196,13 +224,18 @@ namespace Xploit.GameUI
                     builder.Append(',');
                 }
                 first = false;
-                WriteValue(builder, item, depth + 1);
+                WriteValue(builder, item, path);
             }
             builder.Append(']');
+            path.RemoveAt(path.Count - 1);
         }
 
-        static void WriteObject(StringBuilder builder, IDictionary dictionary, int depth)
+        static void WriteObject(StringBuilder builder, IDictionary dictionary, List<object> path)
         {
+            if (!Enter(builder, dictionary, path))
+            {
+                return;
+            }
             builder.Append('{');
             var first = true;
             foreach (DictionaryEntry entry in dictionary)
@@ -214,9 +247,10 @@ namespace Xploit.GameUI
                 first = false;
                 WriteString(builder, Convert.ToString(entry.Key, CultureInfo.InvariantCulture) ?? string.Empty);
                 builder.Append(':');
-                WriteValue(builder, entry.Value, depth + 1);
+                WriteValue(builder, entry.Value, path);
             }
             builder.Append('}');
+            path.RemoveAt(path.Count - 1);
         }
 
         static void WriteNumber(StringBuilder builder, double number)

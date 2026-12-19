@@ -120,5 +120,18 @@ namespace Xploit.GameUI.Tests
             Assert.IsTrue(value.Has("target"));
             Assert.IsFalse(value.Has("other"));
         }
+
+        [Test]
+        public void AnObjectThatContainsItselfEnds()
+        {
+            var node = new Dictionary<string, object> { ["name"] = "root" };
+            var children = new List<object> { node, node };
+            node["children"] = children;
+            LogAssert.Expect(LogType.Warning, new Regex("reaches the page as null: it contains itself"));
+            Assert.AreEqual("{\"name\":\"root\",\"children\":[null,null]}", WebJson.Serialize(node));
+
+            var shared = new[] { 1 };
+            Assert.AreEqual("[[1],[1]]", WebJson.Serialize(new[] { shared, shared }), "twice is not inside itself");
+        }
     }
 }
