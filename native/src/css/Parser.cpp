@@ -2336,11 +2336,26 @@ std::string serializeValue(const CssValue& value) {
         // A list of lists is a comma separated list of layers (text-shadow).
         appendItems(!value.items.empty() && value.items.front().type == ValueType::List ? ", " : " ");
         break;
-    case ValueType::Function:
-        out = value.keyword.string() + "(";
-        appendItems(", ");
+    case ValueType::Function: {
+        // An angle is kept as its number of degrees, and the places between the
+        // arguments of a gradient where a comma goes are not kept at all.
+        const std::string& name = value.keyword.string();
+        const bool gradient = name.ends_with("-gradient");
+        const bool angles = name == "rotate" || name.starts_with("skew");
+        out = name + "(";
+        for (size_t i = 0; i < value.items.size(); ++i) {
+            const CssValue& item = value.items[i];
+            if (i > 0) {
+                out += !gradient || item.isColor() || item.isKeyword("currentcolor") ? ", " : " ";
+            }
+            out += serializeValue(item);
+            if ((angles || (gradient && i == 0)) && item.isLength() && item.length.unit == LengthUnit::Number) {
+                out += "deg";
+            }
+        }
         out.push_back(')');
         break;
+    }
     case ValueType::Calc:
         out = "calc(";
         appendItems(" + ");

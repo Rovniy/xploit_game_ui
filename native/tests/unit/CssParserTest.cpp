@@ -614,3 +614,15 @@ TEST(CssValue, ResolvesRelativeUnits) {
     EXPECT_FLOAT_EQ(resolveLength(Length::percent(50.0f), context, 123.0f), 123.0f) << "percent needs layout";
     EXPECT_FLOAT_EQ(resolveLength(Length::automatic(), context, 7.0f), 7.0f);
 }
+
+TEST(CssParser, WhatIsWrittenBackIsValidCss) {
+    const auto roundTrip = [](const char* text) { return serializeDeclarations(parseDeclarationBlock(text, nullptr)); };
+    EXPECT_EQ(roundTrip("transform: rotate(0.25turn) skewX(10deg) scale(1.5) translate(1px, 2%)"),
+              "transform: rotate(90deg) skewx(10deg) scale(1.5) translate(1px, 2%);");
+    EXPECT_EQ(roundTrip("background-image: linear-gradient(45deg, #ff0000, #0000ff 50%)"),
+              "background-image: linear-gradient(45deg, #ff0000, #0000ff 50%);");
+    EXPECT_EQ(roundTrip("background-image: linear-gradient(to right, red 10%, currentcolor)"),
+              "background-image: linear-gradient(to right, #ff0000 10%, currentcolor);");
+    EXPECT_EQ(roundTrip("background-image: radial-gradient(circle, #ffffff, #000000)"),
+              "background-image: radial-gradient(circle, #ffffff, #000000);");
+}
