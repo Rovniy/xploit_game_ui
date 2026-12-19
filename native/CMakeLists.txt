@@ -23,6 +23,21 @@ set(CMAKE_C_STANDARD 11)
 # Unity and the V8 NuGet binaries use the dynamic CRT (/MD, /MDd).
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
+# RelWithDebInfo is what ships, for the sake of the .pdb, but CMake tunes it for
+# debugging: only functions marked inline are inlined, and the linker leaves the
+# incremental-link padding and the dead code in.
+if(MSVC)
+    foreach(language C CXX)
+        string(REPLACE "/Ob1" "/Ob2" CMAKE_${language}_FLAGS_RELWITHDEBINFO
+            "${CMAKE_${language}_FLAGS_RELWITHDEBINFO}")
+    endforeach()
+    foreach(kind EXE SHARED)
+        string(REGEX REPLACE "/INCREMENTAL(:[A-Z]+)?" "" CMAKE_${kind}_LINKER_FLAGS_RELWITHDEBINFO
+            "${CMAKE_${kind}_LINKER_FLAGS_RELWITHDEBINFO}")
+        string(APPEND CMAKE_${kind}_LINKER_FLAGS_RELWITHDEBINFO " /INCREMENTAL:NO /OPT:REF /OPT:ICF")
+    endforeach()
+endif()
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
