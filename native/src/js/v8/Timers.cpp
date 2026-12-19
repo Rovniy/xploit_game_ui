@@ -3,9 +3,13 @@
 #include "js/v8/V8Runtime.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace xgu::js {
 namespace {
+
+// The clock sums frame times, so "exactly 100 ms" may fall a hair short.
+constexpr double kRoundingSeconds = 1.0e-6;
 
 v8::Local<v8::String> toV8(v8::Isolate* isolate, const char* text) {
     return v8::String::NewFromUtf8(isolate, text).FromMaybe(v8::String::Empty(isolate));
@@ -14,6 +18,18 @@ v8::Local<v8::String> toV8(v8::Isolate* isolate, const char* text) {
 Timers* timersOf(v8::Isolate* isolate) {
     V8Runtime* runtime = V8Runtime::forScript(isolate);
     return runtime ? runtime->timers() : nullptr;
+}
+
+// Registration appends increasing ids. Neither compaction nor swapping frame
+// queues changes their order, even when the deadlines are out of order.
+template <typename Entry> bool cancelById(std::vector<Entry>& entries, uint64_t id) {
+    const auto it = std::lower_bound(entries.begin(), entries.end(), id,
+                                     [](const Entry& entry, uint64_t wanted) { return entry.id < wanted; });
+    if (it == entries.end() || it->id != id) {
+        return false;
+    }
+    it->cancelled = true;
+    return true;
 }
 
 } // namespace
@@ -49,6 +65,7 @@ void Timers::install(v8::Local<v8::Context> context) {
 
 void Timers::dispose() {
     timers_.clear();
+    due_.clear();
     animationFrames_.clear();
     runningFrames_.clear();
 }
@@ -61,8 +78,8 @@ uint64_t Timers::addTimer(const v8::FunctionCallbackInfo<v8::Value>& info, bool 
     v8::Local<v8::Context> context = isolate->GetCurrentContext();
 
     double delayMs = 0.0;
-    if (info.Length() > 1) {
-        delayMs = info[1]->NumberValue(context).FromMaybe(0.0);
+    if (info.Length() > 1 && !info[1]->NumberValue(context).To(&delayMs)) {
+        return 0; // Conversion threw. The caller will never receive an id to cancel.
     }
     if (!(delayMs >= 0.0)) {
         delayMs = 0.0; // NaN and negatives mean "as soon as possible"
@@ -83,21 +100,13 @@ uint64_t Timers::addTimer(const v8::FunctionCallbackInfo<v8::Value>& info, bool 
     return timers_.back().id;
 }
 
-void Timers::cancel(uint64_t id) {
-    for (Timer& timer : timers_) {
-        if (timer.id == id) {
-            timer.cancelled = true;
-            return;
-        }
+uint64_t Timers::cancellationId(const v8::FunctionCallbackInfo<v8::Value>& info) const {
+    if (info.Length() < 1) {
+        return 0;
     }
-    for (std::vector<AnimationFrame>* frames : {&animationFrames_, &runningFrames_}) {
-        for (AnimationFrame& frame : *frames) {
-            if (frame.id == id) {
-                frame.cancelled = true;
-                return;
-            }
-        }
-    }
+    const double value = info[0]->NumberValue(info.GetIsolate()->GetCurrentContext()).FromMaybe(0.0);
+    // Exclude NaN, infinity and out-of-range numbers before the integer conversion.
+    return value >= 1.0 && value < static_cast<double>(nextId_) ? static_cast<uint64_t>(value) : 0;
 }
 
 void Timers::setTimeoutCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
@@ -113,13 +122,8 @@ void Timers::setIntervalCallback(const v8::FunctionCallbackInfo<v8::Value>& info
 }
 
 void Timers::clearTimerCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
-    Timers* timers = timersOf(info.GetIsolate());
-    if (!timers || info.Length() < 1) {
-        return;
-    }
-    const double id = info[0]->NumberValue(info.GetIsolate()->GetCurrentContext()).FromMaybe(0.0);
-    if (id > 0.0) {
-        timers->cancel(static_cast<uint64_t>(id));
+    if (Timers* timers = timersOf(info.GetIsolate())) {
+        cancelById(timers->timers_, timers->cancellationId(info));
     }
 }
 
@@ -136,7 +140,12 @@ void Timers::requestAnimationFrameCallback(const v8::FunctionCallbackInfo<v8::Va
 }
 
 void Timers::cancelAnimationFrameCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
-    clearTimerCallback(info);
+    if (Timers* timers = timersOf(info.GetIsolate())) {
+        const uint64_t id = timers->cancellationId(info);
+        if (!cancelById(timers->animationFrames_, id)) {
+            cancelById(timers->runningFrames_, id);
+        }
+    }
 }
 
 void Timers::performanceNowCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
@@ -145,67 +154,68 @@ void Timers::performanceNowCallback(const v8::FunctionCallbackInfo<v8::Value>& i
     }
 }
 
-bool Timers::tick(double timeSeconds) {
+void Timers::beginFrame(double timeSeconds) {
     lastTime_ = timeSeconds;
+    const double cutoff = timeSeconds + kRoundingSeconds;
+    // Scripts may append timers and reallocate the vector. Indices stay valid
+    // until the erase in runCallbacks, and new timers only join the next tick.
+    due_.clear();
+    for (size_t i = 0; i < timers_.size(); ++i) {
+        if (!timers_[i].cancelled && timers_[i].dueSeconds <= cutoff) {
+            due_.push_back(i);
+        }
+    }
+}
+
+void Timers::runCallbacks() {
     if (timers_.empty() && animationFrames_.empty()) {
-        return false;
+        return;
     }
 
     v8::Isolate::Scope isolateScope(isolate_);
     v8::HandleScope scope(isolate_);
     v8::Local<v8::Context> context = runtime_.context();
     if (context.IsEmpty()) {
-        return false;
+        return;
     }
     v8::Context::Scope contextScope(context);
-    bool ranAnything = false;
 
-    // Snapshot the timers that are due: a callback may add or cancel some, and the
-    // ones it adds must wait for the next frame, as in a browser. They run in the
-    // order of their times, not of their creation.
-    struct Due {
-        uint64_t id;
-        double seconds;
-    };
-    std::vector<Due> due;
-    // The clock is a sum of frame times, so "exactly 100 ms" may fall a hair short.
-    constexpr double kRoundingSeconds = 1.0e-6;
-    for (const Timer& timer : timers_) {
-        if (!timer.cancelled && timer.dueSeconds <= timeSeconds + kRoundingSeconds) {
-            due.push_back({timer.id, timer.dueSeconds});
-        }
+    const double cutoff = lastTime_ + kRoundingSeconds;
+    const auto earlier = [this](size_t a, size_t b) { return timers_[a].dueSeconds < timers_[b].dueSeconds; };
+    if (!std::is_sorted(due_.begin(), due_.end(), earlier)) {
+        std::stable_sort(due_.begin(), due_.end(), earlier);
     }
-    std::stable_sort(due.begin(), due.end(), [](const Due& a, const Due& b) { return a.seconds < b.seconds; });
-    for (const auto& [id, seconds] : due) {
-        const auto it = std::find_if(timers_.begin(), timers_.end(),
-                                     [wanted = id](const Timer& timer) { return timer.id == wanted; });
-        if (it == timers_.end() || it->cancelled) {
+    std::vector<v8::Local<v8::Value>> timerArgs;
+    for (size_t index : due_) {
+        Timer& timer = timers_[index];
+        if (timer.cancelled) {
             continue;
         }
-        v8::Local<v8::Function> callback = it->callback.Get(isolate_);
-        std::vector<v8::Local<v8::Value>> args;
-        args.reserve(it->args.size());
-        for (const v8::Global<v8::Value>& arg : it->args) {
-            args.push_back(arg.Get(isolate_));
+        v8::Local<v8::Function> callback = timer.callback.Get(isolate_);
+        timerArgs.clear();
+        timerArgs.reserve(timer.args.size());
+        for (const v8::Global<v8::Value>& arg : timer.args) {
+            timerArgs.push_back(arg.Get(isolate_));
         }
-        if (it->repeating) {
-            // Schedule the next run before the callback, so cancelling from
-            // inside it still wins. Counted from when this run was due, or a timer
-            // that does not divide the frame time would run too rarely; but what
-            // was missed is not made up for.
-            it->dueSeconds = std::max(seconds + it->intervalSeconds, timeSeconds);
+        if (timer.repeating) {
+            // Stay on the original cadence. After a stall, skip all missed
+            // deadlines in one step so a second tick cannot replay one.
+            timer.dueSeconds += timer.intervalSeconds;
+            if (timer.dueSeconds <= cutoff) {
+                const double missed = 1.0 + std::floor((cutoff - timer.dueSeconds) / timer.intervalSeconds);
+                timer.dueSeconds += missed * timer.intervalSeconds;
+            }
         } else {
-            it->cancelled = true;
+            timer.cancelled = true;
         }
-        ranAnything = true;
-        runtime_.callFunction(callback, context->Global(), static_cast<int>(args.size()),
-                              args.empty() ? nullptr : args.data());
+        runtime_.callFunction(callback, context->Global(), static_cast<int>(timerArgs.size()),
+                              timerArgs.empty() ? nullptr : timerArgs.data());
     }
-    timers_.erase(std::remove_if(timers_.begin(), timers_.end(), [](const Timer& t) { return t.cancelled; }),
-                  timers_.end());
+    due_.clear();
+    std::erase_if(timers_, [](const Timer& timer) { return timer.cancelled; });
 
-    // Animation frames registered before this tick all run now; a callback that
-    // asks for another frame is served next tick.
+    // Frame requests made by timers still run before paint. Requests made by
+    // frame callbacks go into the other queue for the next tick.
     if (!animationFrames_.empty()) {
         runningFrames_.swap(animationFrames_);
         const double nowMs = elapsedSeconds() * 1000.0;
@@ -214,12 +224,10 @@ bool Timers::tick(double timeSeconds) {
                 continue;
             }
             v8::Local<v8::Value> args[1] = {v8::Number::New(isolate_, nowMs)};
-            ranAnything = true;
             runtime_.callFunction(frame.callback.Get(isolate_), context->Global(), 1, args);
         }
         runningFrames_.clear();
     }
-    return ranAnything;
 }
 
 } // namespace xgu::js

@@ -7,6 +7,20 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Fixed
+
+- Scripts inserted at runtime now read the current frame time. A short timeout
+  can no longer hide a message before its first paint because the script saw
+  the previous frame's clock.
+- Intervals skip missed deadlines after a slow frame and keep their original
+  schedule. A delay that throws during conversion leaves no callback behind.
+- Clearing a timer no longer cancels an animation frame or vice versa.
+
+### Performance
+
+- Firing or cancelling a batch of timers no longer searches the full list
+  for each callback. Equal deadlines still run in registration order.
+
 ## [0.11.0] — 2026-12-19
 
 A review of the whole project. The engine now updates and draws only what has

@@ -26,13 +26,10 @@ public:
     // Drops every pending callback.
     void dispose();
 
-    // Fires whatever is due at `timeSeconds` (a monotonic clock from the host),
-    // then every animation frame callback registered so far. Returns true when
-    // anything ran, so the caller knows the document may have changed.
-    bool tick(double timeSeconds);
-
-    // The time of the frame that begins, before anything runs in it.
-    void setTime(double timeSeconds) { lastTime_ = timeSeconds; }
+    // Capture the timers present before any script runs in this frame.
+    void beginFrame(double timeSeconds);
+    // Run those timers in deadline order, then the animation frame callbacks.
+    void runCallbacks();
 
     // Seconds since the document started; what performance.now() reports in ms.
     double elapsedSeconds() const { return lastTime_ - startTime_; }
@@ -65,13 +62,14 @@ private:
     static void performanceNowCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
 
     uint64_t addTimer(const v8::FunctionCallbackInfo<v8::Value>& info, bool repeating);
-    void cancel(uint64_t id);
+    uint64_t cancellationId(const v8::FunctionCallbackInfo<v8::Value>& info) const;
 
     V8Runtime& runtime_;
     v8::Isolate* isolate_;
     std::vector<Timer> timers_;
+    std::vector<size_t> due_;
     std::vector<AnimationFrame> animationFrames_;
-    // The ones tick() is running through now: they can still be cancelled.
+    // The ones running now can still be cancelled.
     std::vector<AnimationFrame> runningFrames_;
     uint64_t nextId_ = 1;
     double startTime_;
