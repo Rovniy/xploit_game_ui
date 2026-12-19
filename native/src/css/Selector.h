@@ -99,6 +99,10 @@ struct SelectorList {
     // Returns nullopt when the text is not a selector the engine understands;
     // `error` then explains why.
     static std::optional<SelectorList> parse(std::string_view text, std::string* error = nullptr);
+    // For style sheets: leaves out the selectors it does not understand, and
+    // appends for each what it was and what is wrong with it. A browser drops the
+    // whole rule, but it knows more selectors than this engine.
+    static SelectorList parseForgiving(std::string_view text, std::vector<std::string>& problems);
 };
 
 // CSS specificity packed as (ids << 20) | (classes << 10) | types, saturating.

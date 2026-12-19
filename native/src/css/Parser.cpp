@@ -1684,6 +1684,10 @@ size_t findOutside(std::string_view text, std::string_view stops, size_t from, b
     int depth = 0;
     for (size_t i = from; i < text.size();) {
         const char c = text[i];
+        if (c == '\\') {
+            i += 2; // whatever it is, it means nothing here
+            continue;
+        }
         if (isQuote(c)) {
             i = skipString(text, i);
             continue;
@@ -2207,10 +2211,12 @@ StyleSheet parseStyleSheet(std::string_view css, Origin origin, uint32_t firstOr
         const std::string_view body = text.substr(brace + 1, end - brace - 1);
         position = std::min(end + 1, text.size());
 
-        std::string selectorError;
-        std::optional<SelectorList> selectors = SelectorList::parse(selectorText, &selectorError);
-        if (!selectors) {
-            report.add(start, "rule skipped, bad selector \"" + selectorText + "\": " + selectorError);
+        std::vector<std::string> problems;
+        SelectorList selectors = SelectorList::parseForgiving(selectorText, problems);
+        for (const std::string& problem : problems) {
+            report.add(start, (selectors.empty() ? "rule skipped, " : "left out of the rule: ") + problem);
+        }
+        if (selectors.empty()) {
             continue;
         }
 
@@ -2220,7 +2226,7 @@ StyleSheet parseStyleSheet(std::string_view css, Origin origin, uint32_t firstOr
             continue;
         }
         auto shared = std::make_shared<const DeclarationBlock>(std::move(declarations));
-        for (Selector& selector : selectors->selectors) {
+        for (Selector& selector : selectors.selectors) {
             StyleRule rule;
             rule.selector = std::move(selector);
             rule.declarations = shared;

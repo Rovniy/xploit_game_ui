@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <iterator>
 
 namespace xgu::css {
 namespace {
@@ -15,6 +16,22 @@ bool isIdentStart(char c) {
 }
 
 bool isIdentChar(char c) { return isIdentStart(c) || (c >= '0' && c <= '9'); }
+
+void appendUtf8(std::string& out, uint32_t code) {
+    if (code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+        code = 0xFFFD;
+    }
+    if (code < 0x80) {
+        out.push_back(static_cast<char>(code));
+        return;
+    }
+    const int tail = code < 0x800 ? 1 : code < 0x10000 ? 2 : 3;
+    constexpr uint8_t kLead[] = {0, 0xC0, 0xE0, 0xF0};
+    out.push_back(static_cast<char>(kLead[tail] | (code >> (6 * tail))));
+    for (int i = tail - 1; i >= 0; --i) {
+        out.push_back(static_cast<char>(0x80 | ((code >> (6 * i)) & 0x3F)));
+    }
+}
 
 PseudoClass pseudoFromName(std::string_view name) {
     if (name == "hover") return PseudoClass::Hover;
@@ -218,11 +235,15 @@ private:
                 }
                 compound.pseudos.push_back(std::move(*pseudo));
                 any = true;
-            } else if (isIdentStart(c)) {
+            } else if (isIdentStart(c) || c == '\\') {
                 if (!compound.tagName.empty() || compound.universal) {
                     break; // a second type selector starts a new compound: invalid
                 }
-                compound.tagName = Atom::lowered(parseIdent());
+                const std::string name = parseIdent();
+                if (name.empty()) {
+                    return fail("expected a name");
+                }
+                compound.tagName = Atom::lowered(name);
                 any = true;
             } else {
                 break;
@@ -379,14 +400,45 @@ private:
     }
 
     std::string parseIdent() {
-        if (atEnd() || !isIdentStart(peek())) {
-            return {};
+        std::string name;
+        if (atEnd() || !(isIdentStart(peek()) || startsEscape())) {
+            return name;
         }
-        const size_t start = position_;
-        while (!atEnd() && isIdentChar(peek())) {
+        while (!atEnd()) {
+            if (startsEscape()) {
+                parseEscape(name);
+            } else if (isIdentChar(peek())) {
+                name.push_back(text_[position_++]);
+            } else {
+                break;
+            }
+        }
+        return name;
+    }
+
+    bool startsEscape() const {
+        return peek() == '\\' && position_ + 1 < text_.size() && text_[position_ + 1] != '\n';
+    }
+
+    // "\/" is a slash, and "\31 " the character with that code.
+    void parseEscape(std::string& out) {
+        ++position_;
+        uint32_t code = 0;
+        int digits = 0;
+        while (!atEnd() && digits < 6 && std::isxdigit(static_cast<unsigned char>(peek()))) {
+            const char c = static_cast<char>(std::tolower(static_cast<unsigned char>(peek())));
+            code = code * 16 + static_cast<uint32_t>(c <= '9' ? c - '0' : c - 'a' + 10);
             ++position_;
+            ++digits;
         }
-        return std::string(text_.substr(start, position_ - start));
+        if (digits == 0) {
+            out.push_back(text_[position_++]);
+            return;
+        }
+        appendUtf8(out, code);
+        if (!atEnd() && isSpace(peek())) {
+            ++position_; // ends the number
+        }
     }
 
     void skipSpace() {
@@ -452,6 +504,46 @@ std::optional<SelectorList> SelectorList::parse(std::string_view text, std::stri
     std::string localError;
     Parser parser(text, error ? error : &localError);
     return parser.parseList();
+}
+
+SelectorList SelectorList::parseForgiving(std::string_view text, std::vector<std::string>& problems) {
+    SelectorList result;
+    const auto add = [&](std::string_view part) {
+        std::string error;
+        if (std::optional<SelectorList> list = parse(part, &error)) {
+            std::move(list->selectors.begin(), list->selectors.end(), std::back_inserter(result.selectors));
+            return;
+        }
+        while (!part.empty() && isSpace(part.front())) {
+            part.remove_prefix(1);
+        }
+        while (!part.empty() && isSpace(part.back())) {
+            part.remove_suffix(1);
+        }
+        problems.push_back("bad selector \"" + std::string(part) + "\": " + error);
+    };
+    size_t start = 0;
+    int depth = 0;
+    char quote = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '\\') {
+            ++i;
+        } else if (quote != 0) {
+            quote = c == quote ? '\0' : quote;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '(' || c == '[') {
+            ++depth;
+        } else if (c == ')' || c == ']') {
+            --depth;
+        } else if (c == ',' && depth <= 0) {
+            add(text.substr(start, i - start));
+            start = i + 1;
+        }
+    }
+    add(text.substr(start));
+    return result;
 }
 
 } // namespace xgu::css

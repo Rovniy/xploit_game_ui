@@ -862,3 +862,24 @@ TEST_F(StyleEngineTest, AStateReachesOnlyWhatARuleMentions) {
     EXPECT_EQ(styleOf("icon")->color, Color::rgba(1, 1, 1));
     document_->setElementStateProvider(nullptr);
 }
+
+TEST_F(StyleEngineTest, AnUnknownSelectorDoesNotTakeTheRuleWithIt) {
+    load("<div id='d'>x</div>", "*, *::before, *:is(a, b)::after { box-sizing: border-box }"
+                                "::selection { color: #010101 } #d { color: #020202 }");
+    EXPECT_EQ(styleOf("d")->boxSizing, BoxSizing::BorderBox);
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(2, 2, 2));
+    EXPECT_TRUE(warned("left out of the rule: bad selector \"*::before\""));
+    EXPECT_TRUE(warned("rule skipped, bad selector \"::selection\""));
+}
+
+TEST_F(StyleEngineTest, NamesMayBeEscaped) {
+    load("<div id='d' class=\"w-1/2 md:flex 2xl top-[calc(1px)] quote's\">x</div>",
+         ".w-1\\/2 { width: 50% } .md\\:flex { display: flex } .\\32 xl { color: #010101 }"
+         ".top-\\[calc\\(1px\\)\\] { top: 1px } .quote\\'s { left: 2px } #d { right: 3px }");
+    EXPECT_FLOAT_EQ(styleOf("d")->width.value, 50.0f);
+    EXPECT_EQ(styleOf("d")->display, Display::Flex);
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(1, 1, 1));
+    EXPECT_FLOAT_EQ(styleOf("d")->inset[kTop].value, 1.0f);
+    EXPECT_FLOAT_EQ(styleOf("d")->inset[kLeft].value, 2.0f);
+    EXPECT_FLOAT_EQ(styleOf("d")->inset[kRight].value, 3.0f);
+}
