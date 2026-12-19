@@ -7,6 +7,8 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+## [0.11.1] — 2026-12-19
+
 ### Fixed
 
 - `setSelectionRange(0, -1)` selects to the end of the text, as in a browser, and a call
