@@ -219,7 +219,12 @@ bool Runtime::repaintView(ViewId id) {
     if (!views_.resolve(id)) {
         return false;
     }
-    thread_.post([this, id] { requestPaint(id); });
+    thread_.post([this, id] {
+        if (View* view = views_.resolve(id)) {
+            view->invalidateFrame(); // asked for, so it comes even if nothing has changed
+            requestPaint(id);
+        }
+    });
     return true;
 }
 

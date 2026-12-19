@@ -54,6 +54,7 @@ void RenderSystem::shutdownDevice(bool waitIdle) {
     views_.forEach([](ViewId, View& view) {
         if (view.provider() == ProviderKind::D3D12External || view.provider() == ProviderKind::D3D12Copy) {
             view.takeSurface().reset();
+            view.invalidateFrame(); // the texture that comes after the reset is empty
         }
     });
     pendingRetire_.clear();

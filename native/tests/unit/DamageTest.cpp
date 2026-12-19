@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -48,11 +49,44 @@ protected:
         return result;
     }
 
+    std::vector<uint8_t> pixels() {
+        const void* data = nullptr;
+        uint32_t size = 0, width = 0, height = 0;
+        if (!xgu_view_acquire_pixels(view_, &data, &size, &width, &height, nullptr)) {
+            ADD_FAILURE() << "there is no new frame";
+            return {};
+        }
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        std::vector<uint8_t> copy(bytes, bytes + size);
+        xgu_view_release_pixels(view_);
+        return copy;
+    }
+
+    // How many pixels the last change left as they were although they should look
+    // different: what a full repaint still corrects.
+    size_t stalePixels() {
+        xgu_tick(clock_ += 1.0);
+        const std::vector<uint8_t> shown = pixels();
+        EXPECT_EQ(xgu_view_repaint(view_), XGU_OK);
+        const std::vector<uint8_t> correct = pixels();
+        size_t stale = 0;
+        for (size_t i = 0; i + 3 < shown.size() && shown.size() == correct.size(); i += 4) {
+            for (size_t channel = 0; channel < 4; ++channel) {
+                if (std::abs(shown[i + channel] - correct[i + channel]) > 2) {
+                    ++stale;
+                    break;
+                }
+            }
+        }
+        return stale;
+    }
+
     void run(const std::string& javascript) {
         ASSERT_EQ(xgu_view_execute_js(view_, javascript.c_str(), nullptr), XGU_OK);
     }
 
     xgu_view_id view_ = XGU_INVALID_VIEW;
+    double clock_ = 100.0;
 };
 
 } // namespace
@@ -281,4 +315,25 @@ TEST_F(DamageTest, AnAnimationKeepsProducingFrames) {
         xgu_tick(static_cast<double>(i) / 60.0);
     }
     EXPECT_GE(stats().frames_published, before + 20) << "an animation asks for a frame every tick";
+}
+
+TEST_F(DamageTest, ARepaintTheHostAsksForCoversEverything) {
+    load(R"html(<div style="position:absolute;left:0;top:0;width:50px;height:50px;background:#ff0000"></div>)html");
+    xgu_tick(0.0);
+    const uint64_t before = stats().frames_published;
+    ASSERT_EQ(xgu_view_repaint(view_), XGU_OK);
+    EXPECT_EQ(stats().frames_published, before + 1);
+    EXPECT_EQ(stats().damage_width, 200);
+    EXPECT_EQ(stats().damage_height, 200);
+}
+
+TEST_F(DamageTest, TheScrollbarFollowsTheContent) {
+    load(R"html(<div id="list" style="width:100px;height:100px;overflow:auto;background:#ffffff">
+                <div style="height:90px"></div></div>)html");
+    xgu_tick(0.0);
+    run("for (let i = 0; i < 3; ++i) { const row = document.createElement('div'); row.style.height = '30px';"
+        "document.getElementById('list').appendChild(row); }");
+    EXPECT_EQ(stalePixels(), 0u) << "the thumb appears";
+    run("document.getElementById('list').lastChild.style.display = 'none';");
+    EXPECT_EQ(stalePixels(), 0u) << "and grows";
 }
