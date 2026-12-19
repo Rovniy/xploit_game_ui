@@ -51,6 +51,27 @@ bool isLoopbackHost(std::string_view host, uint16_t port) {
     return false;
 }
 
+// A request without an Origin comes from a program, not from a web page. Pages
+// that may connect are the DevTools frontend and what this machine serves.
+bool isAllowedOrigin(std::string_view origin) {
+    const std::string value = lowered(trim(origin));
+    if (value.empty() || value.starts_with("devtools://") || value.starts_with("chrome-devtools://")) {
+        return true;
+    }
+    for (const std::string_view scheme : {"http://", "https://"}) {
+        if (!value.starts_with(scheme)) {
+            continue;
+        }
+        const std::string_view host = std::string_view(value).substr(scheme.size());
+        for (const std::string_view name : {"127.0.0.1", "localhost", "[::1]"}) {
+            if (host.starts_with(name) && (host.size() == name.size() || host[name.size()] == ':')) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 const char* statusText(int status) {
     switch (status) {
     case 200:
@@ -324,6 +345,10 @@ bool DevToolsServer::handleHttp(Client& client) {
     }
     if (!isLoopbackHost(headers["host"], port_)) {
         respond(403, "{\"error\":\"Host must be 127.0.0.1 or localhost\"}");
+        return false;
+    }
+    if (!isAllowedOrigin(headers["origin"])) {
+        respond(403, "{\"error\":\"pages of other sites may not connect\"}");
         return false;
     }
 

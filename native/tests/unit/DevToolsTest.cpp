@@ -152,8 +152,9 @@ public:
         return out;
     }
 
-    bool handshake(uint16_t port, const std::string& path) {
+    bool handshake(uint16_t port, const std::string& path, const std::string& origin = {}) {
         const std::string request = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) +
+                                    (origin.empty() ? "" : "\r\nOrigin: " + origin) +
                                     "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                                     "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
         if (!connect(port, request)) {
@@ -373,6 +374,21 @@ TEST_F(DevToolsTest, DiscoveryListsTheViewAndRefusesForeignHosts) {
     char url[256] = {};
     EXPECT_GT(xgu_view_devtools_url(view_, url, sizeof(url)), 0u);
     EXPECT_NE(std::string(url).find("js_app.html?"), std::string::npos) << url;
+}
+
+TEST_F(DevToolsTest, AWebPageMayNotConnect) {
+    // Any site open in the browser can reach 127.0.0.1, and a WebSocket is not
+    // subject to the same-origin policy: the Origin header is what tells.
+    ASSERT_EQ(xgu_devtools_start(0), XGU_OK);
+    const uint16_t port = xgu_devtools_port();
+    for (const char* origin : {"https://attacker.example", "http://localhost.attacker.example", "null"}) {
+        Client page;
+        EXPECT_FALSE(page.handshake(port, path(), origin)) << origin;
+    }
+    for (const char* origin : {"devtools://devtools", "http://localhost:8080", "http://127.0.0.1"}) {
+        Client devtools;
+        EXPECT_TRUE(devtools.handshake(port, path(), origin)) << origin;
+    }
 }
 
 TEST_F(DevToolsTest, ChromeDevToolsCanEvaluateAndStopAtABreakpoint) {
