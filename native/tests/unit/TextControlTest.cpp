@@ -1,7 +1,7 @@
 // Stage 6: the editing model behind <input> and <textarea>.
 //
-// Offsets here are UTF-16 code units, because that is what skparagraph counts
-// in; the DOM boundary converts to UTF-8.
+// Offsets here are UTF-16 code units, because that is what both skparagraph and
+// JavaScript count in.
 
 #include "dom/Document.h"
 #include "dom/Element.h"
@@ -191,11 +191,92 @@ TEST_F(TextControlTest, TracksWhetherTheValueChangedSinceItWasCommitted) {
     EXPECT_FALSE(field.changedSinceCommit());
 }
 
-TEST_F(TextControlTest, OffsetsConvertBetweenUtf8AndUtf16) {
+TEST_F(TextControlTest, SelectionOffsetsAreThoseOfJavaScript) {
     TextControl& field = control("input");
     // "пр" is two code units and four bytes.
     field.setValue("\xD0\xBF\xD1\x80z");
-    EXPECT_EQ(field.utf16ToUtf8Offset(2), 4u);
-    EXPECT_EQ(field.utf8ToUtf16Offset(4), 2u);
-    EXPECT_EQ(field.utf16ToUtf8Offset(3), 5u);
+    EXPECT_EQ(field.selectionEnd(), 3u);
+    field.setSelection(1, 2);
+    field.insertText(u"_");
+    EXPECT_EQ(field.value(), "\xD0\xBF_z");
+    field.setSelection(50, 60);
+    EXPECT_EQ(field.selectionStart(), 3u) << "beyond the end means the end";
+}
+
+TEST_F(TextControlTest, TheAttributeIsTheDefaultUntilTheValueIsChanged) {
+    TextControl& field = control("input", {{"value", "first"}});
+    element_->setAttribute(Atom("value"), "second");
+    EXPECT_EQ(field.value(), "second");
+    field.insertText(u"!");
+    element_->setAttribute(Atom("value"), "third");
+    EXPECT_EQ(field.value(), "second!") << "what was typed is not thrown away";
+}
+
+TEST_F(TextControlTest, MaxLengthLimitsWhatIsTyped) {
+    TextControl& field = control("input", {{"maxlength", "4"}});
+    field.insertText(u"abc");
+    field.insertText(u"defg");
+    EXPECT_EQ(field.value(), "abcd");
+    EXPECT_FALSE(field.insertText(u"x"));
+    field.setValue("set by a script");
+    EXPECT_EQ(field.value(), "set by a script") << "a script may go beyond it, as in a browser";
+}
+
+TEST_F(TextControlTest, WordsAreMovedOverAndDeleted) {
+    TextControl& field = control("input");
+    field.setValue("one two  three");
+    field.moveWordLeft(false);
+    EXPECT_EQ(field.caret(), 9u);
+    field.moveWordLeft(false);
+    EXPECT_EQ(field.caret(), 4u);
+    EXPECT_TRUE(field.deleteWordForward());
+    EXPECT_EQ(field.value().substr(0, 4), "one ");
+    EXPECT_NE(field.value().find("three"), std::string::npos) << field.value();
+    field.moveToEnd(false);
+    EXPECT_TRUE(field.deleteWordBackward());
+    EXPECT_EQ(field.value().find("three"), std::string::npos) << field.value();
+}
+
+TEST_F(TextControlTest, AWordIsSelectedAroundTheCaret) {
+    TextControl& field = control("input");
+    field.setValue("health potion");
+    field.selectWordAt(9);
+    EXPECT_EQ(field.selectionStart(), 7u);
+    EXPECT_EQ(field.selectionEnd(), 13u);
+}
+
+TEST_F(TextControlTest, WhatIsDrawnAsOneCharacterMovesAndDeletesAsOne) {
+    const char16_t* const characters[] = {
+        u"\xD83D\xDC68\x200D\xD83D\xDC69\x200D\xD83D\xDC67", // a family, joined
+        u"\xD83D\xDC4D\xD83C\xDFFD",                         // a thumb with a skin tone
+        u"\x2764\xFE0F",                                     // a heart, as an emoji
+        u"\xD83C\xDDE9\xD83C\xDDEA",                         // a flag
+    };
+    for (const char16_t* character : characters) {
+        TextControl& field = control("input");
+        field.insertText(std::u16string(u"a") + character + character + u"b");
+        const size_t length = std::u16string(character).size();
+        field.moveToEnd(false);
+        field.moveLeft(false);
+        field.moveLeft(false);
+        EXPECT_EQ(field.caret(), 1 + length);
+        field.moveRight(false);
+        EXPECT_EQ(field.caret(), 1 + 2 * length);
+        field.deleteBackward();
+        EXPECT_EQ(field.text(), std::u16string(u"a") + character + u"b");
+        field.moveToStart(false);
+        field.moveRight(false);
+        field.deleteForward();
+        EXPECT_EQ(field.value(), "ab");
+    }
+}
+
+TEST_F(TextControlTest, AnAccentIsDeletedBeforeItsLetter) {
+    TextControl& field = control("input");
+    field.insertText(u"xe\x0301");
+    field.moveLeft(false);
+    EXPECT_EQ(field.caret(), 1u) << "the caret does not stand between them";
+    field.moveToEnd(false);
+    field.deleteBackward();
+    EXPECT_EQ(field.value(), "xe");
 }

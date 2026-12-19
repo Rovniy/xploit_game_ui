@@ -1209,13 +1209,13 @@ void valueSetter(v8::Local<v8::Name>, v8::Local<v8::Value> value, const v8::Prop
 
 void selectionStartGetter(v8::Local<v8::Name>, const v8::PropertyCallbackInfo<v8::Value>& info) {
     if (dom::TextControl* control = receiverControl(info)) {
-        info.GetReturnValue().Set(static_cast<uint32_t>(control->utf16ToUtf8Offset(control->selectionStart())));
+        info.GetReturnValue().Set(static_cast<uint32_t>(control->selectionStart()));
     }
 }
 
 void selectionEndGetter(v8::Local<v8::Name>, const v8::PropertyCallbackInfo<v8::Value>& info) {
     if (dom::TextControl* control = receiverControl(info)) {
-        info.GetReturnValue().Set(static_cast<uint32_t>(control->utf16ToUtf8Offset(control->selectionEnd())));
+        info.GetReturnValue().Set(static_cast<uint32_t>(control->selectionEnd()));
     }
 }
 
@@ -1228,7 +1228,7 @@ void setSelectionRangeCallback(const v8::FunctionCallbackInfo<v8::Value>& info) 
     dom::TextControl& control = element->ensureTextControl();
     const auto start = static_cast<size_t>(std::max<int64_t>(0, info[0]->IntegerValue(context).FromMaybe(0)));
     const auto end = static_cast<size_t>(std::max<int64_t>(0, info[1]->IntegerValue(context).FromMaybe(0)));
-    control.setSelection(control.utf8ToUtf16Offset(start), control.utf8ToUtf16Offset(end));
+    control.setSelection(start, end);
     element->markDirty(dom::kDirtyPaintSelf);
 }
 

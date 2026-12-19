@@ -117,6 +117,7 @@ add_library(xgu_dom STATIC
     src/dom/Event.cpp
     src/dom/EventTarget.cpp
     src/dom/TextControl.cpp
+    src/dom/FormControls.cpp
     src/dom/Serializer.cpp
     src/html/HtmlTags.cpp
     src/html/LexborHtmlParser.cpp

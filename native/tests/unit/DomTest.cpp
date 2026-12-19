@@ -1,5 +1,6 @@
 #include "dom/Document.h"
 #include "dom/Element.h"
+#include "dom/FormControls.h"
 #include "dom/Node.h"
 #include "dom/Serializer.h"
 
@@ -216,4 +217,21 @@ TEST(Dom, GetElementsByTagAndClass) {
     EXPECT_EQ(document->getElementsByTagName("div").size(), 1u);
     EXPECT_EQ(document->getElementsByClassName("x").size(), 1u);
     EXPECT_EQ(document->getElementsByClassName("nope").size(), 0u);
+}
+
+TEST(Dom, ALabelKnowsItsControl) {
+    RefPtr<Document> document = makeTree();
+    RefPtr<Element> label = document->createElement("label");
+    RefPtr<Element> inner = document->createElement("input");
+    RefPtr<Element> named = document->createElement("textarea");
+    named->setAttribute(Atom("id"), "named");
+    document->body()->appendChild(*label);
+    document->body()->appendChild(*named);
+    EXPECT_EQ(labelledControl(*label), nullptr);
+    label->appendChild(*inner);
+    EXPECT_EQ(labelledControl(*label), inner.get());
+    label->setAttribute(Atom("for"), "named");
+    EXPECT_EQ(labelledControl(*label), named.get());
+    label->setAttribute(Atom("for"), "missing");
+    EXPECT_EQ(labelledControl(*label), nullptr);
 }
