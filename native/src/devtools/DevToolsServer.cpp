@@ -15,12 +15,17 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <utility>
 #include <vector>
 
 namespace xgu::devtools {
 namespace {
 
 constexpr size_t kMaxHttpHeaderBytes = 16 * 1024;
+// A client this far behind is not reading any more. Generous, because one heap
+// snapshot or the source of a large bundle is many megabytes.
+constexpr size_t kMaxQueuedBytes = 256u * 1024u * 1024u;
 
 std::string lowered(std::string_view text) {
     std::string out(text);
@@ -72,6 +77,26 @@ bool isAllowedOrigin(std::string_view origin) {
     return false;
 }
 
+uintptr_t makeWakeSocket() {
+    const SOCKET wake = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (wake == INVALID_SOCKET) {
+        return INVALID_SOCKET;
+    }
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int length = sizeof(address);
+    u_long nonBlocking = 1;
+    if (::bind(wake, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR ||
+        getsockname(wake, reinterpret_cast<sockaddr*>(&address), &length) == SOCKET_ERROR ||
+        ::connect(wake, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR ||
+        ioctlsocket(wake, FIONBIO, &nonBlocking) == SOCKET_ERROR) {
+        closesocket(wake);
+        return INVALID_SOCKET;
+    }
+    return wake;
+}
+
 const char* statusText(int status) {
     switch (status) {
     case 200:
@@ -90,16 +115,23 @@ const char* statusText(int status) {
 } // namespace
 
 struct DevToolsServer::Client {
+    // --- server thread ---
     ConnectionId id = 0;
     SOCKET socket = INVALID_SOCKET;
-    std::mutex sendMutex;
     std::string http;
     FrameDecoder frames;
     std::atomic<bool> webSocket{false};
-    std::atomic<bool> closing{false};
+
+    // --- any thread, under sendMutex ---
+    std::mutex sendMutex;
+    std::string outbound;
+    size_t sent = 0;         // how much of `outbound` is on its way already
+    bool closing = false;    // nothing more is queued; the client goes once this is sent
+    bool overflowed = false; // too far behind: the client goes now
 };
 
-DevToolsServer::DevToolsServer(DevToolsHub& hub) : hub_(hub), listenSocket_(INVALID_SOCKET) {}
+DevToolsServer::DevToolsServer(DevToolsHub& hub)
+    : hub_(hub), listenSocket_(INVALID_SOCKET), wakeSocket_(INVALID_SOCKET) {}
 
 DevToolsServer::~DevToolsServer() { stop(); }
 
@@ -141,6 +173,7 @@ bool DevToolsServer::start(uint16_t port) {
     getsockname(listener, reinterpret_cast<sockaddr*>(&bound), &length);
     port_ = ntohs(bound.sin_port);
     listenSocket_ = static_cast<uintptr_t>(listener);
+    wakeSocket_ = makeWakeSocket(); // without one, select()'s timeout has to do
     stopRequested_.store(false, std::memory_order_release);
     running_.store(true, std::memory_order_release);
     thread_ = std::thread([this] { loop(); });
@@ -152,6 +185,7 @@ void DevToolsServer::stop() {
         return;
     }
     stopRequested_.store(true, std::memory_order_release);
+    wake();
     if (thread_.joinable()) {
         thread_.join();
     }
@@ -169,67 +203,130 @@ std::shared_ptr<DevToolsServer::Client> DevToolsServer::find(ConnectionId connec
     return it == clients_.end() ? nullptr : it->second;
 }
 
-void DevToolsServer::writeRaw(Client& client, std::string_view bytes) {
-    std::lock_guard lock(client.sendMutex);
-    if (client.closing.load(std::memory_order_acquire)) {
-        return;
+void DevToolsServer::wake() {
+    // Closed only after the server thread has ended and nobody sends any more.
+    std::lock_guard lock(clientsMutex_);
+    if (wakeSocket_ != INVALID_SOCKET) {
+        ::send(static_cast<SOCKET>(wakeSocket_), "", 1, 0);
     }
-    while (!bytes.empty()) {
-        const int chunk = static_cast<int>(std::min<size_t>(bytes.size(), 1u << 20));
-        const int sent = ::send(client.socket, bytes.data(), chunk, 0);
-        if (sent == SOCKET_ERROR || sent <= 0) {
-            // The reader notices the dead socket and cleans up.
-            client.closing.store(true, std::memory_order_release);
-            shutdown(client.socket, SD_BOTH);
+}
+
+void DevToolsServer::queue(Client& client, std::string_view bytes, bool last) {
+    {
+        std::lock_guard lock(client.sendMutex);
+        if (client.closing || client.overflowed) {
             return;
         }
-        bytes.remove_prefix(static_cast<size_t>(sent));
+        if (client.outbound.size() - client.sent + bytes.size() > kMaxQueuedBytes) {
+            client.overflowed = true;
+            client.outbound.clear();
+            client.sent = 0;
+        } else {
+            client.outbound.append(bytes);
+            client.closing = last;
+        }
     }
+    wake();
+}
+
+bool DevToolsServer::flush(Client& client) {
+    std::lock_guard lock(client.sendMutex);
+    if (client.overflowed) {
+        XGU_LOG_WARNING("DevTools: a client stopped reading and was disconnected");
+        return false;
+    }
+    while (client.sent < client.outbound.size()) {
+        const int chunk = static_cast<int>(std::min<size_t>(client.outbound.size() - client.sent, 1u << 20));
+        const int sent = ::send(client.socket, client.outbound.data() + client.sent, chunk, 0);
+        if (sent == SOCKET_ERROR) {
+            return WSAGetLastError() == WSAEWOULDBLOCK; // the rest goes when the client has read some
+        }
+        client.sent += static_cast<size_t>(sent);
+    }
+    client.outbound.clear();
+    client.sent = 0;
+    return !client.closing;
 }
 
 void DevToolsServer::send(ConnectionId connection, std::string_view text) {
     if (const std::shared_ptr<Client> client = find(connection); client && client->webSocket) {
-        writeRaw(*client, encodeFrame(Opcode::Text, text));
+        queue(*client, encodeFrame(Opcode::Text, text));
     }
 }
 
 void DevToolsServer::close(ConnectionId connection) {
     if (const std::shared_ptr<Client> client = find(connection)) {
-        writeRaw(*client, encodeFrame(Opcode::Close, {}));
-        client->closing.store(true, std::memory_order_release);
-        shutdown(client->socket, SD_BOTH); // wakes the reader, which drops the client
+        queue(*client, encodeFrame(Opcode::Close, {}), true);
+    }
+}
+
+void DevToolsServer::drop(const std::shared_ptr<Client>& client) {
+    {
+        std::lock_guard lock(client->sendMutex);
+        client->closing = true;
+        client->outbound.clear();
+        client->sent = 0;
+    }
+    // Graceful: what was sent just before (an error response, a close frame)
+    // still reaches the other side, where an abortive close could discard it.
+    shutdown(client->socket, SD_SEND);
+    closesocket(client->socket);
+    {
+        std::lock_guard lock(clientsMutex_);
+        clients_.erase(client->id);
+    }
+    if (client->webSocket) {
+        hub_.closeConnection(client->id);
     }
 }
 
 void DevToolsServer::loop() {
     const auto listener = static_cast<SOCKET>(listenSocket_);
+    const auto wakeUp = static_cast<SOCKET>(wakeSocket_);
     std::vector<char> buffer(64 * 1024);
     while (!stopRequested_.load(std::memory_order_acquire)) {
         fd_set readable;
+        fd_set writable;
         FD_ZERO(&readable);
+        FD_ZERO(&writable);
         FD_SET(listener, &readable);
+        size_t watched = 1;
+        if (wakeUp != INVALID_SOCKET) {
+            FD_SET(wakeUp, &readable);
+            ++watched;
+        }
         std::vector<std::shared_ptr<Client>> snapshot;
         {
             std::lock_guard lock(clientsMutex_);
             for (const auto& [id, client] : clients_) {
-                if (snapshot.size() + 1 >= FD_SETSIZE) {
+                if (snapshot.size() + watched >= FD_SETSIZE) {
                     break;
                 }
                 snapshot.push_back(client);
                 FD_SET(client->socket, &readable);
+                std::lock_guard sendLock(client->sendMutex);
+                if (client->closing || client->overflowed || client->sent < client->outbound.size()) {
+                    FD_SET(client->socket, &writable);
+                }
             }
         }
-        // A short timeout keeps stop() responsive without a wake-up socket.
+        // The timeout only matters when there is no wake-up socket.
         timeval timeout{0, 100 * 1000};
-        const int ready = select(0, &readable, nullptr, nullptr, &timeout);
+        const int ready = select(0, &readable, &writable, nullptr, &timeout);
         if (ready == SOCKET_ERROR) {
             continue;
+        }
+        if (wakeUp != INVALID_SOCKET && FD_ISSET(wakeUp, &readable)) {
+            while (recv(wakeUp, buffer.data(), static_cast<int>(buffer.size()), 0) > 0) {
+            }
         }
         if (FD_ISSET(listener, &readable)) {
             SOCKET accepted = accept(listener, nullptr, nullptr);
             if (accepted != INVALID_SOCKET) {
                 BOOL noDelay = TRUE;
                 setsockopt(accepted, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
+                u_long nonBlocking = 1;
+                ioctlsocket(accepted, FIONBIO, &nonBlocking);
                 auto client = std::make_shared<Client>();
                 client->socket = accepted;
                 std::lock_guard lock(clientsMutex_);
@@ -238,57 +335,55 @@ void DevToolsServer::loop() {
             }
         }
         for (const std::shared_ptr<Client>& client : snapshot) {
-            if (!FD_ISSET(client->socket, &readable)) {
-                continue;
-            }
-            const int received = recv(client->socket, buffer.data(), static_cast<int>(buffer.size()), 0);
-            bool keep = received > 0;
-            if (keep) {
-                if (client->webSocket) {
-                    client->frames.append(buffer.data(), static_cast<size_t>(received));
+            bool keep = true;
+            if (FD_ISSET(client->socket, &readable)) {
+                const int received = recv(client->socket, buffer.data(), static_cast<int>(buffer.size()), 0);
+                if (received > 0) {
+                    if (client->webSocket) {
+                        client->frames.append(buffer.data(), static_cast<size_t>(received));
+                    } else {
+                        client->http.append(buffer.data(), static_cast<size_t>(received));
+                    }
+                    keep = onReadable(*client);
                 } else {
-                    client->http.append(buffer.data(), static_cast<size_t>(received));
+                    keep = received == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK;
                 }
-                keep = onReadable(*client);
             }
-            if (!keep) {
-                {
-                    std::lock_guard lock(client->sendMutex);
-                    client->closing.store(true, std::memory_order_release);
-                    closesocket(client->socket);
-                }
-                {
-                    std::lock_guard lock(clientsMutex_);
-                    clients_.erase(client->id);
-                }
-                if (client->webSocket) {
-                    hub_.closeConnection(client->id);
-                }
+            // Also what this very message was answered with, without another round.
+            if (!keep || !flush(*client)) {
+                drop(client);
             }
         }
     }
 
     // Shutting down: every client goes, and the hub hears about each session.
-    std::map<ConnectionId, std::shared_ptr<Client>> remaining;
+    std::vector<std::shared_ptr<Client>> remaining;
     {
         std::lock_guard lock(clientsMutex_);
-        remaining.swap(clients_);
+        for (const auto& [id, client] : clients_) {
+            remaining.push_back(client);
+        }
     }
-    for (auto& [id, client] : remaining) {
-        {
-            std::lock_guard lock(client->sendMutex);
-            client->closing.store(true, std::memory_order_release);
-            closesocket(client->socket);
-        }
-        if (client->webSocket) {
-            hub_.closeConnection(id);
-        }
+    for (const std::shared_ptr<Client>& client : remaining) {
+        drop(client);
     }
     closesocket(listener);
     listenSocket_ = INVALID_SOCKET;
+    std::lock_guard lock(clientsMutex_);
+    if (wakeUp != INVALID_SOCKET) {
+        closesocket(wakeUp);
+        wakeSocket_ = INVALID_SOCKET;
+    }
 }
 
 bool DevToolsServer::onReadable(Client& client) {
+    {
+        std::lock_guard lock(client.sendMutex);
+        if (client.closing) {
+            client.http.clear();
+            return true; // it has its last answer; only wait for that to go out
+        }
+    }
     if (!client.webSocket) {
         return handleHttp(client);
     }
@@ -332,42 +427,39 @@ bool DevToolsServer::handleHttp(Client& client) {
         position = next + 2;
     }
 
+    // Answers and ends the connection.
     const auto respond = [&](int status, const std::string& body) {
         std::string response = "HTTP/1.1 " + std::to_string(status) + " " + statusText(status) +
                                "\r\nContent-Type: application/json; charset=UTF-8\r\nContent-Length: " +
                                std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
-        writeRaw(client, response);
+        queue(client, response, true);
+        return true;
     };
 
     if (method != "GET") {
-        respond(400, "{}");
-        return false;
+        return respond(400, "{}");
     }
     if (!isLoopbackHost(headers["host"], port_)) {
-        respond(403, "{\"error\":\"Host must be 127.0.0.1 or localhost\"}");
-        return false;
+        return respond(403, "{\"error\":\"Host must be 127.0.0.1 or localhost\"}");
     }
     if (!isAllowedOrigin(headers["origin"])) {
-        respond(403, "{\"error\":\"pages of other sites may not connect\"}");
-        return false;
+        return respond(403, "{\"error\":\"pages of other sites may not connect\"}");
     }
 
     const bool upgrade = lowered(headers["upgrade"]) == "websocket";
     if (!upgrade) {
         int status = 404;
         const std::string body = hub_.httpResponse(path, status);
-        respond(status, body);
-        return false; // Connection: close
+        return respond(status, body);
     }
 
     const std::string key = headers["sec-websocket-key"];
     if (key.empty() || !hub_.hasTarget(path)) {
-        respond(404, "{\"error\":\"no such target\"}");
-        return false;
+        return respond(404, "{\"error\":\"no such target\"}");
     }
-    writeRaw(client, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                     "Sec-WebSocket-Accept: " +
-                         webSocketAccept(key) + "\r\n\r\n");
+    queue(client, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                  "Sec-WebSocket-Accept: " +
+                      webSocketAccept(key) + "\r\n\r\n");
     // Only now may the session talk: its first message has to follow the 101.
     client.webSocket.store(true, std::memory_order_release);
     if (!hub_.openConnection(client.id, path)) {
@@ -397,11 +489,11 @@ bool DevToolsServer::handleFrames(Client& client) {
             hub_.receive(client.id, std::move(payload));
             break;
         case Opcode::Ping:
-            writeRaw(client, encodeFrame(Opcode::Pong, payload));
+            queue(client, encodeFrame(Opcode::Pong, payload));
             break;
         case Opcode::Close:
-            writeRaw(client, encodeFrame(Opcode::Close, {}));
-            return false;
+            queue(client, encodeFrame(Opcode::Close, {}), true);
+            return true;
         default:
             break; // binary and pong frames carry nothing for us
         }

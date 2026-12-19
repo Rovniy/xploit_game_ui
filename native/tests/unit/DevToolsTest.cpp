@@ -402,6 +402,26 @@ TEST_F(DevToolsTest, ATargetThatCannotExistIsNotFound) {
     EXPECT_TRUE(client.handshake(port, path())) << "the server is still there";
 }
 
+TEST_F(DevToolsTest, AClientThatDoesNotReadHoldsNobodyUp) {
+    ASSERT_EQ(xgu_devtools_start(0), XGU_OK);
+    const uint16_t port = xgu_devtools_port();
+    Client stuck;
+    ASSERT_TRUE(stuck.handshake(port, path()));
+    ASSERT_TRUE(stuck.sendText(
+        R"json({"id":1,"method":"Runtime.evaluate","params":{"expression":"'x'.repeat(30000000)"}})json"));
+    pump();
+
+    Client other;
+    ASSERT_TRUE(other.handshake(port, path()));
+    ASSERT_TRUE(other.sendText(R"({"id":2,"method":"Runtime.evaluate","params":{"expression":"answer"}})"));
+    pump();
+    EXPECT_NE(other.waitFor("\"id\":2").find("\"value\":42"), std::string::npos);
+
+    const auto before = std::chrono::steady_clock::now();
+    xgu_devtools_stop();
+    EXPECT_LT(std::chrono::steady_clock::now() - before, std::chrono::seconds(2));
+}
+
 TEST_F(DevToolsTest, ChromeDevToolsCanEvaluateAndStopAtABreakpoint) {
     ASSERT_EQ(xgu_devtools_start(0), XGU_OK);
     const uint16_t port = xgu_devtools_port();
