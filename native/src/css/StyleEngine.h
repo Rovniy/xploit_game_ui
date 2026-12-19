@@ -21,13 +21,16 @@ struct SelectorFeatures {
     std::unordered_set<Atom> ids;
     std::unordered_set<Atom> attributes;
     uint8_t states = 0; // dom::Element::State bits
-    // A pseudo-class that depends on the position among the siblings, or on
-    // having children at all.
-    bool structural = false;
+    // How the place among the siblings counts, or having children at all.
+    enum Placement : uint8_t {
+        kFirst = 1 << 0,     // :first-child and :only-child
+        kLast = 1 << 1,      // :last-child and :only-child
+        kFromStart = 1 << 2, // :nth-child, :first-of-type: everything before counts
+        kFromEnd = 1 << 3,   // :nth-last-child, :last-of-type: everything after does
+        kEmpty = 1 << 4,
+    };
+    uint8_t placement = 0;
 
-    bool empty() const {
-        return classes.empty() && ids.empty() && attributes.empty() && states == 0 && !structural;
-    }
     // True when the change touches something recorded here.
     bool reacts(const dom::Element& element, const dom::AttributeChange& change) const;
 };
@@ -51,8 +54,25 @@ public:
     const SelectorFeatures& onSubject() const { return subject_; }
     const SelectorFeatures& onAncestors() const { return ancestors_; }
     const SelectorFeatures& onSiblings() const { return siblings_; }
+    // Some rule has a "+" or a "~", even if it names nothing, as "* + *".
+    bool hasSiblingRules() const { return siblingRules_; }
+
+    // Whether a change of these states of the element can style something below it,
+    // or after it. Pressing a button makes everything around it :active too, so
+    // looking at the states alone would restyle the page for any such rule.
+    bool stateReachesDescendants(const dom::Element& element, uint8_t changed) const;
+    bool stateReachesSiblings(const dom::Element& element, uint8_t changed) const;
 
 private:
+    // A compound that looks at states, and what else it asks of the element.
+    struct StateCompound {
+        Atom tagName;
+        Atom id;
+        std::vector<Atom> classes;
+        uint8_t states = 0;
+
+        bool concerns(const dom::Element& element, uint8_t changed) const;
+    };
     void note(const Selector& selector, SelectorFeatures& rightmost);
     void note(const CompoundSelector& compound, SelectorFeatures& features);
 
@@ -64,6 +84,9 @@ private:
     SelectorFeatures subject_;
     SelectorFeatures ancestors_;
     SelectorFeatures siblings_;
+    std::vector<StateCompound> ancestorStates_;
+    std::vector<StateCompound> siblingStates_;
+    bool siblingRules_ = false;
 };
 
 // Owns the stylesheets of one document and resolves computed styles.
@@ -129,8 +152,11 @@ private:
         Subtree, // a selector or a unit everything below may depend on changed
     };
     void recalcSubtree(dom::Element& element, const ComputedStyle& parentStyle, Recalc recalc);
-    // Marks what a child list change means for the neighbours and the parent.
-    void childListChanged(dom::Node& parent, dom::Node* previous, dom::Node* next);
+    // Marks what an element that came or went between these two means for them
+    // and the others around it.
+    void placesChanged(dom::Node& parent, dom::Node* previous, dom::Node* next);
+    // Marks what depends on whether `parent` is :empty.
+    void contentChanged(dom::Node& parent);
     // Drops the styles and the running animations below an element that stopped
     // being displayed.
     void dropStylesBelow(dom::Element& element);

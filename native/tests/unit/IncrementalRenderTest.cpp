@@ -270,6 +270,17 @@ std::string firstMissed(const SkBitmap& before, const SkBitmap& after, const SkI
     return {};
 }
 
+// Reads the states off the elements, as the input router does.
+class ElementStates final : public css::ElementStateProvider {
+public:
+    bool isHovered(const dom::Element& element) const override { return element.hasState(dom::Element::kStateHover); }
+    bool isActive(const dom::Element& element) const override { return element.hasState(dom::Element::kStateActive); }
+    bool isFocused(const dom::Element& element) const override { return element.hasState(dom::Element::kStateFocus); }
+    bool isFocusWithin(const dom::Element& element) const override {
+        return element.hasState(dom::Element::kStateFocus | dom::Element::kStateFocusWithin);
+    }
+};
+
 class IncrementalRenderTest : public ::testing::TestWithParam<unsigned> {};
 
 } // namespace
@@ -322,6 +333,73 @@ TEST_P(IncrementalRenderTest, TheDamageCoversEveryPixelThatChanged) {
         treeBefore = describe(page);
 
         history += std::to_string(step) + ": " + mutate(*page.document, random) + "\n";
+    }
+}
+
+TEST_P(IncrementalRenderTest, SelectorsMatchAPageBuiltFromScratch) {
+    // Each rule sets a property of its own, so that none can hide another.
+    constexpr const char* kRules[] = {
+        "* + p", "p + span", "div ~ b", ".big + *", "span:only-child", "p:last-child ~ b", "div:empty",
+        "span:empty + *", ":empty ~ p", "b:first-child:nth-last-child(n+3) ~ *", "div:first-child > span",
+        "p:nth-child(2n) b", "div:last-of-type span", ".pad:hover b", "div:active > *", ".sel:hover ~ span",
+        "div:not(:last-child)", ":is(p:hover, .big) b", "span:not(:empty)", ":nth-last-child(2) b"};
+    constexpr const char* kProperties[] = {
+        "margin-left", "margin-right", "margin-top", "margin-bottom", "padding-left", "padding-right", "padding-top",
+        "padding-bottom", "left", "right", "top", "bottom", "width", "height", "min-width", "min-height", "max-width",
+        "max-height", "row-gap", "column-gap"};
+    static_assert(std::size(kRules) == std::size(kProperties));
+    std::string sheet;
+    for (size_t i = 0; i < std::size(kRules); ++i) {
+        sheet += std::string(kRules[i]) + " { " + kProperties[i] + ": " + std::to_string(i + 3) + "px }\n";
+    }
+    const auto edges = [](const css::ComputedStyle& style) {
+        std::ostringstream out;
+        for (const auto* sides : {&style.margin, &style.padding, &style.inset}) {
+            for (const css::Length& side : *sides) {
+                out << side.value << (side.isAuto() ? "a " : " ");
+            }
+        }
+        for (const css::Length& size : {style.width, style.height, style.minWidth, style.minHeight, style.maxWidth,
+                                        style.maxHeight, style.rowGap, style.columnGap}) {
+            out << size.value << ' ';
+        }
+        return out.str();
+    };
+
+    std::mt19937 random(GetParam() + 2000);
+    RefPtr<dom::Document> document = parse(kStart);
+    const ElementStates states;
+    document->setElementStateProvider(&states);
+    css::StyleEngine engine(*document);
+    engine.addStyleSheet(sheet);
+    engine.recalcStyles(kWidth, kHeight);
+    std::string history;
+    for (int step = 0; step < 80; ++step) {
+        std::vector<dom::Element*> elements;
+        collectElements(*document->body(), elements);
+        if (!elements.empty() && random() % 3 == 0) {
+            dom::Element& target = *elements[random() % elements.size()];
+            const uint8_t state = random() % 2 ? dom::Element::kStateHover : dom::Element::kStateActive;
+            target.setState(state, !target.hasState(state));
+            history += std::to_string(step) + ": state of " + target.tagName().string() + "\n";
+        } else {
+            history += std::to_string(step) + ": " + mutate(*document, random) + "\n";
+        }
+        engine.recalcStyles(kWidth, kHeight);
+
+        std::vector<std::string> incremental;
+        elements.clear();
+        collectElements(*document->body(), elements);
+        for (const dom::Element* element : elements) {
+            incremental.push_back(element->computedStyle() ? edges(*element->computedStyle()) : "none");
+        }
+        engine.invalidateAll();
+        engine.recalcStyles(kWidth, kHeight);
+        for (size_t i = 0; i < elements.size(); ++i) {
+            const css::ComputedStyle* style = elements[i]->computedStyle();
+            ASSERT_EQ(incremental[i], style ? edges(*style) : "none")
+                << "element " << i << ", " << elements[i]->outerHTML() << " after\n" << history;
+        }
     }
 }
 

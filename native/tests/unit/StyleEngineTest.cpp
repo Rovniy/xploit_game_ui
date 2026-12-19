@@ -35,6 +35,17 @@ private:
     std::string root_;
 };
 
+// Reads the states off the elements, as the input router does.
+class ElementStates final : public css::ElementStateProvider {
+public:
+    bool isHovered(const dom::Element& element) const override { return element.hasState(dom::Element::kStateHover); }
+    bool isActive(const dom::Element& element) const override { return element.hasState(dom::Element::kStateActive); }
+    bool isFocused(const dom::Element& element) const override { return element.hasState(dom::Element::kStateFocus); }
+    bool isFocusWithin(const dom::Element& element) const override {
+        return element.hasState(dom::Element::kStateFocus | dom::Element::kStateFocusWithin);
+    }
+};
+
 class StyleEngineTest : public ::testing::Test {
 protected:
     void load(std::string_view html, std::string_view css = {}) {
@@ -801,4 +812,53 @@ TEST_F(StyleEngineTest, TransitionsAndAnimationsReportTheirEnd) {
     EXPECT_FALSE(engine_->hasRunningAnimations());
     at(3.0);
     EXPECT_TRUE(engine_->takeAnimationEvents().empty()) << "each is reported once";
+}
+
+TEST_F(StyleEngineTest, NeighboursFollowEachOther) {
+    load("<ul id='u'><li id='a'>a</li></ul>", "li + li { color: #010101 } li:only-child { color: #020202 }");
+    RefPtr<dom::Element> first = document_->createElement("li");
+    element("u")->insertBefore(*first, element("a"));
+    recalc();
+    EXPECT_EQ(styleOf("a")->color, Color::rgba(1, 1, 1));
+    element("u")->removeChild(*first);
+    recalc();
+    EXPECT_EQ(styleOf("a")->color, Color::rgba(2, 2, 2));
+}
+
+TEST_F(StyleEngineTest, EmptyFollowsTheText) {
+    load("<p id='p'></p><b id='next'>x</b><i>y</i>",
+         "p:empty { color: #010101 } p:empty ~ b { color: #020202 }");
+    RefPtr<dom::Text> text = document_->createTextNode("");
+    element("p")->appendChild(*text);
+    recalc();
+    EXPECT_EQ(styleOf("p")->color, Color::rgba(1, 1, 1));
+    text->setData("now");
+    recalc();
+    EXPECT_NE(styleOf("p")->color, Color::rgba(1, 1, 1));
+    EXPECT_NE(styleOf("next")->color, Color::rgba(2, 2, 2));
+    text->setData("");
+    recalc();
+    EXPECT_EQ(styleOf("next")->color, Color::rgba(2, 2, 2));
+}
+
+TEST_F(StyleEngineTest, AppendingARowLeavesTheOthersAlone) {
+    load("<ul id='u'><li id='a'>a</li><li id='b'>b</li></ul>",
+         "li:nth-child(odd) { color: #010101 } li:first-child { top: 0 } li:last-child { left: 0 }");
+    element("u")->appendChild(*document_->createElement("li"));
+    EXPECT_EQ(element("a")->dirtyBits() & dom::kDirtyStyleMask, 0);
+    EXPECT_NE(element("b")->dirtyBits() & dom::kDirtyStyleSelf, 0) << "it was the last one";
+}
+
+TEST_F(StyleEngineTest, AStateReachesOnlyWhatARuleMentions) {
+    load("<div id='page'><p id='button' class='button'><b id='icon'>x</b></p></div>",
+         ".button:active b { color: #010101 }");
+    const ElementStates states;
+    document_->setElementStateProvider(&states);
+    element("page")->setState(dom::Element::kStateActive, true);
+    EXPECT_EQ(element("page")->dirtyBits() & dom::kDirtyStyleSubtree, 0);
+    element("button")->setState(dom::Element::kStateActive, true);
+    EXPECT_NE(element("button")->dirtyBits() & dom::kDirtyStyleSubtree, 0);
+    recalc();
+    EXPECT_EQ(styleOf("icon")->color, Color::rgba(1, 1, 1));
+    document_->setElementStateProvider(nullptr);
 }
