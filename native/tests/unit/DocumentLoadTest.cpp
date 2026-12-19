@@ -444,3 +444,41 @@ TEST_F(DocumentLoadTest, AThemeSwitchWritesTheHrefOfALink) {
     EXPECT_TRUE(logContains("stylesheet true night.css"));
     EXPECT_TRUE(logContains("width 20"));
 }
+
+TEST_F(DocumentLoadTest, AScriptThatAScriptInsertsRuns) {
+    write("UI/Menu/chunk.js", "console.log('chunk ran'); window.chunk = 1;");
+    write("UI/Menu/late.js", "console.log('late ran');");
+    write("UI/Menu/index.html", R"(<body><script>
+        const load = (src, done) => {
+          const script = document.createElement('script');
+          script.src = src;
+          script.onload = () => console.log(src, 'loaded', done());
+          script.onerror = () => console.log(src, 'failed');
+          document.head.appendChild(script);
+        };
+        load('chunk.js', () => window.chunk);
+        load('missing.js', () => 0);
+        window.addEventListener('load', () => console.log('page loaded', window.chunk));
+        document.body.insertAdjacentHTML('beforeend', '<script>console.log("from markup")<' + '/script>');
+      </script></body>)");
+    const xgu_view_id view = createView();
+    ASSERT_EQ(xgu_view_load(view, "UI/Menu/index.html"), XGU_OK);
+    EXPECT_EQ(countLogged("chunk ran"), 1);
+    EXPECT_TRUE(logContains("chunk.js loaded 1"));
+    EXPECT_TRUE(logContains("missing.js failed"));
+    EXPECT_TRUE(logContains("page loaded 1")) << "load waits for it";
+    EXPECT_FALSE(logContains("from markup"));
+
+    ASSERT_EQ(xgu_view_execute_js(view, "load('late.js', () => 2);"
+                                        "const inline = document.createElement('script');"
+                                        "inline.text = \"console.log('inline ran')\";"
+                                        "document.body.appendChild(inline);", nullptr), XGU_OK);
+    xgu_tick(0.1);
+    EXPECT_TRUE(logContains("late.js loaded 2"));
+    EXPECT_TRUE(logContains("inline ran"));
+    // Moving it does not run it again, nor does a copy.
+    ASSERT_EQ(xgu_view_execute_js(view, "document.head.appendChild(inline);"
+                                        "document.body.appendChild(inline.cloneNode(true));", nullptr), XGU_OK);
+    xgu_tick(0.2);
+    EXPECT_EQ(countLogged("inline ran"), 1);
+}

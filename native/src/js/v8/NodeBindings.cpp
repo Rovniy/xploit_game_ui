@@ -388,6 +388,9 @@ RefPtr<dom::Node> cloneOf(const dom::Node& node, dom::Document& document, bool d
                 element->templateContent()->appendChild(*cloneOf(*content->childAt(i), document, true));
             }
         }
+        if (source.scriptStarted()) {
+            element->setScriptStarted();
+        }
         clone = element;
         break;
     }

@@ -39,7 +39,9 @@ RefPtr<dom::Element> convertElement(lxb_dom_element_t* source, dom::Document& do
 
 // Converts `first` and the lexbor nodes after it, with everything inside them, into
 // engine nodes appended to `parent`, which is `depth` levels down.
-void convertNodes(lxb_dom_node_t* first, dom::Node& parent, size_t depth, dom::Document& document) {
+// The scripts of a fragment count as run already.
+void convertNodes(lxb_dom_node_t* first, dom::Node& parent, size_t depth, dom::Document& document,
+                  bool isFragment = false) {
     struct Level {
         lxb_dom_node_t* next;
         dom::Node* parent;
@@ -59,6 +61,9 @@ void convertNodes(lxb_dom_node_t* first, dom::Node& parent, size_t depth, dom::D
         switch (source->type) {
         case LXB_DOM_NODE_TYPE_ELEMENT: {
             RefPtr<dom::Element> element = convertElement(lxb_dom_interface_element(source), document);
+            if (isFragment) {
+                element->setScriptStarted();
+            }
             level.parent->appendChild(*element);
             const bool tooDeep = level.depth + 1 >= kMaxDepth;
             flattened = flattened || (tooDeep && source->first_child && source->first_child->first_child);
@@ -159,7 +164,7 @@ RefPtr<dom::DocumentFragment> LexborHtmlParser::parseFragment(std::string_view h
     }
 
     RefPtr<dom::DocumentFragment> fragment = document.createDocumentFragment();
-    convertNodes(parsed->first_child, *fragment, depthOf(contextElement) + 1, document);
+    convertNodes(parsed->first_child, *fragment, depthOf(contextElement) + 1, document, true);
     return fragment;
 }
 

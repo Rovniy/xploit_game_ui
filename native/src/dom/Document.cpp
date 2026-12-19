@@ -62,6 +62,12 @@ std::string Document::title() const {
     return {};
 }
 
+void Document::scriptInserted(Element& element) {
+    if (std::find(insertedScripts_.begin(), insertedScripts_.end(), &element) == insertedScripts_.end()) {
+        insertedScripts_.emplace_back(&element);
+    }
+}
+
 void Document::registerId(const Atom& id, Element& element) {
     std::vector<Element*>& elements = idMap_[id];
     if (std::find(elements.begin(), elements.end(), &element) != elements.end()) {

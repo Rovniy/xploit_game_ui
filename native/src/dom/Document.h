@@ -131,7 +131,12 @@ public:
     uint64_t treeVersion() const { return treeVersion_; }
     void bumpTreeVersion() { ++treeVersion_; }
 
+    // The <script> elements that came into the document since the last call, in
+    // the order they did, and have not run. The view runs them.
+    std::vector<RefPtr<Element>> takeInsertedScripts() { return std::exchange(insertedScripts_, {}); }
+
     // --- called by Node/Element, not by users ---
+    void scriptInserted(Element& element);
     void registerId(const Atom& id, Element& element);
     void unregisterId(const Atom& id, Element& element);
     void notifyInserted(Node& node);
@@ -154,6 +159,7 @@ private:
     bool dirty_ = true;
     ReadyState readyState_ = ReadyState::Loading;
     uint64_t treeVersion_ = 0;
+    std::vector<RefPtr<Element>> insertedScripts_;
     // Documents may hold several elements with the same id; the first in tree
     // order wins, matching browsers.
     std::unordered_map<Atom, std::vector<Element*>> idMap_;

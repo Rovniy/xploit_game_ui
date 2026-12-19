@@ -257,10 +257,14 @@ bool View::openDocument(std::string_view html, std::string_view baseRelative) {
     // and the state stays at DomReady, but it is still painted.
     const bool scripted = ensureJavaScript() != nullptr;
     if (scripted) {
-        runDocumentScripts();
+        runInsertedScripts();
     }
     document.setReadyState(dom::ReadyState::Interactive);
     fireDocumentEvent(dom::eventNames::domContentLoaded(), true);
+    // `load` waits for the scripts that scripts have inserted, and for theirs; not
+    // for ever, should they never end.
+    for (int round = 0; scripted && round < 64 && runInsertedScripts(); ++round) {
+    }
     // Scripts may have changed the DOM, and `load` promises measurable boxes.
     updateStyleAndLayout();
     document.setReadyState(dom::ReadyState::Complete);
@@ -437,66 +441,82 @@ bool View::reload() {
     return loadDocument(path);
 }
 
-void View::runDocumentScripts() {
-    dom::Document* document = document_.get();
-    if (!document || !js_) {
-        return;
+namespace {
+
+bool isJavaScript(const std::string& type) {
+    const Atom name(type);
+    return type.empty() || name.equalsIgnoringCase("text/javascript") ||
+           name.equalsIgnoringCase("application/javascript");
+}
+
+} // namespace
+
+bool View::runInsertedScripts() {
+    if (!document_ || !js_) {
+        return false;
     }
-    // Collect first: running a script may mutate the tree.
+    static const Atom srcAttribute("src");
+    static const Atom typeAttribute("type");
+    static const Atom errorEvent("error");
+
+    const RefPtr<dom::Document> document = document_;
+    const std::vector<RefPtr<dom::Element>> elements = document->takeInsertedScripts();
+    // Read first: running a script may change the others.
     struct PendingScript {
-        std::string source;
+        dom::Element* element;
+        std::optional<std::string> source; // none when it could not be read
         std::string origin;
+        bool external = false;
     };
     std::vector<PendingScript> scripts;
-    const Atom srcAttribute("src");
-    const Atom typeAttribute("type");
-
-    for (dom::Node* node = document; node; node = dom::nextInTreeOrder(node, document)) {
-        if (!node->isElement()) {
+    for (const RefPtr<dom::Element>& element : elements) {
+        if (element->scriptStarted() || !element->isConnected()) {
             continue;
         }
-        auto& element = static_cast<dom::Element&>(*node);
-        if (element.knownTag() != html::HtmlTag::Script) {
+        if (const std::string type = element->getAttributeOrEmpty(typeAttribute); !isJavaScript(type)) {
+            if (Atom(type).equalsIgnoringCase("module")) {
+                XGU_LOG_WARNING("view \"%s\": <script type=\"module\"> is not supported yet; skipped",
+                                desc_.name.c_str());
+            }
             continue;
         }
-        if (const std::string* type = element.getAttribute(typeAttribute)) {
-            const Atom typeAtom(*type);
-            if (!type->empty() && !typeAtom.equalsIgnoringCase("text/javascript") &&
-                !typeAtom.equalsIgnoringCase("application/javascript")) {
-                if (typeAtom.equalsIgnoringCase("module")) {
-                    XGU_LOG_WARNING("view \"%s\": <script type=\"module\"> is not supported yet; skipped",
-                                    desc_.name.c_str());
-                }
-                continue;
+        const std::string* src = element->getAttribute(srcAttribute);
+        if (!src) {
+            if (std::string source = element->textContent(); !source.empty()) {
+                element->setScriptStarted();
+                scripts.push_back({element.get(), std::move(source), document->url() + " (inline)"});
             }
+            continue;
         }
-        if (const std::string* src = element.getAttribute(srcAttribute)) {
-            if (!assetLoader_) {
-                XGU_LOG_ERROR("view \"%s\": <script src> needs a UI root", desc_.name.c_str());
-                continue;
-            }
-            const std::optional<std::string> resolved = assetLoader_->resolve(document->url(), *src);
-            if (!resolved) {
-                XGU_LOG_ERROR("view \"%s\": <script src=\"%s\"> was rejected", desc_.name.c_str(), src->c_str());
-                continue;
-            }
-            const std::optional<std::string> source = assetLoader_->read(*resolved);
-            if (!source) {
-                XGU_LOG_ERROR("view \"%s\": cannot read script \"%s\"", desc_.name.c_str(), resolved->c_str());
-                continue;
-            }
-            scripts.push_back(PendingScript{*source, *resolved});
-        } else {
-            std::string source = element.textContent();
-            if (!source.empty()) {
-                scripts.push_back(PendingScript{std::move(source), document->url() + " (inline)"});
-            }
+        element->setScriptStarted();
+        PendingScript& script = scripts.emplace_back(PendingScript{element.get(), std::nullopt, *src, true});
+        if (!assetLoader_) {
+            XGU_LOG_ERROR("view \"%s\": <script src> needs a UI root", desc_.name.c_str());
+            continue;
+        }
+        const std::optional<std::string> resolved = assetLoader_->resolve(document->url(), *src);
+        if (!resolved) {
+            XGU_LOG_ERROR("view \"%s\": <script src=\"%s\"> was rejected", desc_.name.c_str(), src->c_str());
+            continue;
+        }
+        script.origin = *resolved;
+        script.source = assetLoader_->read(*resolved);
+        if (!script.source) {
+            XGU_LOG_ERROR("view \"%s\": cannot read script \"%s\"", desc_.name.c_str(), resolved->c_str());
         }
     }
 
     for (const PendingScript& script : scripts) {
-        js_->evaluate(script.source, script.origin);
+        if (script.source) {
+            js_->evaluate(*script.source, script.origin);
+        }
+        if (script.external) {
+            RefPtr<dom::Event> event = makeRef<dom::Event>(script.source ? dom::eventNames::load() : errorEvent,
+                                                           dom::EventCategory::Plain, false, false);
+            dom::dispatchEvent(*script.element, *event);
+        }
     }
+    return !elements.empty();
 }
 
 } // namespace xgu

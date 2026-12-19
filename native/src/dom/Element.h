@@ -109,6 +109,10 @@ public:
     TextControl* textControl() const { return textControl_.get(); }
     TextControl& ensureTextControl();
 
+    // A <script> runs once, and not at all when innerHTML brought it.
+    bool scriptStarted() const { return scriptStarted_; }
+    void setScriptStarted() { scriptStarted_ = true; }
+
     // What a <template> holds. It is no part of the document: nothing in it is shown,
     // found by a selector or run. Null for any other element.
     DocumentFragment* templateContent();
@@ -157,6 +161,7 @@ private:
     float scrollLeft_ = 0.0f;
     float scrollTop_ = 0.0f;
     mutable bool styleAttributeStale_ = false;
+    bool scriptStarted_ = false;
 };
 
 } // namespace xgu::dom

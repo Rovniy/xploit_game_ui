@@ -236,6 +236,10 @@ public:
     // Loads the last document again, from its file or from the same HTML.
     bool reload();
 
+    // Runs the <script> elements that came into the document since the last call.
+    // False when there were none.
+    bool runInsertedScripts();
+
     // Refreshes textInputFocused(). Runtime thread, after anything that may have
     // moved the focus.
     void publishFocus();
@@ -256,7 +260,6 @@ private:
     };
 
     bool openDocument(std::string_view html, std::string_view baseRelative);
-    void runDocumentScripts();
     void fireDocumentEvent(const Atom& type, bool bubbles);
     // Tells the page which transitions and animations ended.
     void fireAnimationEvents();

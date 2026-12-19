@@ -259,6 +259,9 @@ void Element::syncInlineStyleAttribute() {
 }
 
 void Element::didConnect() {
+    if (knownTag_ == html::HtmlTag::Script && !scriptStarted_ && document()) {
+        document()->scriptInserted(*this);
+    }
     if (!id_.empty()) {
         if (Document* doc = document()) {
             doc->registerId(id_, *this);
