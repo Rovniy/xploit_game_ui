@@ -39,6 +39,7 @@ enum class HtmlTag : uint8_t {
     A,
     Strong,
     Em,
+    Template,
     Count,
 };
 

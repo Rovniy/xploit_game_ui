@@ -118,3 +118,15 @@ TEST(HtmlParser, OuterHtmlRoundTrip) {
     Element* div = document->getElementById("a");
     EXPECT_EQ(div->outerHTML(), "<div id=\"a\" class=\"b\"><span>t</span></div>");
 }
+
+TEST(HtmlParser, ATemplateKeepsItsContentOutOfTheTree) {
+    const std::string source = "<template><p>one</p><template><b>two</b></template></template>";
+    auto document = parse(source.c_str());
+    ASSERT_NE(document, nullptr);
+    Element* element = document->head() ? document->head()->firstElementChild() : nullptr;
+    ASSERT_NE(element, nullptr);
+    ASSERT_NE(element->templateContent(), nullptr);
+    EXPECT_EQ(element->firstChild(), nullptr);
+    EXPECT_EQ(element->templateContent()->childCount(), 2u);
+    EXPECT_EQ(element->outerHTML(), source);
+}

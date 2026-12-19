@@ -92,6 +92,9 @@ void serializeInto(std::string& out, const Node& node) {
         if (html::isVoidTag(element.knownTag())) {
             break;
         }
+        if (const DocumentFragment* content = element.templateContent()) {
+            serializeChildrenInto(out, *content);
+        }
         serializeChildrenInto(out, element);
         out += "</";
         out += element.tagName().string();

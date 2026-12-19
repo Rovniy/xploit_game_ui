@@ -272,7 +272,16 @@ std::vector<Element*> Element::childElements() const {
     return result;
 }
 
-std::string Element::innerHTML() const { return serializeChildren(*this); }
+DocumentFragment* Element::templateContent() {
+    if (knownTag_ == html::HtmlTag::Template && !templateContent_ && document()) {
+        templateContent_ = document()->createDocumentFragment();
+    }
+    return templateContent_.get();
+}
+
+std::string Element::innerHTML() const {
+    return templateContent_ ? serializeChildren(*templateContent_) : serializeChildren(*this);
+}
 
 std::string Element::outerHTML() const { return serializeNode(*this); }
 
@@ -286,7 +295,8 @@ bool Element::setInnerHTML(std::string_view htmlText) {
     if (!fragment) {
         return false;
     }
-    removeAllChildren();
+    Node& target = templateContent() ? static_cast<Node&>(*templateContent()) : *this;
+    target.removeAllChildren();
     while (Node* child = fragment->firstChild()) {
         appendChild(*child);
     }

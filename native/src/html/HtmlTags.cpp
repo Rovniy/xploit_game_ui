@@ -41,6 +41,7 @@ constexpr std::array<TagInfo, static_cast<size_t>(HtmlTag::Count)> kTags = {{
     {HtmlTag::A, "a"},
     {HtmlTag::Strong, "strong"},
     {HtmlTag::Em, "em"},
+    {HtmlTag::Template, "template"},
 }};
 
 const std::unordered_map<std::string_view, HtmlTag>& nameToTag() {
@@ -102,6 +103,7 @@ bool isNonRenderedTag(HtmlTag tag) {
     case HtmlTag::Style:
     case HtmlTag::Script:
     case HtmlTag::Title:
+    case HtmlTag::Template:
         return true;
     default:
         return false;

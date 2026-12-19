@@ -37,6 +37,14 @@ void convertNode(lxb_dom_node_t* source, dom::Node& parent, dom::Document& docum
         for (lxb_dom_node_t* child = source->first_child; child != nullptr; child = child->next) {
             convertNode(child, *element, document);
         }
+        if (source->local_name == LXB_TAG_TEMPLATE && source->ns == LXB_NS_HTML) {
+            lxb_dom_document_fragment_t* content = lxb_html_interface_template(source)->content;
+            dom::DocumentFragment* target = content ? element->templateContent() : nullptr;
+            for (lxb_dom_node_t* child = target ? lxb_dom_interface_node(content)->first_child : nullptr;
+                 child != nullptr; child = child->next) {
+                convertNode(child, *target, document);
+            }
+        }
         break;
     }
     case LXB_DOM_NODE_TYPE_TEXT: {

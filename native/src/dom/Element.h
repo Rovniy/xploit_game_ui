@@ -83,6 +83,12 @@ public:
     TextControl* textControl() const { return textControl_.get(); }
     TextControl& ensureTextControl();
 
+    // What a <template> holds. It is no part of the document: nothing in it is shown,
+    // found by a selector or run. Null for any other element.
+    DocumentFragment* templateContent();
+    const DocumentFragment* templateContent() const { return templateContent_.get(); }
+
+    // Both are about the content in the case of a <template>.
     std::string innerHTML() const;
     std::string outerHTML() const;
     // Replaces the children with the parsed fragment. Returns false on a parse error.
@@ -117,6 +123,7 @@ private:
     std::vector<Attribute> attributes_;
     std::unique_ptr<css::DeclarationBlock> inlineStyle_;
     std::unique_ptr<TextControl> textControl_;
+    RefPtr<DocumentFragment> templateContent_;
     RefPtr<css::ComputedStyle> computedStyle_;
     bool syncingStyleAttribute_ = false;
 };
