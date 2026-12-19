@@ -11,6 +11,9 @@
 #include <include/gpu/ganesh/d3d/GrD3DBackendSurface.h>
 #include <include/gpu/ganesh/d3d/GrD3DTypes.h>
 
+#include <algorithm>
+#include <iterator>
+
 namespace xgu::render {
 namespace {
 
@@ -22,6 +25,10 @@ DXGI_FORMAT toDxgiFormat(TextureFormat format) {
         return DXGI_FORMAT_R8G8B8A8_UNORM;
     }
     return DXGI_FORMAT_B8G8R8A8_UNORM;
+}
+
+DXGI_FORMAT toTypelessFormat(TextureFormat format) {
+    return format == TextureFormat::RGBA8 ? DXGI_FORMAT_R8G8B8A8_TYPELESS : DXGI_FORMAT_B8G8R8A8_TYPELESS;
 }
 
 SkColorType toSkColorType(TextureFormat format) {
@@ -45,13 +52,10 @@ void D3D12TextureProvider::setFrameFence(ID3D12Fence* fence, FenceValueFn nextVa
     nextFenceValue_ = std::move(nextValue);
 }
 
-std::unique_ptr<D3D12ViewSurface> D3D12TextureProvider::createSurface(uint32_t width, uint32_t height,
-                                                                      TextureFormat format) {
-    ID3D12Device* device = context_.device();
-    if (!device || width == 0 || height == 0) {
-        return nullptr;
-    }
-
+Microsoft::WRL::ComPtr<ID3D12Resource> D3D12TextureProvider::createTexture(uint32_t width, uint32_t height,
+                                                                           DXGI_FORMAT format,
+                                                                           D3D12_RESOURCE_FLAGS flags,
+                                                                           const wchar_t* name) const {
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
 
@@ -61,22 +65,46 @@ std::unique_ptr<D3D12ViewSurface> D3D12TextureProvider::createSurface(uint32_t w
     desc.Height = height;
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
-    desc.Format = toDxgiFormat(format);
+    desc.Format = format;
     desc.SampleDesc.Count = 1;
     desc.SampleDesc.Quality = 0;
     desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
+    desc.Flags = flags;
 
-    auto surface = std::make_unique<D3D12ViewSurface>();
-    const HRESULT hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                                       D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                       IID_PPV_ARGS(&surface->resource));
+    Microsoft::WRL::ComPtr<ID3D12Resource> texture;
+    const HRESULT hr = context_.device()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                                  D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                                  IID_PPV_ARGS(&texture));
     if (FAILED(hr)) {
         XGU_LOG_ERROR("D3D12TextureProvider: CreateCommittedResource(%ux%u) failed: 0x%08lX", width, height,
                       static_cast<unsigned long>(hr));
         return nullptr;
     }
-    surface->resource->SetName(L"xploit_game_ui view texture");
+    texture->SetName(name);
+    return texture;
+}
+
+std::unique_ptr<D3D12ViewSurface> D3D12TextureProvider::createSurface(uint32_t width, uint32_t height,
+                                                                      TextureFormat format, bool copied) {
+    if (!context_.device() || width == 0 || height == 0) {
+        return nullptr;
+    }
+    auto surface = std::make_unique<D3D12ViewSurface>();
+    surface->resource = createTexture(
+        width, height, toDxgiFormat(format),
+        D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
+        L"xploit_game_ui view texture");
+    if (!surface->resource) {
+        return nullptr;
+    }
+    if (copied) {
+        surface->shared = createTexture(width, height, toTypelessFormat(format),
+                                        D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
+                                        L"xploit_game_ui shared view texture");
+        if (!surface->shared) {
+            return nullptr;
+        }
+    }
     surface->width = width;
     surface->height = height;
     surface->format = format;
@@ -97,7 +125,8 @@ bool D3D12TextureProvider::ensureSurface(View& view) {
     if (!context_.hasDevice()) {
         return false;
     }
-    std::unique_ptr<D3D12ViewSurface> fresh = createSurface(width, height, view.desc().format);
+    const bool copied = view.provider() == ProviderKind::D3D12Copy;
+    std::unique_ptr<D3D12ViewSurface> fresh = createSurface(width, height, view.desc().format, copied);
     if (!fresh) {
         return false;
     }
@@ -163,16 +192,22 @@ bool D3D12TextureProvider::paint(View& view, const DisplayList& frame) {
     GrDirectContext* ctx = context_.context();
     SkCanvas* canvas = surface->surface->getCanvas();
     canvas->save();
-    if (!frame.dirtyPx.isEmpty() && !surface->needsFullPaint) {
+    // Damage of a frame made for another size says nothing about this surface.
+    const bool sameSize = frame.sizePx.width() == static_cast<int>(surface->width) &&
+                          frame.sizePx.height() == static_cast<int>(surface->height);
+    SkIRect painted = SkIRect::MakeWH(static_cast<int>(surface->width), static_cast<int>(surface->height));
+    if (sameSize && !frame.dirtyPx.isEmpty() && !surface->needsFullPaint) {
         canvas->clipIRect(frame.dirtyPx);
+        if (!painted.intersect(frame.dirtyPx)) {
+            painted.setEmpty();
+        }
     }
     surface->needsFullPaint = false;
     canvas->clear(SK_ColorTRANSPARENT);
     if (frame.picture) {
         // The picture is recorded in device pixels for the frame's size; scale if the
         // surface was resized between recording and painting.
-        if (frame.sizePx.width() != static_cast<int>(surface->width) ||
-            frame.sizePx.height() != static_cast<int>(surface->height)) {
+        if (!sameSize) {
             const float sx = static_cast<float>(surface->width) / static_cast<float>(frame.sizePx.width());
             const float sy = static_cast<float>(surface->height) / static_cast<float>(frame.sizePx.height());
             canvas->scale(sx, sy);
@@ -186,10 +221,73 @@ bool D3D12TextureProvider::paint(View& view, const DisplayList& frame) {
     ctx->submit(GrSyncCpu::kNo);
     ctx->checkAsyncWorkCompletion();
 
-    if (context_.isDeviceLost()) {
+    if (surface->shared && !painted.isEmpty()) {
+        // The texture is stored bottom-up.
+        const D3D12_BOX area{static_cast<UINT>(painted.left()),
+                             surface->height - static_cast<UINT>(painted.bottom()),
+                             0,
+                             static_cast<UINT>(painted.right()),
+                             surface->height - static_cast<UINT>(painted.top()),
+                             1};
+        if (!copyToShared(*surface, area)) {
+            return false;
+        }
+    }
+    return !context_.isDeviceLost();
+}
+
+bool D3D12TextureProvider::copyToShared(const D3D12ViewSurface& surface, const D3D12_BOX& area) {
+    ID3D12Device* device = context_.device();
+    if (!copyFence_ && FAILED(device->CreateFence(copyFenceValue_, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&copyFence_)))) {
+        XGU_LOG_ERROR("D3D12TextureProvider: CreateFence failed");
         return false;
     }
-    return true;
+    const uint64_t completed = copyFence_->GetCompletedValue();
+    auto free = std::find_if(copyAllocators_.begin(), copyAllocators_.end(),
+                             [completed](const CopyAllocator& entry) { return entry.fenceValue <= completed; });
+    if (free == copyAllocators_.end()) {
+        CopyAllocator fresh;
+        if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&fresh.allocator)))) {
+            XGU_LOG_ERROR("D3D12TextureProvider: CreateCommandAllocator failed");
+            return false;
+        }
+        copyAllocators_.push_back(std::move(fresh));
+        free = std::prev(copyAllocators_.end());
+    } else if (FAILED(free->allocator->Reset())) {
+        return false;
+    }
+    const HRESULT opened =
+        copyList_ ? copyList_->Reset(free->allocator.Get(), nullptr)
+                  : device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, free->allocator.Get(), nullptr,
+                                              IID_PPV_ARGS(&copyList_));
+    if (FAILED(opened)) {
+        XGU_LOG_ERROR("D3D12TextureProvider: cannot record a copy: 0x%08lX", static_cast<unsigned long>(opened));
+        return false;
+    }
+
+    D3D12_TEXTURE_COPY_LOCATION from{};
+    from.pResource = surface.resource.Get();
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    D3D12_TEXTURE_COPY_LOCATION to = from;
+    to.pResource = surface.shared.Get();
+    // No barriers: both textures are in COMMON between command lists, and one with
+    // simultaneous access is promoted from there to what a list does with it.
+    copyList_->CopyTextureRegion(&to, area.left, area.top, 0, &from, &area);
+    if (FAILED(copyList_->Close())) {
+        copyList_.Reset();
+        return false;
+    }
+    ID3D12CommandList* lists[] = {copyList_.Get()};
+    context_.queue()->ExecuteCommandLists(1, lists);
+    free->fenceValue = ++copyFenceValue_;
+    return SUCCEEDED(context_.queue()->Signal(copyFence_.Get(), copyFenceValue_));
+}
+
+void D3D12TextureProvider::waitForCopies() {
+    // A removed device completes every fence, so this cannot hang on one.
+    if (copyFence_ && copyFence_->GetCompletedValue() < copyFenceValue_) {
+        copyFence_->SetEventOnCompletion(copyFenceValue_, nullptr); // returns when it is reached
+    }
 }
 
 void D3D12TextureProvider::retire(std::unique_ptr<ViewSurface> surface) {
@@ -205,6 +303,7 @@ void D3D12TextureProvider::retire(std::unique_ptr<ViewSurface> surface) {
         ctx->flush();
         ctx->submit(GrSyncCpu::kYes);
     }
+    waitForCopies();
     surface.reset();
 }
 
@@ -229,7 +328,7 @@ void* D3D12TextureProvider::nativeTexture(const View& view, uint32_t* outWidth, 
     }
     if (outWidth) *outWidth = surface->width;
     if (outHeight) *outHeight = surface->height;
-    return surface->resource.Get();
+    return surface->shared ? surface->shared.Get() : surface->resource.Get();
 }
 
 void D3D12TextureProvider::releaseAll(bool waitIdle) {
@@ -239,6 +338,10 @@ void D3D12TextureProvider::releaseAll(bool waitIdle) {
             ctx->submit(GrSyncCpu::kYes);
         }
     }
+    waitForCopies();
+    copyList_.Reset();
+    copyAllocators_.clear();
+    copyFence_.Reset();
     retired_.clear();
 }
 

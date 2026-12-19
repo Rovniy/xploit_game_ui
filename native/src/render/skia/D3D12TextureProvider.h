@@ -18,12 +18,18 @@ namespace xgu::render {
 // with Texture2D.CreateExternalTexture, plus the Skia surface around it.
 struct D3D12ViewSurface final : ViewSurface {
     Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+    // Copy provider only: what the host gets instead of `resource`.
+    Microsoft::WRL::ComPtr<ID3D12Resource> shared;
     GrBackendTexture backendTexture;
     sk_sp<SkSurface> surface; // created on the submission thread on first paint
     bool wrapped = false;
 };
 
-// Zero-copy provider (XGU_PROVIDER_D3D12_EXTERNAL).
+// Both D3D12 providers. XGU_PROVIDER_D3D12_EXTERNAL gives the host the texture
+// Skia paints into. A host that blends in linear light reads it through an sRGB
+// view, which D3D12 allows on a typeless texture only, and Skia can only paint
+// into a typed one. XGU_PROVIDER_D3D12_COPY is for such a host: it gets a second,
+// typeless texture, and what a frame changed is copied there.
 //
 // Resources are created in D3D12_RESOURCE_STATE_COMMON with
 // ALLOW_RENDER_TARGET | ALLOW_SIMULTANEOUS_ACCESS. Skia's flush with
@@ -56,8 +62,9 @@ public:
     void releasePixels(View&) override {}
     void releaseAll(bool waitIdle) override;
 
-    // Creates only the D3D12 resource (device methods are free-threaded), no Skia objects.
-    std::unique_ptr<D3D12ViewSurface> createSurface(uint32_t width, uint32_t height, TextureFormat format);
+    // Creates only the D3D12 resources (device methods are free-threaded), no Skia objects.
+    std::unique_ptr<D3D12ViewSurface> createSurface(uint32_t width, uint32_t height, TextureFormat format,
+                                                    bool copied);
 
     // True when the surface can be (re)created right now without a fence (no old surface).
     bool canCreateOnMainThread(const View& view) const;
@@ -68,12 +75,27 @@ private:
         uint64_t fenceValue = 0;
     };
 
+    // One submitted copy. The allocator can be used again once the GPU is past it.
+    struct CopyAllocator {
+        Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
+        uint64_t fenceValue = 0;
+    };
+
     bool wrapSurface(D3D12ViewSurface& surface);
+    Microsoft::WRL::ComPtr<ID3D12Resource> createTexture(uint32_t width, uint32_t height, DXGI_FORMAT format,
+                                                         D3D12_RESOURCE_FLAGS flags, const wchar_t* name) const;
+    // Copies `area`, in the rows of the texture, to the texture of the host.
+    bool copyToShared(const D3D12ViewSurface& surface, const D3D12_BOX& area);
+    void waitForCopies();
 
     D3D12GrContext& context_;
     Microsoft::WRL::ComPtr<ID3D12Fence> fence_;
     FenceValueFn nextFenceValue_;
     std::vector<Retired> retired_;
+    std::vector<CopyAllocator> copyAllocators_;
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> copyList_;
+    Microsoft::WRL::ComPtr<ID3D12Fence> copyFence_;
+    uint64_t copyFenceValue_ = 0;
 };
 
 } // namespace xgu::render

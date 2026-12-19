@@ -23,7 +23,7 @@ void RenderSystem::setD3D12Device(const D3D12Handles& handles) {
     d3d12_->setFrameFence(handles.frameFence, handles.nextFenceValue);
     active_ = ProviderKind::D3D12External;
     deviceLost_ = false;
-    XGU_LOG_INFO("Render provider: D3D12 external texture");
+    XGU_LOG_INFO("Render provider: D3D12");
 }
 
 void RenderSystem::setNoDevice() {
@@ -50,13 +50,13 @@ void RenderSystem::onDeviceLost() {
 
 void RenderSystem::shutdownDevice(bool waitIdle) {
     std::lock_guard lock(mutex_);
+    d3d12_->releaseAll(waitIdle); // first: it waits for the copies into the textures freed below
     views_.forEach([](ViewId, View& view) {
         if (view.provider() == ProviderKind::D3D12External || view.provider() == ProviderKind::D3D12Copy) {
             view.takeSurface().reset();
         }
     });
     pendingRetire_.clear();
-    d3d12_->releaseAll(waitIdle);
     updateGarbageFlag();
     context_->reset();
     if (active_ == ProviderKind::D3D12External || active_ == ProviderKind::D3D12Copy) {
@@ -77,10 +77,7 @@ ITextureProvider* RenderSystem::providerFor(View& view) {
     }
     switch (kind) {
     case ProviderKind::D3D12External:
-        return context_->hasDevice() ? d3d12_.get() : nullptr;
     case ProviderKind::D3D12Copy:
-        XGU_LOG_WARNING("D3D12 copy provider is not implemented yet; using external texture provider");
-        view.setProvider(ProviderKind::D3D12External);
         return context_->hasDevice() ? d3d12_.get() : nullptr;
     case ProviderKind::Cpu:
         return cpu_.get();
@@ -192,8 +189,7 @@ void RenderSystem::handleRenderEvent(int eventId, void* data) {
         collectGarbage();
         break;
     case XGU_EVT_BLIT:
-        // Stage 5: D3D12 copy provider.
-        break;
+        break; // reserved: the copy provider copies as a part of XGU_EVT_PAINT
     default:
         XGU_LOG_WARNING("RenderSystem: unknown render event %d (base %d)", eventId, eventBase_);
         break;

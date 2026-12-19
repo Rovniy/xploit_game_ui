@@ -59,7 +59,7 @@ typedef enum xgu_texture_format {
 typedef enum xgu_provider {
     XGU_PROVIDER_AUTO = 0,           /* D3D12 external if Unity runs D3D12, otherwise CPU */
     XGU_PROVIDER_D3D12_EXTERNAL = 1, /* zero-copy: plugin-owned ID3D12Resource, CreateExternalTexture */
-    XGU_PROVIDER_D3D12_COPY = 2,     /* one GPU copy into a Unity-owned Texture2D (Stage 5+) */
+    XGU_PROVIDER_D3D12_COPY = 2,     /* one GPU copy into a typeless texture, which can be read as sRGB */
     XGU_PROVIDER_CPU = 3,            /* Skia raster + LoadRawTextureData */
     XGU_PROVIDER_NONE = 4            /* no graphics device available */
 } xgu_provider;
@@ -67,7 +67,7 @@ typedef enum xgu_provider {
 /* Offsets from xgu_render_event_base() for GL.IssuePluginEvent / CommandBuffer.IssuePluginEventAndData. */
 typedef enum xgu_render_event {
     XGU_EVT_PAINT = 0,
-    XGU_EVT_BLIT = 1,
+    XGU_EVT_BLIT = 1, /* reserved, does nothing */
     XGU_EVT_GC = 2,
     XGU_EVT_COUNT = 3
 } xgu_render_event;

@@ -205,6 +205,10 @@ namespace Xploit.GameUI
         {
             var size = ResolveSize();
             var provider = HtmlViewManager.Provider;
+            if (provider == RenderProvider.D3D12External && QualitySettings.activeColorSpace == ColorSpace.Linear)
+            {
+                provider = RenderProvider.D3D12Copy;
+            }
             var format = provider == RenderProvider.Cpu ? Native.TextureFormat.RGBA8 : Native.TextureFormat.BGRA8;
             var desc = new Native.ViewDesc
             {
@@ -213,7 +217,7 @@ namespace Xploit.GameUI
                 height = (uint)Mathf.Max(1, size.y),
                 device_pixel_ratio = m_devicePixelRatio,
                 format = format,
-                provider = RenderProvider.Auto,
+                provider = provider == RenderProvider.D3D12Copy ? provider : RenderProvider.Auto,
                 ui_root = Native.Utf8(Application.streamingAssetsPath),
                 name = Native.Utf8(name),
             };
