@@ -7,6 +7,202 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-19
+
+A review of the whole project. The engine now updates and draws only what has
+changed, the CSS and DOM a page author expects is there, and Windows builds work
+as the editor does.
+
+### Upgrade notes
+
+- **Windows builds made with earlier versions lacked the package's shaders and V8's
+  data file**: pages ran without JavaScript and views on a mesh were pink. Build
+  again, nothing else is needed. Copies of the shaders or of `icudtl.dat` that you
+  added to the project by hand can go.
+- Text goes to the page only while an editable field has the focus, and keys only
+  to the view that has the keyboard (the one clicked last, or `WebInput.Focus()`).
+- Empty areas of a page let the pointer through to what is behind the view. Turn
+  off `WebInput.PassThroughEmptyAreas` to have the old behaviour.
+- `HtmlView.DrawTestFrameOnEnable` is off by default.
+- A border without a width or a colour is 3px wide and has the colour of the text,
+  as in a browser. A `line-height` without a unit is inherited as a factor.
+- Timers and animations count from the load of the page and stand still while the
+  view is paused.
+- A number with a fraction that a handler asks for as an `int` is cut off, and one
+  that does not fit becomes the nearest `int`. `WebValue.Has` is true for a
+  member that is `null`.
+- **Breaking:** `Send("items", names)` with a `string[]`, or another array of a reference type,
+  passes the array as one argument, as it always did with an `int[]` or a `List`.
+  Only an `object[]` still is the list of arguments.
+- A flex item no longer shrinks below its content, as in a browser: a column with a
+  height scrolls instead of squeezing its rows. Give the item `min-width: 0`,
+  `min-height: 0` or an `overflow` to let it shrink.
+- White space between two inline elements is kept, so buttons on separate lines of
+  the HTML are about 4px apart. Use a flex container with `gap`, or no space.
+- `z-index` counts in the whole stacking context and not only among siblings.
+- A view that was paused is still paused after it was disabled and enabled again.
+
+### Performance
+
+- Style, layout and painting are incremental: a change costs what it touches, not
+  what the page holds, and only the rectangle that looks different is drawn again.
+  Time per frame on a 1280×720 view with the software rasteriser, 0.10.1 → 0.11.0:
+  - animating a width: 28.9 → 0.45 ms
+  - changing a text: 29.1 → 0.47 ms; setting the same text: 28.6 → 0.001 ms
+  - `transform`: 2.28 → 0.40 ms; `opacity`: 2.38 → 0.42 ms; `@keyframes`: 2.36 → 0.42 ms
+  - hover: 2.85 → 0.73 ms
+- A page that looks the same publishes no frame, a hidden or off-screen spinner
+  included. Several messages and mouse moves within a frame cause one repaint.
+- A style sheet is parsed once, also when scripts add more of them, and so is a value
+  with `var()` that many elements share.
+- The game's main thread does not wait for a page that is being painted.
+- Images are drawn from mipmaps when they are scaled down, and the image cache is
+  limited to 256 MB.
+
+### Added
+
+CSS:
+
+- Custom properties and `var()`, `calc()`.
+- `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:first-of-type`,
+  `:last-of-type`, `:is()`, `:where()`.
+- `aspect-ratio`, `object-fit`, `vertical-align`, the `font` shorthand, the
+  `transition-*` and `animation-*` longhands, several shadows and `inset` ones in
+  `box-shadow`, gradients in `background`, percentages in `translate()`.
+- `@font-face`, and a `fonts/` directory in every UI root.
+- `<style>` and `<link>` elements that are added, changed or removed at run time.
+- `visibility` can be animated and stays visible until a fade is over.
+- `disabled` on `<style>` and `<link>`, and `media="print"` and the like.
+- An `animation-timing-function` for every keyframe.
+- Escapes in selectors (`.w-1\/2`, `.md\:flex`). In a list of selectors inside
+  `:is()` and `:where()` those that are not supported are left out alone.
+- `margin: auto` centres a positioned box between its insets.
+
+DOM and JavaScript:
+
+- `closest`, `dataset`, `append`, `prepend`, `before`, `after`, `replaceWith`,
+  `replaceChildren`, `insertAdjacentHTML`/`Element`/`Text`, `cloneNode`, document
+  fragments, `attributes`, `elementFromPoint`, `getClientRects`, `offsetLeft`,
+  `offsetTop`, `offsetParent`, `getComputedStyle`, and the properties that mirror
+  an attribute (`disabled`, `src`, `hidden`, `tabIndex` and others).
+- `<template>` with `content`.
+- Scripts that a script puts into the document run, with `load` and `error` events.
+- `onclick` and the other `on*` handlers, listener objects with `handleEvent`,
+  `CustomEvent` and the other event constructors, `document.createEvent`.
+- `DOMContentLoaded`, `load`, `document.readyState`, `resize`, `contextmenu`,
+  `transitionend`, `animationend`.
+- Checkboxes, radio buttons and labels, with `checked` and `:checked`; Tab order;
+  Enter and Space on buttons; arrow keys in a group of radio buttons.
+- Text fields scroll along with the caret, move and delete by word with Ctrl,
+  select a word with a double click, and honour `maxlength`. An emoji or a letter
+  with its accents counts as one character.
+- `innerWidth`, `innerHeight`, `devicePixelRatio`, `queueMicrotask`,
+  `structuredClone`, and `localStorage` in memory.
+- Vue 2 and 3, petite-vue and Preact run. Alpine does not: it needs
+  `MutationObserver`.
+
+Unity:
+
+- The Input System package, next to the Input Manager.
+- `HtmlView.LoadFailed`, `HtmlView.IsTextInputFocused`,
+  `HtmlViewManager.AnyTextInputFocused` (so the game can ignore its hotkeys while
+  the player types), `HtmlView.HitTest` and `IsPointerOverContent`,
+  `WebInput.Focus()`, `Blur()` and `Focused`, and `TryGet<T>` on arguments and values.
+- `Get<Dictionary<string, T>>()`; it used to give an empty one.
+- *Scale With Canvas*, and `DevicePixelRatio` can be changed at run time.
+- In the C ABI: `xgu_view_is_text_input_focused`, `xgu_view_hit_test`,
+  `xgu_view_load_status`, `xgu_view_js_available`, `xgu_has_pending_garbage`.
+- `xgu_cli render --frames N`.
+
+### Changed
+
+- CSS warnings name the file and the line. A value that does not parse, an API that
+  does not exist and an event that is never fired are reported once, with what to
+  use instead.
+- The `RawImage` of a view is transparent until the first frame is there.
+- Every key arrives as `keydown` and `keyup`, with `key` from the player's layout
+  and `repeat` while it is held.
+- A message of more than 4 MB over the bridge is refused with an error.
+
+### Fixed
+
+Unity:
+
+- Nothing but white was shown on Direct3D 12 in projects with the **Linear** colour
+  space. They now use the `D3D12Copy` provider, which adds one GPU copy of the
+  rectangle that has changed.
+- Windows builds contain the shaders and `icudtl.dat` (see the upgrade notes).
+- Translucent colours in Linear projects.
+- `DomReady`, `JsReady` and `Interactive` come after every load, `Reload` and
+  `LoadHtml` included, and not after one that failed. A view that is disabled and
+  enabled again, or whose device was lost, gets its document back.
+- AltGr, key repeat, the speed of the wheel, and a drag that ends outside the view.
+- A handler that throws no longer keeps other handlers and views from running.
+- Conversion of `float`, nullable, enum and date values. A reply that comes late no
+  longer settles a call of the next page.
+- 64-bit ids that the page sends as strings lost their last digits in `Get<long>()`.
+- The game hung when it sent an object that contains itself or when a page answered
+  every event with another one, and ended when a page sent an array nested thousands
+  of levels deep.
+- The pointer on a view whose *Target Image* is on another GameObject.
+- `RawImage` and `Renderer` get their own material and properties back.
+- `Paused` on a view that is not enabled yet, and *Verbose Logging* across the start
+  of Play Mode.
+- The texture from before a resize could be freed while Unity still drew it.
+- Messages that a full queue drops are reported.
+
+Pages:
+
+- `innerHTML` corrupted Cyrillic and accented letters, and `selectionStart` counted
+  bytes in them.
+- Crashes and lost properties of elements after a garbage collection, detached
+  elements with listeners that were never freed, and the document that stayed in
+  memory after every load.
+- Clicks and geometry used the layout of the last frame, and inline elements got no
+  events and no `:hover`.
+- An argument whose conversion runs script, such as an object with `toString()`,
+  could crash the game by removing the nodes a call was working on.
+- The focus could go to elements that are hidden or cannot have it, and stayed with
+  one that got hidden. A `blur` listener saw the new element as focused already and
+  could not keep the focus.
+- `preventDefault()` on `keydown` did not keep the character out of the field.
+- Timers that were due in the same frame ran in the order they were made and not by
+  time, and `setInterval` fell behind.
+- Keyframes without `0%` or `100%`, the end of `alternate`, rotations by full turns,
+  transitions declared by the class that changes the value. An animation with an
+  unknown name kept the view drawing.
+- A change of a class, an attribute or a child did not restyle everything that a
+  selector with `+`, `~`, `:empty`, `:nth-child()` or `:not()` made depend on it.
+- Fades to `transparent` went through grey.
+- Bits of old text, shadows and scroll bars that stayed on the screen, and a page
+  that stayed when all of it was hidden.
+- Words were broken in labels next to something small, an image behind an ellipsis
+  came to lie on the text, and a text field did not scroll to the end of its text.
+- `line-height: 0`, `getComputedStyle` inside an element that is not displayed, and
+  angles and gradients read back from a style.
+- `event.timeStamp` was not on the clock of `performance.now()`.
+- Comments, braces and semicolons inside of strings, `!important` in `style=""`,
+  `inherit`, `initial` and `unset` for every property, `var()` written through
+  `style.setProperty`, and the largest `z-index`, which turned negative.
+
+Engine:
+
+- A script that never ends, or one stopped at a breakpoint, no longer keeps a view
+  from closing or the game from quitting. A page that runs out of JavaScript memory
+  has its scripts stopped with an error; the process goes on.
+- A page nested thousands of elements deep overflowed the stack. Elements are nested
+  512 levels deep at most now, as in browsers.
+- Scripts from a folder with a non-ASCII name.
+- Pixels could be freed by a resize while the host was reading them.
+- Images with the same path under two UI roots were taken for one.
+- Pages with a byte order mark, and paths with escapes or a query.
+
+### Security
+
+- The DevTools endpoint refuses connections from the pages of other sites by their
+  `Origin`. Before, a web page open in a browser on the same machine could connect to
+  it while it was on.
+
 ## [0.10.1] — 2026-10-18
 
 ### Fixed
@@ -142,7 +338,8 @@ The first public release.
 - The first slice: creating a view, a Skia texture on D3D12 plus the software
   provider, and `HtmlViewManager`.
 
-[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.11.0
 [0.10.1]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.10.1
 [0.10.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.9.0
