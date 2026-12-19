@@ -612,7 +612,7 @@ void constructEvent(const Args& info) {
     init.read("cancelable", cancelable);
     RefPtr<dom::Event> event = makeRef<dom::Event>(Atom(*type), Category, bubbles, cancelable);
     event->trusted = false;
-    event->setTimeStamp(bindings->runtime().view().frameTime());
+    event->setTimeStamp(bindings->pageSeconds());
     readPayload(init, *event);
     bindings->attachEvent(info.This(), *event);
     if constexpr (Category == dom::EventCategory::Custom) {
@@ -643,7 +643,7 @@ void createEventCallback(const Args& info) {
         if (wanted.view() == known) {
             RefPtr<dom::Event> event = makeRef<dom::Event>(Atom(), category, false, false);
             event->trusted = false;
-            event->setTimeStamp(bindings->runtime().view().frameTime());
+            event->setTimeStamp(bindings->pageSeconds());
             info.GetReturnValue().Set(bindings->wrapEvent(info.GetIsolate()->GetCurrentContext(), event.get()));
             return;
         }

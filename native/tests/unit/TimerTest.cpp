@@ -346,3 +346,29 @@ TEST_F(TimerTest, AnIntervalKeepsItsRate) {
     EXPECT_GE(countLogged("tock"), 19) << "20 times a second, whatever the frame rate";
     EXPECT_LE(countLogged("tock"), 20);
 }
+
+TEST_F(TimerTest, EventsAndPerformanceNowShareOneClock) {
+    // The host's clock is far ahead of the page's.
+    xgu_tick(5000.0);
+    const xgu_view_id view = load(R"html(<div id="b" style="width:100px;height:100px"></div><script>
+        const report = e => console.log(e.type, 'at', Math.round(e.timeStamp), 'now', Math.round(performance.now()));
+        document.getElementById('b').addEventListener('mousedown', report);
+        document.getElementById('b').addEventListener('made', report);
+        window.addEventListener('resize', report);
+    </script>)html");
+    xgu_tick(5001.0);
+    xgu_tick(5001.5);
+    xgu_input_event event{};
+    event.struct_size = sizeof(event);
+    event.type = XGU_INPUT_MOUSE_DOWN;
+    event.x = event.y = 10.0f;
+    event.time = 5001.5;
+    ASSERT_EQ(xgu_view_send_input(view, &event), XGU_OK);
+    ASSERT_EQ(xgu_view_execute_js(view, "document.getElementById('b').dispatchEvent(new Event('made'));", nullptr),
+              XGU_OK);
+    ASSERT_EQ(xgu_view_resize(view, 120, 120, 1.0f), XGU_OK);
+    xgu_tick(5002.0);
+    EXPECT_TRUE(logged("mousedown at 500 now 500")) << transcript();
+    EXPECT_TRUE(logged("made at 500 now 500")) << transcript();
+    EXPECT_TRUE(logged("resize at 1000 now 1000")) << transcript();
+}

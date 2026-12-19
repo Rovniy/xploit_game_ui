@@ -284,6 +284,9 @@ void V8Runtime::tick(double timeSeconds) {
         return;
     }
     const LogViewScope logScope(view_.id());
+    if (timers_) {
+        timers_->setTime(timeSeconds);
+    }
     {
         v8::Isolate::Scope isolateScope(isolate_);
         v8::HandleScope handleScope(isolate_);

@@ -254,7 +254,6 @@ bool InputRouter::fire(Element& target, const Atom& type, dom::EventCategory cat
         return true;
     }
     RefPtr<dom::Event> event = makeRef<dom::Event>(type, category, bubbles, cancelable);
-    event->setTimeStamp(source.time);
     event->modifiers = source.modifiers;
     event->clientX = source.x;
     event->clientY = source.y;
@@ -522,7 +521,6 @@ void InputRouter::afterEdit(Element& element, const InputEvent& event, const cha
     if (dom::hasListenerOnPath(element, dom::eventNames::input())) {
         RefPtr<dom::Event> fired =
             makeRef<dom::Event>(dom::eventNames::input(), dom::EventCategory::Input, true, false);
-        fired->setTimeStamp(event.time);
         fired->data = std::string_view(inputType) == "insertText" ? event.text : std::string();
         fired->inputType = inputType;
         dom::dispatchEvent(element, *fired);

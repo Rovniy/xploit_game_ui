@@ -7,6 +7,7 @@
 #include "dom/Event.h"
 #include "dom/EventTarget.h"
 #include "js/v8/BindingSupport.h"
+#include "js/v8/Timers.h"
 #include "js/v8/V8Runtime.h"
 
 #include <algorithm>
@@ -623,6 +624,9 @@ v8::Local<v8::Value> DomBindings::wrapEvent(v8::Local<v8::Context> context, dom:
             return scope.Escape(v8::Null(isolate_).As<v8::Value>());
         }
         attachEvent(wrapper, *event);
+        if (event->trusted) {
+            event->setTimeStamp(pageSeconds()); // the engine knows nothing of the page's clock
+        }
     }
     if (event->dispatching()) {
         // What one listener leaves on the event has to reach the next, and the
@@ -635,6 +639,11 @@ v8::Local<v8::Value> DomBindings::wrapEvent(v8::Local<v8::Context> context, dom:
         }
     }
     return scope.Escape(wrapper.As<v8::Value>());
+}
+
+double DomBindings::pageSeconds() const {
+    const Timers* timers = runtime_.timers();
+    return timers ? timers->elapsedSeconds() : 0.0;
 }
 
 void DomBindings::queueScroll(dom::Element& element) {
@@ -651,7 +660,6 @@ void DomBindings::beginFrame() {
     const auto fire = [this](dom::Node& target, const Atom& type) {
         if (dom::hasListenerOnPath(target, type)) {
             RefPtr<dom::Event> event = makeRef<dom::Event>(type, dom::EventCategory::Plain, false, false);
-            event->setTimeStamp(runtime_.view().frameTime());
             dom::dispatchEvent(target, *event);
         }
     };

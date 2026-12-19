@@ -102,6 +102,9 @@ public:
     // as JSON would be an empty object. Empty for any other value.
     static std::string describe(v8::Local<v8::Value> value);
 
+    // Now, as performance.now() has it, but in seconds.
+    double pageSeconds() const;
+
     // Wrapper for an event, created on first use. The prototype comes from the
     // event's category, so `instanceof MouseEvent` works.
     v8::Local<v8::Value> wrapEvent(v8::Local<v8::Context> context, dom::Event* event);

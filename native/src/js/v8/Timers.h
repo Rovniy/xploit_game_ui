@@ -31,6 +31,9 @@ public:
     // anything ran, so the caller knows the document may have changed.
     bool tick(double timeSeconds);
 
+    // The time of the frame that begins, before anything runs in it.
+    void setTime(double timeSeconds) { lastTime_ = timeSeconds; }
+
     // Seconds since the document started; what performance.now() reports in ms.
     double elapsedSeconds() const { return lastTime_ - startTime_; }
 
