@@ -1839,6 +1839,10 @@ size_t findVariable(std::string_view text, size_t from) {
             i = skipString(text, i);
             continue;
         }
+        if (text[i] != 'v' && text[i] != 'V') {
+            ++i;
+            continue;
+        }
         const bool startsWord = i == 0 || !(std::isalnum(static_cast<unsigned char>(text[i - 1])) ||
                                             text[i - 1] == '-' || text[i - 1] == '_');
         if (startsWord && text.size() - i > 4 && lowered(text.substr(i, 4)) == "var(") {

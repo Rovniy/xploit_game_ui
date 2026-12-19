@@ -927,3 +927,20 @@ TEST_F(StyleEngineTest, DisabledAndMediaDecideWhetherASheetCounts) {
     recalc();
     EXPECT_EQ(styleOf("d")->color, Color::rgba(1, 1, 1));
 }
+
+TEST_F(StyleEngineTest, ValuesWithVariablesFollowTheirVariables) {
+    load("<div id=\"a\"><i id=\"b\"></i></div><div id=\"c\"></div>",
+         ":root { --pad: 4px } #c { --pad: 9px } div, i { padding: var(--pad) 2px; width: calc(var(--pad) * 2) }");
+    EXPECT_EQ(styleOf("a")->padding[kTop], Length::px(4.0f));
+    EXPECT_EQ(styleOf("b")->width, Length::px(8.0f));
+    EXPECT_EQ(styleOf("c")->padding[kTop], Length::px(9.0f));
+    EXPECT_EQ(styleOf("c")->padding[kLeft], Length::px(2.0f));
+
+    element("a")->setAttribute(Atom("style"), "--pad: 9px");
+    recalc();
+    EXPECT_EQ(styleOf("a")->padding[kTop], Length::px(9.0f));
+    EXPECT_EQ(styleOf("b")->width, Length::px(18.0f));
+    element("a")->setAttribute(Atom("style"), "--pad: 4px");
+    recalc();
+    EXPECT_EQ(styleOf("b")->width, Length::px(8.0f));
+}

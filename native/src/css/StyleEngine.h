@@ -177,7 +177,14 @@ private:
     // strongest last. `extra` goes on top of the style attribute.
     CascadeContents collectCascade(const dom::Element& element, const DeclarationBlock* extra);
     // Puts the values of the custom properties in place of every var().
-    void substituteCascade(const ComputedStyle& style, std::vector<std::unique_ptr<DeclarationBlock>>& storage);
+    void substituteCascade(const ComputedStyle& style, std::vector<std::shared_ptr<const DeclarationBlock>>& storage);
+    // What a declaration is once its variables are written out. Elements that share
+    // a rule nearly always share the values too, so the result is kept.
+    struct Substituted {
+        std::shared_ptr<const DeclarationBlock> block;
+        std::string problem; // why it could not be parsed, if so
+    };
+    const Substituted& parseSubstituted(std::string_view name, const std::string& text);
 
     struct Match {
         uint64_t key = 0; // origin, specificity, order
@@ -195,6 +202,7 @@ private:
     SelectorMatcher matcher_;
     Animator animator_;
     std::vector<std::string> warnings_;
+    std::unordered_map<std::string, Substituted> substituted_; // by "name:value"
     std::unordered_set<std::string> reportedVariables_; // so that each is logged once
     std::unordered_set<std::string> loadedFonts_; // so that editing a <style> does not read the files again
     LengthContext lengthContext_;

@@ -1055,6 +1055,7 @@ void StyleEngine::sheetsChanged() {
     indexDirty_ = true;
     forceFullRecalc_ = true;
     reportedVariables_.clear();
+    substituted_.clear();
 
     std::vector<KeyframesRule> keyframes;
     for (const std::vector<StyleSheet>* sheets : {&documentSheets_, &addedSheets_}) {
@@ -1521,7 +1522,32 @@ StyleEngine::CascadeContents StyleEngine::collectCascade(const dom::Element& ele
     return contents;
 }
 
-void StyleEngine::substituteCascade(const ComputedStyle& style, std::vector<std::unique_ptr<DeclarationBlock>>& storage) {
+const StyleEngine::Substituted& StyleEngine::parseSubstituted(std::string_view name, const std::string& text) {
+    std::string key;
+    key.reserve(name.size() + 1 + text.size());
+    key.append(name).push_back(':');
+    key += text;
+    if (const auto known = substituted_.find(key); known != substituted_.end()) {
+        return known->second;
+    }
+    // Values that scripts animate through a variable are never the same again.
+    constexpr size_t kMaxEntries = 4096;
+    if (substituted_.size() >= kMaxEntries) {
+        substituted_.clear();
+    }
+    Substituted entry;
+    auto block = std::make_shared<DeclarationBlock>();
+    std::vector<std::string> problems;
+    parseDeclaration(name, text, *block, &problems);
+    if (!problems.empty()) {
+        entry.problem = std::move(problems.front());
+    }
+    entry.block = std::move(block);
+    return substituted_.emplace(std::move(key), std::move(entry)).first->second;
+}
+
+void StyleEngine::substituteCascade(const ComputedStyle& style,
+                                    std::vector<std::shared_ptr<const DeclarationBlock>>& storage) {
     const auto lookup = [&style](const Atom& name) { return style.customProperty(name); };
     // The longhands of one shorthand follow each other, so the last result is
     // usually the next one too.
@@ -1539,21 +1565,23 @@ void StyleEngine::substituteCascade(const ComputedStyle& style, std::vector<std:
             const std::string_view name = raw.name.empty() ? propertyName(raw.property) : raw.name.view();
             std::string text;
             std::string missing;
-            std::vector<std::string> problems;
-            auto block = std::make_unique<DeclarationBlock>();
+            static const auto nothing = std::make_shared<const DeclarationBlock>();
+            std::string problem;
             if (!substituteVariables(raw.value.text, lookup, text, &missing)) {
-                problems.push_back(missing.empty() ? "the value is too long" : missing + " is not set");
+                problem = missing.empty() ? "the value is too long" : missing + " is not set";
+                storage.push_back(nothing);
             } else {
-                parseDeclaration(name, text, *block, &problems);
+                const Substituted& result = parseSubstituted(name, text);
+                problem = result.problem;
+                storage.push_back(result.block);
             }
-            if (!problems.empty()) {
+            if (!problem.empty()) {
                 const std::string what = std::string(name) + ": " + raw.value.text;
                 if (reportedVariables_.insert(what).second) {
-                    warn(what + ": " + problems.front());
+                    warn(what + ": " + problem);
                 }
             }
-            parsed = block.get();
-            storage.push_back(std::move(block));
+            parsed = storage.back().get();
         }
         previous = &raw;
 
@@ -1566,7 +1594,8 @@ void StyleEngine::substituteCascade(const ComputedStyle& style, std::vector<std:
         }
         // Too late to fall back to a weaker rule: the property counts as unset.
         static const CssValue unset = CssValue::makeKeyword(Atom("unset"));
-        storage.push_back(std::make_unique<DeclarationBlock>(1, Declaration{raw.property, unset, false, Atom()}));
+        storage.push_back(
+            std::make_shared<const DeclarationBlock>(1, Declaration{raw.property, unset, false, Atom()}));
         slot = &storage.back()->front();
     }
 }
@@ -1579,7 +1608,7 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
 
     // 2. The declarations that apply, in the order they win.
     const CascadeContents contents = collectCascade(element, extra);
-    std::vector<std::unique_ptr<DeclarationBlock>> substituted; // keeps what cascade_ points to
+    std::vector<std::shared_ptr<const DeclarationBlock>> substituted; // keeps what cascade_ points to
     if (contents.custom) {
         style->customProperties = CustomPropertyResolver(cascade_, style->customProperties).resolve();
     }
