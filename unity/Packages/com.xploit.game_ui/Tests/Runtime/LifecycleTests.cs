@@ -375,5 +375,27 @@ namespace Xploit.GameUI.Tests
             }
             Assert.AreEqual(77, view.Texture.width, 1, "and sharp again when it rests");
         }
+
+        [UnityTest]
+        public IEnumerator ThePointerIsMappedThroughTheTargetImage()
+        {
+            var canvas = CreateCanvas();
+            var view = CreateView(parent: canvas.transform);
+            var other = new GameObject("image", typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
+            other.transform.SetParent(canvas.transform, false);
+            var rect = (RectTransform)other.transform;
+            rect.sizeDelta = new Vector2(64f, 64f);
+            rect.anchoredPosition = new Vector2(200f, 0f);
+            view.TargetImage = other.GetComponent<RawImage>();
+            yield return null;
+
+            var corners = new Vector3[4];
+            rect.GetWorldCorners(corners);
+            Assert.IsTrue(view.ScreenToView((corners[0] + corners[2]) * 0.5f, null, out var centre));
+            Assert.AreEqual(64f, centre.x, 1f, "the middle of a 128 px page");
+            Assert.AreEqual(64f, centre.y, 1f);
+            ((RectTransform)view.transform).GetWorldCorners(corners);
+            Assert.IsFalse(view.ScreenToView((corners[0] + corners[2]) * 0.5f, null, out _));
+        }
     }
 }

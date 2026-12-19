@@ -695,7 +695,9 @@ namespace Xploit.GameUI
         // GraphicRaycaster picks it.
         Camera EventCamera()
         {
-            var canvas = GetComponentInParent<Canvas>();
+            var canvas = m_targetImage != null
+                ? m_targetImage.GetComponentInParent<Canvas>()
+                : GetComponentInParent<Canvas>();
             if (canvas == null)
             {
                 return null; // a mesh: ScreenToView takes the main camera
@@ -716,7 +718,7 @@ namespace Xploit.GameUI
         public bool ScreenToView(Vector2 screenPoint, Camera camera, out Vector2 viewPoint)
         {
             viewPoint = Vector2.zero;
-            var rect = transform as RectTransform;
+            var rect = m_targetImage != null ? m_targetImage.rectTransform : transform as RectTransform;
             if (rect == null)
             {
                 // A view on a mesh: cast the ray through the point at its collider.
