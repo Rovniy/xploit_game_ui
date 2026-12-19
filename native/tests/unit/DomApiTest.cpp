@@ -610,3 +610,15 @@ TEST_F(DomApiTest, NodesAreCreatedWithNew) {
     EXPECT_EQ(eval("[...p.attributes].map(a => a.name + '=' + a.value).join()"), "id=p,title=t");
     EXPECT_EQ(eval("p instanceof SVGElement"), "false");
 }
+
+TEST_F(DomApiTest, ComputedStylesExistInsideWhatIsHidden) {
+    load(R"html(<style>#menu { display: none; font-size: 20px; --gap: 7px }
+                       #item { transition: opacity 0.3s; padding-left: var(--gap); width: 2em }</style>
+                <div id="menu"><p><b id="item">x</b></p></div>)html");
+    const std::string style = "getComputedStyle(document.getElementById('item'))";
+    EXPECT_EQ(eval(style + ".transitionDuration"), "0.3s");
+    EXPECT_EQ(eval(style + ".paddingLeft"), "7px");
+    EXPECT_EQ(eval(style + ".fontSize"), "20px");
+    EXPECT_EQ(eval(style + ".getPropertyValue('--gap')"), "7px");
+    EXPECT_EQ(eval("getComputedStyle(document.createElement('p')).display"), "");
+}

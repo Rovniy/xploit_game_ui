@@ -43,6 +43,10 @@ public:
     // `changed` holds the Element::State bits that flipped.
     virtual void onStateChanged(Element& element, uint8_t changed) {}
     virtual void onTextChanged(CharacterData& node) {}
+
+    // Asked for rather than told: the style of an element inside something that is
+    // not displayed, which is not computed otherwise.
+    virtual RefPtr<css::ComputedStyle> styleOnDemand(Element& element);
 };
 
 // document.readyState.

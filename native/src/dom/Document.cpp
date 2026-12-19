@@ -4,6 +4,8 @@
 
 namespace xgu::dom {
 
+RefPtr<css::ComputedStyle> MutationSink::styleOnDemand(Element& element) { return element.computedStyleRef(); }
+
 Document::Document() : Node(NodeType::Document, nullptr) {}
 
 Document::~Document() {

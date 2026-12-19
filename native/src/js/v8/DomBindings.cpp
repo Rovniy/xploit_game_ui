@@ -204,6 +204,9 @@ public:
             next_->onTextChanged(node);
         }
     }
+    RefPtr<css::ComputedStyle> styleOnDemand(dom::Element& element) override {
+        return next_ ? next_->styleOnDemand(element) : dom::MutationSink::styleOnDemand(element);
+    }
 
 private:
     DomBindings& bindings_;

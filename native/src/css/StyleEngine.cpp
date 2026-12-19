@@ -1907,6 +1907,15 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
     return style;
 }
 
+RefPtr<ComputedStyle> StyleEngine::styleOnDemand(dom::Element& element) {
+    if (element.computedStyle()) {
+        return element.computedStyleRef();
+    }
+    dom::Element* parent = element.parentElement();
+    const RefPtr<ComputedStyle> above = parent ? styleOnDemand(*parent) : nullptr;
+    return computeStyle(element, above ? *above : ComputedStyle::initial());
+}
+
 void StyleEngine::dropStylesBelow(dom::Element& element) {
     for (dom::Node* child = element.firstChild(); child; child = child->nextSibling()) {
         if (!child->isElement()) {

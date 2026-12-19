@@ -474,9 +474,14 @@ std::string Reader::shorthand(std::string_view name) const {
 } // namespace
 
 std::string computedStyleText(const dom::Element& element, std::string_view name) {
-    const css::ComputedStyle* style = element.computedStyle();
-    if (!style || !element.isConnected()) {
+    if (!element.isConnected()) {
         return {}; // as in a browser, an element outside of the document has none
+    }
+    dom::MutationSink* engine = element.document()->mutationSink();
+    const RefPtr<css::ComputedStyle> style =
+        engine ? engine->styleOnDemand(const_cast<dom::Element&>(element)) : element.computedStyleRef();
+    if (!style) {
+        return {};
     }
     if (name.starts_with("--")) {
         const std::string* value = style->customProperty(Atom(name));

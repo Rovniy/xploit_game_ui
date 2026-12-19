@@ -133,6 +133,7 @@ public:
     void onAttributeChanged(dom::Element& element, const dom::AttributeChange& change) override;
     void onStateChanged(dom::Element& element, uint8_t changed) override;
     void onTextChanged(dom::CharacterData& node) override;
+    RefPtr<ComputedStyle> styleOnDemand(dom::Element& element) override;
 
 private:
     StyleSheet parseSheet(std::string_view css, Origin origin, std::string_view source);
