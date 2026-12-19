@@ -146,8 +146,8 @@ namespace Xploit.GameUI
 
         /// <summary>
         /// Converts to a number, a string, a bool, an enum (by name, in any case, or
-        /// by number), a nullable of those, an array or a List of any of them, or a
-        /// [Serializable] type. Returns the default value when the value does not
+        /// by number), a nullable of those, an array, a List or a Dictionary with string
+        /// keys of any of them, or a [Serializable] type. Returns the default value when the value does not
         /// fit; <see cref="TryGet{T}"/> tells the two apart.
         ///
         /// A fraction is cut off for an integer type, as a cast does, and a number
@@ -248,6 +248,10 @@ namespace Xploit.GameUI
                 result = ToObject();
                 return true;
             }
+            if (typeof(System.Collections.IEnumerable).IsAssignableFrom(target))
+            {
+                return TryConvertToDictionary(target, out result); // JsonUtility would leave it empty
+            }
             try
             {
                 result = JsonUtility.FromJson(ToJson(), target);
@@ -319,6 +323,28 @@ namespace Xploit.GameUI
                 return false;
             }
             result = Enum.ToObject(target, underlying);
+            return true;
+        }
+
+        bool TryConvertToDictionary(Type target, out object result)
+        {
+            result = null;
+            if (!target.IsGenericType || target.GetGenericTypeDefinition() != typeof(Dictionary<,>) ||
+                target.GetGenericArguments()[0] != typeof(string))
+            {
+                return false;
+            }
+            var itemType = target.GetGenericArguments()[1];
+            var map = (System.Collections.IDictionary)Activator.CreateInstance(target);
+            foreach (var member in m_members)
+            {
+                if (!member.Value.TryConvert(itemType, out var item))
+                {
+                    return false;
+                }
+                map[member.Key] = item;
+            }
+            result = map;
             return true;
         }
 

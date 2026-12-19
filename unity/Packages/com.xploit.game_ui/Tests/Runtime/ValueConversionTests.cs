@@ -156,5 +156,16 @@ namespace Xploit.GameUI.Tests
             Assert.AreEqual("76561198000000001", WebJson.Serialize(76561198000000001L));
             WebJson.Serialize(ulong.MaxValue); // reported once
         }
+
+        [Test]
+        public void ObjectsBecomeTypedDictionaries()
+        {
+            Assert.IsTrue(Parse("{\"gold\":5,\"wood\":7}").TryGet<Dictionary<string, int>>(out var stock));
+            Assert.AreEqual(2, stock.Count);
+            Assert.AreEqual(7, stock["wood"]);
+            Assert.AreEqual(3, Parse("{\"a\":{\"id\":3}}").Get<Dictionary<string, Item>>()["a"].id);
+            Assert.IsFalse(Parse("{\"gold\":\"many\"}").TryGet<Dictionary<string, int>>(out _));
+            Assert.IsFalse(Parse("{\"1\":5}").TryGet<Dictionary<int, int>>(out _), "only string keys");
+        }
     }
 }
