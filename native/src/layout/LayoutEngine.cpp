@@ -799,10 +799,53 @@ Rect LayoutEngine::snap(float x, float y, float width, float height, bool isText
     return Rect{left, top, right - left, bottom - top};
 }
 
+LayoutEngine::Offset LayoutEngine::automaticMargins(const LayoutBox& box) const {
+    if (box.isAnonymous() || !box.style() || !isOutOfFlow(*box.style())) {
+        return {};
+    }
+    const ComputedStyle& style = *box.style();
+    const auto isAuto = [&style](css::Side side) { return style.margin[side].isAuto(); };
+    if (!isAuto(css::kLeft) && !isAuto(css::kTop)) {
+        return {};
+    }
+    float width = viewportWidth_;
+    float height = viewportHeight_;
+    if (style.position == css::PositionType::Absolute) {
+        const LayoutBox* container = box.parent();
+        while (container->parent() && (container->isAnonymous() || !container->style()->isPositioned())) {
+            container = container->parent();
+        }
+        YGNodeRef node = container->yogaNode();
+        width = YGNodeLayoutGetWidth(node) - YGNodeLayoutGetBorder(node, YGEdgeLeft) -
+                YGNodeLayoutGetBorder(node, YGEdgeRight);
+        height = YGNodeLayoutGetHeight(node) - YGNodeLayoutGetBorder(node, YGEdgeTop) -
+                 YGNodeLayoutGetBorder(node, YGEdgeBottom);
+    }
+
+    const css::LengthContext context = box.lengthContext();
+    const auto along = [&](css::Side start, css::Side end, float extent, float size) {
+        if (!isAuto(start) || style.inset[start].isAuto() || style.inset[end].isAuto()) {
+            return 0.0f;
+        }
+        const auto resolve = [&](const Length& length) {
+            return length.isPercent() ? extent * length.value / 100.0f : css::resolveLength(length, context, 0.0f);
+        };
+        const float room = extent - resolve(style.inset[start]) - resolve(style.inset[end]) - size;
+        if (!isAuto(end)) {
+            return std::max(0.0f, room - resolve(style.margin[end]));
+        }
+        // What is too wide starts at the left edge; what is too high is centred.
+        return start == css::kLeft ? std::max(0.0f, room / 2.0f) : room / 2.0f;
+    };
+    return {along(css::kLeft, css::kRight, width, YGNodeLayoutGetWidth(box.yogaNode())),
+            along(css::kTop, css::kBottom, height, YGNodeLayoutGetHeight(box.yogaNode()))};
+}
+
 void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) {
     YGNodeRef node = box.yogaNode();
-    const float x = parentX + YGNodeLayoutGetLeft(node);
-    const float y = parentY + YGNodeLayoutGetTop(node);
+    const Offset margins = automaticMargins(box);
+    const float x = parentX + YGNodeLayoutGetLeft(node) + margins.x;
+    const float y = parentY + YGNodeLayoutGetTop(node) + margins.y;
     if (!YGNodeGetHasNewLayout(node) && x == box.layoutX() && y == box.layoutY()) {
         return; // neither this box nor anything in it moved
     }

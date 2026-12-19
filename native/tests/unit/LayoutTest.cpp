@@ -430,3 +430,31 @@ TEST_F(LayoutTest, WhatAnEllipsisCutsOffIsNotAtTheStart) {
          "#badge { display: inline-block; width: 20px; height: 10px }");
     EXPECT_GE(frame("badge").x, 100.0f);
 }
+
+TEST_F(LayoutTest, AutoMarginsCentreAPositionedBox) {
+    const std::string css = "#stage { position: relative; width: 300px; height: 200px; border: 10px solid red }"
+                            "#stage div, #fixed { position: absolute; inset: 0; margin: auto; width: 100px; height: 40px }"
+                            "#stage #capped { width: auto; max-width: 200px }"
+                            "#stage #end { margin: 0 20px 0 auto }"
+                            "#stage #wide { width: 400px; height: 300px }"
+                            "#stage #offset { left: 10%; right: 30px }"
+                            "#fixed { position: fixed }";
+    load("<div id=\"stage\"><section><div id=\"dialog\"></div><div id=\"capped\"></div><div id=\"end\"></div>"
+         "<div id=\"wide\"></div><div id=\"offset\"></div></section></div><div id=\"fixed\"></div>",
+         css);
+    const Rect stage = frame("stage");
+    EXPECT_FLOAT_EQ(frame("dialog").x - stage.x, 110.0f);
+    EXPECT_FLOAT_EQ(frame("dialog").y - stage.y, 90.0f);
+    EXPECT_FLOAT_EQ(frame("capped").x - stage.x, 60.0f);
+    EXPECT_FLOAT_EQ(frame("end").x - stage.x, 190.0f);
+    EXPECT_FLOAT_EQ(frame("end").y - stage.y, 10.0f);
+    EXPECT_FLOAT_EQ(frame("wide").x - stage.x, 10.0f) << "never past the left edge";
+    EXPECT_FLOAT_EQ(frame("wide").y - stage.y, -40.0f);
+    EXPECT_FLOAT_EQ(frame("offset").x - stage.x, 10.0f + 30.0f + (300.0f - 60.0f - 100.0f) / 2.0f);
+    EXPECT_FLOAT_EQ(frame("fixed").x, 350.0f);
+    EXPECT_FLOAT_EQ(frame("fixed").y, 280.0f);
+
+    document_->getElementById("stage")->setAttribute(Atom("style"), "width: 500px");
+    relayout();
+    EXPECT_FLOAT_EQ(frame("dialog").x - frame("stage").x, 210.0f) << "it follows the size of its container";
+}

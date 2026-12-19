@@ -98,6 +98,13 @@ private:
 
     // --- reading the result back ----------------------------------------------
     void transferFrames(LayoutBox& box, float parentX, float parentY);
+    // What "margin: auto" adds to the place of a positioned box: the room left
+    // between its insets. Yoga has no such rule.
+    struct Offset {
+        float x = 0.0f;
+        float y = 0.0f;
+    };
+    Offset automaticMargins(const LayoutBox& box) const;
     // Lays the text of a box out at the width the box ended up with.
     text::InlineContent::Size settleText(LayoutBox& box);
     void collectFixed(LayoutBox& box);
