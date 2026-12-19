@@ -396,7 +396,7 @@ std::string Reader::property(PropertyId id) const {
         return nameOf(kNames, s.fontStyle);
     }
     case PropertyId::LineHeight:
-        return s.lineHeight > 0.0f ? pixels(s.lineHeight) : "normal";
+        return s.lineHeight >= 0.0f ? pixels(s.lineHeight) : "normal";
     case PropertyId::LetterSpacing:
         return s.letterSpacing == 0.0f ? "normal" : pixels(s.letterSpacing);
     case PropertyId::TextAlign: {

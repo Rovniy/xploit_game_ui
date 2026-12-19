@@ -415,3 +415,11 @@ TEST_F(LayoutTest, ABoxKeepsItsElementAlive) {
     relayout();
     EXPECT_TRUE(box("a")->children().empty());
 }
+
+TEST_F(LayoutTest, ALineHeightOfZeroTakesNoRoom) {
+    load("<div id='a'>text</div><div id='b'><span>more</span></div><div id='c'>normal</div>",
+         "#a { line-height: 0 } #b { line-height: 0px }");
+    EXPECT_LT(frame("a").height, 1.0f);
+    EXPECT_LT(frame("b").height, 1.0f);
+    EXPECT_GT(frame("c").height, 10.0f);
+}

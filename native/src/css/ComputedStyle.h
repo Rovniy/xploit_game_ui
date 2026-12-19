@@ -289,7 +289,7 @@ public:
         return opacity < 1.0f || !transform.identity || (isPositioned() && !zIndexAuto);
     }
     bool clipsOverflow() const { return overflowX != Overflow::Visible || overflowY != Overflow::Visible; }
-    float usedLineHeight() const { return lineHeight > 0.0f ? lineHeight : fontSize * 1.2f; }
+    float usedLineHeight() const { return lineHeight >= 0.0f ? lineHeight : fontSize * 1.2f; }
 
     // The computed value of a custom property ("--accent"), or null.
     const std::string* customProperty(const Atom& name) const {

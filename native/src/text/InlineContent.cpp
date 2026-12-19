@@ -52,8 +52,9 @@ TextStyle toTextStyle(const css::StyleValues& style) {
     }
     textStyle.setFontFamilies(families);
 
-    if (style.lineHeight > 0.0f && style.fontSize > 0.0f) {
-        textStyle.setHeight(style.lineHeight / style.fontSize);
+    if (style.lineHeight >= 0.0f && style.fontSize > 0.0f) {
+        // Zero would mean the font's own height to skparagraph.
+        textStyle.setHeight(std::max(style.lineHeight / style.fontSize, 0.001f));
         textStyle.setHeightOverride(true);
     }
     if (style.textDecorationLine != css::kDecorationNone) {
