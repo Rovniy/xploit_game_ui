@@ -4,7 +4,8 @@
   "references": [
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner",
-    "Xploit.GameUI.Runtime"
+    "Xploit.GameUI.Runtime",
+    "Xploit.GameUI.Editor"
   ],
   "includePlatforms": [
     "Editor"

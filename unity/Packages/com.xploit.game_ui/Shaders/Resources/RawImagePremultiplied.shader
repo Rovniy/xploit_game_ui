@@ -1,5 +1,7 @@
 // UI/Default with premultiplied-alpha blending for xploit_game_ui view textures
 // (Skia writes premultiplied, sRGB-encoded pixels).
+// It lives in a Resources folder because nothing but Shader.Find refers to it, and
+// a build drops such a shader.
 Shader "XploitGameUI/RawImagePremultiplied"
 {
     Properties
@@ -82,6 +84,22 @@ Shader "XploitGameUI/RawImagePremultiplied"
             float4 _ClipRect;
             float4 _MainTex_ST;
 
+            // Skia multiplied the encoded colour by alpha, and in a Linear project the
+            // sampler then decoded the product. Undone here: the alpha comes off the
+            // encoded value and goes back on the linear one.
+            half4 SampleView(float2 uv)
+            {
+                half4 color = tex2D(_MainTex, uv);
+                #ifndef UNITY_COLORSPACE_GAMMA
+                if (color.a < 0.999) // opaque pixels are right as they are
+                {
+                    half3 encoded = LinearToGammaSpace(color.rgb) / max(color.a, 1.0 / 255.0);
+                    color.rgb = GammaToLinearSpace(saturate(encoded)) * color.a;
+                }
+                #endif
+                return color;
+            }
+
             v2f vert(appdata_t v)
             {
                 v2f OUT;
@@ -97,7 +115,7 @@ Shader "XploitGameUI/RawImagePremultiplied"
             fixed4 frag(v2f IN) : SV_Target
             {
                 // Premultiplied source: tint RGB and scale everything by tint alpha.
-                half4 color = tex2D(_MainTex, IN.texcoord) + _TextureSampleAdd;
+                half4 color = SampleView(IN.texcoord) + _TextureSampleAdd;
                 color.rgb *= IN.color.rgb;
                 color *= IN.color.a;
 

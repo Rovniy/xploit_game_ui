@@ -16,7 +16,7 @@ namespace Xploit.GameUI
     {
         static HtmlViewManager s_instance;
         static bool s_quitting;
-        const string RuntimeDataDirectoryName = "XploitGameUI";
+        internal const string RuntimeDataDirectoryName = "XploitGameUI";
 
         // Runtime state only. [NonSerialized] because the editor serialises a
         // MonoBehaviour's private fields across a domain reload, and a manager
