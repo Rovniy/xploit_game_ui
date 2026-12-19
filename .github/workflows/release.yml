@@ -45,7 +45,7 @@ jobs:
 
       # The Unity Native Plugin API headers are not redistributed here, so a
       # GitHub-hosted runner has no Unity and CMake skips xploit_game_ui.dll.
-      # This build still compiles the whole engine and runs all 310 tests, which
+      # This build still compiles the whole engine and runs all the tests, which
       # is what gates the tag. A runner that does have Unity — a self-hosted one —
       # produces the DLL and the packaged artifacts as well, and the steps below
       # upload them automatically when they exist.
