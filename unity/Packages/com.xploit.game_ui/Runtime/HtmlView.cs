@@ -68,6 +68,7 @@ namespace Xploit.GameUI
         Vector2Int m_currentSize;
         float m_currentRatio = 1f;
         Texture m_placeholder;
+        Material m_originalImageMaterial;
         double m_nextRecovery;
         HtmlViewManager m_manager;
 
@@ -379,6 +380,8 @@ namespace Xploit.GameUI
             // A texture of the author's own is a loading picture: it stays until the
             // first frame and comes back when the view goes.
             m_placeholder = m_targetImage.texture;
+            var own = m_targetImage.material;
+            m_originalImageMaterial = own == m_targetImage.defaultMaterial ? null : own; // null means the default
             if (m_placeholder == null)
             {
                 m_targetImage.texture = Blank;
@@ -392,6 +395,11 @@ namespace Xploit.GameUI
             {
                 m_targetImage.texture = m_placeholder != null ? m_placeholder : Blank;
             }
+            if (m_targetImage != null && m_material != null && m_targetImage.material == m_material)
+            {
+                m_targetImage.material = m_originalImageMaterial;
+            }
+            m_originalImageMaterial = null;
         }
 
         // The texture goes in through a property block, so a shared material is

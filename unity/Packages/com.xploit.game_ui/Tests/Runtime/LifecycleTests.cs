@@ -294,16 +294,22 @@ namespace Xploit.GameUI.Tests
             var image = view.GetComponent<RawImage>();
             view.enabled = false;
             image.texture = picture;
+            var own = new Material(Shader.Find("UI/Default"));
+            image.material = own;
             view.enabled = true;
             Assert.AreSame(picture, image.texture);
+            Assert.AreSame(own, image.material);
 
             view.LoadHtml(Page);
             yield return Settle();
             Assert.AreSame(view.Texture, image.texture);
+            Assert.AreEqual("XploitGameUI/RawImagePremultiplied", image.material.shader.name);
 
             view.enabled = false;
             Assert.AreSame(picture, image.texture, "and it comes back");
+            Assert.AreSame(own, image.material, "with its material");
             UnityEngine.Object.Destroy(picture);
+            UnityEngine.Object.Destroy(own);
         }
 
         [UnityTest]
