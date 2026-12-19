@@ -391,6 +391,17 @@ TEST_F(DevToolsTest, AWebPageMayNotConnect) {
     }
 }
 
+TEST_F(DevToolsTest, ATargetThatCannotExistIsNotFound) {
+    ASSERT_EQ(xgu_devtools_start(0), XGU_OK);
+    const uint16_t port = xgu_devtools_port();
+    for (const char* target : {"99999999999999999999999999", "-1", "1x", ""}) {
+        Client client;
+        EXPECT_FALSE(client.handshake(port, std::string("/devtools/page/") + target)) << target;
+    }
+    Client client;
+    EXPECT_TRUE(client.handshake(port, path())) << "the server is still there";
+}
+
 TEST_F(DevToolsTest, ChromeDevToolsCanEvaluateAndStopAtABreakpoint) {
     ASSERT_EQ(xgu_devtools_start(0), XGU_OK);
     const uint16_t port = xgu_devtools_port();

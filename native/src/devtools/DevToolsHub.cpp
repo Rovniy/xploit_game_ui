@@ -3,7 +3,9 @@
 #include "core/Log.h"
 #include "devtools/DevToolsServer.h"
 
+#include <charconv>
 #include <cstdio>
+#include <system_error>
 
 #ifndef XGU_VERSION_STRING
 #define XGU_VERSION_STRING "dev"
@@ -53,11 +55,11 @@ bool targetFromPath(const std::string& path, TargetId& out) {
     } else if (!id.empty() && id.front() == '/') {
         id = id.substr(1);
     }
-    if (id.empty() || id.find_first_not_of("0123456789") != std::string::npos) {
-        return false;
-    }
-    out = std::stoull(id);
-    return true;
+    // Any local program can ask for any number of digits, so overflow is an
+    // answer here, not an exception.
+    const char* end = id.data() + id.size();
+    const auto [parsed, error] = std::from_chars(id.data(), end, out);
+    return error == std::errc() && parsed == end;
 }
 
 } // namespace
