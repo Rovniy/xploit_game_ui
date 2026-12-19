@@ -244,5 +244,23 @@ namespace Xploit.GameUI.Tests
             input.OnPointerDown(pointer);
             yield return Settle();
         }
+
+        [UnityTest]
+        public IEnumerator Renderer_KeepsTheOtherPropertiesOfItsBlock()
+        {
+            var view = CreateView();
+            var meshRenderer = m_quad.GetComponent<MeshRenderer>();
+            var block = new MaterialPropertyBlock();
+            block.SetColor("_Color", Color.green);
+            meshRenderer.SetPropertyBlock(block);
+            yield return Settle();
+            Assert.IsNotNull(view.Texture, "no frame reached Unity");
+
+            view.enabled = false;
+            var after = new MaterialPropertyBlock();
+            meshRenderer.GetPropertyBlock(after);
+            Assert.AreEqual(Color.green, after.GetColor("_Color"));
+            Assert.IsFalse(after.HasTexture("_MainTex"), "the view texture is taken off");
+        }
     }
 }

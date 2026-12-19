@@ -61,6 +61,7 @@ namespace Xploit.GameUI
         Material m_material;
         Material m_worldMaterial;
         MaterialPropertyBlock m_propertyBlock;
+        MaterialPropertyBlock m_originalPropertyBlock;
         Texture m_rendererTexture;
         Material m_originalMaterial;
         bool m_replacedMaterial;
@@ -419,17 +420,24 @@ namespace Xploit.GameUI
                     m_targetRenderer.sharedMaterial = m_worldMaterial;
                 }
             }
-            m_propertyBlock ??= new MaterialPropertyBlock();
-            m_targetRenderer.GetPropertyBlock(m_propertyBlock);
             if (texture != null)
             {
+                if (m_rendererTexture == null && m_targetRenderer.HasPropertyBlock())
+                {
+                    m_originalPropertyBlock = new MaterialPropertyBlock();
+                    m_targetRenderer.GetPropertyBlock(m_originalPropertyBlock);
+                }
+                m_propertyBlock ??= new MaterialPropertyBlock();
+                m_targetRenderer.GetPropertyBlock(m_propertyBlock);
                 m_propertyBlock.SetTexture(property, texture);
+                m_targetRenderer.SetPropertyBlock(m_propertyBlock);
             }
             else
             {
-                m_propertyBlock.Clear();
+                // One property cannot be taken out of a block, so the whole goes back.
+                m_targetRenderer.SetPropertyBlock(m_originalPropertyBlock);
+                m_originalPropertyBlock = null;
             }
-            m_targetRenderer.SetPropertyBlock(m_propertyBlock);
             m_rendererTexture = texture;
         }
 
