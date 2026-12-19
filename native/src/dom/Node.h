@@ -62,6 +62,9 @@ public:
     Node* nextSibling() const;
     Node* previousSibling() const;
     Element* firstElementChild() const;
+    Element* lastElementChild() const;
+    Element* nextElementSibling() const;
+    Element* previousElementSibling() const;
     size_t indexInParent() const { return indexInParent_; }
 
     // Mutation. `child` may come from another parent; it is moved.

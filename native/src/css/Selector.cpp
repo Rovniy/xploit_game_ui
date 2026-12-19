@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 
 namespace xgu::css {
 namespace {
@@ -26,10 +27,65 @@ PseudoClass pseudoFromName(std::string_view name) {
     if (name == "first-child") return PseudoClass::FirstChild;
     if (name == "last-child") return PseudoClass::LastChild;
     if (name == "only-child") return PseudoClass::OnlyChild;
+    if (name == "first-of-type") return PseudoClass::FirstOfType;
+    if (name == "last-of-type") return PseudoClass::LastOfType;
+    if (name == "nth-child") return PseudoClass::NthChild;
+    if (name == "nth-last-child") return PseudoClass::NthLastChild;
+    if (name == "nth-of-type") return PseudoClass::NthOfType;
     if (name == "empty") return PseudoClass::Empty;
     if (name == "root") return PseudoClass::Root;
     if (name == "not") return PseudoClass::Not;
+    if (name == "is") return PseudoClass::Is;
+    if (name == "where") return PseudoClass::Where;
     return PseudoClass::Unknown;
+}
+
+bool takesSelectors(PseudoClass kind) {
+    return kind == PseudoClass::Not || kind == PseudoClass::Is || kind == PseudoClass::Where;
+}
+
+bool takesPosition(PseudoClass kind) {
+    return kind == PseudoClass::NthChild || kind == PseudoClass::NthLastChild || kind == PseudoClass::NthOfType;
+}
+
+// "odd", "even", "3", "n", "-n+3", "2n + 1".
+bool parsePosition(std::string_view text, int& step, int& offset) {
+    std::string compact;
+    for (const char c : text) {
+        if (!isSpace(c)) {
+            compact.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+    }
+    if (compact == "odd" || compact == "even") {
+        step = 2;
+        offset = compact == "odd" ? 1 : 0;
+        return true;
+    }
+    const auto toInteger = [](const std::string& digits, int& out) {
+        char* end = nullptr;
+        const long value = std::strtol(digits.c_str(), &end, 10);
+        if (end == digits.c_str() || *end != '\0' || value < -1000000 || value > 1000000) {
+            return false;
+        }
+        out = static_cast<int>(value);
+        return true;
+    };
+    const size_t n = compact.find('n');
+    if (n == std::string::npos) {
+        step = 0;
+        return toInteger(compact, offset);
+    }
+    const std::string before = compact.substr(0, n);
+    const std::string after = compact.substr(n + 1);
+    offset = 0;
+    if (!after.empty() && ((after[0] != '+' && after[0] != '-') || !toInteger(after, offset))) {
+        return false;
+    }
+    if (before.empty() || before == "+" || before == "-") {
+        step = before == "-" ? -1 : 1;
+        return true;
+    }
+    return toInteger(before, step);
 }
 
 class Parser {
@@ -291,8 +347,17 @@ private:
         if (pseudo.kind == PseudoClass::Unknown) {
             return fail("unsupported pseudo-class ':" + lowered + "'");
         }
+        if (takesPosition(pseudo.kind)) {
+            const size_t close = text_.find(')', position_);
+            if (atEnd() || peek() != '(' || close == std::string_view::npos ||
+                !parsePosition(text_.substr(position_ + 1, close - position_ - 1), pseudo.step, pseudo.offset)) {
+                return fail("':" + lowered + "' needs an argument such as 2, odd or 3n+1");
+            }
+            position_ = close + 1;
+            return pseudo;
+        }
         if (!atEnd() && peek() == '(') {
-            if (pseudo.kind != PseudoClass::Not) {
+            if (!takesSelectors(pseudo.kind)) {
                 return fail("pseudo-class ':" + lowered + "' takes no argument");
             }
             ++position_;
@@ -307,8 +372,8 @@ private:
             }
             ++position_;
             pseudo.arguments = std::move(nested->selectors);
-        } else if (pseudo.kind == PseudoClass::Not) {
-            return fail("':not' requires an argument");
+        } else if (takesSelectors(pseudo.kind)) {
+            return fail("':" + lowered + "' requires an argument");
         }
         return pseudo;
     }
@@ -358,7 +423,10 @@ uint32_t computeSpecificity(const Selector& selector) {
         classes += static_cast<uint32_t>(compound.classes.size());
         classes += static_cast<uint32_t>(compound.attributes.size());
         for (const PseudoSelector& pseudo : compound.pseudos) {
-            if (pseudo.kind == PseudoClass::Not) {
+            if (pseudo.kind == PseudoClass::Where) {
+                continue; // weighs nothing, which is what it is for
+            }
+            if (pseudo.kind == PseudoClass::Not || pseudo.kind == PseudoClass::Is) {
                 uint32_t best = 0;
                 for (const Selector& inner : pseudo.arguments) {
                     best = std::max(best, computeSpecificity(inner));

@@ -57,7 +57,10 @@ TEST(Selector, RejectsUnsupportedSyntax) {
     std::string error;
     EXPECT_FALSE(SelectorList::parse("", &error).has_value());
     EXPECT_FALSE(SelectorList::parse("div::before").has_value());
-    EXPECT_FALSE(SelectorList::parse(":nth-child(2)").has_value());
+    EXPECT_FALSE(SelectorList::parse(":nth-child()").has_value());
+    EXPECT_FALSE(SelectorList::parse(":nth-child(2n + )").has_value());
+    EXPECT_FALSE(SelectorList::parse(":nth-child(wobbly)").has_value());
+    EXPECT_FALSE(SelectorList::parse(":is(div").has_value());
     EXPECT_FALSE(SelectorList::parse("div >", nullptr).has_value());
     EXPECT_FALSE(SelectorList::parse("#", nullptr).has_value());
     EXPECT_FALSE(SelectorList::parse("[unclosed", nullptr).has_value());
@@ -135,6 +138,54 @@ TEST(Selector, MatchesStructuralPseudoClasses) {
     EXPECT_FALSE(matcher.matches(*document->getElementById("one"), parseSelector("li:not(:first-child)")));
     ASSERT_NE(document->documentElement(), nullptr);
     EXPECT_TRUE(matcher.matches(*document->documentElement(), parseSelector(":root")));
+}
+
+TEST(Selector, MatchesNthChild) {
+    // The text between the elements does not count.
+    RefPtr<dom::Document> document = parse("<ul id=\"list\">x<li id=\"a\"></li> <li id=\"b\"></li>y"
+                                            "<li id=\"c\"></li><li id=\"d\"></li><li id=\"e\"></li> </ul>");
+    SelectorMatcher matcher;
+    using Ids = std::vector<std::string>;
+    const auto matching = [&](std::string_view selector) {
+        return idsOf(matcher.queryAll(*document, parseSelector(selector)));
+    };
+    EXPECT_EQ(matching("li:nth-child(2)"), (Ids{"b"}));
+    EXPECT_EQ(matching("li:nth-child(odd)"), (Ids{"a", "c", "e"}));
+    EXPECT_EQ(matching("li:nth-child(EVEN)"), (Ids{"b", "d"}));
+    EXPECT_EQ(matching("li:nth-child(2n+1)"), (Ids{"a", "c", "e"}));
+    EXPECT_EQ(matching("li:nth-child( 3n - 1 )"), (Ids{"b", "e"}));
+    EXPECT_EQ(matching("li:nth-child(-n+2)"), (Ids{"a", "b"}));
+    EXPECT_EQ(matching("li:nth-child(n+4)"), (Ids{"d", "e"}));
+    EXPECT_EQ(matching("li:nth-child(0)"), (Ids{}));
+    EXPECT_EQ(matching("li:nth-last-child(1)"), (Ids{"e"}));
+    EXPECT_EQ(matching("li:nth-last-child(-n+2)"), (Ids{"d", "e"}));
+    EXPECT_EQ(matching("li:first-child"), (Ids{"a"})) << "leading text is not a child element";
+    EXPECT_EQ(matching("li:last-child"), (Ids{"e"}));
+}
+
+TEST(Selector, MatchesTypePositions) {
+    RefPtr<dom::Document> document = parse("<div><h1 id=\"h\"></h1><p id=\"a\"></p><p id=\"b\"></p>"
+                                            "<span id=\"s\"></span><p id=\"c\"></p></div>");
+    SelectorMatcher matcher;
+    using Ids = std::vector<std::string>;
+    EXPECT_EQ(idsOf(matcher.queryAll(*document, parseSelector("p:first-of-type"))), (Ids{"a"}));
+    EXPECT_EQ(idsOf(matcher.queryAll(*document, parseSelector("p:last-of-type"))), (Ids{"c"}));
+    EXPECT_EQ(idsOf(matcher.queryAll(*document, parseSelector("p:nth-of-type(2)"))), (Ids{"b"}));
+    EXPECT_EQ(idsOf(matcher.queryAll(*document, parseSelector("p:first-child"))), (Ids{}));
+}
+
+TEST(Selector, MatchesIsAndWhere) {
+    RefPtr<dom::Document> document = parse("<div id=\"a\" class=\"x\"><p id=\"b\"></p></div><p id=\"c\" class=\"y\"></p>");
+    SelectorMatcher matcher;
+    using Ids = std::vector<std::string>;
+    EXPECT_EQ(idsOf(matcher.queryAll(*document, parseSelector(":is(.x, .y)"))), (Ids{"a", "c"}));
+    EXPECT_EQ(idsOf(matcher.queryAll(*document, parseSelector(":where(div) > p"))), (Ids{"b"}));
+    EXPECT_EQ(idsOf(matcher.queryAll(*document, parseSelector("p:is(div p)"))), (Ids{"b"})) << "a complex argument";
+
+    EXPECT_EQ(parseSelector(":is(#a, p)").selectors[0].specificity, parseSelector("#a").selectors[0].specificity)
+        << ":is() weighs as much as its heaviest argument";
+    EXPECT_EQ(parseSelector(":where(#a)").selectors[0].specificity, 0u);
+    EXPECT_EQ(parseSelector("li:nth-child(2)").selectors[0].specificity, parseSelector("li.a").selectors[0].specificity);
 }
 
 TEST(Selector, PseudoClassesWithoutStateAreFalse) {

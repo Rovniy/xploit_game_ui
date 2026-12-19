@@ -59,6 +59,33 @@ Element* Node::firstElementChild() const {
     return nullptr;
 }
 
+Element* Node::lastElementChild() const {
+    for (auto it = children_.rbegin(); it != children_.rend(); ++it) {
+        if ((*it)->isElement()) {
+            return static_cast<Element*>(it->get());
+        }
+    }
+    return nullptr;
+}
+
+Element* Node::nextElementSibling() const {
+    for (Node* node = nextSibling(); node; node = node->nextSibling()) {
+        if (node->isElement()) {
+            return static_cast<Element*>(node);
+        }
+    }
+    return nullptr;
+}
+
+Element* Node::previousElementSibling() const {
+    for (Node* node = previousSibling(); node; node = node->previousSibling()) {
+        if (node->isElement()) {
+            return static_cast<Element*>(node);
+        }
+    }
+    return nullptr;
+}
+
 bool Node::contains(const Node& other) const {
     for (const Node* node = &other; node; node = node->parent_) {
         if (node == this) {

@@ -47,17 +47,27 @@ enum class PseudoClass : uint8_t {
     FirstChild,
     LastChild,
     OnlyChild,
+    FirstOfType,
+    LastOfType,
+    NthChild, // these three count with a "2n+1" argument
+    NthLastChild,
+    NthOfType,
     Empty,
     Root,
-    Not, // holds a nested selector list
+    Not, // these three hold a nested selector list
+    Is,
+    Where,
 };
 
 struct Selector;
 
 struct PseudoSelector {
     PseudoClass kind = PseudoClass::Unknown;
-    // :not(...) argument; empty otherwise.
+    // The argument of :not(), :is() and :where(); empty otherwise.
     std::vector<Selector> arguments;
+    // The argument of :nth-child() and its relatives: the positions an + b.
+    int step = 0;
+    int offset = 0;
 };
 
 // One compound selector: "div#id.a.b[attr]:hover".

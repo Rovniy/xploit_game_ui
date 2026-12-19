@@ -91,6 +91,25 @@ bool matchesAttribute(const dom::Element& element, const AttributeSelector& sele
     return false;
 }
 
+// Position of the element among its siblings, counted from the start or from the
+// end, all of them or only those with the same tag. 1-based.
+int positionOf(const dom::Element& element, bool fromEnd, bool sameType) {
+    int position = 1;
+    const dom::Element* sibling = &element;
+    while ((sibling = fromEnd ? sibling->nextElementSibling() : sibling->previousElementSibling()) != nullptr) {
+        if (!sameType || sibling->tagName() == element.tagName()) {
+            ++position;
+        }
+    }
+    return position;
+}
+
+// True when `position` is one of step * n + offset for n = 0, 1, 2, ...
+bool isInSeries(int position, int step, int offset) {
+    const int distance = position - offset;
+    return step == 0 ? distance == 0 : distance / step >= 0 && distance % step == 0;
+}
+
 bool hasElementChildOrText(const dom::Element& element) {
     for (size_t i = 0; i < element.childCount(); ++i) {
         const dom::Node* child = element.childAt(i);
@@ -132,18 +151,23 @@ bool SelectorMatcher::matchesPseudo(const dom::Element& element, const PseudoSel
         return !element.hasAttribute(disabledAttribute());
     case PseudoClass::Checked:
         return element.hasAttribute(checkedAttribute());
-    case PseudoClass::FirstChild: {
-        const dom::Element* parent = element.parentElement();
-        return parent && parent->childElements().front() == &element;
-    }
-    case PseudoClass::LastChild: {
-        const dom::Element* parent = element.parentElement();
-        return parent && parent->childElements().back() == &element;
-    }
-    case PseudoClass::OnlyChild: {
-        const dom::Element* parent = element.parentElement();
-        return parent && parent->childElements().size() == 1;
-    }
+    // The root element has no siblings to be counted among.
+    case PseudoClass::FirstChild:
+        return element.parentElement() && !element.previousElementSibling();
+    case PseudoClass::LastChild:
+        return element.parentElement() && !element.nextElementSibling();
+    case PseudoClass::OnlyChild:
+        return element.parentElement() && !element.previousElementSibling() && !element.nextElementSibling();
+    case PseudoClass::FirstOfType:
+        return element.parentElement() && positionOf(element, false, true) == 1;
+    case PseudoClass::LastOfType:
+        return element.parentElement() && positionOf(element, true, true) == 1;
+    case PseudoClass::NthChild:
+        return element.parentElement() && isInSeries(positionOf(element, false, false), pseudo.step, pseudo.offset);
+    case PseudoClass::NthLastChild:
+        return element.parentElement() && isInSeries(positionOf(element, true, false), pseudo.step, pseudo.offset);
+    case PseudoClass::NthOfType:
+        return element.parentElement() && isInSeries(positionOf(element, false, true), pseudo.step, pseudo.offset);
     case PseudoClass::Empty:
         return !hasElementChildOrText(element);
     case PseudoClass::Root:
@@ -155,6 +179,14 @@ bool SelectorMatcher::matchesPseudo(const dom::Element& element, const PseudoSel
             }
         }
         return true;
+    case PseudoClass::Is:
+    case PseudoClass::Where:
+        for (const Selector& inner : pseudo.arguments) {
+            if (matches(element, inner)) {
+                return true;
+            }
+        }
+        return false;
     case PseudoClass::Unknown:
         break;
     }
