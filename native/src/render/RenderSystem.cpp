@@ -126,6 +126,11 @@ void RenderSystem::destroyView(std::unique_ptr<View> view) {
 }
 
 void* RenderSystem::nativeTexture(View& view, uint32_t* outWidth, uint32_t* outHeight) {
+    // Without the render mutex, like acquirePixels() below. Only a view that has no
+    // texture yet has to get in line.
+    if (void* texture = view.hostTexture(outWidth, outHeight)) {
+        return texture;
+    }
     std::lock_guard lock(mutex_);
     ITextureProvider* provider = providerFor(view);
     if (!provider) {

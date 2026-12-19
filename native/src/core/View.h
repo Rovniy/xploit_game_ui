@@ -89,6 +89,8 @@ struct ViewSurface {
     TextureFormat format = TextureFormat::BGRA8;
     // A new texture holds no content yet: the first paint must cover the whole viewport.
     bool needsFullPaint = true;
+    // What the host gets to draw; null for pixels in main memory.
+    virtual void* hostTexture() const { return nullptr; }
 };
 
 // A view is one HTML document rendered to one texture. Rendering state is
@@ -120,8 +122,12 @@ public:
 
     // Surface is owned by the view but created/destroyed by the active provider.
     ViewSurface* surface() const { return surface_.get(); }
-    std::unique_ptr<ViewSurface> takeSurface() { return std::move(surface_); }
-    void setSurface(std::unique_ptr<ViewSurface> surface) { surface_ = std::move(surface); }
+    std::unique_ptr<ViewSurface> takeSurface() { return setSurface(nullptr); }
+    // Returns the surface it replaces.
+    std::unique_ptr<ViewSurface> setSurface(std::unique_ptr<ViewSurface> surface);
+    // The texture of the current surface, or null. Any thread: the host asks every
+    // frame and must not wait for one that is being painted.
+    void* hostTexture(uint32_t* outWidth, uint32_t* outHeight) const;
     // Held while the CPU provider swaps the surface or its buffers, so the host
     // can borrow pixels without waiting for a frame that is being rasterised.
     std::mutex& pixelsMutex() { return pixelsMutex_; }
@@ -277,6 +283,10 @@ private:
     uint64_t frameCounter_ = 0;
     render::FrameMailbox mailbox_;
     std::unique_ptr<ViewSurface> surface_;
+    mutable std::mutex hostTextureMutex_; // guards the three below, and only for a moment
+    void* hostTexture_ = nullptr;
+    uint32_t hostTextureWidth_ = 0;
+    uint32_t hostTextureHeight_ = 0;
     std::mutex pixelsMutex_;
     // Only the runtime thread changes js_; the mutex is for terminateScripts.
     std::mutex jsMutex_;

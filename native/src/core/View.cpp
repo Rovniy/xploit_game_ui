@@ -51,6 +51,23 @@ View::~View() {
     document_.reset();
 }
 
+std::unique_ptr<ViewSurface> View::setSurface(std::unique_ptr<ViewSurface> surface) {
+    {
+        std::lock_guard lock(hostTextureMutex_);
+        hostTexture_ = surface ? surface->hostTexture() : nullptr;
+        hostTextureWidth_ = hostTexture_ ? surface->width : 0;
+        hostTextureHeight_ = hostTexture_ ? surface->height : 0;
+    }
+    return std::exchange(surface_, std::move(surface));
+}
+
+void* View::hostTexture(uint32_t* outWidth, uint32_t* outHeight) const {
+    std::lock_guard lock(hostTextureMutex_);
+    if (outWidth) *outWidth = hostTextureWidth_;
+    if (outHeight) *outHeight = hostTextureHeight_;
+    return hostTexture_;
+}
+
 void View::requestResize(uint32_t width, uint32_t height, float dpr) {
     const bool changed = width_.load(std::memory_order_acquire) != width ||
                          height_.load(std::memory_order_acquire) != height ||

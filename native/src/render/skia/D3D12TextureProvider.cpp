@@ -130,12 +130,12 @@ bool D3D12TextureProvider::ensureSurface(View& view) {
     if (!fresh) {
         return false;
     }
-    if (current) {
-        retire(view.takeSurface());
+    // Replaced in one step, so the host never finds the view without a texture.
+    if (std::unique_ptr<ViewSurface> old = view.setSurface(std::move(fresh))) {
+        retire(std::move(old));
         view.setStatus(kStatusTextureRecreated);
         view.clearStatus(kStatusTextureReady);
     }
-    view.setSurface(std::move(fresh));
     return true;
 }
 
@@ -323,15 +323,7 @@ void D3D12TextureProvider::collectGarbage() {
 }
 
 void* D3D12TextureProvider::nativeTexture(const View& view, uint32_t* outWidth, uint32_t* outHeight) const {
-    const auto* surface = static_cast<const D3D12ViewSurface*>(view.surface());
-    if (!surface || !surface->resource) {
-        if (outWidth) *outWidth = 0;
-        if (outHeight) *outHeight = 0;
-        return nullptr;
-    }
-    if (outWidth) *outWidth = surface->width;
-    if (outHeight) *outHeight = surface->height;
-    return surface->shared ? surface->shared.Get() : surface->resource.Get();
+    return view.hostTexture(outWidth, outHeight);
 }
 
 void D3D12TextureProvider::releaseAll(bool waitIdle) {

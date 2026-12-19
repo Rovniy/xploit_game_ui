@@ -23,6 +23,8 @@ struct D3D12ViewSurface final : ViewSurface {
     GrBackendTexture backendTexture;
     sk_sp<SkSurface> surface; // created on the submission thread on first paint
     bool wrapped = false;
+
+    void* hostTexture() const override { return shared ? shared.Get() : resource.Get(); }
 };
 
 // Both D3D12 providers. XGU_PROVIDER_D3D12_EXTERNAL gives the host the texture
