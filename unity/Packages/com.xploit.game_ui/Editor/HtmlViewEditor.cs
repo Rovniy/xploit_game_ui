@@ -232,6 +232,32 @@ namespace Xploit.GameUI.Editor
             }
         }
 
+        // Kept for the session of the editor: entering Play Mode reloads the domain,
+        // and the start is what this is wanted for most.
+        const string VerboseLoggingKey = "Xploit.GameUI.VerboseLogging";
+
+        [InitializeOnLoadMethod]
+        static void RestoreVerboseLogging()
+        {
+            if (SessionState.GetBool(VerboseLoggingKey, false))
+            {
+                HtmlView.EnableDebug = true;
+            }
+        }
+
+        static void DrawVerboseLogging()
+        {
+            EditorGUI.BeginChangeCheck();
+            var on = EditorGUILayout.Toggle(
+                new GUIContent("Verbose Logging", "Prints provider and view diagnostics to the Console."),
+                HtmlView.EnableDebug);
+            if (EditorGUI.EndChangeCheck())
+            {
+                HtmlView.EnableDebug = on;
+                SessionState.SetBool(VerboseLoggingKey, on);
+            }
+        }
+
         void DrawRuntimeState()
         {
             EditorGUILayout.Space();
@@ -240,9 +266,7 @@ namespace Xploit.GameUI.Editor
             if (!Application.isPlaying)
             {
                 EditorGUILayout.HelpBox("Enter Play Mode to see the live state.", MessageType.None);
-                HtmlView.EnableDebug = EditorGUILayout.Toggle(
-                    new GUIContent("Verbose Logging", "Prints provider and view diagnostics to the Console."),
-                    HtmlView.EnableDebug);
+                DrawVerboseLogging();
                 return;
             }
 
@@ -269,9 +293,7 @@ namespace Xploit.GameUI.Editor
                 }
             }
 
-            HtmlView.EnableDebug = EditorGUILayout.Toggle(
-                new GUIContent("Verbose Logging", "Prints provider and view diagnostics to the Console."),
-                HtmlView.EnableDebug);
+            DrawVerboseLogging();
 
             using (new EditorGUILayout.HorizontalScope())
             {

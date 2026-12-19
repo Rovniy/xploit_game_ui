@@ -267,6 +267,10 @@ namespace Xploit.GameUI
                 return;
             }
             Provider = provider == RenderProvider.None ? RenderProvider.Cpu : provider;
+            if (m_paused)
+            {
+                Native.xgu_view_set_paused(m_handle, true);
+            }
             m_currentSize = size;
             m_currentRatio = ratio;
             m_webTexture = new WebTexture(m_handle, Provider, format);
@@ -1045,12 +1049,19 @@ namespace Xploit.GameUI
             }
         }
 
-        /// <summary>Pauses JavaScript timers and frame processing for this view.</summary>
+        bool m_paused;
+
+        /// <summary>
+        /// Pauses JavaScript timers and frame processing for this view. It stays
+        /// paused when it is disabled and enabled again, and can be paused before
+        /// it is enabled: the page is loaded then, but not drawn until it goes on.
+        /// </summary>
         public bool Paused
         {
-            get => IsCreated && Native.xgu_view_get_state(m_handle) == ViewState.Paused;
+            get => m_paused;
             set
             {
+                m_paused = value;
                 if (IsCreated)
                 {
                     Native.xgu_view_set_paused(m_handle, value);

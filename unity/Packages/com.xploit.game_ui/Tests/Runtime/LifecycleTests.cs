@@ -420,5 +420,24 @@ namespace Xploit.GameUI.Tests
             yield return Settle(); // used to never come back
             Assert.Greater(received, 2000, "the rest of the messages came in later frames");
         }
+
+        [UnityTest]
+        public IEnumerator PausedIsRemembered()
+        {
+            var view = CreateView();
+            view.enabled = false;
+            view.Paused = true;
+            Assert.IsTrue(view.Paused);
+            view.enabled = true;
+            Assert.AreEqual(ViewState.Paused, view.State);
+            view.enabled = false;
+            view.enabled = true;
+            Assert.AreEqual(ViewState.Paused, view.State, "also when it is disabled once more");
+
+            view.LoadHtml(Page);
+            view.Paused = false;
+            yield return Settle();
+            Assert.AreEqual(ViewState.Interactive, view.State);
+        }
     }
 }
