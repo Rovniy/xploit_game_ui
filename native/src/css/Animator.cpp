@@ -31,6 +31,14 @@ void Animator::setKeyframes(std::vector<KeyframesRule> keyframes) {
         for (size_t step = 0; step < entry.steps.size(); ++step) {
             for (const Declaration& declaration : *entry.steps[step].declarations) {
                 if (!isAnimatable(declaration.property)) {
+                    const std::string name(declaration.property == PropertyId::Custom
+                                               ? declaration.name.view()
+                                               : propertyName(declaration.property));
+                    if (declaration.property != PropertyId::AnimationTimingFunction &&
+                        reportedProperties_.insert(rule.name.string() + ' ' + name).second) {
+                        XGU_LOG_WARNING("css: @keyframes %s: %s cannot be animated", rule.name.string().c_str(),
+                                        name.c_str());
+                    }
                     continue;
                 }
                 auto track = std::find_if(entry.tracks.begin(), entry.tracks.end(), [&](const Track& other) {
@@ -164,8 +172,11 @@ void Animator::applyKeyframes(const Keyframes& keyframes, float offset, const Ti
         const float start = from ? keyframes.steps[*from].offset : 0.0f;
         const float end = to ? keyframes.steps[*to].offset : 1.0f;
         const float local = end > start ? (offset - start) / (end - start) : 0.0f;
-        blendProperty(track.property, from ? styleOf(*from) : base, to ? styleOf(*to) : base, timing.evaluate(local),
-                      values);
+        // A keyframe may bring the curve for the way to the next one. Its style
+        // has that, or the element's when it does not say.
+        const ComputedStyle& origin = from ? styleOf(*from) : base;
+        const TimingFunction& curve = from ? origin.animation.timing : timing;
+        blendProperty(track.property, origin, to ? styleOf(*to) : base, curve.evaluate(local), values);
     }
 }
 

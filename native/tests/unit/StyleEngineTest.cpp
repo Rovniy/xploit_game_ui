@@ -883,3 +883,13 @@ TEST_F(StyleEngineTest, NamesMayBeEscaped) {
     EXPECT_FLOAT_EQ(styleOf("d")->inset[kLeft].value, 2.0f);
     EXPECT_FLOAT_EQ(styleOf("d")->inset[kRight].value, 3.0f);
 }
+
+TEST_F(StyleEngineTest, AKeyframeBringsItsOwnCurve) {
+    load("<div id='d'>x</div>",
+         "#d { animation: drop 2s linear }"
+         "@keyframes drop { 0% { left: 0; animation-timing-function: cubic-bezier(1, 0, 1, 0) }"
+         " 50% { left: 100px } 100% { left: 200px } }");
+    at(0.0);
+    EXPECT_LT(at(0.5).inset[kLeft].value, 20.0f) << "slow at first";
+    EXPECT_NEAR(at(1.5).inset[kLeft].value, 150.0f, 0.5f) << "the rest is linear";
+}

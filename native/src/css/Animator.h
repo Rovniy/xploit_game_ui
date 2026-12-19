@@ -115,6 +115,7 @@ private:
 
     std::unordered_map<Atom, Keyframes> keyframes_;
     std::unordered_set<Atom> reportedNames_; // unknown ones, so that each is logged once
+    std::unordered_set<std::string> reportedProperties_; // the same for what does not animate
     std::unordered_map<const dom::Element*, ElementState> states_;
     std::unordered_set<const dom::Element*> running_;
     std::vector<AnimationEvent> events_;
