@@ -1067,7 +1067,38 @@ void StyleEngine::sheetsChanged() {
 
 void StyleEngine::reloadStyleSheets() {
     loadedFonts_.clear(); // the files may have changed since
+    documentSheets_.clear();
+    documentSheetKeys_.clear();
     collectDocumentSheets();
+}
+
+bool StyleEngine::sheetApplies(const dom::Element& element) {
+    static const Atom disabledAttribute("disabled");
+    static const Atom mediaAttribute("media");
+    if (element.hasAttribute(disabledAttribute)) {
+        return false;
+    }
+    const std::string media = element.getAttributeOrEmpty(mediaAttribute);
+    if (media.find_first_not_of(" \t\r\n\f") == std::string::npos) {
+        return true;
+    }
+    for (size_t start = 0; start <= media.size();) {
+        const size_t comma = std::min(media.find(',', start), media.size());
+        const size_t first = media.find_first_not_of(" \t\r\n\f", start);
+        if (first < comma) {
+            const size_t last = media.find_last_not_of(" \t\r\n\f", comma - 1);
+            const Atom name(std::string_view(media).substr(first, last - first + 1));
+            if (name.equalsIgnoringCase("all") || name.equalsIgnoringCase("screen") ||
+                name.equalsIgnoringCase("only screen")) {
+                return true;
+            }
+        }
+        start = comma + 1;
+    }
+    if (media.find('(') != std::string::npos && reportedMedia_.insert(media).second) {
+        warn("media queries are not supported; the style sheet for \"" + media + "\" is left out");
+    }
+    return false;
 }
 
 void StyleEngine::collectDocumentSheets() {
@@ -1075,48 +1106,78 @@ void StyleEngine::collectDocumentSheets() {
     static const Atom hrefAttribute("href");
 
     documentSheetsDirty_ = false;
-    documentSheets_.clear();
+    std::vector<StyleSheet> oldSheets = std::exchange(documentSheets_, {});
+    std::vector<std::string> oldKeys = std::exchange(documentSheetKeys_, {});
     warnings_.clear();
-    IAssetLoader* loader = document_.assetLoader();
+    const auto keep = [&](const std::string& key) {
+        const auto found = std::find(oldKeys.begin(), oldKeys.end(), key);
+        if (found == oldKeys.end()) {
+            return false;
+        }
+        found->clear(); // once: the page may hold the same text twice
+        documentSheets_.push_back(std::move(oldSheets[static_cast<size_t>(found - oldKeys.begin())]));
+        const std::vector<std::string>& known = documentSheets_.back().warnings;
+        warnings_.insert(warnings_.end(), known.begin(), known.end());
+        return true;
+    };
+    const auto add = [&](std::string_view css, std::string_view source) {
+        documentSheets_.push_back(parseSheet(css, Origin::Author, source));
+        loadFontFaces(documentSheets_.back());
+    };
+    const auto load = [&](const std::string& href) {
+        const IAssetLoader* loader = document_.assetLoader();
+        if (!loader) {
+            XGU_LOG_ERROR("css: <link href=\"%s\"> needs a UI root", href.c_str());
+            return false;
+        }
+        const std::optional<std::string> resolved = loader->resolve(document_.url(), href);
+        if (!resolved) {
+            XGU_LOG_ERROR("css: <link href=\"%s\"> was rejected", href.c_str());
+            return false;
+        }
+        const std::optional<std::string> contents = loader->read(*resolved);
+        if (!contents) {
+            XGU_LOG_ERROR("css: cannot read stylesheet \"%s\"", resolved->c_str());
+            return false;
+        }
+        add(*contents, *resolved);
+        return true;
+    };
     int styleCount = 0;
 
     for (dom::Node* node = &document_; node; node = dom::nextInTreeOrder(node, &document_)) {
         if (!node->isElement()) {
             continue;
         }
-        auto& element = static_cast<dom::Element&>(*node);
+        const auto& element = static_cast<const dom::Element&>(*node);
+        std::string key;
         if (element.knownTag() == html::HtmlTag::Style) {
             ++styleCount;
-            const std::string source = styleCount == 1 ? "<style>" : "<style #" + std::to_string(styleCount) + ">";
-            documentSheets_.push_back(parseSheet(element.textContent(), Origin::Author, source));
+            if (!sheetApplies(element)) {
+                continue;
+            }
+            std::string text = element.textContent();
+            key = "<style>" + text;
+            if (!keep(key)) {
+                add(text, styleCount == 1 ? "<style>" : "<style #" + std::to_string(styleCount) + ">");
+            }
+        } else if (element.knownTag() == html::HtmlTag::Link &&
+                   Atom(element.getAttributeOrEmpty(relAttribute)).equalsIgnoringCase("stylesheet")) {
+            const std::string href = element.getAttributeOrEmpty(hrefAttribute);
+            if (href.empty() || !sheetApplies(element)) {
+                continue;
+            }
+            key = "<link>" + href;
+            if (!keep(key) && !load(href)) {
+                documentSheets_.emplace_back(); // an empty one, so that the error is logged once
+            }
+        } else {
             continue;
         }
-        if (element.knownTag() != html::HtmlTag::Link ||
-            !Atom(element.getAttributeOrEmpty(relAttribute)).equalsIgnoringCase("stylesheet")) {
-            continue;
-        }
-        const std::string href = element.getAttributeOrEmpty(hrefAttribute);
-        if (href.empty()) {
-            continue;
-        }
-        if (!loader) {
-            XGU_LOG_ERROR("css: <link href=\"%s\"> needs a UI root", href.c_str());
-            continue;
-        }
-        const std::optional<std::string> resolved = loader->resolve(document_.url(), href);
-        if (!resolved) {
-            XGU_LOG_ERROR("css: <link href=\"%s\"> was rejected", href.c_str());
-            continue;
-        }
-        const std::optional<std::string> contents = loader->read(*resolved);
-        if (!contents) {
-            XGU_LOG_ERROR("css: cannot read stylesheet \"%s\"", resolved->c_str());
-            continue;
-        }
-        documentSheets_.push_back(parseSheet(*contents, Origin::Author, *resolved));
+        documentSheetKeys_.push_back(std::move(key));
     }
-    for (const StyleSheet& sheet : documentSheets_) {
-        loadFontFaces(sheet);
+    if (warnings_.size() > 64) {
+        warnings_.resize(64);
     }
     sheetsChanged();
 }
@@ -1348,8 +1409,15 @@ void StyleEngine::onAttributeChanged(dom::Element& element, const dom::Attribute
             next->markDirty(dom::kDirtyStyleSubtree);
         }
     }
-    if (element.knownTag() == html::HtmlTag::Link && element.isConnected()) {
-        documentSheetsChanged(); // href or rel
+    static const Atom disabledAttribute("disabled");
+    static const Atom mediaAttribute("media");
+    static const Atom hrefAttribute("href");
+    static const Atom relAttribute("rel");
+    const bool isLink = element.knownTag() == html::HtmlTag::Link;
+    if ((isLink || element.knownTag() == html::HtmlTag::Style) && element.isConnected() &&
+        (change.name == disabledAttribute || change.name == mediaAttribute ||
+         (isLink && (change.name == hrefAttribute || change.name == relAttribute)))) {
+        documentSheetsChanged();
     }
     // Attributes that change what the element shows rather than its style.
     if (element.knownTag() == html::HtmlTag::Img) {

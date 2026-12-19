@@ -141,6 +141,9 @@ private:
     // Rules or keyframes are not what they were: everything has to be restyled.
     void sheetsChanged();
     void collectDocumentSheets();
+    // Whether the sheet of a <style> or <link> counts: it is not disabled, and
+    // its medium is the screen.
+    bool sheetApplies(const dom::Element& element);
     void loadFontFaces(const StyleSheet& sheet);
     // The text of `node`, or the node itself, changed inside a <style>.
     void styleTextChanged(const dom::Node& node);
@@ -184,6 +187,9 @@ private:
     dom::Document& document_;
     StyleSheet userAgentSheet_;
     std::vector<StyleSheet> documentSheets_;
+    // What each of them was made from, so that it can stay when others change.
+    std::vector<std::string> documentSheetKeys_;
+    std::unordered_set<std::string> reportedMedia_; // so that each is logged once
     std::vector<StyleSheet> addedSheets_;
     RuleIndex index_;
     SelectorMatcher matcher_;

@@ -619,7 +619,7 @@ TEST_F(StyleEngineTest, FontFacesLoadTheFirstFileThatCanBeRead) {
     RefPtr<dom::Element> style = document_->createElement("style");
     document_->head()->appendChild(*style);
     recalc();
-    EXPECT_EQ(files_.reads, (std::vector<std::string>{"a.ttf"})) << "fonts are not read again for an unrelated sheet";
+    EXPECT_TRUE(files_.reads.empty()) << "fonts are not read again for an unrelated sheet";
 
     files_.reads.clear();
     engine_->reloadStyleSheets();
@@ -892,4 +892,38 @@ TEST_F(StyleEngineTest, AKeyframeBringsItsOwnCurve) {
     at(0.0);
     EXPECT_LT(at(0.5).inset[kLeft].value, 20.0f) << "slow at first";
     EXPECT_NEAR(at(1.5).inset[kLeft].value, 150.0f, 0.5f) << "the rest is linear";
+}
+
+TEST_F(StyleEngineTest, AnUnchangedSheetIsNotReadAgain) {
+    files_.files["a.css"] = "#d { color: #010101; bogus: 1 }";
+    loadPage("<head><link rel='stylesheet' href='a.css'><link rel='stylesheet' href='missing.css'></head>"
+             "<body><div id='d'>x</div></body>");
+    const size_t reads = files_.reads.size();
+    RefPtr<dom::Element> style = document_->createElement("style");
+    style->setTextContent("#d { left: 5px }");
+    document_->head()->insertBefore(*style, document_->head()->firstChild());
+    recalc();
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(1, 1, 1));
+    EXPECT_FLOAT_EQ(styleOf("d")->inset[kLeft].value, 5.0f);
+    EXPECT_EQ(files_.reads.size(), reads);
+    EXPECT_TRUE(warned("bogus"));
+    style->setTextContent("#d { left: 6px }");
+    recalc();
+    EXPECT_FLOAT_EQ(styleOf("d")->inset[kLeft].value, 6.0f);
+}
+
+TEST_F(StyleEngineTest, DisabledAndMediaDecideWhetherASheetCounts) {
+    loadPage("<head><style id='theme'>#d { color: #010101 }</style>"
+             "<style media='print'>#d { color: #020202 }</style><style media='print, Screen'>#d { left: 1px }</style>"
+             "<style media='(min-width: 1px)'>#d { right: 1px }</style></head><body><div id='d'>x</div></body>");
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(1, 1, 1));
+    EXPECT_FLOAT_EQ(styleOf("d")->inset[kLeft].value, 1.0f);
+    EXPECT_TRUE(styleOf("d")->inset[kRight].isAuto());
+    EXPECT_TRUE(warned("media queries are not supported"));
+    element("theme")->setAttribute(Atom("disabled"), "");
+    recalc();
+    EXPECT_NE(styleOf("d")->color, Color::rgba(1, 1, 1));
+    element("theme")->removeAttribute(Atom("disabled"));
+    recalc();
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(1, 1, 1));
 }
