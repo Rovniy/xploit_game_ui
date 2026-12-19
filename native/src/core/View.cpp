@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include "layout/LayoutEngine.h"
+#include "paint/ImageCache.h"
 #include "paint/Painter.h"
 #include "text/FontManager.h"
 
@@ -169,6 +170,10 @@ bool View::loadHtml(std::string_view html, std::string_view baseRelative) {
     const LogViewScope logScope(id_);
     setState(ViewState::Loading);
     resetDocument();
+    if (assetLoader_) {
+        // An image that was missing may have been added since.
+        paint::ImageCache::instance().forgetFailures(assetLoader_->root());
+    }
     dom::Document& document = ensureDocument();
     document.setUrl(std::string(baseRelative));
 

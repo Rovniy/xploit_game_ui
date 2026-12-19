@@ -3,6 +3,8 @@
 #include <include/core/SkImage.h>
 #include <include/core/SkRefCnt.h>
 
+#include <cstddef>
+#include <list>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -14,33 +16,60 @@ class IAssetLoader;
 
 namespace xgu::paint {
 
-// Decoded images, keyed by the root-relative path they were loaded from.
+// Decoded images, keyed by the UI root and the path they were loaded from: two
+// views may have the same "img/icon.png" under different roots. The ones used
+// longest ago go when the decoded pixels outgrow the budget.
 //
 // Decoding is synchronous on first use: UI images are small and the runtime
 // thread owns both layout and paint, so a background decoder would only add
 // ordering problems for the MVP (Stage 10 revisits this).
 class ImageCache {
 public:
+    static constexpr size_t kDefaultBudgetBytes = 256u * 1024u * 1024u;
+
     static ImageCache& instance();
 
     // Resolves `reference` against `baseRelative` through `loader`, decodes it
     // and caches the result. Returns nullptr when the path is refused, missing
     // or not a supported format; the failure is cached too, so a broken <img>
-    // is not retried on every frame.
+    // is not retried on every frame. Images carry mipmaps: UI art is usually
+    // drawn smaller than it was made, and aliases without them.
     sk_sp<SkImage> get(const IAssetLoader& loader, std::string_view baseRelative, std::string_view reference);
 
     // Already-resolved root-relative path.
     sk_sp<SkImage> getResolved(const IAssetLoader& loader, const std::string& resolvedPath);
 
+    // Forgets what could not be loaded from `root`; a new document tries again.
+    void forgetFailures(const std::string& root);
+    // Forgets everything from `root`, so a reload sees the files as they are now.
+    void evict(const std::string& root);
     void clear();
+
+    void setBudget(size_t bytes);
     size_t size() const;
+    size_t bytes() const;
 
 private:
+    struct Entry {
+        std::string key;
+        sk_sp<SkImage> image; // null means "tried and failed"
+        size_t bytes = 0;
+    };
+    using Entries = std::list<Entry>;
+
     ImageCache() = default;
 
+    // mutex_ held by the caller.
+    void erase(Entries::iterator entry);
+    void trim();
+    template <typename Predicate>
+    void eraseFrom(const std::string& root, Predicate matches);
+
     mutable std::mutex mutex_;
-    // A null entry means "tried and failed".
-    std::unordered_map<std::string, sk_sp<SkImage>> images_;
+    Entries entries_; // most recently used first
+    std::unordered_map<std::string, Entries::iterator> index_;
+    size_t bytes_ = 0;
+    size_t budget_ = kDefaultBudgetBytes;
 };
 
 } // namespace xgu::paint

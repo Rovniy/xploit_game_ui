@@ -6,7 +6,21 @@
 #include <include/codec/SkCodec.h>
 #include <include/core/SkData.h>
 
+#include <iterator>
+#include <utility>
+
 namespace xgu::paint {
+namespace {
+
+// No root contains a line break, so no two pairs share a key.
+std::string keyFor(const std::string& root, const std::string& path) { return root + '\n' + path; }
+
+size_t decodedBytes(const SkImage& image) {
+    const size_t base = image.imageInfo().computeMinByteSize();
+    return image.hasMipmaps() ? base + base / 3 : base;
+}
+
+} // namespace
 
 ImageCache& ImageCache::instance() {
     static ImageCache* cache = new ImageCache(); // outlives static destructors
@@ -28,10 +42,12 @@ sk_sp<SkImage> ImageCache::get(const IAssetLoader& loader, std::string_view base
 }
 
 sk_sp<SkImage> ImageCache::getResolved(const IAssetLoader& loader, const std::string& resolvedPath) {
+    const std::string key = keyFor(loader.root(), resolvedPath);
     {
         std::lock_guard lock(mutex_);
-        if (const auto it = images_.find(resolvedPath); it != images_.end()) {
-            return it->second;
+        if (const auto it = index_.find(key); it != index_.end()) {
+            entries_.splice(entries_.begin(), entries_, it->second);
+            return it->second->image;
         }
     }
 
@@ -47,7 +63,8 @@ sk_sp<SkImage> ImageCache::getResolved(const IAssetLoader& loader, const std::st
                 XGU_LOG_ERROR("image: cannot decode \"%s\" (codec result %d)", resolvedPath.c_str(),
                               static_cast<int>(result));
             } else {
-                image = std::move(decoded);
+                sk_sp<SkImage> withMipmaps = decoded->withDefaultMipmaps();
+                image = withMipmaps ? std::move(withMipmaps) : std::move(decoded);
             }
         }
     } else {
@@ -55,18 +72,71 @@ sk_sp<SkImage> ImageCache::getResolved(const IAssetLoader& loader, const std::st
     }
 
     std::lock_guard lock(mutex_);
-    images_[resolvedPath] = image; // caches failures as null
+    if (const auto it = index_.find(key); it != index_.end()) {
+        erase(it->second);
+    }
+    entries_.push_front(Entry{key, image, image ? decodedBytes(*image) : 0});
+    index_[key] = entries_.begin();
+    bytes_ += entries_.front().bytes;
+    trim();
     return image;
+}
+
+void ImageCache::erase(Entries::iterator entry) {
+    bytes_ -= entry->bytes;
+    index_.erase(entry->key);
+    entries_.erase(entry);
+}
+
+void ImageCache::trim() {
+    // The newest image stays even when it is over the budget on its own.
+    while (bytes_ > budget_ && entries_.size() > 1) {
+        erase(std::prev(entries_.end()));
+    }
+}
+
+template <typename Predicate>
+void ImageCache::eraseFrom(const std::string& root, Predicate matches) {
+    const std::string prefix = keyFor(root, {});
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        const auto entry = it++;
+        if (entry->key.starts_with(prefix) && matches(*entry)) {
+            erase(entry);
+        }
+    }
+}
+
+void ImageCache::forgetFailures(const std::string& root) {
+    std::lock_guard lock(mutex_);
+    eraseFrom(root, [](const Entry& entry) { return !entry.image; });
+}
+
+void ImageCache::evict(const std::string& root) {
+    std::lock_guard lock(mutex_);
+    eraseFrom(root, [](const Entry&) { return true; });
 }
 
 void ImageCache::clear() {
     std::lock_guard lock(mutex_);
-    images_.clear();
+    index_.clear();
+    entries_.clear();
+    bytes_ = 0;
+}
+
+void ImageCache::setBudget(size_t bytes) {
+    std::lock_guard lock(mutex_);
+    budget_ = bytes;
+    trim();
 }
 
 size_t ImageCache::size() const {
     std::lock_guard lock(mutex_);
-    return images_.size();
+    return entries_.size();
+}
+
+size_t ImageCache::bytes() const {
+    std::lock_guard lock(mutex_);
+    return bytes_;
 }
 
 } // namespace xgu::paint

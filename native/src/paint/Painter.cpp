@@ -471,7 +471,7 @@ void Painter::paintBackgroundImage(SkCanvas& canvas, LayoutBox& box) {
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.clipRRect(paddingBoxRRect(box), true);
 
-    const SkSamplingOptions sampling(SkFilterMode::kLinear, SkMipmapMode::kNone);
+    const SkSamplingOptions sampling(SkFilterMode::kLinear, SkMipmapMode::kLinear);
     if (style.backgroundRepeat == css::BackgroundRepeat::NoRepeat) {
         canvas.drawImageRect(image, SkRect::MakeXYWH(x, y, drawWidth, drawHeight), sampling);
         return;
@@ -578,7 +578,7 @@ void Painter::paintReplaced(SkCanvas& canvas, LayoutBox& box) {
     if (box.style()->hasBorderRadius()) {
         canvas.clipRRect(paddingBoxRRect(box), true);
     }
-    canvas.drawImageRect(image, toSkRect(content), SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone));
+    canvas.drawImageRect(image, toSkRect(content), SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear));
 }
 
 void Painter::paintChildren(SkCanvas& canvas, LayoutBox& box) {
