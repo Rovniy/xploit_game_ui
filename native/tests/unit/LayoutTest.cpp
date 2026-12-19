@@ -458,3 +458,15 @@ TEST_F(LayoutTest, AutoMarginsCentreAPositionedBox) {
     relayout();
     EXPECT_FLOAT_EQ(frame("dialog").x - frame("stage").x, 210.0f) << "it follows the size of its container";
 }
+
+TEST_F(LayoutTest, BlankTextAppearsWithWhiteSpacePre) {
+    load("<div id=\"d\">one<div></div>\n\n\n<div id=\"last\"></div></div>", "#d { line-height: 20px }");
+    EXPECT_FLOAT_EQ(frame("last").y, 20.0f);
+    document_->getElementById("d")->setAttribute(Atom("style"), "white-space: pre");
+    relayout();
+    const float shown = frame("last").y;
+    EXPECT_GT(shown, 20.0f);
+    layoutEngine_->invalidateTree();
+    relayout();
+    EXPECT_FLOAT_EQ(frame("last").y, shown) << "the same as in a tree built from scratch";
+}

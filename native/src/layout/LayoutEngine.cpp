@@ -572,7 +572,7 @@ void LayoutEngine::requestText(const dom::Element& element) {
     // padding, or blank text started to count.
     const bool blankCounts = box->style()->whiteSpace == css::WhiteSpace::Pre ||
                              box->style()->whiteSpace == css::WhiteSpace::PreWrap;
-    if (!found && (!isContainer || blankCounts)) {
+    if (isContainer ? blankCounts && !element.isTextControl() : !found) {
         box->request(LayoutBox::kPendingChildren);
     }
 }
