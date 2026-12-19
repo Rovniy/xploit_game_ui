@@ -21,8 +21,8 @@ lays out and paints.
 | `button` | done | inline-block, user-agent styles, focusable; Enter and Space click it; a `disabled` one gets no clicks |
 | `input` | done | `type=text`, `password` and the other text types; `type=checkbox` and `radio` are switched by a click, Space or their label, and draw nothing of their own: style them with `:checked`; `placeholder`, `value`, `disabled`, `readonly`, `maxlength`; `input` and `change` events |
 | `textarea` | done | multi-line, `pre-wrap`; scrolls along with the caret |
-| `script` | done | inline and `src`, in document order; `type="module"` is not supported |
-| `link rel=stylesheet`, `style` | done | |
+| `script` | done | inline and `src`, in document order; one that a script inserts runs too, see [deviation 9](#documented-deviations-from-browsers); `load` and `error` events; `type="module"` is not supported |
+| `link rel=stylesheet`, `style` | done | may be added, changed and removed at run time; `disabled` switches a sheet off; a sheet with a `media` other than `all` or `screen` is left out, with a warning when it is a query |
 | `template` | done | its content is in `content`, apart from the document; `innerHTML` reads and replaces it |
 | `table`, `select`, `canvas`, `video`, `iframe` | later / not planned | |
 
@@ -33,10 +33,10 @@ lays out and paints.
 | `width`, `height`, `min-*`, `max-*` | done | px, %, em, rem, vw, vh, auto |
 | `aspect-ratio` | done | a number, `16 / 9` or `auto` |
 | `object-fit` | done | fill, contain, cover, none, scale-down |
-| `margin`, `padding` (and the per-side longhands) | done | no margin collapsing; `margin: auto` centres |
+| `margin`, `padding` (and the per-side longhands) | done | no margin collapsing; `margin: auto` centres, positioned boxes between two insets included |
 | `border` (and per-side), `border-radius` | done | sides may differ in width and colour, with round corners too; `solid`, and `dashed`, `dotted`, `double` when all sides are alike |
 | `position`, `top/right/bottom/left`, `inset` | done | static, relative, absolute, fixed |
-| `z-index` | done | stacking contexts per CSS 2.1 Appendix E |
+| `z-index` | done | stacking contexts per CSS 2.1 Appendix E, for drawing and for the pointer |
 | `display` | done | block, inline, inline-block, flex, none, contents |
 | `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-self`, `align-content` | done | |
 | `flex`, `flex-grow`, `flex-shrink`, `flex-basis` | done | |
@@ -70,7 +70,8 @@ lays out and paints.
 | `:hover`, `:active`, `:focus`, `:focus-within` | done |
 | `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()` | done |
 | `:first-of-type`, `:last-of-type`, `:nth-of-type()` | done |
-| `:not()`, `:is()`, `:where()` | done |
+| `:not()`, `:is()`, `:where()` | done; an entry of `:is()` and `:where()` that is not supported is left out, and the rest of the list still counts |
+| escapes in names (`.w-1\/2`, `.md\:flex`, `#\31 0`) | done |
 | `::before`, `::after` | later |
 
 ## Units and values
@@ -140,7 +141,7 @@ does in a browser: `margin`, `padding`, `inset`, `border`,
 | Feature | Status | Notes |
 |---|---|---|
 | `transition: <property> <duration> [<easing>] [<delay>]` | done | several transitions separated by commas; `all` covers every animatable property |
-| `@keyframes` with `from`/`to` and percentages | done | keyframes go through the cascade, so units, `var()` and `currentColor` behave as they do anywhere else; every property moves between the keyframes that name it, and starts or ends at the element's own value where `0%` or `100%` does not |
+| `@keyframes` with `from`/`to` and percentages | done | a keyframe may have an `animation-timing-function` of its own; keyframes go through the cascade, so units, `var()` and `currentColor` behave as they do anywhere else; every property moves between the keyframes that name it, and starts or ends at the element's own value where `0%` or `100%` does not |
 | `animation: <name> <duration> [<easing>] [<delay>] [<count>] [<direction>] [<fill>]` | done | `infinite`, `reverse`, `alternate`, `alternate-reverse`, `forwards`, `backwards`, `both` |
 | Animatable properties | done | `opacity`, colours (`color`, `background-color`, border colours), lengths (sizes, spacing, offsets, radii, `font-size`, `letter-spacing`, `gap`), `transform`, `flex-grow`, `flex-shrink`, `visibility` (visible until the end while either end is, so it can accompany a fade) |
 
@@ -170,7 +171,7 @@ works as long as it is one file and not an ES module.
 6. `display: block` is implemented as a Yoga column flex container, so percentage heights behave as they do inside a flex container.
 7. List markers (`list-style`) are not drawn.
 8. `childNodes`, `children` and `querySelectorAll` return JavaScript arrays (with `item()`) rather than live `NodeList`/`HTMLCollection` objects. Those of `childNodes` and `children` are frozen; a list does not follow later changes of the tree, so read the property again. `attributes` is a copy in the same way.
-9. `<script type="module">` is not supported and logs a warning; `document.write` does not exist.
+9. `<script type="module">` is not supported and logs a warning; `document.write` does not exist. A script that another script puts into the document runs before `load` while the page is loading, and at the start of the next frame later on; in a browser an inline one runs at once. One that comes with `innerHTML` does not run, as in a browser.
 10. `<html>` is laid out at the viewport size, so the root element covers the whole surface. In a browser the height of `html` is the height of its content. For UI the former is more convenient: hit testing works across the whole area. The background of `<html>`, or of `<body>` when `<html>` has none, fills the view as it does in a browser; gradients and images in it are sized to the view.
 11. `pt/pc/in/cm/mm` convert to pixels at 96 dpi. `@media` is not supported, and its rules are skipped with a warning. So is a declaration whose `calc()` mixes percentages with lengths (`calc(100% - 20px)`): use flexbox, padding or `left` and `right` together instead. `min()`, `max()` and `clamp()` are not supported.
 12. `border-radius` with the `/` form (elliptical corners) is not supported; the first set of radii is used.
@@ -197,3 +198,6 @@ works as long as it is one file and not an ES module.
 33. A gradient is one layer, above `background-color` and below `background-image`. `linear-gradient` supports an angle or `to <side>`, and `radial-gradient` an optional `circle`/`ellipse`. Size and position keywords on `radial-gradient` (`closest-side`, `at 30% 70%`) are ignored: a circle is drawn from the centre to the farthest corner. Colour stops are positioned in per cent only, and `conic-gradient` and repeating gradients are not supported.
 34. `text-shadow` and `box-shadow` are not animatable: a transition or keyframes on them leave the value as the cascade has it.
 35. An element with `position: fixed` inside a box with `overflow` other than `visible` scrolls with that box and is clipped by it. Put it directly into `<body>` to keep it in place.
+36. A flex item does not shrink below its content, as in a browser, but there are three differences. One with a `flex-basis` (`flex: 1`) or a width in per cent does, as if it had `min-width: 0`, so `flex: 1` always means equal shares. A box with `overflow` other than `visible` counts as empty wherever it is inside the item, so text with an ellipsis can shrink without `min-width: 0` on every box around it. And in a column an item with a `height` of its own can get lower than its content.
+37. A word that is wider than its box is broken, as with `overflow-wrap: anywhere`, when the box has a width; a box that takes its width from its content is at least as wide as its longest word. `overflow-wrap` and `word-break` are not supported.
+38. Elements are nested 512 levels deep at most: what is deeper in the HTML becomes a sibling at that level. What scripts nest more than 1024 levels deep is not displayed. Either logs a warning.

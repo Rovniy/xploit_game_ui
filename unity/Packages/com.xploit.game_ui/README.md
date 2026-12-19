@@ -183,6 +183,10 @@ view.LoadFailed  += (v, why) => { };   // not loaded; the document before is sti
 view.Log         += m => { };   // console.* and errors from this page
 ```
 
+A frame delivers up to 1024 messages of a page, and the rest in the next ones. Up to
+10,000 wait in each direction; beyond that the oldest events are dropped, with a
+warning, but never a call or its answer.
+
 The events come for every load. A view remembers its document, also one loaded
 from code: disabling the component closes the page, and enabling it loads the
 document again from the start.
@@ -194,10 +198,16 @@ enums (the page gets the name), `DateTime` and `Guid` (strings), lists,
 dictionaries, and `[Serializable]` types through `JsonUtility`, which means their
 fields and not their properties. One message carries up to 4 MB.
 
+An array is one argument: `Send("items", names)` calls the handler with one array.
+Only an `object[]` stands for the list of arguments itself. Send 64-bit ids as
+strings, because a JavaScript number is exact up to 2⁵³ only, and read them back
+with `Get<long>` or `Get<ulong>`.
+
 ```csharp
 e.Args.Get<int>(0);                 // 2.7 becomes 2
 e.Args.Get<Difficulty>(1);          // "hard" or 2
 e.Args.Get<List<Item>>(2);          // Item is [Serializable]
+e.Args.Get<Dictionary<string, int>>(3);
 e.Args.TryGet<int>(0, out var n);   // false when the page sent something else
 ```
 
