@@ -32,8 +32,8 @@ $dist = Join-Path $root 'dist'
 $staging = Join-Path $dist 'staging'
 
 if ($Build) {
-    $buildArgs = @()
-    if ($SkipTests) { $buildArgs += '-SkipTests' }
+    $buildArgs = @{} # a splatted array passes '-SkipTests' as a value, not as a switch
+    if ($SkipTests) { $buildArgs.SkipTests = $true }
     & (Join-Path $PSScriptRoot 'build.ps1') @buildArgs
     if ($LASTEXITCODE -ne 0) { throw "build.ps1 failed ($LASTEXITCODE)" }
 }
@@ -113,8 +113,9 @@ if (Test-Path $tgz) { Remove-Item $tgz -Force }
 
 Push-Location $staging
 try {
-    # bsdtar ships with Windows 10 1803 and later.
-    tar --format=ustar -czf $tgz package
+    # bsdtar ships with Windows 10 1803 and later. By its path: in a Git Bash the
+    # first tar is GNU's, which takes "D:\..." for the name of a remote host.
+    & (Join-Path $env:SystemRoot 'System32\tar.exe') --format=ustar -czf $tgz package
     if ($LASTEXITCODE -ne 0) { throw "tar failed ($LASTEXITCODE)" }
 }
 finally {
