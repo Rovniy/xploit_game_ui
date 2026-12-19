@@ -113,10 +113,34 @@ protected:
         ASSERT_EQ(xgu_view_send_input(view, &event), XGU_OK);
     }
 
-    void text(xgu_view_id view, const char* value) {
+    void text(xgu_view_id view, const char* value, double time = 0.0) {
         xgu_input_event event = makeEvent(XGU_INPUT_TEXT);
         event.text = value;
+        event.time = time;
         ASSERT_EQ(xgu_view_send_input(view, &event), XGU_OK);
+    }
+
+    // A move with the left button held down.
+    void drag(xgu_view_id view, float x, float y) {
+        xgu_input_event event = makeEvent(XGU_INPUT_MOUSE_MOVE);
+        event.x = x;
+        event.y = y;
+        event.buttons = XGU_BUTTONS_LEFT;
+        ASSERT_EQ(xgu_view_send_input(view, &event), XGU_OK);
+    }
+
+    void press(xgu_view_id view, const char* name, const char* code, uint32_t modifiers = 0) {
+        xgu_input_event event = makeEvent(XGU_INPUT_KEY_DOWN);
+        event.key = name;
+        event.code = code;
+        event.modifiers = modifiers;
+        ASSERT_EQ(xgu_view_send_input(view, &event), XGU_OK);
+        event.type = XGU_INPUT_KEY_UP;
+        ASSERT_EQ(xgu_view_send_input(view, &event), XGU_OK);
+    }
+
+    void run(xgu_view_id view, const char* script) {
+        ASSERT_EQ(xgu_view_execute_js(view, script, nullptr), XGU_OK);
     }
 
     static bool logged(const std::string& needle) {
@@ -793,3 +817,264 @@ TEST_F(InputTest, TypedTextIsPainted) {
     xgu_view_release_pixels(view);
     EXPECT_GT(dark, 20u) << "the value is rendered inside the field";
 }
+
+// --- the mouse outside the view ------------------------------------------------
+
+namespace {
+
+constexpr const char* kDragPage = R"html(
+  <div id="box" style="position:absolute;left:0;top:0;width:100px;height:100px"></div>
+  <script>
+    for (const type of ['mousemove', 'mouseup', 'click']) {
+      document.addEventListener(type, function (e) {
+        console.log(type + ' at ' + e.clientX + ' on ' + (e.target.id || e.target.tagName));
+      });
+    }
+    document.getElementById('box').addEventListener('mousedown', function () {
+      console.log('active=' + this.matches(':active'));
+    });
+  </script>)html";
+
+} // namespace
+
+TEST_F(InputTest, AHeldButtonKeepsTheMouseOutsideTheView) {
+    const xgu_view_id view = load(kDragPage);
+    mouseDown(view, 50.0f, 50.0f);
+    drag(view, -30.0f, 50.0f);
+    EXPECT_TRUE(logged("mousemove at -30 on HTML")) << transcript();
+    mouseUp(view, -40.0f, 50.0f);
+    EXPECT_TRUE(logged("mouseup at -40 on HTML")) << transcript();
+    EXPECT_FALSE(logged("click at")) << "nothing was under the release";
+
+    drag(view, -50.0f, 50.0f);
+    EXPECT_FALSE(logged("mousemove at -50")) << "the capture ended with the release";
+    run(view, "console.log('still active=' + document.getElementById('box').matches(':active'));");
+    EXPECT_TRUE(logged("still active=false"));
+}
+
+TEST_F(InputTest, AReleaseTheHostDidNotSeeEndsThePress) {
+    const xgu_view_id view = load(kDragPage);
+    mouseDown(view, 50.0f, 50.0f);
+    mouseMove(view, 60.0f, 50.0f); // no button is down any more
+    run(view, "console.log('still active=' + document.getElementById('box').matches(':active'));");
+    EXPECT_TRUE(logged("still active=false")) << transcript();
+    mouseUp(view, 60.0f, 50.0f);
+    EXPECT_FALSE(logged("click at")) << transcript();
+}
+
+// --- keys and the text they type -------------------------------------------------
+
+namespace {
+
+// Refuses digits, like a field for a name would.
+constexpr const char* kNoDigitsPage = R"html(
+  <input id="field" style="position:absolute;left:0;top:0;width:150px;height:30px">
+  <script>
+    const field = document.getElementById('field');
+    field.addEventListener('keydown', function (e) { if (e.key >= '0' && e.key <= '9') { e.preventDefault(); } });
+    function show() { console.log('value=[' + field.value + ']'); }
+  </script>)html";
+
+} // namespace
+
+TEST_F(InputTest, ACancelledKeyDoesNotTypeItsCharacter) {
+    const xgu_view_id view = load(kNoDigitsPage);
+    click(view, 50.0f, 15.0f);
+    press(view, "1", "Digit1");
+    text(view, "1");
+    press(view, "a", "KeyA");
+    text(view, "a");
+    run(view, "show();");
+    EXPECT_TRUE(logged("value=[a]")) << transcript();
+}
+
+TEST_F(InputTest, OnlyTheCancelledKeyOfAFrameIsLeftOut) {
+    const xgu_view_id view = load(kNoDigitsPage);
+    click(view, 50.0f, 15.0f);
+    press(view, "a", "KeyA");
+    press(view, "1", "Digit1");
+    press(view, "b", "KeyB");
+    text(view, "a1b");
+    run(view, "show();");
+    EXPECT_TRUE(logged("value=[ab]")) << transcript();
+}
+
+TEST_F(InputTest, ACancelledKeyDoesNotSwallowLaterText) {
+    const xgu_view_id view = load(kNoDigitsPage);
+    click(view, 50.0f, 15.0f);
+    press(view, "1", "Digit1"); // its text never arrives
+    text(view, "1", 1.0);       // pasted by the host, much later
+    run(view, "show();");
+    EXPECT_TRUE(logged("value=[1]")) << transcript();
+}
+
+TEST_F(InputTest, AHeldCancelledKeyTypesNothingWhenItRepeats) {
+    const xgu_view_id view = load(kNoDigitsPage);
+    click(view, 50.0f, 15.0f);
+    key(view, XGU_INPUT_KEY_DOWN, "1", "Digit1");
+    text(view, "1");
+    text(view, "11", 0.6);
+    run(view, "show();");
+    EXPECT_TRUE(logged("value=[]")) << transcript();
+}
+
+TEST_F(InputTest, TextGoesNowhereWithoutATextField) {
+    const xgu_view_id view = load(R"html(
+      <button id="b" style="position:absolute;left:0;top:0;width:100px;height:40px">Go</button>
+      <script>
+        document.addEventListener('beforeinput', function () { console.log('heard before'); });
+        document.addEventListener('input', function () { console.log('heard after'); });
+      </script>)html");
+    click(view, 50.0f, 20.0f);
+    text(view, "x");
+    EXPECT_FALSE(logged("heard")) << transcript();
+}
+
+TEST_F(InputTest, CtrlMovesAndDeletesByWord) {
+    const xgu_view_id view = load(kFieldPage);
+    click(view, 50.0f, 15.0f);
+    text(view, "one two");
+    press(view, "ArrowLeft", "ArrowLeft", XGU_MOD_CTRL);
+    text(view, "x");
+    EXPECT_TRUE(logged("value=[one xtwo]")) << transcript();
+    press(view, "Backspace", "Backspace", XGU_MOD_CTRL);
+    EXPECT_TRUE(logged("value=[one two] type=deleteWordBackward")) << transcript();
+}
+
+TEST_F(InputTest, ADoubleClickSelectsTheWord) {
+    const xgu_view_id view = load(R"html(
+      <input id="field" value="wwwwwwwwwwww iii"
+             style="position:absolute;left:0;top:0;width:190px;height:30px;font-size:12px">)html");
+    click(view, 20.0f, 15.0f, 1.0);
+    click(view, 20.0f, 15.0f, 1.2);
+    run(view, "const f = document.getElementById('field');"
+              "console.log('selected ' + f.selectionStart + '-' + f.selectionEnd);");
+    EXPECT_TRUE(logged("selected 0-12")) << transcript();
+}
+
+// --- clicks on inline elements and controls -----------------------------------------
+
+TEST_F(InputTest, ADisabledButtonIsNotClicked) {
+    const xgu_view_id view = load(R"html(
+      <button id="b" disabled style="position:absolute;left:0;top:0;width:100px;height:40px">Go</button>
+      <script>
+        document.addEventListener('click', function () { console.log('clicked'); });
+        document.getElementById('b').click();
+      </script>)html");
+    click(view, 50.0f, 20.0f);
+    EXPECT_FALSE(logged("clicked")) << transcript();
+}
+
+// --- the keyboard without a mouse -----------------------------------------------------
+
+TEST_F(InputTest, EnterAndSpacePressTheFocusedButton) {
+    const xgu_view_id view = load(R"html(
+      <button id="b" style="position:absolute;left:0;top:0;width:100px;height:40px">Go</button>
+      <script>
+        let clicks = 0;
+        document.getElementById('b').addEventListener('click', function () { console.log('click ' + ++clicks); });
+      </script>)html");
+    ASSERT_EQ(xgu_view_set_focus(view, "b"), XGU_OK);
+    key(view, XGU_INPUT_KEY_DOWN, "Enter", "Enter");
+    EXPECT_TRUE(logged("click 1")) << transcript();
+    key(view, XGU_INPUT_KEY_UP, "Enter", "Enter");
+    key(view, XGU_INPUT_KEY_DOWN, " ", "Space");
+    EXPECT_FALSE(logged("click 2")) << "space clicks when it is released";
+    key(view, XGU_INPUT_KEY_UP, " ", "Space");
+    EXPECT_TRUE(logged("click 2")) << transcript();
+}
+
+TEST_F(InputTest, TabWalksThroughTheFocusableElements) {
+    const xgu_view_id view = load(R"html(
+      <button id="second">2</button>
+      <button id="off" disabled>-</button>
+      <button id="hidden" style="display:none">-</button>
+      <button id="skipped" tabindex="-1">-</button>
+      <div id="third" tabindex="0">3</div>
+      <button id="first" tabindex="5">1</button>
+      <script>
+        document.addEventListener('focusin', function (e) { order.push(e.target.id); });
+        const order = [];
+      </script>)html");
+    for (int i = 0; i < 4; ++i) {
+        press(view, "Tab", "Tab");
+    }
+    press(view, "Tab", "Tab", XGU_MOD_SHIFT);
+    run(view, "console.log('order=' + order.join());");
+    EXPECT_TRUE(logged("order=first,second,third,first,third")) << transcript();
+}
+
+TEST_F(InputTest, TheRightButtonOpensTheContextMenu) {
+    const xgu_view_id view = load(R"html(
+      <div id="box" style="position:absolute;left:0;top:0;width:100px;height:100px"></div>
+      <script>
+        document.addEventListener('contextmenu', function (e) { console.log('menu on ' + e.target.id + ' ' + e.button); });
+        document.addEventListener('click', function () { console.log('clicked'); });
+      </script>)html");
+    xgu_input_event event = makeEvent(XGU_INPUT_MOUSE_DOWN);
+    event.x = event.y = 50.0f;
+    event.button = XGU_BUTTON_RIGHT;
+    ASSERT_EQ(xgu_view_send_input(view, &event), XGU_OK);
+    event.type = XGU_INPUT_MOUSE_UP;
+    ASSERT_EQ(xgu_view_send_input(view, &event), XGU_OK);
+    EXPECT_TRUE(logged("menu on box 2")) << transcript();
+    EXPECT_FALSE(logged("clicked"));
+}
+
+// --- what is under the pointer ----------------------------------------------------------
+
+TEST_F(InputTest, AClickSeesWhatAScriptHasJustMoved) {
+    const xgu_view_id view = load(R"html(
+      <div id="box" style="position:absolute;left:0;top:0;width:50px;height:50px"></div>
+      <script>
+        const box = document.getElementById('box');
+        document.addEventListener('mousedown', function () { box.style.left = '100px'; });
+        document.addEventListener('mouseup', function (e) { console.log('up on ' + (e.target.id || 'page')); });
+      </script>)html");
+    mouseDown(view, 120.0f, 20.0f);
+    mouseUp(view, 120.0f, 20.0f);
+    EXPECT_TRUE(logged("up on box")) << transcript();
+}
+
+TEST_F(InputTest, HoverFollowsWhatTheWheelScrollsUnderThePointer) {
+    const xgu_view_id view = load(R"html(
+      <div style="position:absolute;left:0;top:0;width:100px;height:100px;overflow-y:scroll">
+        <div id="a" style="height:100px"></div><div id="b" style="height:100px"></div>
+      </div>
+      <script>
+        document.getElementById('b').addEventListener('mouseenter', function () { console.log('over b'); });
+      </script>)html");
+    mouseMove(view, 50.0f, 50.0f);
+    xgu_input_event event = makeEvent(XGU_INPUT_WHEEL);
+    event.x = event.y = 50.0f;
+    event.delta_y = 100.0f;
+    ASSERT_EQ(xgu_view_send_input(view, &event), XGU_OK);
+    EXPECT_TRUE(logged("over b")) << transcript();
+}
+
+// --- fields that can not be edited, and groups ------------------------------------------
+
+TEST_F(InputTest, ArrowsMoveWithinAGroupOfRadioButtons) {
+    const xgu_view_id view = load(R"html(
+      <input type="radio" name="g" id="a"><input type="radio" name="g" id="b" disabled>
+      <input type="radio" name="other" id="x"><input type="radio" name="g" id="c">
+      <script>
+        for (const radio of document.querySelectorAll('input')) {
+          radio.addEventListener('change', () => console.log('[changed ' + radio.id + ']'));
+        }
+        const say = () => console.log('[now ' + document.activeElement.id + ' '
+                                      + document.querySelector('input[checked]').id + ']');
+        document.getElementById('a').focus();
+      </script>)html");
+    press(view, "ArrowDown", "ArrowDown");
+    run(view, "say()");
+    EXPECT_TRUE(logged("[changed c]")) << transcript();
+    EXPECT_TRUE(logged("[now c c]")) << transcript();
+    press(view, "ArrowRight", "ArrowRight");
+    run(view, "say()");
+    EXPECT_TRUE(logged("[now a a]")) << "around the end: " << transcript();
+    press(view, "ArrowLeft", "ArrowLeft");
+    press(view, "ArrowUp", "ArrowUp");
+    EXPECT_FALSE(logged("changed x"));
+}
+

@@ -331,3 +331,4 @@ TEST_F(ScrollTest, GetBoundingClientRectReportsThePaintedPosition) {
     ASSERT_EQ(xgu_view_execute_js(view_, "report('b');", nullptr), XGU_OK);
     EXPECT_TRUE(logged("b at 0,0 size 100x100 bottom 100")) << transcript();
 }
+

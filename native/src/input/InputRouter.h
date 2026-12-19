@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/RefCounted.h"
 #include "css/SelectorMatcher.h"
 #include "dom/Event.h"
 #include "dom/FocusController.h"
@@ -68,8 +69,14 @@ public:
     InputRouter(dom::Document& document, layout::LayoutEngine& layout);
     ~InputRouter() override;
 
-    // Returns true when the document changed and needs restyle, layout or paint.
+    // Returns true when the document may have changed and need a new frame.
     bool handle(const InputEvent& event);
+
+    // Looks again at what is under a pointer that stands still: the page may have
+    // moved, scrolled or gone from below it. The view calls it once layout is up
+    // to date. Returns true when the hover changed, which fires events and may
+    // need another style pass.
+    bool refreshHover();
 
     // Drops hover, active and focus. Called when the document is replaced.
     void reset();
@@ -82,6 +89,13 @@ public:
     bool requestFocus(dom::Element* element) override { return setFocus(element); }
     dom::Element* focusedElement() const override { return focused_; }
     bool setFocus(dom::Element* element);
+    void click(dom::Element& element) override;
+    bool dispatchClick(dom::Element& target, dom::Event& event) override;
+
+    // Takes the focus away from an element that can not have it any more, because
+    // the page has hidden or disabled it. The view calls it once layout is up to
+    // date. Returns true when it did, which fires events.
+    bool refreshFocus();
 
     dom::Element* hoveredElement() const { return hovered_; }
 
@@ -92,11 +106,14 @@ public:
     bool isFocusWithin(const dom::Element& element) const override;
 
 private:
+    // Brings layout up to date first, so the answer is about the page as it is.
     dom::Element* hitTestAt(float x, float y);
     // Fires one event at `target` and reports whether the default action stands.
+    // Costs a walk up the tree when nobody listens.
     bool fire(dom::Element& target, const Atom& type, dom::EventCategory category, bool bubbles, bool cancelable,
               const InputEvent& source, dom::Element* relatedTarget = nullptr, int32_t detail = 0);
 
+    void rememberPosition(const InputEvent& event);
     bool handleMouseMove(const InputEvent& event);
     bool handleMouseDown(const InputEvent& event);
     bool handleMouseUp(const InputEvent& event);
@@ -104,12 +121,37 @@ private:
     // Scrolls the nearest ancestor-or-self that can still move that way.
     bool scrollNearest(dom::Element& from, float deltaX, float deltaY);
     bool handleKey(const InputEvent& event);
+    void handleKeyDefault(dom::Element& target, const InputEvent& event);
     bool handleTextInput(const InputEvent& event);
+
+    void countClick(const InputEvent& event);
+    // Ends what a mousedown started, whether or not its release was seen.
+    void endPress();
+    // Fires `click`, or `given` when a script made the event, and carries out what it
+    // means for the element. Returns false when a listener prevented that.
+    bool activate(dom::Element& target, const InputEvent& source, int32_t clickCount,
+                  dom::Event* given = nullptr);
+    void fireContextMenu(dom::Element& target, const InputEvent& source);
+    void fireScroll(const std::vector<RefPtr<dom::Element>>& scrolled);
+    // An event nobody sent: focus changes, scrolling, clicks made by the keyboard.
+    InputEvent syntheticEvent() const;
+
+    // Moves the focus to the next element in the tab order, or to the previous.
+    bool moveFocus(bool backward);
+
+    // The host sends the key and the character it types separately. These two
+    // tie them together again, so that a cancelled key types nothing.
+    void noteKeyDown(const InputEvent& event, bool cancelled);
+    void noteKeyUp(const InputEvent& event);
+    std::string withoutCancelledKeys(const InputEvent& event);
 
     // Text control editing. Returns true when the key was consumed.
     bool editWithKey(dom::Element& element, const InputEvent& event);
+    bool moveCaretWithKey(dom::Element& element, const InputEvent& event);
     // Puts the caret where the pointer is, and starts a drag selection.
     void placeCaretAt(dom::Element& element, float x, float y, bool extend);
+    // Scrolls the control so that its caret shows.
+    void revealCaret(dom::Element& element);
     // Tells layout the value changed and fires beforeinput/input.
     void afterEdit(dom::Element& element, const InputEvent& event, const char* inputType);
 
@@ -129,16 +171,43 @@ private:
     std::vector<dom::Element*> activeChain_;
     // Where the last mousedown landed, for synthesising click.
     dom::Element* pressTarget_ = nullptr;
+    // From a mousedown on the page to its mouseup. The page gets every move and
+    // the release then, also outside of anything it shows. Outlives pressTarget_,
+    // which a listener may remove.
+    bool captured_ = false;
+    int32_t pressButton_ = dom::kMouseButtonNone;
+    // The host told which buttons are down, so a move without any means that the
+    // release was lost.
+    bool hostReportsButtons_ = false;
+    // The focused control while the space bar holds it pressed.
+    dom::Element* spaceTarget_ = nullptr;
     double lastClickTime_ = -1.0;
     float lastClickX_ = 0.0f;
     float lastClickY_ = 0.0f;
     int32_t clickCount_ = 0;
+    int32_t lastClickButton_ = dom::kMouseButtonNone;
+    // Elements whose click() is running. A listener that clicks an element inside
+    // of its own gets there again otherwise, and never out.
+    std::vector<dom::Element*> clicking_;
     // Set between mousedown and mouseup inside a text control, so dragging
     // extends the selection.
     dom::Element* draggingIn_ = nullptr;
     float lastX_ = 0.0f;
     float lastY_ = 0.0f;
     bool hasLastPosition_ = false;
+    bool pointerInside_ = false;
+    double now_ = 0.0; // of the event being handled, in seconds
+
+    // A key that went down and types a character.
+    struct TypingKey {
+        std::string code;
+        std::string text;
+        bool cancelled = false;
+        bool typed = false;    // its character has arrived; more may, while it is held
+        bool released = false; // still waiting for the character
+        double releasedAt = 0.0;
+    };
+    std::vector<TypingKey> typingKeys_;
 };
 
 } // namespace xgu::input

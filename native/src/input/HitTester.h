@@ -12,8 +12,8 @@ namespace xgu::input {
 
 struct HitResult {
     layout::LayoutBox* box = nullptr;
-    // The element the event targets. Anonymous boxes report their parent's
-    // element, so text always hits the block that contains it.
+    // The element the event targets. Text belongs to the innermost inline element
+    // it is in (a <span>, an <a>), and otherwise to the block that contains it.
     dom::Element* element = nullptr;
     // The point in the box's own coordinate space, after undoing the transforms
     // of the box and its ancestors.

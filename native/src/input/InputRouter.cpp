@@ -3,14 +3,20 @@
 #include "dom/Document.h"
 #include "dom/Element.h"
 #include "dom/EventTarget.h"
+#include "dom/FormControls.h"
 #include "dom/TextControl.h"
 #include "html/HtmlTags.h"
 #include "text/InlineContent.h"
+#include "input/ElementGeometry.h"
 #include "input/HitTester.h"
 #include "layout/LayoutEngine.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <iterator>
+#include <limits>
+#include <utility>
 
 namespace xgu::input {
 namespace {
@@ -21,10 +27,12 @@ using dom::Element;
 constexpr double kDoubleClickSeconds = 0.5;
 constexpr float kDoubleClickSlopPx = 4.0f;
 
-const Atom& disabledAttribute() {
-    static const Atom atom("disabled");
-    return atom;
-}
+// How long a key that is already up may wait for its character. The host sends
+// both in the same frame, and nobody types the same letter twice this fast.
+constexpr double kTypedTextGraceSeconds = 0.05;
+
+// Past the end of any line.
+constexpr float kFarRight = 1.0e6f;
 
 const Atom& hrefAttribute() {
     static const Atom atom("href");
@@ -36,10 +44,8 @@ const Atom& tabIndexAttribute() {
     return atom;
 }
 
-bool isDisabled(const Element& element) { return element.hasAttribute(disabledAttribute()); }
-
 bool isFocusable(const Element& element) {
-    if (isDisabled(element)) {
+    if (dom::isDisabledControl(element)) {
         return false;
     }
     switch (element.knownTag()) {
@@ -52,6 +58,80 @@ bool isFocusable(const Element& element) {
     default:
         return element.hasAttribute(tabIndexAttribute());
     }
+}
+
+// The position in the tab order: 0 for document order, negative for an element
+// that Tab skips.
+int tabIndexOf(const Element& element) {
+    const std::string* value = element.getAttribute(tabIndexAttribute());
+    int index = 0;
+    if (value) {
+        std::from_chars(value->data(), value->data() + value->size(), index);
+    }
+    return index;
+}
+
+// Needs up to date styles. An element in a hidden subtree keeps the style it had, so
+// the ancestors are asked as well.
+bool isShown(const Element& element) {
+    for (const Element* current = &element; current; current = current->parentElement()) {
+        const css::ComputedStyle* style = current->computedStyle();
+        if (!style || style->display == css::Display::None) {
+            return false;
+        }
+    }
+    return element.computedStyle()->visibility == css::Visibility::Visible;
+}
+
+bool canHoldFocus(const Element& element) {
+    return element.isConnected() && isFocusable(element) && isShown(element);
+}
+
+// An <input> that is clicked rather than typed into.
+bool isButtonInput(const Element& element) {
+    const dom::TextControl* control = element.textControl();
+    return element.knownTag() == html::HtmlTag::Input && control && !control->acceptsText() &&
+           !dom::isCheckable(element);
+}
+
+bool isLink(const Element& element) {
+    return element.knownTag() == html::HtmlTag::A && element.hasAttribute(hrefAttribute());
+}
+
+bool enterClicks(const Element& element) {
+    return element.knownTag() == html::HtmlTag::Button || isLink(element) || isButtonInput(element);
+}
+
+bool spaceClicks(const Element& element) {
+    return element.knownTag() == html::HtmlTag::Button || dom::isCheckable(element) || isButtonInput(element);
+}
+
+bool isSpaceKey(const InputEvent& event) { return event.key == " " || event.code == "Space"; }
+
+// The elements a click does something to by itself. The innermost one decides: a
+// link inside a label is followed, and the label does nothing.
+bool reactsToClick(const Element& element) {
+    switch (element.knownTag()) {
+    case html::HtmlTag::Input:
+    case html::HtmlTag::Textarea:
+    case html::HtmlTag::Button:
+    case html::HtmlTag::Label:
+        return true;
+    default:
+        return isLink(element);
+    }
+}
+
+// Length in bytes of the UTF-8 sequence that starts with `lead`.
+size_t utf8Length(char lead) {
+    const auto byte = static_cast<unsigned char>(lead);
+    return byte < 0x80 ? 1 : byte < 0xE0 ? 2 : byte < 0xF0 ? 3 : 4;
+}
+
+// Whether a key value is the character the key types ("a", "Ж", " ") and not the
+// name of a key ("Enter", "F5").
+bool isCharacter(const std::string& key) {
+    return !key.empty() && static_cast<unsigned char>(key[0]) >= 0x20 && key.size() <= utf8Length(key[0]);
 }
 
 // The element and its ancestors, deepest first.
@@ -125,6 +205,9 @@ void InputRouter::subtreeWillDetach(dom::Node& subtree) {
     if (isRemoved(draggingIn_)) {
         draggingIn_ = nullptr;
     }
+    if (isRemoved(spaceTarget_)) {
+        spaceTarget_ = nullptr;
+    }
 }
 
 void InputRouter::reset() {
@@ -140,11 +223,15 @@ void InputRouter::reset() {
     hovered_ = nullptr;
     focused_ = nullptr;
     pressTarget_ = nullptr;
+    captured_ = false;
     draggingIn_ = nullptr;
+    spaceTarget_ = nullptr;
     activeChain_.clear();
     clickCount_ = 0;
     lastClickTime_ = -1.0;
     hasLastPosition_ = false;
+    pointerInside_ = false;
+    typingKeys_.clear();
 }
 
 bool InputRouter::isHovered(const Element& element) const { return element.hasState(Element::kStateHover); }
@@ -155,15 +242,17 @@ bool InputRouter::isFocusWithin(const Element& element) const {
 }
 
 Element* InputRouter::hitTestAt(float x, float y) {
+    document_.updateLayout();
     layout::LayoutBox* root = layout_.root();
-    if (!root) {
-        return nullptr;
-    }
-    return hitTest(*root, x, y).element;
+    Element* hit = root ? hitTest(*root, x, y).element : nullptr;
+    return hit && hit->isConnected() ? hit : nullptr;
 }
 
 bool InputRouter::fire(Element& target, const Atom& type, dom::EventCategory category, bool bubbles, bool cancelable,
                        const InputEvent& source, Element* relatedTarget, int32_t detail) {
+    if (!dom::hasListenerOnPath(target, type)) {
+        return true;
+    }
     RefPtr<dom::Event> event = makeRef<dom::Event>(type, category, bubbles, cancelable);
     event->setTimeStamp(source.time);
     event->modifiers = source.modifiers;
@@ -186,6 +275,12 @@ bool InputRouter::fire(Element& target, const Atom& type, dom::EventCategory cat
     return dom::dispatchEvent(target, *event);
 }
 
+InputEvent InputRouter::syntheticEvent() const {
+    InputEvent event;
+    event.time = now_;
+    return event;
+}
+
 Element* InputRouter::focusableFor(Element* element) {
     for (Element* current = element; current; current = current->parentElement()) {
         if (isFocusable(*current)) {
@@ -196,11 +291,18 @@ Element* InputRouter::focusableFor(Element* element) {
 }
 
 bool InputRouter::setFocus(Element* element) {
-    if (element && !element->isConnected()) {
-        return false;
-    }
     if (element == focused_) {
         return false;
+    }
+    if (element) {
+        document_.updateLayout(); // a script may have shown it a moment ago
+        if (!canHoldFocus(*element)) {
+            return false;
+        }
+    }
+    if (spaceTarget_) {
+        spaceTarget_ = nullptr;
+        setActiveChain(nullptr);
     }
     Element* previous = focused_;
     // Keep both alive across the dispatches: a listener may detach either.
@@ -212,14 +314,11 @@ bool InputRouter::setFocus(Element* element) {
                                         : Element::kStateFocusWithin,
                        false);
     }
-    focused_ = element;
-    for (Element* node : chainOf(element)) {
-        node->setState(node == element ? (Element::kStateFocus | Element::kStateFocusWithin)
-                                       : Element::kStateFocusWithin,
-                       true);
-    }
+    // Nothing has the focus while the old element hears about it. A listener that
+    // puts it somewhere itself, like back, then has the last word.
+    focused_ = nullptr;
 
-    InputEvent synthetic;
+    const InputEvent synthetic = syntheticEvent();
     if (previous) {
         if (dom::TextControl* control = previous->textControl(); control && control->changedSinceCommit()) {
             control->markCommitted();
@@ -228,14 +327,23 @@ bool InputRouter::setFocus(Element* element) {
         fire(*previous, dom::eventNames::blur(), dom::EventCategory::Focus, false, false, synthetic, element);
         fire(*previous, dom::eventNames::focusout(), dom::EventCategory::Focus, true, false, synthetic, element);
     }
-    if (element && focused_ == element && element->isConnected()) {
-        fire(*element, dom::eventNames::focus(), dom::EventCategory::Focus, false, false, synthetic, previous);
-        if (focused_ == element && element->isConnected()) {
-            fire(*element, dom::eventNames::focusin(), dom::EventCategory::Focus, true, false, synthetic, previous);
-        }
+    if (!element || focused_ || !element->isConnected()) {
+        return true;
+    }
+    focused_ = element;
+    for (Element* node : chainOf(element)) {
+        node->setState(node == element ? (Element::kStateFocus | Element::kStateFocusWithin)
+                                       : Element::kStateFocusWithin,
+                       true);
+    }
+    fire(*element, dom::eventNames::focus(), dom::EventCategory::Focus, false, false, synthetic, previous);
+    if (focused_ == element) {
+        fire(*element, dom::eventNames::focusin(), dom::EventCategory::Focus, true, false, synthetic, previous);
     }
     return true;
 }
+
+bool InputRouter::refreshFocus() { return focused_ && !canHoldFocus(*focused_) && setFocus(nullptr); }
 
 bool InputRouter::updateHover(Element* target, const InputEvent& event) {
     if (target == hovered_) {
@@ -300,38 +408,65 @@ bool InputRouter::setActiveChain(Element* target) {
     return changed;
 }
 
+void InputRouter::endPress() {
+    setActiveChain(nullptr);
+    pressTarget_ = nullptr;
+    draggingIn_ = nullptr;
+    captured_ = false;
+}
+
 bool InputRouter::handleMouseMove(const InputEvent& event) {
-    Element* target = hitTestAt(event.x, event.y);
-    RefPtr<Element> keepTarget(target);
-    bool changed = updateHover(target, event);
-    if (draggingIn_) {
-        placeCaretAt(*draggingIn_, event.x, event.y, true);
-        draggingIn_->markDirty(dom::kDirtyPaintSelf);
+    bool changed = false;
+    if (captured_ && hostReportsButtons_ && event.buttons == 0) {
+        endPress(); // released where the host could not see it
         changed = true;
     }
-    if (target) {
+    Element* hit = hitTestAt(event.x, event.y);
+    Element* target = hit ? hit : captured_ ? document_.documentElement() : nullptr;
+    RefPtr<Element> keepTarget(target);
+    changed |= updateHover(hit, event);
+    if (draggingIn_) {
+        RefPtr<Element> control(draggingIn_);
+        placeCaretAt(*control, event.x, event.y, true);
+        revealCaret(*control);
+        changed = true;
+    }
+    if (target && dom::hasListenerOnPath(*target, dom::eventNames::mousemove())) {
         fire(*target, dom::eventNames::mousemove(), dom::EventCategory::Mouse, true, true, event);
         changed = true;
     }
+    rememberPosition(event);
+    return changed;
+}
+
+void InputRouter::rememberPosition(const InputEvent& event) {
     lastX_ = event.x;
     lastY_ = event.y;
     hasLastPosition_ = true;
-    return changed;
+    pointerInside_ = true;
+}
+
+bool InputRouter::refreshHover() {
+    if (!pointerInside_ || captured_) {
+        return false;
+    }
+    InputEvent event = syntheticEvent();
+    event.x = lastX_;
+    event.y = lastY_;
+    return updateHover(hitTestAt(lastX_, lastY_), event);
 }
 
 namespace {
 
-// The inline box holding a control's text, or null.
-text::InlineContent* contentOf(layout::LayoutBox* box) {
+// The anonymous box holding a control's text, or null.
+layout::LayoutBox* textBoxOf(const Element& control) {
+    const layout::LayoutBox* box = control.layoutBox();
     if (!box) {
         return nullptr;
     }
-    if (text::InlineContent* own = box->inlineContent()) {
-        return own;
-    }
     for (const std::unique_ptr<layout::LayoutBox>& child : box->children()) {
-        if (text::InlineContent* content = child->inlineContent()) {
-            return content;
+        if (child->inlineContent()) {
+            return child.get();
         }
     }
     return nullptr;
@@ -341,43 +476,121 @@ text::InlineContent* contentOf(layout::LayoutBox* box) {
 
 void InputRouter::placeCaretAt(Element& element, float x, float y, bool extend) {
     dom::TextControl* control = element.textControl();
-    layout::LayoutBox* box = layout_.boxFor(element);
-    text::InlineContent* content = contentOf(box);
-    if (!control || !content || control->showingPlaceholder()) {
-        if (control) {
-            control->collapseTo(0);
-        }
+    if (!control) {
         return;
     }
-    // The paragraph sits at the content box of the inline child.
-    layout::LayoutBox* inlineBox = box->inlineContent() ? box : box->children().front().get();
-    const layout::Rect frame = inlineBox->contentBox();
-    const size_t offset = content->offsetAtPoint(x - frame.x, y - frame.y);
-    if (extend) {
-        control->setSelection(control->anchor(), offset);
-    } else {
-        control->collapseTo(offset);
+    document_.updateLayout();
+    layout::LayoutBox* textBox = textBoxOf(element);
+    SkMatrix toContent;
+    if (!textBox || control->showingPlaceholder() ||
+        !contentToView(*element.layoutBox()).invert(&toContent)) {
+        control->collapseTo(0);
+        return;
+    }
+    const SkPoint point = toContent.mapPoint(SkPoint::Make(x, y));
+    const layout::Rect origin = textBox->contentBox();
+    const size_t offset = textBox->inlineContent()->offsetAtPoint(point.x() - origin.x, point.y() - origin.y);
+    control->moveTo(offset, extend);
+    element.markDirty(dom::kDirtyPaintSelf);
+}
+
+void InputRouter::revealCaret(Element& element) {
+    document_.updateLayout();
+    const dom::TextControl* control = element.textControl();
+    layout::LayoutBox* box = element.layoutBox();
+    layout::LayoutBox* textBox = control ? textBoxOf(element) : nullptr;
+    if (!textBox || control->showingPlaceholder()) {
+        return;
+    }
+    const layout::Rect viewport = box->paddingBox();
+    const layout::Rect origin = textBox->contentBox();
+    const layout::Rect caret = textBox->inlineContent()->caretRect(control->caret());
+    // The caret keeps the distance of the padding to the edges.
+    const float left = origin.x + caret.x - viewport.x - box->paddingEdge(css::kLeft);
+    const float right = origin.x + caret.x + std::max(1.0f, caret.width) - viewport.x + box->paddingEdge(css::kRight);
+    const float top = origin.y + caret.y - viewport.y - box->paddingEdge(css::kTop);
+    const float bottom = origin.y + caret.y + caret.height - viewport.y + box->paddingEdge(css::kBottom);
+    const float scrollLeft = std::min(std::max(box->scrollLeft(), right - viewport.width), left);
+    const float scrollTop = std::min(std::max(box->scrollTop(), bottom - viewport.height), top);
+    if (box->setScroll(scrollLeft, scrollTop)) {
+        element.markDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
     }
 }
 
 void InputRouter::afterEdit(Element& element, const InputEvent& event, const char* inputType) {
-    // The value drives layout, so the box tree has to be rebuilt from it.
-    element.markDirty(dom::kDirtyLayoutTree | dom::kDirtyLayout | dom::kDirtyPaintSelf);
-    InputEvent source = event;
-    source.text = inputType == std::string("insertText") ? event.text : std::string();
-    RefPtr<dom::Event> fired = makeRef<dom::Event>(dom::eventNames::input(), dom::EventCategory::Input, true, false);
-    fired->setTimeStamp(event.time);
-    fired->data = source.text;
-    fired->inputType = inputType;
-    dom::dispatchEvent(element, *fired);
+    element.markDirty(dom::kDirtyText | dom::kDirtyPaintSelf);
+    if (dom::hasListenerOnPath(element, dom::eventNames::input())) {
+        RefPtr<dom::Event> fired =
+            makeRef<dom::Event>(dom::eventNames::input(), dom::EventCategory::Input, true, false);
+        fired->setTimeStamp(event.time);
+        fired->data = std::string_view(inputType) == "insertText" ? event.text : std::string();
+        fired->inputType = inputType;
+        dom::dispatchEvent(element, *fired);
+    }
+    if (element.isConnected()) {
+        revealCaret(element);
+    }
+}
+
+bool InputRouter::moveCaretWithKey(Element& element, const InputEvent& event) {
+    dom::TextControl& control = *element.textControl();
+    const bool extend = event.modifiers.shift;
+    const bool ctrl = event.modifiers.ctrl;
+    const bool isEdge = event.key == "Home" || event.key == "End";
+    const bool isVertical = event.key == "ArrowUp" || event.key == "ArrowDown";
+
+    if (event.key == "ArrowLeft") {
+        ctrl ? control.moveWordLeft(extend) : control.moveLeft(extend);
+    } else if (event.key == "ArrowRight") {
+        ctrl ? control.moveWordRight(extend) : control.moveRight(extend);
+    } else if (isEdge || isVertical) {
+        const bool backward = event.key == "Home" || event.key == "ArrowUp";
+        document_.updateLayout();
+        layout::LayoutBox* textBox = textBoxOf(element);
+        if (!control.isMultiline() || (isEdge && ctrl) || !textBox) {
+            backward ? control.moveToStart(extend) : control.moveToEnd(extend);
+        } else {
+            text::InlineContent& content = *textBox->inlineContent();
+            const std::u16string& text = control.text();
+            const layout::Rect caret = content.caretRect(control.caret());
+            if (isVertical) {
+                const float y = caret.y + caret.height * (backward ? -0.5f : 1.5f);
+                if (y < 0.0f) {
+                    control.moveToStart(extend);
+                } else if (y > textBox->contentBox().height) {
+                    control.moveToEnd(extend);
+                } else {
+                    control.moveTo(content.offsetAtPoint(caret.x, y), extend);
+                }
+            } else {
+                // The edge of the line as it is shown, which may be wrapped, but
+                // never past the line break the paragraph counts as part of it.
+                const float y = caret.y + caret.height * 0.5f;
+                if (backward) {
+                    const size_t previous = control.caret() > 0 ? text.rfind(u'\n', control.caret() - 1)
+                                                                : std::u16string::npos;
+                    const size_t lineStart = previous == std::u16string::npos ? 0 : previous + 1;
+                    control.moveTo(std::max(lineStart, content.offsetAtPoint(0.0f, y)), extend);
+                } else {
+                    const size_t lineEnd = std::min(text.find(u'\n', control.caret()), text.size());
+                    control.moveTo(std::min(lineEnd, content.offsetAtPoint(kFarRight, y)),
+                                   extend);
+                }
+            }
+        }
+    } else {
+        return false;
+    }
+    element.markDirty(dom::kDirtyPaintSelf);
+    revealCaret(element);
+    return true;
 }
 
 bool InputRouter::editWithKey(Element& element, const InputEvent& event) {
     dom::TextControl* control = element.textControl();
-    if (!control || !control->isEditable()) {
+    if (!control || !control->acceptsText()) {
         return false;
     }
-    const bool shift = event.modifiers.shift;
     const bool ctrl = event.modifiers.ctrl;
 
     if (ctrl && (event.key == "a" || event.key == "A")) {
@@ -385,25 +598,11 @@ bool InputRouter::editWithKey(Element& element, const InputEvent& event) {
         element.markDirty(dom::kDirtyPaintSelf);
         return true;
     }
-    if (event.key == "ArrowLeft") {
-        control->moveLeft(shift);
-        element.markDirty(dom::kDirtyPaintSelf);
+    if (moveCaretWithKey(element, event)) {
         return true;
     }
-    if (event.key == "ArrowRight") {
-        control->moveRight(shift);
-        element.markDirty(dom::kDirtyPaintSelf);
-        return true;
-    }
-    if (event.key == "Home") {
-        control->moveToStart(shift);
-        element.markDirty(dom::kDirtyPaintSelf);
-        return true;
-    }
-    if (event.key == "End") {
-        control->moveToEnd(shift);
-        element.markDirty(dom::kDirtyPaintSelf);
-        return true;
+    if (!control->isEditable()) {
+        return false; // read-only: the text can be selected, and that is all
     }
     if (event.key == "Backspace" || event.key == "Delete") {
         const bool backward = event.key == "Backspace";
@@ -412,8 +611,13 @@ bool InputRouter::editWithKey(Element& element, const InputEvent& event) {
         if (!fire(element, dom::eventNames::beforeinput(), dom::EventCategory::Input, true, true, probe)) {
             return true;
         }
-        if (backward ? control->deleteBackward() : control->deleteForward()) {
-            afterEdit(element, probe, backward ? "deleteContentBackward" : "deleteContentForward");
+        const bool edited = ctrl       ? (backward ? control->deleteWordBackward() : control->deleteWordForward())
+                            : backward ? control->deleteBackward()
+                                       : control->deleteForward();
+        if (edited) {
+            afterEdit(element, probe,
+                      ctrl ? (backward ? "deleteWordBackward" : "deleteWordForward")
+                           : (backward ? "deleteContentBackward" : "deleteContentForward"));
         }
         return true;
     }
@@ -424,8 +628,9 @@ bool InputRouter::editWithKey(Element& element, const InputEvent& event) {
             if (!fire(element, dom::eventNames::beforeinput(), dom::EventCategory::Input, true, true, insertion)) {
                 return true;
             }
-            control->insertText(u"\n");
-            afterEdit(element, insertion, "insertText");
+            if (control->insertText(u"\n")) {
+                afterEdit(element, insertion, "insertText");
+            }
             return true;
         }
         // A single-line field commits on Enter, as browsers do.
@@ -438,68 +643,192 @@ bool InputRouter::editWithKey(Element& element, const InputEvent& event) {
     return false;
 }
 
+void InputRouter::countClick(const InputEvent& event) {
+    const bool nearLast = std::fabs(event.x - lastClickX_) <= kDoubleClickSlopPx &&
+                          std::fabs(event.y - lastClickY_) <= kDoubleClickSlopPx;
+    if (lastClickTime_ >= 0.0 && event.time - lastClickTime_ <= kDoubleClickSeconds && nearLast &&
+        event.button == lastClickButton_) {
+        ++clickCount_;
+    } else {
+        clickCount_ = 1;
+    }
+    lastClickTime_ = event.time;
+    lastClickButton_ = event.button;
+    lastClickX_ = event.x;
+    lastClickY_ = event.y;
+}
+
 bool InputRouter::handleMouseDown(const InputEvent& event) {
     Element* target = hitTestAt(event.x, event.y);
     RefPtr<Element> keepTarget(target);
+    rememberPosition(event);
     updateHover(target, event);
     if (target && !target->isConnected()) {
         return true;
     }
+    const bool primary = event.button == dom::kMouseButtonLeft;
+    if (captured_ && pressButton_ == dom::kMouseButtonLeft && !primary) {
+        // Another button during a drag does not take the drag over.
+        if (target) {
+            fire(*target, dom::eventNames::mousedown(), dom::EventCategory::Mouse, true, true, event);
+        }
+        return true;
+    }
+    draggingIn_ = nullptr;
+    captured_ = target != nullptr;
+    pressButton_ = event.button;
+    hostReportsButtons_ = event.buttons != 0;
     pressTarget_ = target;
+    countClick(event);
+    const int32_t clickCount = clickCount_;
     setActiveChain(target);
 
     bool defaultAllowed = true;
     if (target) {
-        defaultAllowed = fire(*target, dom::eventNames::mousedown(), dom::EventCategory::Mouse, true, true, event);
+        defaultAllowed = fire(*target, dom::eventNames::mousedown(), dom::EventCategory::Mouse, true, true, event,
+                              nullptr, clickCount);
     }
-    if (defaultAllowed && event.button == dom::kMouseButtonLeft && (!target || target->isConnected())) {
+    if (defaultAllowed && primary && (!target || target->isConnected())) {
         // Focus follows the press, and lands on the nearest focusable ancestor.
         Element* focusTarget = focusableFor(target);
         RefPtr<Element> keepFocusTarget(focusTarget);
         setFocus(focusTarget);
-        if (focusTarget && focused_ == focusTarget && focusTarget->isConnected() &&
-            focusTarget->textControl() && focusTarget->textControl()->isEditable()) {
+        dom::TextControl* control = focusTarget ? focusTarget->textControl() : nullptr;
+        if (control && focused_ == focusTarget && focusTarget->isConnected() && control->acceptsText()) {
             placeCaretAt(*focusTarget, event.x, event.y, event.modifiers.shift);
+            if (clickCount == 2) {
+                control->selectWordAt(control->caret());
+            } else if (clickCount > 2) {
+                control->selectAll();
+            } else if (captured_) {
+                draggingIn_ = focusTarget;
+            }
             focusTarget->markDirty(dom::kDirtyPaintSelf);
-            draggingIn_ = focusTarget;
         }
     }
     return true;
 }
 
 bool InputRouter::handleMouseUp(const InputEvent& event) {
-    Element* target = hitTestAt(event.x, event.y);
+    Element* hit = hitTestAt(event.x, event.y);
+    Element* target = hit ? hit : captured_ ? document_.documentElement() : nullptr;
     RefPtr<Element> keepReleaseTarget(target);
-    updateHover(target, event);
-    setActiveChain(nullptr);
-    draggingIn_ = nullptr;
-
-    if (target) {
-        fire(*target, dom::eventNames::mouseup(), dom::EventCategory::Mouse, true, true, event);
+    RefPtr<Element> pressed(pressTarget_);
+    updateHover(hit, event);
+    const bool endsPress = event.button == pressButton_;
+    const int32_t clickCount = clickCount_;
+    if (endsPress) {
+        endPress();
     }
 
-    // A click fires on the deepest element that saw both the press and release.
-    Element* clickTarget = commonAncestor(pressTarget_, target);
-    pressTarget_ = nullptr;
-    if (!clickTarget || event.button != dom::kMouseButtonLeft) {
+    if (target) {
+        fire(*target, dom::eventNames::mouseup(), dom::EventCategory::Mouse, true, true, event, nullptr, clickCount);
+    }
+    if (!hit || !hit->isConnected()) {
+        return true;
+    }
+    if (event.button == dom::kMouseButtonRight) {
+        fireContextMenu(*hit, event); // on the release, as Windows does it
+        return true;
+    }
+    if (!endsPress || event.button != dom::kMouseButtonLeft) {
         return true;
     }
 
-    const bool nearLast = std::fabs(event.x - lastClickX_) <= kDoubleClickSlopPx &&
-                          std::fabs(event.y - lastClickY_) <= kDoubleClickSlopPx;
-    if (lastClickTime_ >= 0.0 && event.time - lastClickTime_ <= kDoubleClickSeconds && nearLast) {
-        ++clickCount_;
-    } else {
-        clickCount_ = 1;
+    // A click fires on the deepest element that saw both the press and release.
+    Element* clickTarget = commonAncestor(pressed.get(), hit);
+    if (!clickTarget) {
+        return true;
     }
-    lastClickTime_ = event.time;
-    lastClickX_ = event.x;
-    lastClickY_ = event.y;
-
     RefPtr<Element> keepTarget(clickTarget);
-    fire(*clickTarget, dom::eventNames::click(), dom::EventCategory::Mouse, true, true, event, nullptr, clickCount_);
-    if (clickCount_ == 2) {
+    activate(*clickTarget, event, clickCount);
+    if (clickCount == 2 && clickTarget->isConnected() && !clickTarget->closest(dom::isDisabledControl)) {
         fire(*clickTarget, dom::eventNames::dblclick(), dom::EventCategory::Mouse, true, true, event, nullptr, 2);
+    }
+    return true;
+}
+
+void InputRouter::fireContextMenu(Element& target, const InputEvent& source) {
+    InputEvent event = source;
+    event.button = dom::kMouseButtonRight;
+    fire(target, dom::eventNames::contextmenu(), dom::EventCategory::Mouse, true, true, event);
+}
+
+void InputRouter::click(Element& element) {
+    if (std::find(clicking_.begin(), clicking_.end(), &element) != clicking_.end()) {
+        return;
+    }
+    RefPtr<Element> keepElement(&element);
+    clicking_.push_back(&element);
+    InputEvent event = syntheticEvent();
+    event.button = dom::kMouseButtonLeft;
+    activate(element, event, 0);
+    clicking_.pop_back();
+}
+
+bool InputRouter::dispatchClick(Element& target, dom::Event& event) {
+    InputEvent source = syntheticEvent();
+    source.button = event.button;
+    return activate(target, source, event.detail, &event);
+}
+
+bool InputRouter::activate(Element& target, const InputEvent& source, int32_t clickCount, dom::Event* given) {
+    const auto dispatch = [&] {
+        return given ? dom::dispatchEvent(target, *given)
+                     : fire(target, dom::eventNames::click(), dom::EventCategory::Mouse, true, true, source,
+                            nullptr, clickCount);
+    };
+    if (target.closest(dom::isDisabledControl)) {
+        // A disabled control hears nothing of it, and neither does the page, unless
+        // a script insists. It does nothing then either.
+        return !given || dispatch();
+    }
+    RefPtr<Element> keepTarget(&target);
+    RefPtr<Element> actor(target.closest(reactsToClick));
+
+    // A checkbox is switched before the event, so that listeners see the new
+    // state, and switched back when one of them prevents the default.
+    const bool checkable = actor && dom::isCheckable(*actor);
+    bool wasChecked = false;
+    bool switched = false;
+    RefPtr<Element> previousRadio;
+    if (checkable) {
+        static const Atom checkedAttribute("checked");
+        wasChecked = actor->hasAttribute(checkedAttribute);
+        if (dom::isRadioButton(*actor)) {
+            previousRadio = dom::checkedInGroup(*actor);
+            switched = dom::setChecked(*actor, true);
+        } else {
+            switched = dom::setChecked(*actor, !wasChecked);
+        }
+    }
+    const bool allowed = dispatch();
+    if (checkable) {
+        if (!allowed) {
+            dom::setChecked(*actor, wasChecked); // whatever the listeners have made of it
+            if (previousRadio) {
+                dom::setChecked(*previousRadio, true);
+            }
+            return false;
+        }
+        if (!switched) {
+            return true;
+        }
+        if (actor->isConnected()) {
+            fire(*actor, dom::eventNames::input(), dom::EventCategory::Plain, true, false, source);
+        }
+        if (actor->isConnected()) {
+            fire(*actor, dom::eventNames::change(), dom::EventCategory::Plain, true, false, source);
+        }
+        return true;
+    }
+    if (!allowed || !actor || actor->knownTag() != html::HtmlTag::Label) {
+        return allowed;
+    }
+    RefPtr<Element> control(dom::labelledControl(*actor));
+    if (control && !control->contains(target) && !dom::isDisabledControl(*control)) {
+        setFocus(control.get());
+        activate(*control, source, clickCount);
     }
     return true;
 }
@@ -515,7 +844,18 @@ bool InputRouter::handleWheel(const InputEvent& event) {
     }
     // Default action: scroll the nearest ancestor that can still move in this
     // direction, the way a browser chains scrolling outwards.
-    return scrollNearest(*target, event.deltaX, event.deltaY);
+    if (!scrollNearest(*target, event.deltaX, event.deltaY)) {
+        return false;
+    }
+    updateHover(hitTestAt(event.x, event.y), event); // something else is there now
+    return true;
+}
+
+void InputRouter::fireScroll(const std::vector<RefPtr<Element>>& scrolled) {
+    for (const RefPtr<Element>& element : scrolled) {
+        // `scroll` does not bubble in the DOM; listeners go on the box itself.
+        fire(*element, dom::eventNames::scroll(), dom::EventCategory::Plain, false, false, syntheticEvent());
+    }
 }
 
 bool InputRouter::scrollNearest(Element& from, float deltaX, float deltaY) {
@@ -538,9 +878,7 @@ bool InputRouter::scrollNearest(Element& from, float deltaX, float deltaY) {
             continue;
         }
         element->markDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
-        InputEvent synthetic;
-        // `scroll` does not bubble in the DOM; listeners go on the box itself.
-        fire(*element, dom::eventNames::scroll(), dom::EventCategory::Plain, false, false, synthetic);
+        fireScroll({RefPtr<Element>(element)});
         return true;
     }
     return false;
@@ -556,17 +894,214 @@ bool InputRouter::handleKey(const InputEvent& event) {
         return false;
     }
     RefPtr<Element> keepTarget(target);
-    const Atom& type = event.type == InputEventType::KeyDown ? dom::eventNames::keydown() : dom::eventNames::keyup();
-    const bool defaultAllowed = fire(*target, type, dom::EventCategory::Keyboard, true, true, event);
-    if (defaultAllowed && target->isConnected() && event.type == InputEventType::KeyDown && target->textControl()) {
-        editWithKey(*target, event);
+    const bool down = event.type == InputEventType::KeyDown;
+    const bool defaultAllowed = fire(*target, down ? dom::eventNames::keydown() : dom::eventNames::keyup(),
+                                     dom::EventCategory::Keyboard, true, true, event);
+    if (down) {
+        noteKeyDown(event, !defaultAllowed);
+        if (defaultAllowed && target->isConnected()) {
+            handleKeyDefault(*target, event);
+        }
+        return true;
+    }
+    noteKeyUp(event);
+    if (isSpaceKey(event) && spaceTarget_) {
+        RefPtr<Element> pressed(std::exchange(spaceTarget_, nullptr));
+        setActiveChain(nullptr);
+        if (defaultAllowed && pressed == focused_) {
+            click(*pressed);
+        }
     }
     return true;
 }
 
-bool InputRouter::handleTextInput(const InputEvent& event) {
+void InputRouter::handleKeyDefault(Element& target, const InputEvent& event) {
+    if (event.key == "Tab" && !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.meta) {
+        moveFocus(event.modifiers.shift);
+        return;
+    }
+    if (event.key == "ContextMenu" || (event.key == "F10" && event.modifiers.shift)) {
+        const layout::Rect bounds = boundingClientRect(target);
+        InputEvent menu = event;
+        menu.x = bounds.x + bounds.width * 0.5f;
+        menu.y = bounds.y + bounds.height * 0.5f;
+        fireContextMenu(target, menu);
+        return;
+    }
+    if (&target != focused_ || (target.textControl() && editWithKey(target, event)) || !target.isConnected()) {
+        return;
+    }
+    if (dom::isRadioButton(target)) {
+        const bool backward = event.key == "ArrowUp" || event.key == "ArrowLeft";
+        if (backward || event.key == "ArrowDown" || event.key == "ArrowRight") {
+            RefPtr<Element> next(dom::neighbourInGroup(target, backward));
+            if (next && setFocus(next.get()) && focused_ == next.get()) {
+                click(*next);
+            }
+            return;
+        }
+    }
+    // Holding the key must not click again and again.
+    if (event.key == "Enter" && !event.repeat && enterClicks(target)) {
+        click(target);
+    } else if (isSpaceKey(event) && !event.repeat && spaceClicks(target)) {
+        spaceTarget_ = &target; // the click comes with the release
+        setActiveChain(&target);
+    }
+}
+
+bool InputRouter::moveFocus(bool backward) {
+    document_.updateLayout(); // brings the styles up to date, which say what is shown
+    struct Stop {
+        Element* element;
+        int tabIndex;
+        size_t position; // in the document
+    };
+    std::vector<Stop> stops;
+    size_t position = 0;
+    size_t focusedPosition = 0;
+    dom::forEachElement(document_, [&](Element& element) {
+        ++position;
+        if (&element == focused_) {
+            focusedPosition = position;
+        }
+        if (isFocusable(element) && isShown(element)) {
+            const int tabIndex = tabIndexOf(element);
+            if (tabIndex >= 0) {
+                stops.push_back({&element, tabIndex, position});
+            }
+        }
+    });
+    if (stops.empty()) {
+        return false;
+    }
+    // Positive indices come first, in their order; the rest follow the document.
+    const auto rank = [](const Stop& stop) {
+        return stop.tabIndex > 0 ? stop.tabIndex : std::numeric_limits<int>::max();
+    };
+    std::stable_sort(stops.begin(), stops.end(), [&rank](const Stop& a, const Stop& b) { return rank(a) < rank(b); });
+
+    const size_t count = stops.size();
+    const auto current = std::find_if(stops.begin(), stops.end(),
+                                      [this](const Stop& stop) { return stop.element == focused_; });
+    size_t next = backward ? count - 1 : 0;
+    if (current != stops.end()) {
+        next = (static_cast<size_t>(current - stops.begin()) + (backward ? count - 1 : 1)) % count;
+    } else if (focused_) {
+        // The focus is on something Tab skips: go on from where that is.
+        const auto isAfter = [&](const Stop& stop) { return stop.tabIndex == 0 && stop.position > focusedPosition; };
+        const size_t after = static_cast<size_t>(std::find_if(stops.begin(), stops.end(), isAfter) - stops.begin());
+        next = backward ? (after + count - 1) % count : after % count;
+    }
+
+    RefPtr<Element> element(stops[next].element);
+    if (!setFocus(element.get()) || focused_ != element.get()) {
+        return false;
+    }
+    if (dom::TextControl* control = element->textControl(); control && control->acceptsText()) {
+        control->selectAll();
+        element->markDirty(dom::kDirtyPaintSelf);
+    }
+    document_.updateLayout();
+    fireScroll(scrollIntoView(*element, ScrollAlignment::Nearest, ScrollAlignment::Nearest));
+    return true;
+}
+
+void InputRouter::noteKeyDown(const InputEvent& event, bool cancelled) {
+    // With Ctrl or Alt a key is a shortcut and types nothing; with both it is
+    // AltGr, which does.
+    if (!isCharacter(event.key) || event.modifiers.ctrl != event.modifiers.alt || event.modifiers.meta) {
+        return;
+    }
+    std::erase_if(typingKeys_, [&event](const TypingKey& key) {
+        return key.code == event.code && (key.typed || !key.released);
+    });
+    typingKeys_.push_back(TypingKey{event.code, event.key, cancelled});
+}
+
+void InputRouter::noteKeyUp(const InputEvent& event) {
+    for (TypingKey& key : typingKeys_) {
+        if (key.code == event.code && !key.released) {
+            key.released = true;
+            key.releasedAt = event.time;
+        }
+    }
+    std::erase_if(typingKeys_, [](const TypingKey& key) { return key.released && key.typed; });
+}
+
+std::string InputRouter::withoutCancelledKeys(const InputEvent& event) {
+    std::erase_if(typingKeys_, [&event](const TypingKey& key) {
+        return key.released && event.time - key.releasedAt > kTypedTextGraceSeconds;
+    });
+    if (std::none_of(typingKeys_.begin(), typingKeys_.end(), [](const TypingKey& key) { return key.cancelled; })) {
+        for (TypingKey& key : typingKeys_) {
+            key.typed = true;
+        }
+        return event.text;
+    }
+
+    struct Character {
+        std::string text;
+        const TypingKey* key = nullptr;
+    };
+    std::vector<Character> characters;
+    for (size_t i = 0; i < event.text.size();) {
+        const size_t length = utf8Length(event.text[i]);
+        characters.push_back({event.text.substr(i, length)});
+        i += length;
+    }
+    // Every key types one character, in the order they were pressed.
+    for (Character& character : characters) {
+        const auto key = std::find_if(typingKeys_.begin(), typingKeys_.end(), [&](const TypingKey& candidate) {
+            return !candidate.typed && candidate.text == character.text;
+        });
+        if (key != typingKeys_.end()) {
+            key->typed = true;
+            character.key = &*key;
+        }
+    }
+    // On another keyboard layout the key may be called differently than what it
+    // types. Then the order tells, as long as the numbers agree.
+    std::vector<TypingKey*> waiting;
+    for (TypingKey& key : typingKeys_) {
+        if (!key.typed) {
+            waiting.push_back(&key);
+        }
+    }
+    const auto unmatched = std::count_if(characters.begin(), characters.end(),
+                                         [](const Character& character) { return character.key == nullptr; });
+    if (static_cast<size_t>(unmatched) == waiting.size()) {
+        auto next = waiting.begin();
+        for (Character& character : characters) {
+            if (!character.key) {
+                (*next)->typed = true;
+                (*next)->text = character.text;
+                character.key = *next++;
+            }
+        }
+    }
+    // What is left repeats a key that is held down.
+    std::string kept;
+    for (Character& character : characters) {
+        if (!character.key) {
+            const auto held = std::find_if(typingKeys_.rbegin(), typingKeys_.rend(), [&](const TypingKey& candidate) {
+                return candidate.typed && candidate.text == character.text;
+            });
+            character.key = held != typingKeys_.rend() ? &*held : nullptr;
+        }
+        if (!character.key || !character.key->cancelled) {
+            kept += character.text;
+        }
+    }
+    return kept;
+}
+
+bool InputRouter::handleTextInput(const InputEvent& source) {
+    InputEvent event = source;
+    event.text = withoutCancelledKeys(source);
     Element* target = focused_;
-    if (!target || event.text.empty()) {
+    dom::TextControl* control = target ? target->textControl() : nullptr;
+    if (!control || !control->isEditable() || event.text.empty()) {
         return false;
     }
     RefPtr<Element> keepTarget(target);
@@ -574,13 +1109,9 @@ bool InputRouter::handleTextInput(const InputEvent& event) {
         !target->isConnected()) {
         return true; // the page cancelled the insertion or removed the control
     }
-    dom::TextControl* control = target->textControl();
-    if (control && control->isEditable()) {
-        control->insertText(dom::utf8ToUtf16(event.text));
+    if (control->insertText(dom::utf8ToUtf16(event.text))) {
         afterEdit(*target, event, "insertText");
-        return true;
     }
-    fire(*target, dom::eventNames::input(), dom::EventCategory::Input, true, false, event);
     return true;
 }
 
@@ -588,6 +1119,7 @@ bool InputRouter::handle(const InputEvent& event) {
     if (!document_.documentElement()) {
         return false;
     }
+    now_ = event.time;
     switch (event.type) {
     case InputEventType::MouseMove:
         return handleMouseMove(event);
@@ -598,6 +1130,8 @@ bool InputRouter::handle(const InputEvent& event) {
     case InputEventType::Wheel:
         return handleWheel(event);
     case InputEventType::PointerLeave:
+        pointerInside_ = false;
+        hasLastPosition_ = hasLastPosition_ && captured_; // a drag goes on outside
         return updateHover(nullptr, event);
     case InputEventType::KeyDown:
     case InputEventType::KeyUp:
@@ -620,15 +1154,20 @@ bool InputRouter::handle(const InputEvent& event) {
                                                                : InputEventType::MouseUp;
         const bool changed = handle(mouse);
         if (mouse.type == InputEventType::MouseUp) {
+            // The finger is gone, so it hovers over nothing.
+            pointerInside_ = false;
+            hasLastPosition_ = false;
             return updateHover(nullptr, event) || changed;
         }
         return changed;
     }
     case InputEventType::WindowBlur: {
+        pointerInside_ = false;
+        typingKeys_.clear();
         bool changed = updateHover(nullptr, event);
         changed |= setActiveChain(nullptr);
+        endPress();
         changed |= setFocus(nullptr);
-        pressTarget_ = nullptr;
         return changed;
     }
     }
