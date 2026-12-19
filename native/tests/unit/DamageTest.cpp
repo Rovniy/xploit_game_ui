@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -336,4 +337,33 @@ TEST_F(DamageTest, TheScrollbarFollowsTheContent) {
     EXPECT_EQ(stalePixels(), 0u) << "the thumb appears";
     run("document.getElementById('list').lastChild.style.display = 'none';");
     EXPECT_EQ(stalePixels(), 0u) << "and grows";
+}
+
+TEST_F(DamageTest, HidingTheWholePageClearsTheView) {
+    load(R"html(<div style="position:absolute;left:0;top:0;width:50px;height:50px;background:#ff0000"></div>)html");
+    xgu_tick(0.0);
+    run("document.documentElement.style.display = 'none';");
+    EXPECT_EQ(stalePixels(), 0u);
+    const std::vector<uint8_t> hidden = [&] { xgu_view_repaint(view_); return pixels(); }();
+    EXPECT_EQ(std::count(hidden.begin(), hidden.end(), 0), static_cast<std::ptrdiff_t>(hidden.size()));
+    const uint64_t before = stats().frames_published;
+    for (int i = 1; i <= 5; ++i) {
+        xgu_tick(1000.0 + i);
+    }
+    EXPECT_EQ(stats().frames_published, before) << "once is enough";
+    run("document.documentElement.style.display = '';");
+    EXPECT_EQ(stalePixels(), 0u);
+}
+
+TEST_F(DamageTest, TheBackgroundOfABodyThatIsMovedOrFadedFillsTheView) {
+    for (const char* style : {"transform:translate(150px,0) scale(.5)", "opacity:0", "opacity:.5"}) {
+        load(std::string("<style>body{background:#112233 !important;") + style + "}body.on{background:#ff8800 !important}" +
+             "body.off{background:transparent !important}</style>x");
+        xgu_tick(0.0);
+        run("document.body.className = 'on';");
+        EXPECT_EQ(stalePixels(), 0u) << style;
+        run("document.body.className = 'off';");
+        EXPECT_EQ(stalePixels(), 0u) << style;
+        ASSERT_EQ(xgu_view_destroy(view_), XGU_OK);
+    }
 }

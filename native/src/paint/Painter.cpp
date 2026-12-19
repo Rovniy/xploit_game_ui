@@ -68,13 +68,17 @@ Painter::Painter(dom::Document& document, layout::LayoutEngine& layout)
 
 render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_t frameId, bool fullDamage) {
     render::DisplayList list;
-    if (widthPx <= 0 || heightPx <= 0 || dpr <= 0.0f || !layout_.root()) {
+    if (widthPx <= 0 || heightPx <= 0 || dpr <= 0.0f) {
         return list;
     }
+    // A page whose root is hidden shows nothing, which has to be painted once.
+    const bool hasRoot = layout_.root() != nullptr;
+    const bool rootCameOrWent = hasRoot != hadRoot_;
+    hadRoot_ = hasRoot;
     // Boxes that are gone left their pixels behind. After the whole tree was
     // replaced nothing per box can be trusted, so that frame redraws everything.
     damage_ = toDevice(layout_.takeRemovedBounds());
-    damageEverything_ = layout_.takeRebuiltTree() || fullDamage;
+    damageEverything_ = layout_.takeRebuiltTree() || fullDamage || rootCameOrWent;
 
     SkPictureRecorder recorder;
     SkCanvas* canvas = recorder.beginRecording(SkRect::MakeIWH(widthPx, heightPx));
@@ -117,6 +121,10 @@ void Painter::paintInto(SkCanvas& canvas) {
         if (box && box->style() && hasBackground(*box->style())) {
             canvasBackground_ = box;
         }
+    }
+    const dom::Element* lender = canvasBackground_ ? &canvasBackground_->owner() : nullptr;
+    if (std::exchange(canvasBackgroundOwner_, lender) != lender) {
+        damageEverything_ = true;
     }
     paintCanvasBackground(canvas);
     paintStackingContext(canvas, *root);
@@ -170,6 +178,9 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
     }
     if (box.takeRepaint()) {
         repaint = true;
+    }
+    if (&box == canvasBackground_ && (repaint || damageSubtree_)) {
+        damageEverything_ = true; // it fills the view, wherever the box itself is
     }
 
     if (trackDamage(canvas, box, repaint || damageSubtree_)) {

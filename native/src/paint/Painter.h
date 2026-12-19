@@ -16,6 +16,7 @@ class ComputedStyle;
 
 namespace xgu::dom {
 class Document;
+class Element;
 }
 
 namespace xgu::layout {
@@ -98,6 +99,8 @@ private:
     // Inside a subtree that is fully transparent: tracked, but not drawn.
     bool invisible_ = false;
     const layout::LayoutBox* canvasBackground_ = nullptr;
+    const dom::Element* canvasBackgroundOwner_ = nullptr; // of the last frame; only compared
+    bool hadRoot_ = false;
 };
 
 } // namespace xgu::paint
