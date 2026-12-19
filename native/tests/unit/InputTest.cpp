@@ -762,6 +762,61 @@ TEST_F(InputTest, ScriptCanReadAndWriteTheValue) {
     EXPECT_TRUE(logged("after=[set from script] selectionStart=15")) << transcript();
 }
 
+TEST_F(InputTest, TypingReplacesTheEmojiThatAScriptSelected) {
+    const xgu_view_id view = load(R"html(
+      <input id="field">
+      <script>
+        const field = document.getElementById('field');
+        field.focus();
+        field.value = 'Я🎮z';
+        console.log('end=' + field.selectionEnd);
+        field.setSelectionRange(1, 3);
+        console.log('selected=' + field.value.slice(field.selectionStart, field.selectionEnd));
+        field.addEventListener('input', () => console.log('replaced=' + field.value));
+      </script>)html");
+
+    EXPECT_TRUE(logged("end=4")) << transcript();
+    EXPECT_TRUE(logged("selected=🎮")) << transcript();
+    text(view, "X");
+    EXPECT_TRUE(logged("replaced=ЯXz")) << transcript();
+}
+
+TEST_F(InputTest, ScriptSelectionClampsCollapsesAndSurvivesFailedConversion) {
+    load(R"html(
+      <textarea id="area"></textarea>
+      <script>
+        const area = document.getElementById('area');
+        area.value = 'a🎮b';
+        const range = () => area.selectionStart + ',' + area.selectionEnd;
+        const attempt = (name, change) => {
+          area.setSelectionRange(1, 3);
+          try { change(); } catch (error) { console.log(name + ' threw ' + range()); }
+        };
+        area.setSelectionRange(2, 99);
+        console.log('clamped=' + range());
+        area.setSelectionRange(0, -1);
+        console.log('unsigned=' + range());
+        area.setSelectionRange(99, 1);
+        console.log('collapsed=' + range());
+        attempt('start', () => area.setSelectionRange(Symbol(), 4));
+        attempt('end', () => area.setSelectionRange(0, Symbol()));
+        attempt('selectionStart', () => { area.selectionStart = Symbol(); });
+        attempt('selectionEnd', () => { area.selectionEnd = Symbol(); });
+        area.setSelectionRange(1, 3);
+        area.selectionEnd = -1;
+        console.log('setter=' + range());
+      </script>)html");
+
+    EXPECT_TRUE(logged("clamped=1,4")) << transcript();
+    EXPECT_TRUE(logged("unsigned=0,4")) << transcript();
+    EXPECT_TRUE(logged("collapsed=1,1")) << transcript();
+    EXPECT_TRUE(logged("start threw 1,3")) << transcript();
+    EXPECT_TRUE(logged("end threw 1,3")) << transcript();
+    EXPECT_TRUE(logged("selectionStart threw 1,3")) << transcript();
+    EXPECT_TRUE(logged("selectionEnd threw 1,3")) << transcript();
+    EXPECT_TRUE(logged("setter=1,4")) << transcript();
+}
+
 TEST_F(InputTest, ScriptCanMoveFocusAndReadActiveElement) {
     const xgu_view_id view = load(R"html(
       <input id="field" style="position:absolute;left:0;top:0;width:150px;height:30px">

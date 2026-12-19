@@ -7,6 +7,12 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Fixed
+
+- `setSelectionRange(0, -1)` selects to the end of the text, as in a browser, and a call
+  that throws leaves the selection as it was. The same goes for `selectionStart` and
+  `selectionEnd`.
+
 ## [0.11.0] — 2026-12-19
 
 A review of the whole project. The engine now updates and draws only what has

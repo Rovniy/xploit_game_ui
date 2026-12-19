@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <optional>
 #include <string>
 
 namespace xgu::js {
@@ -155,9 +156,14 @@ void setValueCallback(const Args& info) {
 }
 
 // Offsets count UTF-16 units, as everything about strings does in JavaScript.
-size_t offsetArgument(const Args& info, int index) {
-    v8::Local<v8::Context> context = info.GetIsolate()->GetCurrentContext();
-    return static_cast<size_t>(std::max<int64_t>(0, info[index]->IntegerValue(context).FromMaybe(0)));
+// They are unsigned, so -1 is far behind the end. Nothing when the conversion threw:
+// the selection has to stay as it was then.
+std::optional<size_t> offsetArgument(const Args& info, int index) {
+    uint32_t offset = 0;
+    if (!info[index]->Uint32Value(info.GetIsolate()->GetCurrentContext()).To(&offset)) {
+        return std::nullopt;
+    }
+    return offset;
 }
 
 void select(const Args& info, dom::TextControl& control, size_t start, size_t end) {
@@ -176,8 +182,9 @@ void defineTextControl(const Members& members) {
         },
         [](const Args& info) {
             if (dom::TextControl* control = receiverControl(info)) {
-                const size_t start = offsetArgument(info, 0);
-                select(info, *control, start, std::max(start, control->selectionEnd()));
+                if (const std::optional<size_t> start = offsetArgument(info, 0)) {
+                    select(info, *control, *start, std::max(*start, control->selectionEnd()));
+                }
             }
         });
     members.property(
@@ -189,12 +196,18 @@ void defineTextControl(const Members& members) {
         },
         [](const Args& info) {
             if (dom::TextControl* control = receiverControl(info)) {
-                select(info, *control, control->selectionStart(), offsetArgument(info, 0));
+                if (const std::optional<size_t> end = offsetArgument(info, 0)) {
+                    select(info, *control, control->selectionStart(), *end);
+                }
             }
         });
     members.method("setSelectionRange", [](const Args& info) {
         if (dom::TextControl* control = receiverControl(info)) {
-            select(info, *control, offsetArgument(info, 0), offsetArgument(info, 1));
+            const std::optional<size_t> start = offsetArgument(info, 0);
+            const std::optional<size_t> end = start ? offsetArgument(info, 1) : std::nullopt;
+            if (end) {
+                select(info, *control, *start, *end);
+            }
         }
     });
     members.method("select", [](const Args& info) {
