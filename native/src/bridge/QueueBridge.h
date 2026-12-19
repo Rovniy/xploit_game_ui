@@ -37,13 +37,16 @@ public:
 
 private:
     // Makes room for one more message, dropping the oldest droppable one.
-    // Returns false when nothing may be dropped and the queue is full.
-    static bool makeRoom(std::deque<BridgeMessage>& queue, size_t& dropped);
+    // Returns false when nothing may be dropped and the queue is full. Warns once
+    // until the queue has been emptied.
+    bool makeRoom(std::deque<BridgeMessage>& queue, bool& overflowing, const char* receiver);
 
     mutable std::mutex mutex_;
     std::deque<BridgeMessage> toHost_;
     std::deque<BridgeMessage> toPage_;
     size_t dropped_ = 0;
+    bool toHostOverflows_ = false;
+    bool toPageOverflows_ = false;
 };
 
 } // namespace xgu::bridge

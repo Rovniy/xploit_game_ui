@@ -427,3 +427,10 @@ TEST(QueueBridgeTest, RefusesWhenOnlyCallsAreQueued) {
     another.id = 99999;
     EXPECT_FALSE(bridge.postToHost(std::move(another))) << "a call is never silently lost";
 }
+
+TEST_F(BridgeTest, AnOverflowingQueueSaysWhatItDrops) {
+    load("<script>for (let i = 0; i < 10005; ++i) { Unity.emit(i < 3 ? 'early' : 'later', i); }</script>");
+    EXPECT_TRUE(logged("the oldest are being dropped, \"early\" first")) << transcript();
+    const std::string lines = transcript();
+    EXPECT_EQ(lines.find("being dropped"), lines.rfind("being dropped")) << "once, not for each of them";
+}
