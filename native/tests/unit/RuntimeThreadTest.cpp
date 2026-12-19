@@ -290,6 +290,23 @@ TEST_F(ThreadedRuntimeTest, AnEndlessScriptIsStoppedInsideOfACall) {
     }
 }
 
+TEST_F(ThreadedRuntimeTest, AnEndlessLoopOverBuiltInsIsStopped) {
+    // Small enough for the optimiser to unroll, and nothing in it calls back.
+    for (const char* loop : {"let s = 0; for (;;) { s = new Array(1000).fill(1); }",
+                             "const a = []; for (;;) { a.push(new Array(1000).fill(a.length)); }"}) {
+        const xgu_view_id stuck = create();
+        const std::string page = std::string("<script>console.log('looping');") + loop + "</script>";
+        ASSERT_EQ(xgu_view_load_html(stuck, page.c_str(), nullptr), XGU_OK);
+        ASSERT_TRUE(waitUntil([] { return logged("looping"); }));
+        std::this_thread::sleep_for(500ms); // long enough to be optimised
+        ASSERT_EQ(xgu_view_destroy(stuck), XGU_OK);
+        const xgu_view_id next = create();
+        ASSERT_EQ(xgu_view_load_html(next, "<p>fine</p>", nullptr), XGU_OK);
+        ASSERT_TRUE(waitUntil([&] { return xgu_view_get_state(next) == XGU_STATE_INTERACTIVE; })) << loop;
+        ASSERT_EQ(xgu_view_destroy(next), XGU_OK);
+    }
+}
+
 TEST_F(ThreadedRuntimeTest, AViewStoppedAtABreakpointCanBeDestroyed) {
     const xgu_view_id view = load("<p>debug me</p>");
     const auto hostGot = [](const std::string& needle) {

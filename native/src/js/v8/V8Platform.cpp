@@ -138,6 +138,9 @@ bool V8Platform::ensureInitialized(const std::string& dataDirHint) {
 
     // Security defaults for a local game UI.
     v8::V8::SetFlagsFromString("--no-expose-wasm");
+    // Unrolled loops lose the check that ends a script, so neither closing the view
+    // nor running out of memory could stop them.
+    v8::V8::SetFlagsFromString("--no-turboshaft-loop-unrolling");
 
     if (!v8::V8::InitializeICU(icuData.c_str())) {
         XGU_LOG_ERROR("V8: InitializeICU(%s) failed; JavaScript disabled", icuData.c_str());

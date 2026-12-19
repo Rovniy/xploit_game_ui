@@ -149,11 +149,7 @@ size_t V8Runtime::nearHeapLimitCallback(void* data, size_t currentLimit, size_t)
                       "loaded again",
                       kMaxHeapBytes / (1024u * 1024u));
     }
-    // Takes effect at the next loop iteration or call. The optimiser leaves that
-    // check out of a loop that calls no script function. One that calls into the
-    // runtime ends there (see forScript), but one with nothing except built-ins of
-    // the engine gets here again and again, until V8's own 4 GB limit ends the
-    // process.
+    // Takes effect at the next loop iteration or call.
     self->isolate_->TerminateExecution();
     return currentLimit + kHeapGraceBytes;
 }
