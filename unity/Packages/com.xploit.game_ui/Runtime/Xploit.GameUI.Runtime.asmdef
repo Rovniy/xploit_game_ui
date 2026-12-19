@@ -1,7 +1,9 @@
 {
   "name": "Xploit.GameUI.Runtime",
   "rootNamespace": "Xploit.GameUI",
-  "references": [],
+  "references": [
+    "Unity.InputSystem"
+  ],
   "includePlatforms": [],
   "excludePlatforms": [],
   "allowUnsafeCode": true,
@@ -9,6 +11,12 @@
   "precompiledReferences": [],
   "autoReferenced": true,
   "defineConstraints": [],
-  "versionDefines": [],
+  "versionDefines": [
+    {
+      "name": "com.unity.inputsystem",
+      "expression": "1.4.0",
+      "define": "XGU_INPUT_SYSTEM"
+    }
+  ],
   "noEngineReferences": false
 }

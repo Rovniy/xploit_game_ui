@@ -166,6 +166,11 @@ namespace Xploit.GameUI.Editor
                 }
             }
 
+            if (view.GetComponent<WebInput>() != null && WebInputSource.Problem != null)
+            {
+                EditorGUILayout.HelpBox(WebInputSource.Problem, MessageType.Error);
+            }
+
             if (view.GetComponent<WebInput>() != null && EventSystem.current == null &&
                 Object.FindAnyObjectByType<EventSystem>() == null)
             {

@@ -170,6 +170,30 @@ namespace Xploit.GameUI
         public static IReadOnlyList<HtmlView> Views =>
             s_instance != null ? s_instance.m_views : System.Array.Empty<HtmlView>();
 
+        /// <summary>
+        /// True while a text field in any view has the caret: the moment to leave
+        /// the game's own keyboard controls alone.
+        /// </summary>
+        public static bool AnyTextInputFocused
+        {
+            get
+            {
+                if (s_instance == null)
+                {
+                    return false;
+                }
+                var views = s_instance.m_views;
+                for (int i = 0; i < views.Count; i++)
+                {
+                    if (views[i] != null && views[i].IsTextInputFocused)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
         HtmlView FindView(ulong handle)
         {
             if (handle == Native.InvalidView)
@@ -210,7 +234,10 @@ namespace Xploit.GameUI
             {
                 return;
             }
-            // One runtime frame for every view (JS message loop; later timers, layout, paint).
+            // After every Update, so the EventSystem has sent this frame's clicks and
+            // the keys typed with them go to the view that was clicked.
+            WebInput.Pump();
+            // One runtime frame for every view (JS message loop, timers, layout, paint).
             Native.xgu_tick(Time.unscaledTimeAsDouble);
             DrainLogs();
             WebDevTools.Pump();

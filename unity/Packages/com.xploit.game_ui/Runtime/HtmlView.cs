@@ -644,13 +644,69 @@ namespace Xploit.GameUI
             }
         }
 
-        /// <summary>Moves keyboard focus to the element with this id; an empty id clears it.</summary>
+        /// <summary>
+        /// Moves keyboard focus to the element with this id; an empty id clears it.
+        /// Focusing an element also gives this view the keyboard (see
+        /// <see cref="WebInput.Focus"/>), as a click on it would.
+        /// </summary>
         public void SetFocus(string elementId)
         {
-            if (IsCreated)
+            if (!IsCreated)
             {
-                Native.xgu_view_set_focus(m_handle, elementId ?? string.Empty);
+                return;
             }
+            if (!string.IsNullOrEmpty(elementId) && TryGetComponent<WebInput>(out var input))
+            {
+                input.Focus();
+            }
+            Native.xgu_view_set_focus(m_handle, elementId ?? string.Empty);
+        }
+
+        /// <summary>
+        /// True while a text field of the page has the caret. Skip the game's own
+        /// keys then, so that typing "wasd" into a chat does not walk the player:
+        /// <see cref="HtmlViewManager.AnyTextInputFocused"/> asks every view at once.
+        /// </summary>
+        public bool IsTextInputFocused => Native.IsTextInputFocused(m_handle);
+
+        /// <summary>
+        /// Whether the page has something at this point (CSS pixels from the
+        /// top-left): an element that takes the pointer, or a background on body or
+        /// html. False over the empty part of a HUD and where pointer-events is none.
+        /// </summary>
+        public bool HitTest(Vector2 viewPoint)
+        {
+            return viewPoint.x >= 0f && viewPoint.y >= 0f &&
+                   viewPoint.x * m_currentRatio <= m_currentSize.x && viewPoint.y * m_currentRatio <= m_currentSize.y &&
+                   Native.HitTest(m_handle, viewPoint.x, viewPoint.y);
+        }
+
+        /// <summary>
+        /// Whether the pointer is over something the page shows; see
+        /// <see cref="HitTest"/>. It asks this page alone, and does not know what
+        /// else is drawn on top of it. Always false while the cursor is locked.
+        /// </summary>
+        public bool IsPointerOverContent =>
+            IsCreated && Cursor.lockState != CursorLockMode.Locked &&
+            WebInput.Source.TryGetPointer(out var screenPoint) &&
+            ScreenToView(screenPoint, EventCamera(), out var viewPoint) && HitTest(viewPoint);
+
+        // The camera that turns a screen point into one on this view's canvas, as
+        // GraphicRaycaster picks it.
+        Camera EventCamera()
+        {
+            var canvas = GetComponentInParent<Canvas>();
+            if (canvas == null)
+            {
+                return null; // a mesh: ScreenToView takes the main camera
+            }
+            canvas = canvas.rootCanvas;
+            if (canvas.renderMode == RenderMode.ScreenSpaceOverlay ||
+                (canvas.renderMode == RenderMode.ScreenSpaceCamera && canvas.worldCamera == null))
+            {
+                return null;
+            }
+            return canvas.worldCamera != null ? canvas.worldCamera : Camera.main;
         }
 
         /// <summary>

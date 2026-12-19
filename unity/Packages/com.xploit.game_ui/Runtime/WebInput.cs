@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
 
 namespace Xploit.GameUI
 {
@@ -9,8 +11,15 @@ namespace Xploit.GameUI
     ///
     /// Pointer input arrives through the uGUI event interfaces, so it already
     /// respects the Canvas, the RectTransform and any scaling; that is also what
-    /// makes a view on a world-space canvas clickable. Keyboard input is polled
-    /// in Update from the legacy Input Manager.
+    /// makes a view on a world-space canvas clickable. Keyboard input comes from
+    /// the Input Manager or the Input System, whichever the project uses.
+    ///
+    /// One view has the keyboard at a time: the one that was clicked last, or
+    /// whose page focused a text field itself. While none has it, after a click
+    /// outside every view for example, all of them hear the keys, so hotkeys work
+    /// without a click. Only Tab needs a focused view: call <see cref="Focus"/>
+    /// when a menu opens that is to be used with the keyboard. See also
+    /// <see cref="HtmlViewManager.AnyTextInputFocused"/>.
     ///
     /// On a canvas the GameObject needs a Graphic with Raycast Target on (the
     /// RawImage the view draws into). On a mesh (<see cref="HtmlView.TargetRenderer"/>)
@@ -27,41 +36,79 @@ namespace Xploit.GameUI
         IPointerUpHandler,
         IPointerExitHandler,
         IDragHandler,
-        IScrollHandler
+        IScrollHandler,
+        ICanvasRaycastFilter
     {
         [Tooltip("Forward keyboard input to the document while this component is enabled.")]
         [SerializeField] bool m_captureKeyboard = true;
 
+        [Tooltip("Seconds a key is held before its keydown repeats. 0 turns the repeat off.")]
+        [SerializeField] float m_keyRepeatDelay = 0.5f;
+
+        [Tooltip("Seconds between two repeats of a held key.")]
+        [SerializeField] float m_keyRepeatInterval = 0.033f;
+
         [Tooltip("Wheel notches to CSS pixels. Browsers scroll about 100 px per notch.")]
         [SerializeField] float m_scrollScale = 100f;
 
-        HtmlView m_view;
-        readonly List<KeyCode> m_heldKeys = new List<KeyCode>();
+        [Tooltip("Let the pointer through where the page shows nothing, so that a full-screen HUD does not keep " +
+                 "clicks from the game and from UI behind it. Only on a canvas.")]
+        [SerializeField] bool m_passThroughEmptyAreas = true;
 
-        /// <summary>Keys that carry no printable character and have to be polled.</summary>
-        static readonly (KeyCode Code, string Key, string Physical)[] NavigationKeys =
+        HtmlView m_view;
+
+        struct HeldKey
         {
-            (KeyCode.Backspace, "Backspace", "Backspace"),
-            (KeyCode.Delete, "Delete", "Delete"),
-            (KeyCode.LeftArrow, "ArrowLeft", "ArrowLeft"),
-            (KeyCode.RightArrow, "ArrowRight", "ArrowRight"),
-            (KeyCode.UpArrow, "ArrowUp", "ArrowUp"),
-            (KeyCode.DownArrow, "ArrowDown", "ArrowDown"),
-            (KeyCode.Home, "Home", "Home"),
-            (KeyCode.End, "End", "End"),
-            (KeyCode.PageUp, "PageUp", "PageUp"),
-            (KeyCode.PageDown, "PageDown", "PageDown"),
-            (KeyCode.Return, "Enter", "Enter"),
-            (KeyCode.KeypadEnter, "Enter", "NumpadEnter"),
-            (KeyCode.Tab, "Tab", "Tab"),
-            (KeyCode.Escape, "Escape", "Escape"),
-            (KeyCode.Space, " ", "Space"),
-        };
+            public int Index;
+            public string Key;
+        }
+
+        readonly List<HeldKey> m_heldKeys = new List<HeldKey>();
+        int m_repeatKey = -1;
+        bool m_repeatsWithText;
+        double m_nextRepeat;
+        bool m_wasEditing;
+        WebMouseButtons m_pressedButtons;
+        Vector2 m_lastMove;
+        int m_lastMoveFrame = -1;
 
         public bool CaptureKeyboard
         {
             get => m_captureKeyboard;
-            set => m_captureKeyboard = value;
+            set
+            {
+                if (m_captureKeyboard && !value)
+                {
+                    ReleaseKeys();
+                }
+                m_captureKeyboard = value;
+            }
+        }
+
+        /// <summary>Seconds a key is held before its keydown repeats; 0 turns the repeat off.</summary>
+        public float KeyRepeatDelay
+        {
+            get => m_keyRepeatDelay;
+            set => m_keyRepeatDelay = value;
+        }
+
+        /// <summary>Seconds between two repeats of a held key.</summary>
+        public float KeyRepeatInterval
+        {
+            get => m_keyRepeatInterval;
+            set => m_keyRepeatInterval = value;
+        }
+
+        /// <summary>
+        /// Lets the pointer through where the page shows nothing (see
+        /// <see cref="HtmlView.HitTest"/>), so that a full-screen HUD does not keep
+        /// clicks from the game. On by default. Turn it off for a page that listens
+        /// for clicks on its empty parts. A mesh always takes the pointer.
+        /// </summary>
+        public bool PassThroughEmptyAreas
+        {
+            get => m_passThroughEmptyAreas;
+            set => m_passThroughEmptyAreas = value;
         }
 
         public float ScrollScale
@@ -75,31 +122,178 @@ namespace Xploit.GameUI
             m_view = GetComponent<HtmlView>();
         }
 
+        void OnEnable()
+        {
+            if (s_inputs.Count == 0)
+            {
+                Source.ReadText(); // typed while no view was listening
+            }
+            s_inputs.Add(this);
+            m_wasEditing = false;
+        }
+
         void OnDisable()
         {
-            // Release whatever the document thinks is held.
-            SendSimple(WebInputType.WindowBlur);
-            m_heldKeys.Clear();
+            s_inputs.Remove(this);
+            m_pressedButtons = WebMouseButtons.None;
+            Blur();
         }
 
         void OnApplicationFocus(bool focused)
         {
             if (!focused)
             {
+                ReleaseKeys();
+                m_pressedButtons = WebMouseButtons.None;
                 SendSimple(WebInputType.WindowBlur);
-                m_heldKeys.Clear();
             }
+        }
+
+        // ---- keyboard focus ------------------------------------------------
+
+        static readonly List<WebInput> s_inputs = new List<WebInput>();
+        static readonly List<int> s_pressed = new List<int>();
+        static WebInput s_focused;
+        static int s_pressFrame = -1;
+        static bool s_pointerWasPressed;
+        static IWebInputSource s_source;
+
+        // Statics outlive a Play Mode session when domain reload is off.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            s_inputs.Clear();
+            s_focused = null;
+            s_pressFrame = -1;
+        }
+
+        /// <summary>Where key and button state comes from; the tests put their own here.</summary>
+        internal static IWebInputSource Source
+        {
+            get => s_source ??= WebInputSource.Create();
+            set => s_source = value;
+        }
+
+        /// <summary>The view that has the keyboard, or null when all of them hear the keys.</summary>
+        public static WebInput Focused => s_focused;
+
+        public bool HasFocus => s_focused == this;
+
+        /// <summary>
+        /// Gives this view the keyboard and takes it from the others, as a click on
+        /// the view does. What the document focuses is up to the page, or to
+        /// <see cref="HtmlView.SetFocus"/>.
+        /// </summary>
+        public void Focus()
+        {
+            if (s_focused == this || !m_captureKeyboard || !isActiveAndEnabled)
+            {
+                return;
+            }
+            s_focused = this;
+            // All of them: without a focused view any page may have focused a field.
+            for (int i = 0; i < s_inputs.Count; i++)
+            {
+                if (s_inputs[i] != this)
+                {
+                    s_inputs[i].Blur();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Takes the keyboard from this view: the document loses its focus, as when
+        /// a browser window is left.
+        /// </summary>
+        public void Blur()
+        {
+            if (s_focused == this)
+            {
+                s_focused = null;
+            }
+            ReleaseKeys();
+            SendSimple(WebInputType.WindowBlur);
+        }
+
+        bool CanListen => m_captureKeyboard && m_view != null && m_view.IsCreated;
+
+        // Called by the manager once a frame, when every Update has run.
+        internal static void Pump()
+        {
+            if (s_inputs.Count == 0)
+            {
+                return;
+            }
+            var source = Source;
+            UpdateFocus(source);
+            // Read even when nobody can listen: it must not arrive later instead.
+            var text = Printable(source.ReadText());
+            if (s_focused != null)
+            {
+                s_focused.SendKeyboard(source, text);
+                return;
+            }
+            for (int i = 0; i < s_inputs.Count; i++)
+            {
+                s_inputs[i].SendKeyboard(source, text);
+            }
+        }
+
+        static void UpdateFocus(IWebInputSource source)
+        {
+            if (s_focused != null && !s_focused.CanListen)
+            {
+                s_focused = null;
+            }
+            // A page may focus a text field itself (autofocus, element.focus()). What
+            // is typed then belongs to that page, as if the player had clicked it.
+            WebInput editing = null;
+            for (int i = 0; i < s_inputs.Count; i++)
+            {
+                var input = s_inputs[i];
+                var isEditing = input.CanListen && input.m_view.IsTextInputFocused;
+                if (isEditing && !input.m_wasEditing)
+                {
+                    editing = input;
+                }
+                input.m_wasEditing = isEditing;
+            }
+            if (editing != null)
+            {
+                editing.Focus();
+            }
+            // With the Input System updating in FixedUpdate one press can be reported
+            // for several frames; only the first of them came with an OnPointerDown.
+            var pressed = source.WasPointerPressed;
+            if (pressed && !s_pointerWasPressed && s_pressFrame != Time.frameCount && s_focused != null)
+            {
+                s_focused.Blur(); // the press was outside every view that listens
+            }
+            s_pointerWasPressed = pressed;
         }
 
         // ---- pointer -------------------------------------------------------
 
-        public void OnPointerMove(PointerEventData eventData) => SendPointer(WebInputType.MouseMove, eventData);
+        public void OnPointerMove(PointerEventData eventData) => SendMove(eventData);
 
-        public void OnDrag(PointerEventData eventData) => SendPointer(WebInputType.MouseMove, eventData);
+        public void OnDrag(PointerEventData eventData) => SendMove(eventData);
 
-        public void OnPointerDown(PointerEventData eventData) => SendPointer(WebInputType.MouseDown, eventData);
+        public void OnPointerDown(PointerEventData eventData)
+        {
+            if (m_captureKeyboard)
+            {
+                s_pressFrame = Time.frameCount;
+                Focus();
+            }
+            m_pressedButtons |= ToButtons(eventData.button);
+            SendPointer(WebInputType.MouseDown, eventData);
+        }
 
-        public void OnPointerUp(PointerEventData eventData) => SendPointer(WebInputType.MouseUp, eventData);
+        public void OnPointerUp(PointerEventData eventData)
+        {
+            m_pressedButtons &= ~ToButtons(eventData.button);
+            SendPointer(WebInputType.MouseUp, eventData);
+        }
 
         public void OnPointerExit(PointerEventData eventData) => SendSimple(WebInputType.PointerLeave);
 
@@ -117,10 +311,32 @@ namespace Xploit.GameUI
             var evt = new WebInputEvent { Type = WebInputType.Wheel, Button = WebMouseButton.None };
             evt.Position = point;
             // Unity scrolls up-positive; the DOM scrolls down-positive.
-            evt.Delta = new Vector2(eventData.scrollDelta.x, -eventData.scrollDelta.y) * m_scrollScale;
-            evt.Modifiers = CurrentModifiers();
+            var notches = ToNotches(eventData.scrollDelta);
+            evt.Delta = new Vector2(notches.x, -notches.y) * m_scrollScale;
+            evt.Modifiers = CurrentModifiers(Source);
             evt.Time = Time.realtimeSinceStartupAsDouble;
             m_view.SendInput(evt);
+        }
+
+        // What one notch is worth in scrollDelta differs between input modules: 1 in
+        // the StandaloneInputModule, 6 by default in the InputSystemUIInputModule.
+        static Vector2 ToNotches(Vector2 scrollDelta)
+        {
+            var eventSystem = EventSystem.current;
+            var module = eventSystem != null ? eventSystem.currentInputModule : null;
+            return module != null ? module.ConvertPointerEventScrollDeltaToTicks(scrollDelta) : scrollDelta;
+        }
+
+        // A drag over the view arrives as OnPointerMove and as OnDrag.
+        void SendMove(PointerEventData eventData)
+        {
+            if (m_lastMoveFrame == Time.frameCount && m_lastMove == eventData.position)
+            {
+                return;
+            }
+            m_lastMoveFrame = Time.frameCount;
+            m_lastMove = eventData.position;
+            SendPointer(WebInputType.MouseMove, eventData);
         }
 
         void SendPointer(WebInputType type, PointerEventData eventData)
@@ -130,13 +346,22 @@ namespace Xploit.GameUI
                 return;
             }
             var camera = eventData.pressEventCamera != null ? eventData.pressEventCamera : eventData.enterEventCamera;
-            if (!m_view.ScreenToView(eventData.position, camera, out var point) && type != WebInputType.MouseMove)
+            // A press starts inside. Its moves and its release also count outside the
+            // view: the page would otherwise keep dragging, or a button stay pressed.
+            if (!m_view.ScreenToView(eventData.position, camera, out var point) && type == WebInputType.MouseDown)
             {
                 return;
             }
             var evt = WebInputEvent.Mouse(type, point, ToButton(eventData.button));
-            evt.Buttons = HeldButtons();
-            evt.Modifiers = CurrentModifiers();
+            evt.Buttons = Source.Buttons;
+            if (type == WebInputType.MouseUp)
+            {
+                evt.Buttons &= ~ToButtons(eventData.button);
+            }
+            // A touch or a pen presses no mouse button, and a quick click may be over
+            // before the state is read. A move without a button would end the drag.
+            evt.Buttons |= m_pressedButtons;
+            evt.Modifiers = CurrentModifiers(Source);
             evt.Time = Time.realtimeSinceStartupAsDouble;
             m_view.SendInput(evt);
         }
@@ -162,93 +387,253 @@ namespace Xploit.GameUI
             }
         }
 
-        static WebMouseButtons HeldButtons()
+        static WebMouseButtons ToButtons(PointerEventData.InputButton button)
         {
-            var buttons = WebMouseButtons.None;
-            if (Input.GetMouseButton(0)) buttons |= WebMouseButtons.Left;
-            if (Input.GetMouseButton(1)) buttons |= WebMouseButtons.Right;
-            if (Input.GetMouseButton(2)) buttons |= WebMouseButtons.Middle;
-            return buttons;
+            switch (button)
+            {
+                case PointerEventData.InputButton.Right: return WebMouseButtons.Right;
+                case PointerEventData.InputButton.Middle: return WebMouseButtons.Middle;
+                default: return WebMouseButtons.Left;
+            }
         }
 
-        static WebModifiers CurrentModifiers()
+        // AltGr is Ctrl+Alt to Windows. A browser reports neither, and here AltGr+A
+        // would otherwise be taken for "select all".
+        static WebModifiers CurrentModifiers(IWebInputSource source)
         {
-            var modifiers = WebModifiers.None;
-            if (Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt)) modifiers |= WebModifiers.Alt;
-            if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) modifiers |= WebModifiers.Ctrl;
-            if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) modifiers |= WebModifiers.Shift;
-            if (Input.GetKey(KeyCode.LeftCommand) || Input.GetKey(KeyCode.RightCommand)) modifiers |= WebModifiers.Meta;
-            return modifiers;
+            var modifiers = source.Modifiers;
+            return source.AltGraph ? modifiers & ~(WebModifiers.Ctrl | WebModifiers.Alt) : modifiers;
+        }
+
+        // ---- empty parts of the page ---------------------------------------
+
+        static readonly List<Graphic> s_childGraphics = new List<Graphic>();
+
+        /// <summary>Asked by uGUI whether the pointer hits the RawImage; see <see cref="PassThroughEmptyAreas"/>.</summary>
+        public bool IsRaycastLocationValid(Vector2 screenPoint, Camera eventCamera)
+        {
+            if (!m_passThroughEmptyAreas || !isActiveAndEnabled || m_view == null || !m_view.IsCreated)
+            {
+                return true;
+            }
+            if (m_view.ScreenToView(screenPoint, eventCamera, out var point) && m_view.HitTest(point))
+            {
+                return true;
+            }
+            // uGUI asks the same question on behalf of every Graphic below this
+            // object, and a uGUI button over an empty part of the page has to work.
+            if (transform.childCount == 0)
+            {
+                return false;
+            }
+            GetComponentsInChildren(false, s_childGraphics);
+            var hitsChild = false;
+            foreach (var graphic in s_childGraphics)
+            {
+                hitsChild |= graphic.raycastTarget && graphic != m_view.TargetImage &&
+                             RectTransformUtility.RectangleContainsScreenPoint(graphic.rectTransform, screenPoint, eventCamera);
+            }
+            s_childGraphics.Clear();
+            return hitsChild;
         }
 
         // ---- keyboard ------------------------------------------------------
 
-        void Update()
+        void SendKeyboard(IWebInputSource source, string text)
         {
-            if (!m_captureKeyboard || m_view == null || !m_view.IsCreated)
+            if (!CanListen)
+            {
+                m_heldKeys.Clear(); // the document that saw them go down is gone
+                m_repeatKey = -1;
+                return;
+            }
+            var anyKey = source.AnyKey;
+            if (!anyKey && text == null && m_heldKeys.Count == 0)
             {
                 return;
             }
-            SendNavigationKeys();
-            SendTypedText();
-        }
-
-        void SendNavigationKeys()
-        {
-            var modifiers = CurrentModifiers();
+            var modifiers = CurrentModifiers(source);
             var now = Time.realtimeSinceStartupAsDouble;
-            foreach (var entry in NavigationKeys)
+            for (int i = 0; i < m_heldKeys.Count; i++)
             {
-                if (Input.GetKeyDown(entry.Code))
+                var held = m_heldKeys[i];
+                if (source.IsKeyHeld(held.Index))
                 {
-                    SendKey(WebInputType.KeyDown, entry.Key, entry.Physical, modifiers, now, false);
-                    m_heldKeys.Add(entry.Code);
+                    continue;
                 }
-                else if (Input.GetKeyUp(entry.Code))
+                m_heldKeys.RemoveAt(i--);
+                if (m_repeatKey == held.Index)
                 {
-                    SendKey(WebInputType.KeyUp, entry.Key, entry.Physical, modifiers, now, false);
-                    m_heldKeys.Remove(entry.Code);
+                    m_repeatKey = -1;
+                }
+                SendKey(WebInputType.KeyUp, held, modifiers, now, false);
+            }
+            if (!anyKey || !SendPressedKeys(source, text, modifiers, now))
+            {
+                SendRepeat(text, modifiers, now);
+            }
+            if (text != null)
+            {
+                var evt = WebInputEvent.Typed(text);
+                evt.Modifiers = modifiers;
+                evt.Time = now;
+                m_view.SendInput(evt);
+            }
+        }
+
+        // Returns whether a key that can repeat went down.
+        bool SendPressedKeys(IWebInputSource source, string text, WebModifiers modifiers, double now)
+        {
+            s_pressed.Clear();
+            var printable = 0;
+            for (int i = 0; i < WebKey.All.Length; i++)
+            {
+                if (source.WasKeyPressed(i) && !IsHeld(i))
+                {
+                    s_pressed.Add(i);
+                    printable += WebKey.All[i].IsPrintable ? 1 : 0;
                 }
             }
+            var repeats = false;
+            var altGraph = source.AltGraph;
+            // One character and one key that can have produced it: that is its value,
+            // whatever the layout. With more there is no telling which made what.
+            var typed = printable == 1 && IsOneCharacter(text) ? text : null;
+            foreach (var index in s_pressed)
+            {
+                var key = WebKey.All[index];
+                if (altGraph && key.Code == "ControlLeft")
+                {
+                    continue; // Windows makes it up for AltGr
+                }
+                // Tab focuses a button of the page, which Space then clicks. A game
+                // that uses both keys itself must not do that to its HUD.
+                if (s_focused == null && key.Code == "Tab")
+                {
+                    continue;
+                }
+                var held = new HeldKey { Index = index, Key = ValueOf(source, index, typed, modifiers, altGraph) };
+                m_heldKeys.Add(held);
+                if (!key.IsModifier)
+                {
+                    m_repeatKey = index;
+                    m_repeatsWithText = key.IsPrintable && text != null;
+                    m_nextRepeat = now + m_keyRepeatDelay;
+                    repeats = true;
+                }
+                SendKey(WebInputType.KeyDown, held, modifiers, now, false);
+            }
+            return repeats;
+        }
 
-            // Ctrl shortcuts the document may want (select all, copy, ...) carry
-            // no printable character while Ctrl is down.
-            if ((modifiers & WebModifiers.Ctrl) == 0)
+        static string ValueOf(IWebInputSource source, int index, string typed, WebModifiers modifiers, bool altGraph)
+        {
+            var key = WebKey.All[index];
+            if (!key.IsPrintable)
+            {
+                return altGraph && key.Code == "AltRight" ? "AltGraph" : key.Key;
+            }
+            var shift = (modifiers & WebModifiers.Shift) != 0;
+            var latin = shift ? key.Shifted : key.Key;
+            var onLayout = source.LayoutCharacter(index, shift);
+            // Shortcuts go by the Latin letter, Ctrl+A for one, also on a layout that
+            // has none.
+            if ((modifiers & (WebModifiers.Ctrl | WebModifiers.Meta)) != 0)
+            {
+                return onLayout != null && onLayout[0] < 128 ? onLayout : latin;
+            }
+            return typed ?? onLayout ?? latin;
+        }
+
+        // The key pressed last repeats, as the keyboard itself would. At most once a
+        // frame: after a hitch the page gets no burst of them. A key that types
+        // follows the system's clock, which the repeated characters come by; a
+        // keydown that does not match its character could not cancel it.
+        void SendRepeat(string text, WebModifiers modifiers, double now)
+        {
+            if (m_repeatKey < 0 || m_keyRepeatDelay <= 0f || (m_repeatsWithText ? text == null : now < m_nextRepeat))
             {
                 return;
             }
-            for (var code = KeyCode.A; code <= KeyCode.Z; code++)
+            foreach (var held in m_heldKeys)
             {
-                if (Input.GetKeyDown(code))
+                if (held.Index == m_repeatKey)
                 {
-                    var letter = ((char)('a' + (code - KeyCode.A))).ToString();
-                    SendKey(WebInputType.KeyDown, letter, "Key" + letter.ToUpperInvariant(), modifiers, now, false);
+                    m_nextRepeat = now + Mathf.Max(0.01f, m_keyRepeatInterval);
+                    SendKey(WebInputType.KeyDown, held, modifiers, now, true);
+                    return;
                 }
             }
         }
 
-        void SendTypedText()
+        // The page saw these keys go down, so it has to see them come up, although
+        // the player may still hold them.
+        void ReleaseKeys()
         {
-            var typed = Input.inputString;
-            if (string.IsNullOrEmpty(typed))
+            if (m_heldKeys.Count > 0 && m_view != null && m_view.IsCreated)
             {
-                return;
+                var now = Time.realtimeSinceStartupAsDouble;
+                foreach (var held in m_heldKeys)
+                {
+                    SendKey(WebInputType.KeyUp, held, WebModifiers.None, now, false);
+                }
             }
-            // Backspace and Return already went out as key events above.
-            var text = typed.Replace("\b", string.Empty).Replace("\n", string.Empty).Replace("\r", string.Empty);
-            if (text.Length == 0)
-            {
-                return;
-            }
-            var evt = WebInputEvent.Typed(text);
-            evt.Modifiers = CurrentModifiers();
-            evt.Time = Time.realtimeSinceStartupAsDouble;
-            m_view.SendInput(evt);
+            m_heldKeys.Clear();
+            m_repeatKey = -1;
         }
 
-        void SendKey(WebInputType type, string key, string code, WebModifiers modifiers, double time, bool repeat)
+        bool IsHeld(int index)
         {
-            var evt = WebInputEvent.Keyboard(type, key, code);
+            foreach (var held in m_heldKeys)
+            {
+                if (held.Index == index)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        static bool IsOneCharacter(string text)
+        {
+            return text != null && (text.Length == 1 || (text.Length == 2 && char.IsSurrogatePair(text[0], text[1])));
+        }
+
+        // Backspace, Enter, Tab and the Ctrl+letter codes also arrive as characters,
+        // and the page gets those as keys.
+        static string Printable(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return null;
+            }
+            var controls = 0;
+            foreach (var character in text)
+            {
+                controls += char.IsControl(character) ? 1 : 0;
+            }
+            if (controls == 0)
+            {
+                return text;
+            }
+            if (controls == text.Length)
+            {
+                return null;
+            }
+            var builder = new StringBuilder(text.Length);
+            foreach (var character in text)
+            {
+                if (!char.IsControl(character))
+                {
+                    builder.Append(character);
+                }
+            }
+            return builder.ToString();
+        }
+
+        void SendKey(WebInputType type, HeldKey key, WebModifiers modifiers, double time, bool repeat)
+        {
+            var evt = WebInputEvent.Keyboard(type, key.Key, WebKey.All[key.Index].Code);
             evt.Modifiers = modifiers;
             evt.Time = time;
             evt.Repeat = repeat;
