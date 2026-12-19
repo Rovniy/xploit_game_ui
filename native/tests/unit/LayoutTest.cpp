@@ -423,3 +423,10 @@ TEST_F(LayoutTest, ALineHeightOfZeroTakesNoRoom) {
     EXPECT_LT(frame("b").height, 1.0f);
     EXPECT_GT(frame("c").height, 10.0f);
 }
+
+TEST_F(LayoutTest, WhatAnEllipsisCutsOffIsNotAtTheStart) {
+    load("<div id=\"line\">a name that is far too long for this line <i id=\"badge\"></i></div>",
+         "#line { width: 100px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }"
+         "#badge { display: inline-block; width: 20px; height: 10px }");
+    EXPECT_GE(frame("badge").x, 100.0f);
+}

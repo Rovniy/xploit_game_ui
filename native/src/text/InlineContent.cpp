@@ -678,6 +678,11 @@ InlineContent::Size InlineContent::layout(float width) {
         placeholders_[i].x = boxes[i].rect.left();
         placeholders_[i].y = boxes[i].rect.top();
     }
+    for (size_t i = boxes.size(); i < placeholders_.size(); ++i) {
+        // Behind the ellipsis. The box that cuts the text off cuts these off too.
+        placeholders_[i].x = std::max(width, lineExtent_);
+        placeholders_[i].y = 0.0f;
+    }
     return Size{std::min(std::max(width, 0.0f), lineExtent_), paragraphHeight_};
 }
 
