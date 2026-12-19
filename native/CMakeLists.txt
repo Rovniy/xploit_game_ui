@@ -1,7 +1,14 @@
 cmake_minimum_required(VERSION 3.28)
 
+# The package manifest is the one place the version is written down.
+set(XGU_PACKAGE_JSON "${CMAKE_CURRENT_SOURCE_DIR}/../unity/Packages/com.xploit.game_ui/package.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${XGU_PACKAGE_JSON}")
+file(READ "${XGU_PACKAGE_JSON}" XGU_PACKAGE_MANIFEST)
+string(JSON XGU_VERSION GET "${XGU_PACKAGE_MANIFEST}" version) # may end in "-beta.1", say
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" XGU_VERSION_NUMBER "${XGU_VERSION}")
+
 project(xploit_game_ui
-    VERSION 0.1.0
+    VERSION ${XGU_VERSION_NUMBER}
     DESCRIPTION "HTML/CSS/JS game UI runtime for Unity (native core)"
     LANGUAGES C CXX)
 
@@ -45,7 +52,7 @@ target_compile_definitions(xgu_settings INTERFACE
     NOMINMAX
     WIN32_LEAN_AND_MEAN
     _CRT_SECURE_NO_WARNINGS
-    XGU_VERSION_STRING="${PROJECT_VERSION}")
+    XGU_VERSION_STRING="${XGU_VERSION}")
 if(MSVC)
     target_compile_options(xgu_settings INTERFACE
         /W4 /permissive- /utf-8 /Zc:__cplusplus /Zc:preprocessor /EHsc /bigobj
