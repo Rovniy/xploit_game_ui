@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace xgu::dom {
@@ -109,6 +110,9 @@ public:
     ViewSurface* surface() const { return surface_.get(); }
     std::unique_ptr<ViewSurface> takeSurface() { return std::move(surface_); }
     void setSurface(std::unique_ptr<ViewSurface> surface) { surface_ = std::move(surface); }
+    // Held while the CPU provider swaps the surface or its buffers, so the host
+    // can borrow pixels without waiting for a frame that is being rasterised.
+    std::mutex& pixelsMutex() { return pixelsMutex_; }
 
     uint32_t status() const { return status_.load(std::memory_order_acquire); }
     void setStatus(uint32_t flags) { status_.fetch_or(flags, std::memory_order_acq_rel); }
@@ -213,6 +217,7 @@ private:
     uint64_t frameCounter_ = 0;
     render::FrameMailbox mailbox_;
     std::unique_ptr<ViewSurface> surface_;
+    std::mutex pixelsMutex_;
     std::unique_ptr<IJavaScriptRuntime> js_;
     bool jsFailed_ = false;
     RefPtr<dom::Document> document_;

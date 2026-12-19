@@ -39,6 +39,9 @@ void RenderSystem::onDeviceLost() {
     d3d12_->releaseAll(false);
     pendingRetire_.clear();
     views_.forEach([](ViewId, View& view) {
+        if (view.provider() == ProviderKind::Cpu) {
+            return; // its pixels are in main memory, and the host may be reading them
+        }
         view.setStatus(kStatusDeviceLost);
         view.takeSurface().reset();
     });
@@ -137,13 +140,15 @@ void* RenderSystem::nativeTexture(View& view, uint32_t* outWidth, uint32_t* outH
 
 bool RenderSystem::acquirePixels(View& view, const void** outData, uint32_t* outSize, uint32_t* outWidth,
                                  uint32_t* outHeight, uint64_t* outFrameId) {
-    ITextureProvider* provider = providerFor(view);
-    return provider && provider->acquirePixels(view, outData, outSize, outWidth, outHeight, outFrameId);
+    // Without the render mutex: the host asks every frame and must not wait for
+    // one that is being painted. The provider has a lock of its own for this.
+    return view.provider() == ProviderKind::Cpu &&
+           cpu_->acquirePixels(view, outData, outSize, outWidth, outHeight, outFrameId);
 }
 
 void RenderSystem::releasePixels(View& view) {
-    if (ITextureProvider* provider = providerFor(view)) {
-        provider->releasePixels(view);
+    if (view.provider() == ProviderKind::Cpu) {
+        cpu_->releasePixels(view);
     }
 }
 
@@ -171,7 +176,10 @@ void RenderSystem::handleRenderEvent(int eventId, void* data) {
     switch (offset) {
     case XGU_EVT_PAINT: {
         const ViewId id = static_cast<ViewId>(reinterpret_cast<uintptr_t>(data));
-        views_.withView(id, [this](View& view) { paintView(view); });
+        std::lock_guard lock(mutex_);
+        if (View* view = views_.resolve(id)) {
+            paintView(*view);
+        }
         flushPendingRetires();
         collectGarbage();
         break;

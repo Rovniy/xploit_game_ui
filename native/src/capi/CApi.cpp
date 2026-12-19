@@ -20,8 +20,15 @@ namespace {
 
 void XGU_RENDER_EVENT_CALLBACK(int eventId, void* data) { Runtime::instance().render().handleRenderEvent(eventId, data); }
 
-bool withView(xgu_view_id id, const std::function<void(View&)>& fn) {
-    return Runtime::instance().views().withView(static_cast<ViewId>(id), fn);
+// Without the registry lock: only the host's main thread, which is the caller,
+// removes views, and `fn` may wait for a frame that is being painted.
+template <typename Function>
+bool withView(xgu_view_id id, const Function& fn) {
+    View* view = Runtime::instance().views().resolve(static_cast<ViewId>(id));
+    if (view) {
+        fn(*view);
+    }
+    return view != nullptr;
 }
 
 // True when `desc->struct_size` covers `field` (forward-compatible struct growth).

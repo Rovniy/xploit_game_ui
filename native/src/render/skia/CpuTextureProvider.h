@@ -2,23 +2,32 @@
 
 #include "core/interfaces/ITextureProvider.h"
 
+#include <include/core/SkRect.h>
 #include <include/core/SkSurface.h>
 
 #include <cstdint>
-#include <mutex>
+#include <memory>
 #include <vector>
 
 namespace xgu::render {
 
 struct CpuViewSurface final : ViewSurface {
+    // --- the painting thread, under the render mutex ---
     sk_sp<SkSurface> raster;
-    std::vector<uint8_t> buffers[2];
-    int front = -1; // index of the buffer the host may read; -1 = none yet
-    bool acquired = false;
+    // Where each buffer is behind `raster`, in its (bottom-up) coordinates. The
+    // two take turns, so either one has missed more than the latest frame.
+    SkIRect stale[2] = {SkIRect::MakeEmpty(), SkIRect::MakeEmpty()};
+
+    // --- both sides, under View::pixelsMutex() ---
+    using Pixels = std::shared_ptr<std::vector<uint8_t>>;
+    Pixels buffers[2];
+    // What the host borrowed and has not released. It may belong to a surface
+    // that was replaced since; sharing it keeps the memory alive.
+    Pixels held;
+    int front = -1;           // index of the buffer the host may read; -1 = none yet
     bool fresh = false;       // a frame newer than the last acquire is available
     bool pendingSwap = false; // a frame was painted while the host held `front`
     uint64_t frameId = 0;
-    std::mutex mutex;
 };
 
 // Software provider: Skia raster surface + pixel buffer that the host uploads

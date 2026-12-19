@@ -28,6 +28,10 @@ struct D3D12Handles {
 
 // Chooses the texture provider, owns the Skia D3D12 context and dispatches
 // render events. One instance per process (owned by Runtime).
+//
+// Lock order: the render mutex first, the view registry's second. Painting holds
+// only the render mutex, so the host's other calls do not wait for the GPU; a
+// view cannot go away meanwhile, because destroyView needs that mutex too.
 class RenderSystem {
 public:
     explicit RenderSystem(ViewRegistry& views);

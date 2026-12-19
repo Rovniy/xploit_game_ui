@@ -5,6 +5,9 @@
 #include <include/core/SkCanvas.h>
 #include <include/core/SkImageInfo.h>
 
+#include <mutex>
+#include <utility>
+
 namespace xgu::render {
 namespace {
 
@@ -37,9 +40,12 @@ bool CpuTextureProvider::ensureSurface(View& view) {
     fresh->height = height;
     fresh->format = view.desc().format;
     const size_t bytes = static_cast<size_t>(width) * height * 4u;
-    fresh->buffers[0].resize(bytes);
-    fresh->buffers[1].resize(bytes);
+    fresh->buffers[0] = std::make_shared<std::vector<uint8_t>>(bytes);
+    fresh->buffers[1] = std::make_shared<std::vector<uint8_t>>(bytes);
+    std::lock_guard lock(view.pixelsMutex());
     if (current) {
+        fresh->held = std::move(current->held);
+        view.clearStatus(kStatusPixelsReady); // of the surface that goes away
         view.setStatus(kStatusTextureRecreated);
     }
     view.setSurface(std::move(fresh));
@@ -56,14 +62,20 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
     // Flip vertically: Unity's LoadRawTextureData expects the bottom row first.
     canvas->translate(0, static_cast<SkScalar>(surface->height));
     canvas->scale(1, -1);
-    if (!frame.dirtyPx.isEmpty() && !surface->needsFullPaint) {
-        canvas->clipIRect(frame.dirtyPx);
+    // Damage of a frame made for another size says nothing about this surface.
+    const bool sameSize = frame.sizePx.width() == static_cast<int>(surface->width) &&
+                          frame.sizePx.height() == static_cast<int>(surface->height);
+    SkIRect dirty = SkIRect::MakeWH(static_cast<int>(surface->width), static_cast<int>(surface->height));
+    if (sameSize && !frame.dirtyPx.isEmpty() && !surface->needsFullPaint) {
+        if (!dirty.intersect(frame.dirtyPx)) {
+            dirty.setEmpty();
+        }
+        canvas->clipIRect(dirty);
     }
     surface->needsFullPaint = false;
     canvas->clear(SK_ColorTRANSPARENT);
     if (frame.picture) {
-        if (frame.sizePx.width() != static_cast<int>(surface->width) ||
-            frame.sizePx.height() != static_cast<int>(surface->height)) {
+        if (!sameSize) {
             canvas->scale(static_cast<float>(surface->width) / static_cast<float>(frame.sizePx.width()),
                           static_cast<float>(surface->height) / static_cast<float>(frame.sizePx.height()));
         }
@@ -71,17 +83,35 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
     }
     canvas->restore();
 
-    std::lock_guard lock(surface->mutex);
-    // Write into the buffer the host is not holding.
-    const int back = surface->front < 0 ? 0 : 1 - surface->front;
-    const SkImageInfo info = surface->raster->imageInfo();
-    const size_t rowBytes = static_cast<size_t>(surface->width) * 4u;
-    if (!surface->raster->readPixels(info, surface->buffers[back].data(), rowBytes, 0, 0)) {
-        XGU_LOG_ERROR("CpuTextureProvider: readPixels failed");
-        return false;
+    const int height = static_cast<int>(surface->height);
+    const SkIRect flipped =
+        SkIRect::MakeLTRB(dirty.left(), height - dirty.bottom(), dirty.right(), height - dirty.top());
+    surface->stale[0].join(flipped);
+    surface->stale[1].join(flipped);
+
+    int back = 0;
+    {
+        std::lock_guard lock(view.pixelsMutex());
+        // Write into the buffer the host is not holding. A release must not swap
+        // to it while it is half written, so an earlier pending swap is off.
+        back = surface->front < 0 ? 0 : 1 - surface->front;
+        surface->pendingSwap = false;
     }
+    if (SkIRect& area = surface->stale[back]; !area.isEmpty()) {
+        const size_t rowBytes = static_cast<size_t>(surface->width) * 4u;
+        uint8_t* target = surface->buffers[back]->data() + static_cast<size_t>(area.top()) * rowBytes +
+                          static_cast<size_t>(area.left()) * 4u;
+        if (!surface->raster->readPixels(surface->raster->imageInfo().makeDimensions(area.size()), target, rowBytes,
+                                         area.left(), area.top())) {
+            XGU_LOG_ERROR("CpuTextureProvider: readPixels failed");
+            return false;
+        }
+        area.setEmpty();
+    }
+
+    std::lock_guard lock(view.pixelsMutex());
     surface->frameId = frame.frameId;
-    if (surface->acquired) {
+    if (surface->held && surface->front >= 0 && surface->held == surface->buffers[surface->front]) {
         // Host still reads `front`; publish the new frame when it releases.
         surface->pendingSwap = true;
     } else {
@@ -102,17 +132,14 @@ void* CpuTextureProvider::nativeTexture(const View&, uint32_t* outWidth, uint32_
 
 bool CpuTextureProvider::acquirePixels(View& view, const void** outData, uint32_t* outSize, uint32_t* outWidth,
                                        uint32_t* outHeight, uint64_t* outFrameId) {
+    std::lock_guard lock(view.pixelsMutex());
     auto* surface = static_cast<CpuViewSurface*>(view.surface());
-    if (!surface) {
+    if (!surface || surface->front < 0 || !surface->fresh || surface->held) {
         return false;
     }
-    std::lock_guard lock(surface->mutex);
-    if (surface->front < 0 || !surface->fresh || surface->acquired) {
-        return false;
-    }
-    surface->acquired = true;
+    surface->held = surface->buffers[surface->front];
     surface->fresh = false;
-    const std::vector<uint8_t>& buffer = surface->buffers[surface->front];
+    const std::vector<uint8_t>& buffer = *surface->held;
     if (outData) *outData = buffer.data();
     if (outSize) *outSize = static_cast<uint32_t>(buffer.size());
     if (outWidth) *outWidth = surface->width;
@@ -123,12 +150,12 @@ bool CpuTextureProvider::acquirePixels(View& view, const void** outData, uint32_
 }
 
 void CpuTextureProvider::releasePixels(View& view) {
+    std::lock_guard lock(view.pixelsMutex());
     auto* surface = static_cast<CpuViewSurface*>(view.surface());
     if (!surface) {
         return;
     }
-    std::lock_guard lock(surface->mutex);
-    surface->acquired = false;
+    surface->held.reset();
     if (surface->pendingSwap) {
         surface->front = 1 - surface->front;
         surface->pendingSwap = false;

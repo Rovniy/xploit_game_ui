@@ -276,6 +276,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/FrameMailboxTest.cpp
         tests/unit/ImageCacheTest.cpp
         tests/unit/FontManagerTest.cpp
+        tests/unit/CpuProviderTest.cpp
         tests/unit/DevToolsTest.cpp)
     target_compile_definitions(xgu_tests PRIVATE
         XGU_STATIC
