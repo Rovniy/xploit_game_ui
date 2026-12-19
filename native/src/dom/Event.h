@@ -22,12 +22,15 @@ enum class EventPhase : uint8_t {
 // DOM event class hierarchy, so one C++ type carries every payload and the
 // bindings pick the wrapper from this.
 enum class EventCategory : uint8_t {
-    Plain,    // Event
-    Mouse,    // MouseEvent
-    Wheel,    // WheelEvent
-    Keyboard, // KeyboardEvent
-    Input,    // InputEvent
-    Focus,    // FocusEvent
+    Plain,      // Event
+    Mouse,      // MouseEvent
+    Wheel,      // WheelEvent
+    Keyboard,   // KeyboardEvent
+    Input,      // InputEvent
+    Focus,      // FocusEvent
+    Custom,     // CustomEvent
+    Transition, // TransitionEvent
+    Animation,  // AnimationEvent
 };
 
 // Mouse buttons, matching the DOM numbering.
@@ -59,15 +62,20 @@ public:
     Event(const Atom& type, EventCategory category, bool bubbles, bool cancelable);
     ~Event() override;
 
+    // initEvent(): makes the event another one. Not while it is being dispatched.
+    void initialize(const Atom& type, bool bubbles, bool cancelable);
+
     const Atom& type() const { return type_; }
     EventCategory category() const { return category_; }
     bool bubbles() const { return bubbles_; }
     bool cancelable() const { return cancelable_; }
 
-    Node* target() const { return target_; }
+    // Both stay alive as long as the event does: a script may keep the event and
+    // ask for them after the nodes have left the document.
+    Node* target() const { return target_.get(); }
+    Node* relatedTarget() const { return relatedTarget_.get(); }
+    void setRelatedTarget(Node* node);
     Node* currentTarget() const { return currentTarget_; }
-    Node* relatedTarget() const { return relatedTarget_; }
-    void setRelatedTarget(Node* node) { relatedTarget_ = node; }
 
     EventPhase phase() const { return phase_; }
     // Seconds since the runtime started, as performance.now()/1000 would report.
@@ -81,11 +89,14 @@ public:
     bool propagationStopped() const { return propagationStopped_; }
     bool immediatePropagationStopped() const { return immediateStopped_; }
 
-    // True once the event has been handed to dispatchEvent; re-dispatching an
-    // event object is refused, as in the DOM.
-    bool dispatched() const { return dispatched_; }
+    // True while dispatchEvent runs. An event can be dispatched again afterwards,
+    // but not from inside one of its own listeners.
+    bool dispatching() const { return dispatching_; }
 
     WrapperSlot& wrapperSlot() { return wrapper_; }
+    // Called once when the current dispatch ends. The bindings pin the script
+    // object of an event until then.
+    void setDispatchEndHook(void (*hook)(Event&)) { dispatchEndHook_ = hook; }
 
     // --- payload -------------------------------------------------------------
     // Mouse and wheel: position in CSS pixels relative to the view's top-left.
@@ -107,10 +118,17 @@ public:
     std::string key;
     std::string code;
     bool repeat = false;
+    // False for an event a script created.
+    bool trusted = true;
 
     // Input events: the text being inserted, and what caused the change.
     std::string data;
     std::string inputType;
+
+    // The end of a transition (the property) or of an animation (the keyframes),
+    // and how many seconds it ran.
+    std::string animationName;
+    double elapsedTime = 0.0;
 
     Modifiers modifiers;
 
@@ -124,12 +142,13 @@ private:
     bool defaultPrevented_ = false;
     bool propagationStopped_ = false;
     bool immediateStopped_ = false;
-    bool dispatched_ = false;
+    bool dispatching_ = false;
     EventPhase phase_ = EventPhase::None;
     double timeStamp_ = 0.0;
-    Node* target_ = nullptr;        // alive for the dispatch; see dispatchEvent
+    RefPtr<Node> target_;
+    RefPtr<Node> relatedTarget_;
     Node* currentTarget_ = nullptr; // valid only while a listener runs
-    Node* relatedTarget_ = nullptr;
+    void (*dispatchEndHook_)(Event&) = nullptr;
     WrapperSlot wrapper_;
 };
 
@@ -145,6 +164,7 @@ const Atom& mouseover();
 const Atom& mouseout();
 const Atom& mouseenter();
 const Atom& mouseleave();
+const Atom& contextmenu();
 const Atom& wheel();
 const Atom& keydown();
 const Atom& keyup();
@@ -158,6 +178,7 @@ const Atom& focusin();
 const Atom& focusout();
 const Atom& domContentLoaded();
 const Atom& load();
+const Atom& resize();
 } // namespace eventNames
 
 } // namespace xgu::dom

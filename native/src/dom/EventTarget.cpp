@@ -4,15 +4,25 @@
 #include "dom/Node.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace xgu::dom {
 namespace {
 
-// Drops the registrations that were removed while listeners were running.
-void compact(EventTargetData& data) {
-    data.listeners.erase(std::remove_if(data.listeners.begin(), data.listeners.end(),
-                                        [](const RegisteredListener& entry) { return entry.removed; }),
-                         data.listeners.end());
+// Drops the registrations marked as removed and lets the listeners know.
+void compact(Node& node, EventTargetData& data) {
+    std::vector<RefPtr<EventListener>> dropped;
+    std::erase_if(data.listeners, [&dropped](RegisteredListener& entry) {
+        if (entry.removed) {
+            dropped.push_back(std::move(entry.listener));
+        }
+        return entry.removed;
+    });
+    for (const RefPtr<EventListener>& listener : dropped) {
+        if (listener) {
+            listener->removedFrom(node);
+        }
+    }
 }
 
 } // namespace
@@ -43,7 +53,7 @@ bool Node::removeEventListener(const Atom& type, const EventListener& listener, 
             entry.listener->isSameAs(listener)) {
             entry.removed = true;
             if (events_->running == 0) {
-                compact(*events_);
+                compact(*this, *events_);
             }
             return true;
         }
@@ -106,15 +116,24 @@ void Node::runEventListeners(Event& event, bool capture) {
     }
     --events_->running;
     if (events_->running == 0) {
-        compact(*events_);
+        compact(*this, *events_);
     }
 }
 
-bool dispatchEvent(Node& target, Event& event) {
-    if (event.dispatched()) {
-        return !event.defaultPrevented(); // re-dispatch is not supported
+bool hasListenerOnPath(const Node& target, const Atom& type) {
+    for (const Node* node = &target; node; node = node->parentNode()) {
+        if (node->hasEventListener(type)) {
+            return true;
+        }
     }
-    event.dispatched_ = true;
+    return false;
+}
+
+bool dispatchEvent(Node& target, Event& event) {
+    if (event.dispatching()) {
+        return !event.defaultPrevented();
+    }
+    event.dispatching_ = true;
     event.target_ = &target;
 
     // Hold the whole path: a listener may detach nodes from the tree, and the
@@ -134,9 +153,10 @@ bool dispatchEvent(Node& target, Event& event) {
     if (!event.propagationStopped()) {
         event.phase_ = EventPhase::AtTarget;
         event.currentTarget_ = &target;
-        // Both capture and bubble listeners run on the target itself.
+        // Both capture and bubble listeners run on the target itself, the first as
+        // a part of the way down. So stopping there also keeps the others out.
         target.runEventListeners(event, true);
-        if (!event.immediatePropagationStopped()) {
+        if (!event.propagationStopped()) {
             target.runEventListeners(event, false);
         }
     }
@@ -151,6 +171,14 @@ bool dispatchEvent(Node& target, Event& event) {
 
     event.phase_ = EventPhase::None;
     event.currentTarget_ = nullptr;
+    event.dispatching_ = false;
+    // Where the event got to is a matter of this dispatch; that a listener
+    // prevented the default stays visible to whoever keeps the event.
+    event.propagationStopped_ = false;
+    event.immediateStopped_ = false;
+    if (void (*hook)(Event&) = std::exchange(event.dispatchEndHook_, nullptr)) {
+        hook(event);
+    }
     return !event.defaultPrevented();
 }
 

@@ -1,11 +1,22 @@
 #include "dom/Event.h"
 
+#include "dom/Node.h"
+
 namespace xgu::dom {
 
 Event::Event(const Atom& type, EventCategory category, bool bubbles, bool cancelable)
     : type_(type), category_(category), bubbles_(bubbles), cancelable_(cancelable) {}
 
 Event::~Event() = default;
+
+void Event::initialize(const Atom& type, bool bubbles, bool cancelable) {
+    type_ = type;
+    bubbles_ = bubbles;
+    cancelable_ = cancelable;
+    defaultPrevented_ = false;
+}
+
+void Event::setRelatedTarget(Node* node) { relatedTarget_ = node; }
 
 void Event::preventDefault() {
     if (cancelable_) {
@@ -35,6 +46,7 @@ XGU_EVENT_NAME(mouseover, "mouseover")
 XGU_EVENT_NAME(mouseout, "mouseout")
 XGU_EVENT_NAME(mouseenter, "mouseenter")
 XGU_EVENT_NAME(mouseleave, "mouseleave")
+XGU_EVENT_NAME(contextmenu, "contextmenu")
 XGU_EVENT_NAME(wheel, "wheel")
 XGU_EVENT_NAME(keydown, "keydown")
 XGU_EVENT_NAME(keyup, "keyup")
@@ -48,6 +60,7 @@ XGU_EVENT_NAME(focusin, "focusin")
 XGU_EVENT_NAME(focusout, "focusout")
 XGU_EVENT_NAME(domContentLoaded, "DOMContentLoaded")
 XGU_EVENT_NAME(load, "load")
+XGU_EVENT_NAME(resize, "resize")
 
 #undef XGU_EVENT_NAME
 

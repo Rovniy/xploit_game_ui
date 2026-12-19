@@ -27,6 +27,9 @@ public:
 
     // Address of a per-subclass static object, used as a type discriminator.
     virtual const void* typeTag() const = 0;
+
+    // Called once the registration on `node` is gone for good.
+    virtual void removedFrom(Node&) {}
 };
 
 // A listener backed by a plain callback, for native behaviour and tests.
@@ -74,7 +77,12 @@ struct EventTargetData {
 // Runs `event` over the path from the document down to `target` (capture), on
 // the target, and back up (bubble, when the event bubbles). Returns false when
 // a listener called preventDefault, which is what dispatchEvent reports and
-// what tells the caller to skip the default action.
+// what tells the caller to skip the default action. An event that is already
+// being dispatched is left alone.
 bool dispatchEvent(Node& target, Event& event);
+
+// Whether an event of this type dispatched at `target` would reach a listener.
+// Lets the input router skip building events nobody asked for.
+bool hasListenerOnPath(const Node& target, const Atom& type);
 
 } // namespace xgu::dom

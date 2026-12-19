@@ -1,10 +1,15 @@
+#include "css/StyleSheet.h"
 #include "dom/Document.h"
 #include "dom/Element.h"
+#include "dom/Event.h"
+#include "dom/EventTarget.h"
 #include "dom/FormControls.h"
 #include "dom/Node.h"
 #include "dom/Serializer.h"
 
 #include <gtest/gtest.h>
+
+#include <string>
 
 using namespace xgu;
 using namespace xgu::dom;
@@ -234,6 +239,57 @@ TEST(Dom, TheStyleAttributeFollowsTheInlineStyle) {
     css::removeDeclaration(div->ensureInlineStyle(), "width");
     div->syncInlineStyleAttribute();
     EXPECT_FALSE(div->hasAttribute(style));
+}
+
+TEST(Dom, AnEventIsDispatchedOnceAtATime) {
+    Element* div = nullptr;
+    RefPtr<Document> document = makeTree(&div);
+    int runs = 0;
+    bool nested = true;
+    div->addEventListener(Atom("ping"), makeRef<FunctionEventListener>([&](Event& event) {
+                              ++runs;
+                              nested = event.dispatching() && dispatchEvent(*div, event);
+                              event.stopPropagation();
+                          }),
+                          false, false);
+    RefPtr<Event> event = makeRef<Event>(Atom("ping"), EventCategory::Plain, true, false);
+    EXPECT_TRUE(dispatchEvent(*div, *event));
+    EXPECT_EQ(runs, 1) << "a listener cannot send the event off again";
+    EXPECT_FALSE(event->dispatching());
+    EXPECT_EQ(event->target(), div);
+    EXPECT_FALSE(event->propagationStopped()) << "the next dispatch starts afresh";
+    dispatchEvent(*div, *event);
+    EXPECT_EQ(runs, 2);
+}
+
+TEST(Dom, AnEventKeepsTheTargetThatAListenerRemoves) {
+    RefPtr<Document> document = makeTree();
+    RefPtr<Event> event = makeRef<Event>(Atom("ping"), EventCategory::Plain, true, false);
+    std::string target;
+    document->addEventListener(Atom("ping"), makeRef<FunctionEventListener>([&](Event& fired) {
+                                   target = fired.target()->nodeName();
+                               }),
+                               false, false);
+    {
+        Node* div = document->getElementById("a");
+        div->addEventListener(Atom("ping"),
+                              makeRef<FunctionEventListener>([](Event& fired) { fired.target()->remove(); }), false, true);
+        dispatchEvent(*div, *event);
+    }
+    EXPECT_EQ(target, "DIV");
+    EXPECT_EQ(event->target()->nodeName(), "DIV");
+}
+
+TEST(Dom, ListenersOnThePathAreFoundWithoutAnEvent) {
+    Element* div = nullptr;
+    RefPtr<Document> document = makeTree(&div);
+    EXPECT_FALSE(hasListenerOnPath(*div, Atom("ping")));
+    const RefPtr<EventListener> listener = makeRef<FunctionEventListener>([](Event&) {});
+    document->addEventListener(Atom("ping"), listener, false, false);
+    EXPECT_TRUE(hasListenerOnPath(*div, Atom("ping")));
+    EXPECT_FALSE(hasListenerOnPath(*div, Atom("pong")));
+    document->removeEventListener(Atom("ping"), *listener, false);
+    EXPECT_FALSE(hasListenerOnPath(*div, Atom("ping")));
 }
 
 TEST(Dom, ALabelKnowsItsControl) {
