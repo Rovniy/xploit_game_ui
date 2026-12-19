@@ -954,6 +954,74 @@ TEST_F(InputTest, ADoubleClickSelectsTheWord) {
 
 // --- clicks on inline elements and controls -----------------------------------------
 
+TEST_F(InputTest, AnInlineElementIsTheTargetOfItsText) {
+    const xgu_view_id view = load(R"html(
+      <p style="position:absolute;left:0;top:0;margin:0;width:200px;font-size:20px;line-height:30px"><a id="link">WWWW</a> and</p>
+      <script>
+        const link = document.getElementById('link');
+        link.addEventListener('click', function (e) { console.log('clicked ' + e.target.id); });
+        link.addEventListener('mouseenter', function () { console.log('entered'); });
+        const r = link.getBoundingClientRect();
+        console.log('measured=' + (r.width > 20 && r.width < 150 && r.height > 0));
+      </script>)html");
+    EXPECT_TRUE(logged("measured=true")) << transcript();
+    mouseMove(view, 15.0f, 15.0f);
+    EXPECT_TRUE(logged("entered")) << transcript();
+    click(view, 15.0f, 15.0f);
+    EXPECT_TRUE(logged("clicked link")) << transcript();
+}
+
+TEST_F(InputTest, ACheckboxIsSwitchedByAClickAndReportsIt) {
+    const xgu_view_id view = load(R"html(
+      <input id="box" type="checkbox" style="position:absolute;left:0;top:0;width:20px;height:20px">
+      <script>
+        const box = document.getElementById('box');
+        box.addEventListener('click', function () { console.log('click ' + box.checked); });
+        box.addEventListener('input', function () { console.log('input ' + box.checked); });
+        box.addEventListener('change', function () { console.log('change ' + box.checked); });
+      </script>)html");
+    click(view, 10.0f, 10.0f, 1.0);
+    EXPECT_TRUE(logged("click true")) << transcript();
+    EXPECT_TRUE(logged("input true"));
+    EXPECT_TRUE(logged("change true"));
+    click(view, 10.0f, 10.0f, 9.0);
+    EXPECT_TRUE(logged("change false")) << transcript();
+
+    run(view, "box.addEventListener('click', function (e) { e.preventDefault(); }, { once: true });");
+    click(view, 10.0f, 10.0f, 19.0);
+    run(view, "console.log('prevented ' + box.checked);");
+    EXPECT_TRUE(logged("prevented false")) << "a prevented click switches it back: " << transcript();
+}
+
+TEST_F(InputTest, RadioButtonsWithTheSameNameExcludeEachOther) {
+    const xgu_view_id view = load(R"html(
+      <input id="a" name="mode" type="radio" checked style="position:absolute;left:0;top:0;width:20px;height:20px">
+      <input id="b" name="mode" type="radio" style="position:absolute;left:50px;top:0;width:20px;height:20px">
+      <script>
+        const state = () => document.getElementById('a').checked + '/' + document.getElementById('b').checked;
+        document.addEventListener('change', function (e) { console.log('change on ' + e.target.id + ' ' + state()); });
+      </script>)html");
+    click(view, 60.0f, 10.0f);
+    EXPECT_TRUE(logged("change on b false/true")) << transcript();
+}
+
+TEST_F(InputTest, ALabelPassesTheClickOn) {
+    const xgu_view_id view = load(R"html(
+      <label for="box" style="position:absolute;left:0;top:0;width:100px;height:40px">Sound</label>
+      <input id="box" type="checkbox" style="position:absolute;left:150px;top:0;width:20px;height:20px">
+      <label style="position:absolute;left:0;top:50px;width:100px;height:40px">Name
+        <input id="name" style="position:absolute;left:60px;top:0;width:30px;height:20px"></label>
+      <script>
+        const box = document.getElementById('box');
+        box.addEventListener('change', function () { console.log('box ' + box.checked); });
+        document.getElementById('name').addEventListener('focus', function () { console.log('name focused'); });
+      </script>)html");
+    click(view, 50.0f, 35.0f, 1.0);
+    EXPECT_TRUE(logged("box true")) << transcript();
+    click(view, 5.0f, 85.0f, 9.0);
+    EXPECT_TRUE(logged("name focused")) << transcript();
+}
+
 TEST_F(InputTest, ADisabledButtonIsNotClicked) {
     const xgu_view_id view = load(R"html(
       <button id="b" disabled style="position:absolute;left:0;top:0;width:100px;height:40px">Go</button>
@@ -1078,3 +1146,20 @@ TEST_F(InputTest, ArrowsMoveWithinAGroupOfRadioButtons) {
     EXPECT_FALSE(logged("changed x"));
 }
 
+TEST_F(InputTest, ClicksOfTwoButtonsAreNoDoubleClick) {
+    const xgu_view_id view = load(R"html(
+      <div style="width:100px;height:100px" ondblclick="console.log('double')"></div>)html");
+    xgu_input_event right = makeEvent(XGU_INPUT_MOUSE_DOWN);
+    right.x = right.y = 20.0f;
+    right.button = XGU_BUTTON_RIGHT;
+    right.buttons = XGU_BUTTONS_RIGHT;
+    right.time = 1.0;
+    ASSERT_EQ(xgu_view_send_input(view, &right), XGU_OK);
+    right.type = XGU_INPUT_MOUSE_UP;
+    right.buttons = 0;
+    ASSERT_EQ(xgu_view_send_input(view, &right), XGU_OK);
+    click(view, 20.0f, 20.0f, 1.1);
+    EXPECT_FALSE(logged("double")) << transcript();
+    click(view, 20.0f, 20.0f, 1.2);
+    EXPECT_TRUE(logged("double")) << transcript();
+}

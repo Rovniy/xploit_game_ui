@@ -63,7 +63,6 @@ private:
     std::unordered_map<std::string, std::vector<v8::Global<v8::Function>>> listeners_;
     // Calls waiting for a reply, by id.
     std::unordered_map<uint64_t, v8::Global<v8::Promise::Resolver>> pendingCalls_;
-    uint64_t nextCallId_ = 1;
 };
 
 } // namespace xgu::js

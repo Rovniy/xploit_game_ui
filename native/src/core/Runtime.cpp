@@ -109,6 +109,12 @@ void Runtime::destroyAllViews() {
 }
 
 void Runtime::scheduleDisposal(std::unique_ptr<View> view) {
+    if (!thread_.onRuntimeThread()) {
+        // Nobody is waiting for what the page is doing any more, and it may be
+        // stuck: in an endless loop, or at a breakpoint.
+        view->terminateScripts();
+        devtools::DevToolsHub::instance().abandonPause(view->id());
+    }
     disposals_.fetch_add(1, std::memory_order_acq_rel);
     // The JS isolate lives on the runtime thread; dispose it there. The view is
     // already unreachable from the registry, so no new work can target it.

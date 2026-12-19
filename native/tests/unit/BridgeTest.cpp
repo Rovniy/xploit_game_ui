@@ -46,6 +46,12 @@ protected:
     }
 
     xgu_view_id load(const std::string& html) {
+        const xgu_view_id view = create();
+        EXPECT_EQ(xgu_view_load_html(view, html.c_str(), nullptr), XGU_OK);
+        return view;
+    }
+
+    xgu_view_id create() {
         xgu_view_desc desc{};
         desc.struct_size = sizeof(desc);
         desc.width = 64;
@@ -56,7 +62,6 @@ protected:
         desc.name = "bridge-test";
         const xgu_view_id view = xgu_view_create(&desc);
         EXPECT_NE(view, XGU_INVALID_VIEW);
-        EXPECT_EQ(xgu_view_load_html(view, html.c_str(), nullptr), XGU_OK);
         return view;
     }
 

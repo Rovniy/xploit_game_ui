@@ -3,8 +3,14 @@
 #include "core/Log.h"
 #include "js/v8/V8Runtime.h"
 
+#include <atomic>
+
 namespace xgu::js {
 namespace {
+
+// One sequence for the whole process. The host may answer after the page was
+// reloaded, and that answer must not settle a call the new page made.
+std::atomic<uint64_t> g_nextCallId{1};
 
 std::string toUtf8(v8::Isolate* isolate, v8::Local<v8::Value> value) {
     if (value.IsEmpty()) {
@@ -14,6 +20,16 @@ std::string toUtf8(v8::Isolate* isolate, v8::Local<v8::Value> value) {
     return *utf8 ? std::string(*utf8, static_cast<size_t>(utf8.length())) : std::string();
 }
 
+// The name of a message, whatever the page passes. False when converting it throws.
+bool readName(const v8::FunctionCallbackInfo<v8::Value>& info, std::string& out) {
+    v8::Local<v8::String> name;
+    if (!info[0]->ToString(info.GetIsolate()->GetCurrentContext()).ToLocal(&name)) {
+        return false;
+    }
+    out = toUtf8(info.GetIsolate(), name);
+    return true;
+}
+
 v8::Local<v8::String> toV8(v8::Isolate* isolate, std::string_view text) {
     return v8::String::NewFromUtf8(isolate, text.data(), v8::NewStringType::kNormal, static_cast<int>(text.size()))
         .FromMaybe(v8::String::Empty(isolate));
@@ -21,11 +37,14 @@ v8::Local<v8::String> toV8(v8::Isolate* isolate, std::string_view text) {
 
 // The bindings behind the `Unity` object the callback was reached through.
 UnityBindings* bindingsOf(v8::Isolate* isolate) {
-    V8Runtime* runtime = V8Runtime::fromIsolate(isolate);
+    V8Runtime* runtime = V8Runtime::forScript(isolate);
     return runtime ? runtime->unityBindings() : nullptr;
 }
 
 void throwTypeError(v8::Isolate* isolate, const char* message) {
+    if (V8Runtime::isStopped(isolate)) {
+        return; // the script is on its way out; an error could be caught
+    }
     isolate->ThrowException(v8::Exception::TypeError(toV8(isolate, message)));
 }
 
@@ -130,8 +149,7 @@ void UnityBindings::emitCallback(const v8::FunctionCallbackInfo<v8::Value>& info
     }
     BridgeMessage message;
     message.kind = BridgeMessageKind::Emit;
-    message.name = toUtf8(isolate, info[0]);
-    if (!bindings->argumentsToJson(isolate->GetCurrentContext(), info, 1, message.json)) {
+    if (!readName(info, message.name) || !bindings->argumentsToJson(isolate->GetCurrentContext(), info, 1, message.json)) {
         return; // the conversion left an exception pending
     }
     bindings->bridge_.postToHost(std::move(message));
@@ -144,8 +162,11 @@ void UnityBindings::onCallback(const v8::FunctionCallbackInfo<v8::Value>& info) 
         throwTypeError(isolate, "Unity.on needs an event name and a function");
         return;
     }
-    auto& handlers = bindings->listeners_[toUtf8(isolate, info[0])];
-    handlers.emplace_back(isolate, info[1].As<v8::Function>());
+    std::string name;
+    if (!readName(info, name)) {
+        return;
+    }
+    bindings->listeners_[name].emplace_back(isolate, info[1].As<v8::Function>());
 }
 
 void UnityBindings::offCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
@@ -155,7 +176,11 @@ void UnityBindings::offCallback(const v8::FunctionCallbackInfo<v8::Value>& info)
         throwTypeError(isolate, "Unity.off needs an event name");
         return;
     }
-    const auto it = bindings->listeners_.find(toUtf8(isolate, info[0]));
+    std::string name;
+    if (!readName(info, name)) {
+        return;
+    }
+    const auto it = bindings->listeners_.find(name);
     if (it == bindings->listeners_.end()) {
         return;
     }
@@ -184,22 +209,25 @@ void UnityBindings::callCallback(const v8::FunctionCallbackInfo<v8::Value>& info
         throwTypeError(isolate, "Unity.call needs a function name");
         return;
     }
+    BridgeMessage message;
+    message.kind = BridgeMessageKind::Call;
+    message.id = g_nextCallId.fetch_add(1, std::memory_order_relaxed);
     v8::Local<v8::Promise::Resolver> resolver;
-    if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    if (!readName(info, message.name) || !v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
         return;
     }
     info.GetReturnValue().Set(resolver->GetPromise());
-
-    BridgeMessage message;
-    message.kind = BridgeMessageKind::Call;
-    message.id = bindings->nextCallId_++;
-    message.name = toUtf8(isolate, info[0]);
-    if (!bindings->argumentsToJson(context, info, 1, message.json)) {
-        // Turn the pending conversion error into a rejection: the caller is
-        // awaiting a promise, not a throw.
+    bool converted = false;
+    {
+        // An error becomes a rejection: the caller is awaiting a promise, not a throw.
         v8::TryCatch tryCatch(isolate);
+        converted = bindings->argumentsToJson(context, info, 1, message.json);
+    }
+    if (!bindingsOf(isolate)) {
+        return; // stopped in a toJSON of the page, which the TryCatch swallows
+    }
+    if (!converted) {
         (void)resolver->Reject(context, v8::Exception::TypeError(toV8(isolate, "arguments are not JSON-serialisable")));
-        tryCatch.Reset();
         return;
     }
     const uint64_t id = message.id;

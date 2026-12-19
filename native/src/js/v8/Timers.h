@@ -16,7 +16,9 @@ class V8Runtime;
 // separate timer thread: a game UI ticks with the game.
 class Timers {
 public:
-    Timers(V8Runtime& runtime, v8::Isolate* isolate);
+    // `startSeconds` is the host clock now, so a delay counts from the moment the
+    // page asked for it and not from the first tick.
+    Timers(V8Runtime& runtime, v8::Isolate* isolate, double startSeconds);
     ~Timers();
 
     // Installs the timer functions and `performance` on the context's global.
@@ -29,7 +31,7 @@ public:
     // anything ran, so the caller knows the document may have changed.
     bool tick(double timeSeconds);
 
-    // Seconds since the first tick; what performance.now() reports in ms.
+    // Seconds since the document started; what performance.now() reports in ms.
     double elapsedSeconds() const { return lastTime_ - startTime_; }
 
     size_t pendingTimers() const { return timers_.size(); }
@@ -66,9 +68,11 @@ private:
     v8::Isolate* isolate_;
     std::vector<Timer> timers_;
     std::vector<AnimationFrame> animationFrames_;
+    // The ones tick() is running through now: they can still be cancelled.
+    std::vector<AnimationFrame> runningFrames_;
     uint64_t nextId_ = 1;
-    double startTime_ = -1.0;
-    double lastTime_ = 0.0;
+    double startTime_;
+    double lastTime_;
 };
 
 } // namespace xgu::js

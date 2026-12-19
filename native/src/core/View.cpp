@@ -80,14 +80,24 @@ IJavaScriptRuntime* View::ensureJavaScript() {
     if (!factory) {
         XGU_LOG_ERROR("view \"%s\": no JavaScript runtime factory installed", desc_.name.c_str());
         jsFailed_ = true;
+        jsAvailable_.store(false, std::memory_order_release);
         return nullptr;
     }
-    js_ = factory(*this);
-    if (!js_ || !js_->initialize()) {
-        XGU_LOG_ERROR("view \"%s\": JavaScript runtime initialisation failed", desc_.name.c_str());
-        js_.reset();
+    std::unique_ptr<IJavaScriptRuntime> js = factory(*this);
+    if (!js || !js->initialize()) {
+        XGU_LOG_ERROR("view \"%s\": JavaScript runtime initialisation failed; the page renders without its scripts",
+                      desc_.name.c_str());
         jsFailed_ = true;
+        jsAvailable_.store(false, std::memory_order_release);
         return nullptr;
+    }
+    jsAvailable_.store(true, std::memory_order_release);
+    {
+        std::lock_guard lock(jsMutex_);
+        js_ = std::move(js);
+        if (scriptsTerminated_) {
+            js_->terminate();
+        }
     }
     // Every isolate starts with `document` bound to this view's document.
     if (auto* v8Runtime = dynamic_cast<js::V8Runtime*>(js_.get())) {
@@ -100,9 +110,21 @@ IJavaScriptRuntime* View::ensureJavaScript() {
 }
 
 void View::disposeJavaScript() {
+    if (!js_) {
+        return;
+    }
+    // Outside the lock: the page's last promise handlers run in here, and
+    // terminateScripts has to be able to end them.
+    js_->dispose();
+    std::lock_guard lock(jsMutex_);
+    js_.reset();
+}
+
+void View::terminateScripts() {
+    std::lock_guard lock(jsMutex_);
+    scriptsTerminated_ = true;
     if (js_) {
-        js_->dispose();
-        js_.reset();
+        js_->terminate();
     }
 }
 

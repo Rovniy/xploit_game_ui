@@ -236,6 +236,82 @@ const char* const kEndless = "<script>console.log('looping'); for (;;) {}</scrip
 
 } // namespace
 
+TEST_F(ThreadedRuntimeTest, AnEndlessScriptDoesNotOutliveItsView) {
+    const xgu_view_id stuck = create();
+    ASSERT_EQ(xgu_view_load_html(stuck, kEndless, nullptr), XGU_OK);
+    ASSERT_TRUE(waitUntil([] { return logged("looping"); }));
+    ASSERT_EQ(xgu_view_destroy(stuck), XGU_OK);
+
+    const xgu_view_id next = create();
+    ASSERT_EQ(xgu_view_load_html(next, "<p>fine</p>", nullptr), XGU_OK);
+    EXPECT_TRUE(waitUntil([&] { return xgu_view_get_state(next) == XGU_STATE_INTERACTIVE; }))
+        << "the runtime thread is free again";
+    EXPECT_EQ(xgu_has_pending_garbage(), 0);
+}
+
+TEST_F(ThreadedRuntimeTest, AnEndlessListenerDoesNotHoldUpShutdown) {
+    // Nested: the loop runs in a listener that script called. Both have to end.
+    const xgu_view_id view = create();
+    ASSERT_EQ(xgu_view_load_html(view, R"html(<div id="d"></div><script>
+      const d = document.getElementById('d');
+      d.addEventListener('ping', function () { console.log('looping'); for (;;) {} });
+      for (;;) { d.dispatchEvent(new Event('ping')); }
+    </script>)html",
+                                 nullptr),
+              XGU_OK);
+    ASSERT_TRUE(waitUntil([] { return logged("looping"); }));
+    std::future<void> shutdown = std::async(std::launch::async, [] { xgu_shutdown(); });
+    ASSERT_EQ(shutdown.wait_for(10s), std::future_status::ready);
+}
+
+TEST_F(ThreadedRuntimeTest, AnEndlessScriptIsStoppedInsideOfACall) {
+    // The stop arrives while the engine runs script on behalf of a call, or while it
+    // formats a value, and must not be lost there.
+    for (const char* loop :
+         {"const big = { items: Array.from({ length: 5000 }, (_, i) => ({ id: i, name: 'item' + i })) };"
+          " for (;;) console.log(big);",
+          "const slow = { toJSON() { const end = Date.now() + 100; while (Date.now() < end); return 1; } };"
+          " for (;;) console.log(slow);",
+          "const slow = { toString() { const end = Date.now() + 100; while (Date.now() < end); return 'x'; } };"
+          " for (;;) document.body.title = slow;",
+          "for (;;) document.body.classList.toggle('a');"}) {
+        const xgu_view_id stuck = create();
+        const std::string page = std::string("<body><script>console.log('looping');") + loop + "</script>";
+        ASSERT_EQ(xgu_view_load_html(stuck, page.c_str(), nullptr), XGU_OK);
+        ASSERT_TRUE(waitUntil([] { return logged("looping"); }));
+        std::this_thread::sleep_for(50ms);
+        ASSERT_EQ(xgu_view_destroy(stuck), XGU_OK);
+        const xgu_view_id next = create();
+        ASSERT_EQ(xgu_view_load_html(next, "<p>fine</p>", nullptr), XGU_OK);
+        EXPECT_TRUE(waitUntil([&] { return xgu_view_get_state(next) == XGU_STATE_INTERACTIVE; })) << loop;
+        xgu_view_destroy(next);
+        std::lock_guard lock(g_logMutex);
+        g_logs.clear();
+    }
+}
+
+TEST_F(ThreadedRuntimeTest, AViewStoppedAtABreakpointCanBeDestroyed) {
+    const xgu_view_id view = load("<p>debug me</p>");
+    const auto hostGot = [](const std::string& needle) {
+        return waitUntil([&] {
+            xgu_view_id source = XGU_INVALID_VIEW;
+            const char* message = nullptr;
+            while (xgu_devtools_poll(&source, &message)) {
+                if (std::string(message).find(needle) != std::string::npos) {
+                    return true;
+                }
+            }
+            return false;
+        });
+    };
+    ASSERT_EQ(xgu_view_devtools_send(view, R"({"id":1,"method":"Debugger.enable"})"), XGU_OK);
+    ASSERT_TRUE(hostGot("\"id\":1"));
+    ASSERT_EQ(xgu_view_execute_js(view, "debugger; for (;;) {}", nullptr), XGU_OK);
+    ASSERT_TRUE(hostGot("Debugger.paused"));
+    ASSERT_EQ(xgu_view_destroy(view), XGU_OK);
+    load("<p>the runtime thread goes on</p>");
+}
+
 TEST_F(ThreadedRuntimeTest, WaitingMouseMovesBecomeOne) {
     const xgu_view_id view = load(R"html(<style>html,body{margin:0;height:100%}</style><script>
       let moves = 0;

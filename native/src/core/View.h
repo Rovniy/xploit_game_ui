@@ -205,6 +205,10 @@ public:
     IJavaScriptRuntime* javaScript() const { return js_.get(); }
     void disposeJavaScript();
 
+    // Any thread. Ends whatever script is running and lets no other one start;
+    // the view is about to be destroyed and must not wait for an endless loop.
+    void terminateScripts();
+
 private:
     ViewDesc desc_;
     ProviderKind provider_;
@@ -218,8 +222,12 @@ private:
     render::FrameMailbox mailbox_;
     std::unique_ptr<ViewSurface> surface_;
     std::mutex pixelsMutex_;
+    // Only the runtime thread changes js_; the mutex is for terminateScripts.
+    std::mutex jsMutex_;
     std::unique_ptr<IJavaScriptRuntime> js_;
+    bool scriptsTerminated_ = false; // guarded by jsMutex_
     bool jsFailed_ = false;
+    std::atomic<bool> jsAvailable_{true};
     RefPtr<dom::Document> document_;
     std::unique_ptr<css::StyleEngine> styleEngine_;
     std::unique_ptr<layout::LayoutEngine> layoutEngine_;

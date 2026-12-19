@@ -57,8 +57,8 @@ protected:
         const xgu_view_id view = xgu_view_create(&desc);
         EXPECT_NE(view, XGU_INVALID_VIEW);
         EXPECT_EQ(xgu_view_load_html(view, html.c_str(), nullptr), XGU_OK);
-        // No tick here: the tests drive the clock, and the first one they make
-        // is what performance.now() counts from.
+        // No tick here: the tests drive the clock. The first tick only sets the
+        // time the page's own clock counts from.
         return view;
     }
 
@@ -111,6 +111,7 @@ TEST_F(TimerTest, SetTimeoutPassesItsExtraArguments) {
 TEST_F(TimerTest, SetIntervalRepeats) {
     load("<script>globalThis.n = 0; setInterval(function () { console.log('tick' + (++globalThis.n)); }, 100);</script>");
 
+    xgu_tick(0.05);
     xgu_tick(0.15);
     xgu_tick(0.25);
     xgu_tick(0.35);
@@ -192,6 +193,17 @@ TEST_F(TimerTest, CancelAnimationFrameStopsTheCallback) {
     EXPECT_FALSE(logged("should not run"));
 }
 
+TEST_F(TimerTest, AnAnimationFrameCanCancelAnotherOneOfTheSameTick) {
+    load(R"html(<script>
+      let second;
+      requestAnimationFrame(function () { cancelAnimationFrame(second); });
+      second = requestAnimationFrame(function () { console.log('should not run'); });
+    </script>)html");
+
+    xgu_tick(0.016);
+    EXPECT_FALSE(logged("should not run"));
+}
+
 TEST_F(TimerTest, AnimationFrameCallbacksGetTheTimestamp) {
     // The first tick starts the clock, so the timestamp is measured from it.
     load(R"html(<script>
@@ -229,6 +241,7 @@ TEST_F(TimerTest, ATimerThatThrowsDoesNotStopTheOthers) {
 TEST_F(TimerTest, TimersFromAPreviousDocumentDoNotSurviveAReload) {
     const xgu_view_id view = load("<script>setInterval(function () { console.log('old'); }, 50);</script>");
 
+    xgu_tick(0.0);
     xgu_tick(0.06);
     ASSERT_TRUE(logged("old"));
 
@@ -259,9 +272,30 @@ TEST_F(TimerTest, ATimerThatChangesTheDomRepaints) {
     EXPECT_EQ(bytes[centre], 255) << "red to start with";
     xgu_view_release_pixels(view);
 
+    xgu_tick(0.0);
     xgu_tick(0.1);
     ASSERT_TRUE(xgu_view_acquire_pixels(view, &pixels, &size, &w, &h, nullptr)) << "the timer should repaint";
     bytes = static_cast<const uint8_t*>(pixels);
     EXPECT_EQ(bytes[centre + 2], 255) << "blue after the timer ran";
     xgu_view_release_pixels(view);
+}
+
+TEST_F(TimerTest, TimersRunInTheOrderOfTheirTime) {
+    load("<script>const order = [];"
+         "setTimeout(() => order.push('late'), 30); setTimeout(() => order.push('early'), 10);"
+         "setTimeout(() => order.push('early too'), 10);"
+         "setTimeout(() => console.log(order.join()), 40);</script>");
+    xgu_tick(0.0);
+    xgu_tick(0.1); // all of them at once
+    EXPECT_TRUE(logged("early,early too,late")) << transcript();
+}
+
+TEST_F(TimerTest, AnIntervalKeepsItsRate) {
+    load("<script>setInterval(() => console.log('tock'), 50);</script>");
+    for (int frame = 0; frame <= 60; ++frame) {
+        xgu_tick(frame / 60.0);
+    }
+    // Counted from when it ran, and not from when it was due, it would be 15.
+    EXPECT_GE(countLogged("tock"), 19) << "20 times a second, whatever the frame rate";
+    EXPECT_LE(countLogged("tock"), 20);
 }

@@ -332,3 +332,17 @@ TEST_F(ScrollTest, GetBoundingClientRectReportsThePaintedPosition) {
     EXPECT_TRUE(logged("b at 0,0 size 100x100 bottom 100")) << transcript();
 }
 
+TEST_F(ScrollTest, FocusBringsAnElementIntoViewUnlessToldNotTo) {
+    load(std::string(kScrollPage) + R"html(<script>
+      const list = document.getElementById('list');
+      for (const id of ['a', 'c']) { document.getElementById(id).tabIndex = 0; }
+      document.getElementById('c').focus({ preventScroll: true });
+      console.log('kept=' + list.scrollTop);
+      document.getElementById('a').focus();
+      document.getElementById('c').focus();
+      console.log('shown=' + list.scrollTop);
+    </script>)html");
+
+    EXPECT_TRUE(logged("kept=0")) << transcript();
+    EXPECT_TRUE(logged("shown=200")) << transcript();
+}

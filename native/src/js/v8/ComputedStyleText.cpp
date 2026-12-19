@@ -1,0 +1,490 @@
+// getComputedStyle: the typed values of the style engine, as CSS text.
+
+#include "js/v8/BindingSupport.h"
+
+#include "css/ComputedStyle.h"
+#include "css/Properties.h"
+#include "css/StyleSheet.h"
+#include "layout/LayoutBox.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace xgu::js {
+namespace {
+
+using css::PropertyId;
+
+std::string number(float value) {
+    char buffer[48];
+    std::snprintf(buffer, sizeof(buffer), "%.4f", static_cast<double>(value));
+    std::string text = buffer;
+    text.erase(text.find_last_not_of('0') + 1);
+    if (text.back() == '.') {
+        text.pop_back();
+    }
+    return text == "-0" ? "0" : text;
+}
+
+std::string pixels(float value) { return number(value) + "px"; }
+std::string seconds(float value) { return number(value) + "s"; }
+
+std::string colorText(const css::Color& color) {
+    const std::string channels =
+        std::to_string(color.r) + ", " + std::to_string(color.g) + ", " + std::to_string(color.b);
+    if (color.a == 255) {
+        return "rgb(" + channels + ")";
+    }
+    return "rgba(" + channels + ", " + number(std::round(static_cast<float>(color.a) / 2.55f) / 100.0f) + ")";
+}
+
+// The name of an enumerator, from a list in the order of the enum.
+template <size_t Count, typename Enum>
+std::string nameOf(const char* const (&names)[Count], Enum value) {
+    const auto index = static_cast<size_t>(value);
+    return index < Count ? names[index] : "";
+}
+
+template <typename Item, typename Format>
+std::string listText(const std::vector<Item>& items, Format format) {
+    std::string text;
+    for (const Item& item : items) {
+        text += (text.empty() ? "" : ", ") + format(item);
+    }
+    return text;
+}
+
+// The shorthands with four sides leave out what repeats.
+std::string sidesText(const std::array<std::string, 4>& sides) {
+    if (sides[1] != sides[3]) {
+        return sides[0] + " " + sides[1] + " " + sides[2] + " " + sides[3];
+    }
+    if (sides[0] != sides[2]) {
+        return sides[0] + " " + sides[1] + " " + sides[2];
+    }
+    return sides[0] != sides[1] ? sides[0] + " " + sides[1] : sides[0];
+}
+
+std::string timingText(const css::TimingFunction& timing) {
+    switch (timing.kind) {
+    case css::TimingKind::Linear:
+        return "linear";
+    case css::TimingKind::Ease:
+        return "ease";
+    case css::TimingKind::EaseIn:
+        return "ease-in";
+    case css::TimingKind::EaseOut:
+        return "ease-out";
+    case css::TimingKind::EaseInOut:
+        return "ease-in-out";
+    case css::TimingKind::CubicBezier:
+        break;
+    }
+    return "cubic-bezier(" + number(timing.x1) + ", " + number(timing.y1) + ", " + number(timing.x2) + ", " +
+           number(timing.y2) + ")";
+}
+
+std::string alignText(css::Align value) {
+    static const char* const kNames[] = {"auto",     "flex-start",    "flex-end",     "center",      "stretch",
+                                         "baseline", "space-between", "space-around", "space-evenly"};
+    return nameOf(kNames, value);
+}
+
+std::string overflowText(css::Overflow value) {
+    static const char* const kNames[] = {"visible", "hidden", "scroll", "auto"};
+    return nameOf(kNames, value);
+}
+
+std::string borderStyleText(css::BorderStyle value) {
+    static const char* const kNames[] = {"none", "hidden", "solid", "dashed", "dotted", "double"};
+    return nameOf(kNames, value);
+}
+
+std::string gradientText(const css::Gradient& gradient) {
+    std::string text = gradient.kind == css::GradientKind::Radial
+                           ? "radial-gradient("
+                           : "linear-gradient(" + number(gradient.angleDegrees) + "deg, ";
+    text += listText(gradient.stops, [](const css::GradientStop& stop) {
+        return colorText(stop.color) + (stop.position < 0.0f ? "" : " " + number(stop.position * 100.0f) + "%");
+    });
+    return text + ")";
+}
+
+// Turns the typed values of one element into text.
+class Reader {
+public:
+    Reader(const dom::Element& element, const css::ComputedStyle& style)
+        : style_(style), box_(element.layoutBox()) {
+        lengths_.fontSize = style.fontSize;
+        const dom::Element* root = element.document()->documentElement();
+        if (root && root->computedStyle()) {
+            lengths_.rootFontSize = root->computedStyle()->fontSize;
+        }
+        if (root && root->layoutBox()) { // which is as large as the view
+            lengths_.viewportWidth = root->layoutBox()->borderBox().width;
+            lengths_.viewportHeight = root->layoutBox()->borderBox().height;
+        }
+    }
+
+    std::string property(PropertyId id) const;
+    std::string shorthand(std::string_view name) const;
+
+private:
+    std::string length(const css::Length& value) const {
+        switch (value.unit) {
+        case css::LengthUnit::Auto:
+            return "auto";
+        case css::LengthUnit::None:
+            return "none";
+        case css::LengthUnit::Percent:
+            return number(value.value) + "%";
+        case css::LengthUnit::Number:
+            return number(value.value);
+        default:
+            return pixels(css::resolveLength(value, lengths_));
+        }
+    }
+    // A box knows the size in use, whatever the style said.
+    std::string size(const css::Length& value, bool horizontal) const {
+        if (!box_) {
+            return length(value);
+        }
+        const layout::Rect rect =
+            style_.boxSizing == css::BoxSizing::BorderBox ? box_->borderBox() : box_->contentBox();
+        return pixels(horizontal ? rect.width : rect.height);
+    }
+    std::string transform() const {
+        const css::Transform& t = style_.transform;
+        if (t.identity) {
+            return "none";
+        }
+        const float width = box_ ? box_->borderBox().width : 0.0f;
+        const float height = box_ ? box_->borderBox().height : 0.0f;
+        const float e = t.e + t.ew * width + t.eh * height;
+        const float f = t.f + t.fw * width + t.fh * height;
+        return "matrix(" + number(t.a) + ", " + number(t.b) + ", " + number(t.c) + ", " + number(t.d) + ", " +
+               number(e) + ", " + number(f) + ")";
+    }
+    std::string backgroundSize() const {
+        switch (style_.backgroundSize.kind) {
+        case css::BackgroundSizeKind::Cover:
+            return "cover";
+        case css::BackgroundSizeKind::Contain:
+            return "contain";
+        case css::BackgroundSizeKind::Explicit:
+            return length(style_.backgroundSize.width) + " " + length(style_.backgroundSize.height);
+        case css::BackgroundSizeKind::Auto:
+            break;
+        }
+        return "auto";
+    }
+    std::string decoration() const {
+        std::string text;
+        const auto add = [&](uint8_t bit, const char* name) {
+            if (style_.textDecorationLine & bit) {
+                text += (text.empty() ? "" : " ") + std::string(name);
+            }
+        };
+        add(css::kDecorationUnderline, "underline");
+        add(css::kDecorationOverline, "overline");
+        add(css::kDecorationLineThrough, "line-through");
+        return text.empty() ? "none" : text;
+    }
+    std::string boxShadow() const {
+        const std::string text = listText(style_.boxShadow, [](const css::BoxShadow& shadow) {
+            return colorText(shadow.color) + " " + pixels(shadow.offsetX) + " " + pixels(shadow.offsetY) + " " +
+                   pixels(shadow.blur) + " " + pixels(shadow.spread) + (shadow.inset ? " inset" : "");
+        });
+        return text.empty() ? "none" : text;
+    }
+    std::string textShadow() const {
+        const std::string text = listText(style_.textShadow, [this](const css::TextShadow& shadow) {
+            return colorText(shadow.resolvedColor(style_.color)) + " " + pixels(shadow.offsetX) + " " +
+                   pixels(shadow.offsetY) + " " + pixels(shadow.blur);
+        });
+        return text.empty() ? "none" : text;
+    }
+    template <typename Format>
+    std::string transitions(const char* initial, Format format) const {
+        return style_.transitions.empty() ? initial : listText(style_.transitions, format);
+    }
+
+    const css::ComputedStyle& style_;
+    const layout::LayoutBox* box_;
+    css::LengthContext lengths_;
+};
+
+std::string transitionTarget(const css::TransitionSpec& spec) {
+    return spec.all ? std::string("all") : std::string(css::propertyName(spec.property));
+}
+
+std::string Reader::property(PropertyId id) const {
+    const css::ComputedStyle& s = style_;
+    switch (id) {
+    case PropertyId::Display: {
+        static const char* const kNames[] = {"block",       "inline", "inline-block", "flex",
+                                             "inline-flex", "none",   "contents"};
+        return nameOf(kNames, s.display);
+    }
+    case PropertyId::Position: {
+        static const char* const kNames[] = {"static", "relative", "absolute", "fixed"};
+        return nameOf(kNames, s.position);
+    }
+    case PropertyId::Top:
+        return length(s.inset[css::kTop]);
+    case PropertyId::Right:
+        return length(s.inset[css::kRight]);
+    case PropertyId::Bottom:
+        return length(s.inset[css::kBottom]);
+    case PropertyId::Left:
+        return length(s.inset[css::kLeft]);
+    case PropertyId::ZIndex:
+        return s.zIndexAuto ? "auto" : std::to_string(s.zIndex);
+    case PropertyId::Width:
+        return size(s.width, true);
+    case PropertyId::Height:
+        return size(s.height, false);
+    case PropertyId::MinWidth:
+        return length(s.minWidth);
+    case PropertyId::MinHeight:
+        return length(s.minHeight);
+    case PropertyId::MaxWidth:
+        return length(s.maxWidth);
+    case PropertyId::MaxHeight:
+        return length(s.maxHeight);
+    case PropertyId::MarginTop:
+        return length(s.margin[css::kTop]);
+    case PropertyId::MarginRight:
+        return length(s.margin[css::kRight]);
+    case PropertyId::MarginBottom:
+        return length(s.margin[css::kBottom]);
+    case PropertyId::MarginLeft:
+        return length(s.margin[css::kLeft]);
+    case PropertyId::PaddingTop:
+        return length(s.padding[css::kTop]);
+    case PropertyId::PaddingRight:
+        return length(s.padding[css::kRight]);
+    case PropertyId::PaddingBottom:
+        return length(s.padding[css::kBottom]);
+    case PropertyId::PaddingLeft:
+        return length(s.padding[css::kLeft]);
+    case PropertyId::BorderTopWidth:
+        return pixels(s.borderWidth[css::kTop]);
+    case PropertyId::BorderRightWidth:
+        return pixels(s.borderWidth[css::kRight]);
+    case PropertyId::BorderBottomWidth:
+        return pixels(s.borderWidth[css::kBottom]);
+    case PropertyId::BorderLeftWidth:
+        return pixels(s.borderWidth[css::kLeft]);
+    case PropertyId::BorderTopStyle:
+        return borderStyleText(s.borderStyle[css::kTop]);
+    case PropertyId::BorderRightStyle:
+        return borderStyleText(s.borderStyle[css::kRight]);
+    case PropertyId::BorderBottomStyle:
+        return borderStyleText(s.borderStyle[css::kBottom]);
+    case PropertyId::BorderLeftStyle:
+        return borderStyleText(s.borderStyle[css::kLeft]);
+    case PropertyId::BorderTopColor:
+        return colorText(s.borderColor[css::kTop]);
+    case PropertyId::BorderRightColor:
+        return colorText(s.borderColor[css::kRight]);
+    case PropertyId::BorderBottomColor:
+        return colorText(s.borderColor[css::kBottom]);
+    case PropertyId::BorderLeftColor:
+        return colorText(s.borderColor[css::kLeft]);
+    case PropertyId::BorderTopLeftRadius:
+        return length(s.borderRadius[css::kTopLeft]);
+    case PropertyId::BorderTopRightRadius:
+        return length(s.borderRadius[css::kTopRight]);
+    case PropertyId::BorderBottomRightRadius:
+        return length(s.borderRadius[css::kBottomRight]);
+    case PropertyId::BorderBottomLeftRadius:
+        return length(s.borderRadius[css::kBottomLeft]);
+    case PropertyId::BoxSizing:
+        return s.boxSizing == css::BoxSizing::BorderBox ? "border-box" : "content-box";
+    case PropertyId::AspectRatio:
+        return s.aspectRatio > 0.0f ? number(s.aspectRatio) : "auto";
+    case PropertyId::OverflowX:
+        return overflowText(s.overflowX);
+    case PropertyId::OverflowY:
+        return overflowText(s.overflowY);
+    case PropertyId::VerticalAlign: {
+        static const char* const kNames[] = {"baseline", "top", "middle", "bottom"};
+        return nameOf(kNames, s.verticalAlign);
+    }
+    case PropertyId::FlexDirection: {
+        static const char* const kNames[] = {"row", "row-reverse", "column", "column-reverse"};
+        return nameOf(kNames, s.flexDirection);
+    }
+    case PropertyId::FlexWrap: {
+        static const char* const kNames[] = {"nowrap", "wrap", "wrap-reverse"};
+        return nameOf(kNames, s.flexWrap);
+    }
+    case PropertyId::JustifyContent: {
+        static const char* const kNames[] = {"flex-start",    "flex-end",     "center",
+                                             "space-between", "space-around", "space-evenly"};
+        return nameOf(kNames, s.justifyContent);
+    }
+    case PropertyId::AlignItems:
+        return alignText(s.alignItems);
+    case PropertyId::AlignSelf:
+        return alignText(s.alignSelf);
+    case PropertyId::AlignContent:
+        return alignText(s.alignContent);
+    case PropertyId::FlexGrow:
+        return number(s.flexGrow);
+    case PropertyId::FlexShrink:
+        return number(s.flexShrink);
+    case PropertyId::FlexBasis:
+        return length(s.flexBasis);
+    case PropertyId::RowGap:
+        return length(s.rowGap);
+    case PropertyId::ColumnGap:
+        return length(s.columnGap);
+    case PropertyId::BackgroundColor:
+        return colorText(s.backgroundColor);
+    case PropertyId::BackgroundImage:
+        if (!s.backgroundImage.empty()) {
+            return "url(\"" + s.backgroundImage + "\")";
+        }
+        return s.backgroundGradient.valid() ? gradientText(s.backgroundGradient) : "none";
+    case PropertyId::BackgroundSize:
+        return backgroundSize();
+    case PropertyId::BackgroundPosition:
+        return length(s.backgroundPosition[0]) + " " + length(s.backgroundPosition[1]);
+    case PropertyId::BackgroundRepeat: {
+        static const char* const kNames[] = {"repeat", "no-repeat", "repeat-x", "repeat-y"};
+        return nameOf(kNames, s.backgroundRepeat);
+    }
+    case PropertyId::ObjectFit: {
+        static const char* const kNames[] = {"fill", "contain", "cover", "none", "scale-down"};
+        return nameOf(kNames, s.objectFit);
+    }
+    case PropertyId::Color:
+        return colorText(s.color);
+    case PropertyId::Opacity:
+        return number(s.opacity);
+    case PropertyId::BoxShadow:
+        return boxShadow();
+    case PropertyId::Visibility: {
+        static const char* const kNames[] = {"visible", "hidden", "collapse"};
+        return nameOf(kNames, s.visibility);
+    }
+    case PropertyId::Transform:
+        return transform();
+    case PropertyId::TransformOrigin:
+        return length(s.transformOrigin[0]) + " " + length(s.transformOrigin[1]);
+    case PropertyId::PointerEvents:
+        return s.pointerEvents == css::PointerEvents::None ? "none" : "auto";
+    case PropertyId::Cursor:
+        return s.cursor.empty() ? "auto" : s.cursor.string();
+    case PropertyId::FontFamily:
+        return listText(s.fontFamily, [](const std::string& family) {
+            return family.find(' ') == std::string::npos ? family : "\"" + family + "\"";
+        });
+    case PropertyId::FontSize:
+        return pixels(s.fontSize);
+    case PropertyId::FontWeight:
+        return std::to_string(s.fontWeight);
+    case PropertyId::FontStyle: {
+        static const char* const kNames[] = {"normal", "italic", "oblique"};
+        return nameOf(kNames, s.fontStyle);
+    }
+    case PropertyId::LineHeight:
+        return s.lineHeight > 0.0f ? pixels(s.lineHeight) : "normal";
+    case PropertyId::LetterSpacing:
+        return s.letterSpacing == 0.0f ? "normal" : pixels(s.letterSpacing);
+    case PropertyId::TextAlign: {
+        static const char* const kNames[] = {"start", "left", "right", "center", "justify"};
+        return nameOf(kNames, s.textAlign);
+    }
+    case PropertyId::TextDecorationLine:
+        return decoration();
+    case PropertyId::TextDecorationColor:
+        return colorText(s.textDecorationColor);
+    case PropertyId::TextShadow:
+        return textShadow();
+    case PropertyId::TextTransform: {
+        static const char* const kNames[] = {"none", "uppercase", "lowercase", "capitalize"};
+        return nameOf(kNames, s.textTransform);
+    }
+    case PropertyId::WhiteSpace: {
+        static const char* const kNames[] = {"normal", "nowrap", "pre", "pre-wrap", "pre-line"};
+        return nameOf(kNames, s.whiteSpace);
+    }
+    case PropertyId::TextOverflow:
+        return s.textOverflow == css::TextOverflow::Ellipsis ? "ellipsis" : "clip";
+    case PropertyId::TransitionProperty:
+        return transitions("all", transitionTarget);
+    case PropertyId::TransitionDuration:
+        return transitions("0s", [](const css::TransitionSpec& spec) { return seconds(spec.durationSeconds); });
+    case PropertyId::TransitionDelay:
+        return transitions("0s", [](const css::TransitionSpec& spec) { return seconds(spec.delaySeconds); });
+    case PropertyId::TransitionTimingFunction:
+        return transitions("ease", [](const css::TransitionSpec& spec) { return timingText(spec.timing); });
+    case PropertyId::Transition:
+        return transitions("all 0s ease 0s", [](const css::TransitionSpec& spec) {
+            return transitionTarget(spec) + " " + seconds(spec.durationSeconds) + " " + timingText(spec.timing) +
+                   " " + seconds(spec.delaySeconds);
+        });
+    case PropertyId::AnimationName:
+        return s.animation.name.empty() ? "none" : s.animation.name.string();
+    case PropertyId::AnimationDuration:
+        return seconds(s.animation.durationSeconds);
+    case PropertyId::AnimationDelay:
+        return seconds(s.animation.delaySeconds);
+    case PropertyId::AnimationTimingFunction:
+        return timingText(s.animation.timing);
+    case PropertyId::AnimationIterationCount:
+        return s.animation.iterations < 0.0f ? "infinite" : number(s.animation.iterations);
+    case PropertyId::AnimationDirection: {
+        static const char* const kNames[] = {"normal", "reverse", "alternate", "alternate-reverse"};
+        return nameOf(kNames, s.animation.direction);
+    }
+    case PropertyId::AnimationFillMode: {
+        static const char* const kNames[] = {"none", "forwards", "backwards", "both"};
+        return nameOf(kNames, s.animation.fill);
+    }
+    default:
+        return {};
+    }
+}
+
+// The shorthands whose value is a plain list of their longhands.
+std::string Reader::shorthand(std::string_view name) const {
+    static constexpr std::string_view kSides[] = {"margin",       "padding",      "inset",        "border-width",
+                                                  "border-style", "border-color", "border-radius"};
+    const std::vector<PropertyId> parts = css::longhandsOf(name);
+    if (parts.size() == 4 && std::find(std::begin(kSides), std::end(kSides), name) != std::end(kSides)) {
+        return sidesText({property(parts[0]), property(parts[1]), property(parts[2]), property(parts[3])});
+    }
+    if (parts.size() == 2 && (name == "overflow" || name == "gap")) {
+        const std::string first = property(parts[0]);
+        const std::string second = property(parts[1]);
+        return first == second ? first : first + " " + second;
+    }
+    return {};
+}
+
+} // namespace
+
+std::string computedStyleText(const dom::Element& element, std::string_view name) {
+    const css::ComputedStyle* style = element.computedStyle();
+    if (!style || !element.isConnected()) {
+        return {}; // as in a browser, an element outside of the document has none
+    }
+    if (name.starts_with("--")) {
+        const std::string* value = style->customProperty(Atom(name));
+        return value ? *value : std::string();
+    }
+    const Reader reader(element, *style);
+    const PropertyId id = css::propertyFromName(name);
+    return id == PropertyId::Invalid ? reader.shorthand(name) : reader.property(id);
+}
+
+} // namespace xgu::js

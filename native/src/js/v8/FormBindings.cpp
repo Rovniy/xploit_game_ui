@@ -1,0 +1,375 @@
+// Properties that mirror an attribute, form controls and the focus.
+
+#include "js/v8/BindingSupport.h"
+
+#include "dom/FocusController.h"
+#include "dom/FormControls.h"
+#include "dom/TextControl.h"
+#include "input/ElementGeometry.h"
+#include "layout/LayoutBox.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <string>
+
+namespace xgu::js {
+namespace {
+
+enum class Kind : uint8_t { Text, Flag, Number };
+
+// element.title and the like: the property is the attribute under another name.
+struct Reflected {
+    const char* property;
+    const char* attribute;
+    Kind kind = Kind::Text;
+    const char* missing = ""; // the value without the attribute
+};
+
+constexpr Reflected kElement[] = {{"id", "id"}};
+constexpr Reflected kHtmlElement[] = {
+    {"title", "title"}, {"hidden", "hidden", Kind::Flag}, {"lang", "lang"}, {"dir", "dir"}};
+constexpr Reflected kInput[] = {{"type", "type", Kind::Text, "text"},
+                                {"name", "name"},
+                                {"placeholder", "placeholder"},
+                                {"disabled", "disabled", Kind::Flag},
+                                {"readOnly", "readonly", Kind::Flag},
+                                {"required", "required", Kind::Flag},
+                                {"defaultChecked", "checked", Kind::Flag},
+                                {"defaultValue", "value"},
+                                {"maxLength", "maxlength", Kind::Number, "-1"}};
+constexpr Reflected kTextArea[] = {{"name", "name"},
+                                   {"placeholder", "placeholder"},
+                                   {"disabled", "disabled", Kind::Flag},
+                                   {"readOnly", "readonly", Kind::Flag},
+                                   {"required", "required", Kind::Flag},
+                                   {"maxLength", "maxlength", Kind::Number, "-1"}};
+constexpr Reflected kButton[] = {{"type", "type", Kind::Text, "submit"},
+                                 {"name", "name"},
+                                 {"value", "value"},
+                                 {"disabled", "disabled", Kind::Flag}};
+constexpr Reflected kImage[] = {{"src", "src"}, {"alt", "alt"}};
+constexpr Reflected kAnchor[] = {{"href", "href"}, {"target", "target"}};
+constexpr Reflected kLabel[] = {{"htmlFor", "for"}};
+
+const Reflected& reflectedOf(const Args& info) {
+    return *static_cast<const Reflected*>(info.Data().As<v8::External>()->Value());
+}
+
+int32_t toNumber(const std::string* text, const char* missing) {
+    const std::string_view value = text ? std::string_view(*text) : std::string_view(missing);
+    int32_t number = 0;
+    if (std::from_chars(value.data(), value.data() + value.size(), number).ec != std::errc()) {
+        std::from_chars(missing, missing + std::char_traits<char>::length(missing), number);
+    }
+    return number;
+}
+
+void getReflected(const Args& info) {
+    const dom::Element* element = receiverElement(info);
+    if (!element) {
+        return;
+    }
+    const Reflected& reflected = reflectedOf(info);
+    const std::string* value = element->getAttribute(Atom(reflected.attribute));
+    switch (reflected.kind) {
+    case Kind::Text:
+        info.GetReturnValue().Set(toV8(info.GetIsolate(), value ? std::string_view(*value) : reflected.missing));
+        break;
+    case Kind::Flag:
+        info.GetReturnValue().Set(value != nullptr);
+        break;
+    case Kind::Number:
+        info.GetReturnValue().Set(toNumber(value, reflected.missing));
+        break;
+    }
+}
+
+void setReflected(const Args& info) {
+    dom::Element* element = receiverElement(info);
+    if (!element) {
+        return;
+    }
+    const Reflected& reflected = reflectedOf(info);
+    const Atom attribute(reflected.attribute);
+    if (reflected.kind != Kind::Flag) {
+        if (const std::optional<std::string> text = textArgument(info, 0)) {
+            element->setAttribute(attribute, *text);
+        }
+    } else if (!info[0]->BooleanValue(info.GetIsolate())) {
+        element->removeAttribute(attribute);
+    } else if (!element->hasAttribute(attribute)) {
+        element->setAttribute(attribute, "");
+    }
+}
+
+template <size_t Count>
+void reflect(const Members& members, const Reflected (&table)[Count]) {
+    for (const Reflected& reflected : table) {
+        members.property(reflected.property, getReflected, setReflected,
+                         v8::External::New(members.isolate(), const_cast<Reflected*>(&reflected)));
+    }
+}
+
+// --- text controls -----------------------------------------------------------------------
+
+dom::TextControl* receiverControl(const Args& info) {
+    dom::Element* element = receiverElement(info);
+    return element && element->isTextControl() ? &element->ensureTextControl() : nullptr;
+}
+
+void valueCallback(const Args& info) {
+    const dom::TextControl* control = receiverControl(info);
+    if (!control) {
+        return;
+    }
+    const dom::Element& element = *receiverElement(info);
+    static const Atom valueAttribute("value");
+    const bool isSwitch = dom::isCheckable(element) && !element.hasAttribute(valueAttribute);
+    info.GetReturnValue().Set(toV8(info.GetIsolate(), isSwitch ? "on" : control->value()));
+}
+
+void setValueCallback(const Args& info) {
+    dom::TextControl* control = receiverControl(info);
+    const std::optional<std::string> value = control ? textOrNothing(info.GetIsolate(), info[0]) : std::nullopt;
+    if (!value) {
+        return;
+    }
+    dom::Element& element = *receiverElement(info);
+    if (!control->acceptsText()) {
+        element.setAttribute(Atom("value"), *value); // what a button shows, or a checkbox stands for
+    } else if (control->setValue(*value)) {
+        element.markDirty(dom::kDirtyText | dom::kDirtyPaintSelf);
+    }
+}
+
+// Offsets count UTF-16 units, as everything about strings does in JavaScript.
+size_t offsetArgument(const Args& info, int index) {
+    v8::Local<v8::Context> context = info.GetIsolate()->GetCurrentContext();
+    return static_cast<size_t>(std::max<int64_t>(0, info[index]->IntegerValue(context).FromMaybe(0)));
+}
+
+void select(const Args& info, dom::TextControl& control, size_t start, size_t end) {
+    control.setSelection(std::min(start, end), end);
+    receiverElement(info)->markDirty(dom::kDirtyPaintSelf);
+}
+
+void defineTextControl(const Members& members) {
+    members.property("value", valueCallback, setValueCallback);
+    members.property(
+        "selectionStart",
+        [](const Args& info) {
+            if (const dom::TextControl* control = receiverControl(info)) {
+                info.GetReturnValue().Set(static_cast<uint32_t>(control->selectionStart()));
+            }
+        },
+        [](const Args& info) {
+            if (dom::TextControl* control = receiverControl(info)) {
+                const size_t start = offsetArgument(info, 0);
+                select(info, *control, start, std::max(start, control->selectionEnd()));
+            }
+        });
+    members.property(
+        "selectionEnd",
+        [](const Args& info) {
+            if (const dom::TextControl* control = receiverControl(info)) {
+                info.GetReturnValue().Set(static_cast<uint32_t>(control->selectionEnd()));
+            }
+        },
+        [](const Args& info) {
+            if (dom::TextControl* control = receiverControl(info)) {
+                select(info, *control, control->selectionStart(), offsetArgument(info, 0));
+            }
+        });
+    members.method("setSelectionRange", [](const Args& info) {
+        if (dom::TextControl* control = receiverControl(info)) {
+            select(info, *control, offsetArgument(info, 0), offsetArgument(info, 1));
+        }
+    });
+    members.method("select", [](const Args& info) {
+        if (dom::TextControl* control = receiverControl(info)) {
+            control->selectAll();
+            receiverElement(info)->markDirty(dom::kDirtyPaintSelf);
+        }
+    });
+}
+
+// --- focus ---------------------------------------------------------------------------------
+
+dom::FocusController* focusControllerOf(const dom::Element& element) {
+    return element.document() ? element.document()->focusController() : nullptr;
+}
+
+void focusCallback(const Args& info) {
+    dom::Element* element = receiverElement(info);
+    dom::FocusController* controller = element ? focusControllerOf(*element) : nullptr;
+    if (!controller || !element->isConnected()) {
+        return;
+    }
+    v8::Local<v8::Value> value;
+    const bool stay = readOption(info.GetIsolate()->GetCurrentContext(), info[0], "preventScroll", value) &&
+                      value->BooleanValue(info.GetIsolate());
+    RefPtr<dom::Element> keep(element);
+    controller->requestFocus(element);
+    if (stay || controller->focusedElement() != element) {
+        return;
+    }
+    // A list that is walked through with a gamepad scrolls along.
+    element->document()->updateLayout();
+    for (const RefPtr<dom::Element>& scrolled : input::scrollIntoView(*element, input::ScrollAlignment::Nearest,
+                                                                      input::ScrollAlignment::Nearest)) {
+        if (DomBindings* bindings = bindingsOf(info.GetIsolate())) {
+            bindings->queueScroll(*scrolled);
+        }
+    }
+}
+
+void blurCallback(const Args& info) {
+    dom::Element* element = receiverElement(info);
+    dom::FocusController* controller = element ? focusControllerOf(*element) : nullptr;
+    if (controller && controller->focusedElement() == element) {
+        controller->requestFocus(nullptr);
+    }
+}
+
+void clickCallback(const Args& info) {
+    dom::Element* element = receiverElement(info);
+    if (dom::FocusController* controller = element ? focusControllerOf(*element) : nullptr) {
+        controller->click(*element);
+    }
+}
+
+// Elements that take the focus by themselves report 0, the others -1.
+void tabIndexCallback(const Args& info) {
+    const dom::Element* element = receiverElement(info);
+    if (!element) {
+        return;
+    }
+    const html::HtmlTag tag = element->knownTag();
+    const bool focusable = element->isTextControl() || tag == html::HtmlTag::Button ||
+                           (tag == html::HtmlTag::A && element->hasAttribute(Atom("href")));
+    info.GetReturnValue().Set(toNumber(element->getAttribute(Atom("tabindex")), focusable ? "0" : "-1"));
+}
+
+// --- images and labels -------------------------------------------------------------------------
+
+template <bool Width>
+void naturalSizeCallback(const Args& info) {
+    dom::Element* element = receiverElement(info);
+    if (!element) {
+        return;
+    }
+    if (element->document()) {
+        element->document()->updateLayout();
+    }
+    const layout::LayoutBox* box = element->layoutBox();
+    const float size = !box ? 0.0f : Width ? box->intrinsicWidth() : box->intrinsicHeight();
+    info.GetReturnValue().Set(static_cast<double>(std::round(size)));
+}
+
+// The size it is shown at; assigning sets the attribute.
+template <bool Width>
+void shownSizeCallback(const Args& info) {
+    dom::Element* element = receiverElement(info);
+    if (!element) {
+        return;
+    }
+    if (element->document()) {
+        element->document()->updateLayout();
+    }
+    const layout::LayoutBox* box = element->layoutBox();
+    if (!box) {
+        info.GetReturnValue().Set(toNumber(element->getAttribute(Atom(Width ? "width" : "height")), "0"));
+        return;
+    }
+    info.GetReturnValue().Set(
+        static_cast<double>(std::round(Width ? box->contentBox().width : box->contentBox().height)));
+}
+
+template <bool Width>
+void setShownSizeCallback(const Args& info) {
+    dom::Element* element = receiverElement(info);
+    if (const std::optional<std::string> text = element ? textArgument(info, 0) : std::nullopt) {
+        element->setAttribute(Atom(Width ? "width" : "height"), *text);
+    }
+}
+
+} // namespace
+
+void defineFormMembers(Interface interface, const Members& members) {
+    switch (interface) {
+    case Interface::Element:
+        reflect(members, kElement);
+        break;
+    case Interface::HTMLElement:
+        reflect(members, kHtmlElement);
+        members.property("tabIndex", tabIndexCallback, [](const Args& info) {
+            dom::Element* element = receiverElement(info);
+            if (const std::optional<std::string> text = element ? textArgument(info, 0) : std::nullopt) {
+                element->setAttribute(Atom("tabindex"), *text);
+            }
+        });
+        members.method("focus", focusCallback);
+        members.method("blur", blurCallback);
+        members.method("click", clickCallback);
+        break;
+    case Interface::HTMLInputElement:
+        reflect(members, kInput);
+        defineTextControl(members);
+        members.property(
+            "checked",
+            [](const Args& info) {
+                if (const dom::Element* element = receiverElement(info)) {
+                    info.GetReturnValue().Set(element->hasAttribute(Atom("checked")));
+                }
+            },
+            [](const Args& info) {
+                if (dom::Element* element = receiverElement(info)) {
+                    dom::setChecked(*element, info[0]->BooleanValue(info.GetIsolate()));
+                }
+            });
+        break;
+    case Interface::HTMLTextAreaElement:
+        reflect(members, kTextArea);
+        defineTextControl(members);
+        members.property("defaultValue",
+                         [](const Args& info) {
+                             if (const dom::Element* element = receiverElement(info)) {
+                                 info.GetReturnValue().Set(toV8(info.GetIsolate(), element->textContent()));
+                             }
+                         },
+                         [](const Args& info) {
+                             dom::Element* element = receiverElement(info);
+                             if (const std::optional<std::string> text =
+                                     element ? textArgument(info, 0) : std::nullopt) {
+                                 element->setTextContent(*text);
+                             }
+                         });
+        break;
+    case Interface::HTMLButtonElement:
+        reflect(members, kButton);
+        break;
+    case Interface::HTMLImageElement:
+        reflect(members, kImage);
+        members.property("naturalWidth", naturalSizeCallback<true>);
+        members.property("naturalHeight", naturalSizeCallback<false>);
+        members.property("width", shownSizeCallback<true>, setShownSizeCallback<true>);
+        members.property("height", shownSizeCallback<false>, setShownSizeCallback<false>);
+        break;
+    case Interface::HTMLAnchorElement:
+        reflect(members, kAnchor);
+        break;
+    case Interface::HTMLLabelElement:
+        reflect(members, kLabel);
+        members.property("control", [](const Args& info) {
+            if (dom::Element* element = receiverElement(info)) {
+                info.GetReturnValue().Set(wrapNode(info.GetIsolate(), dom::labelledControl(*element)));
+            }
+        });
+        break;
+    default:
+        break;
+    }
+}
+
+} // namespace xgu::js

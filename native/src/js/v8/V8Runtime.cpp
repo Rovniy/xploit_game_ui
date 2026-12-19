@@ -11,13 +11,27 @@
 
 #include <libplatform/libplatform.h>
 
+#include <windows.h>
+
+#include <algorithm>
+#include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace xgu::js {
 namespace {
 
 constexpr int kIsolateDataSlot = 0;
+
+constexpr size_t kMaxHeapBytes = 512u * 1024u * 1024u;
+// What a page that reached the limit may still use while its script unwinds.
+constexpr size_t kHeapGraceBytes = 64u * 1024u * 1024u;
+
+// Of the runtime thread's stack, script may use this much; the rest is for the
+// native code it calls into. Every thread keeps at least the headroom.
+constexpr uintptr_t kScriptStackBytes = 4u * 1024u * 1024u;
+constexpr uintptr_t kStackHeadroomBytes = 256u * 1024u;
 
 std::string toUtf8(v8::Isolate* isolate, v8::Local<v8::Value> value) {
     if (value.IsEmpty()) {
@@ -59,6 +73,7 @@ bool V8Runtime::initialize() {
     allocator_.reset(v8::ArrayBuffer::Allocator::NewDefaultAllocator());
     v8::Isolate::CreateParams params;
     params.array_buffer_allocator = allocator_.get();
+    params.constraints.set_max_old_generation_size_in_bytes(kMaxHeapBytes);
     isolate_ = v8::Isolate::New(params);
     if (!isolate_) {
         XGU_LOG_ERROR("V8: Isolate::New failed");
@@ -66,6 +81,8 @@ bool V8Runtime::initialize() {
         return false;
     }
     isolate_->SetData(kIsolateDataSlot, this);
+    isolate_->AddNearHeapLimitCallback(&V8Runtime::nearHeapLimitCallback, this);
+    limitStack();
     isolate_->SetMicrotasksPolicy(v8::MicrotasksPolicy::kExplicit);
     isolate_->SetPromiseRejectCallback(&V8Runtime::promiseRejectCallback);
     // Uncaught errors carry their stack to DevTools.
@@ -81,6 +98,16 @@ bool V8Runtime::initialize() {
         return false;
     }
     context_.Reset(isolate_, context);
+    {
+        v8::Context::Scope contextScope(context);
+        v8::Local<v8::Script> script;
+        v8::Local<v8::Value> empty;
+        if (v8::Script::Compile(context, v8::String::NewFromUtf8Literal(isolate_, "(function () {})"))
+                .ToLocal(&script) &&
+            script->Run(context).ToLocal(&empty)) {
+            emptyFunction_.Reset(isolate_, empty.As<v8::Function>());
+        }
+    }
     // Before the globals: V8's built-in console reports to the inspector, and
     // installGlobals wraps that console.
     {
@@ -90,7 +117,7 @@ bool V8Runtime::initialize() {
     }
     dom_ = std::make_unique<DomBindings>(*this, isolate_);
     unity_ = std::make_unique<UnityBindings>(*this, isolate_, view_.bridge());
-    timers_ = std::make_unique<Timers>(*this, isolate_);
+    timers_ = std::make_unique<Timers>(*this, isolate_, view_.frameTime());
     {
         // V8 bootstraps its own no-op `console`; replace it after context creation.
         v8::Context::Scope contextScope(context);
@@ -101,6 +128,42 @@ bool V8Runtime::initialize() {
     }
     XGU_LOG_DEBUG("view \"%s\": V8 isolate created", view_.desc().name.c_str());
     return true;
+}
+
+void V8Runtime::limitStack() {
+    // V8 assumes a 1 MB stack and stops just short of it, which leaves nothing
+    // for the native code under a deep script.
+    ULONG_PTR low = 0;
+    ULONG_PTR high = 0;
+    GetCurrentThreadStackLimits(&low, &high);
+    const auto here = reinterpret_cast<uintptr_t>(&low);
+    const uintptr_t floor = static_cast<uintptr_t>(low) + kStackHeadroomBytes;
+    isolate_->SetStackLimit(here > floor + kScriptStackBytes ? here - kScriptStackBytes : floor);
+}
+
+size_t V8Runtime::nearHeapLimitCallback(void* data, size_t currentLimit, size_t) {
+    auto* self = static_cast<V8Runtime*>(data);
+    // Without this V8 aborts the process, and the game with it.
+    if (!self->terminated_.exchange(true, std::memory_order_acq_rel)) {
+        XGU_LOG_ERROR("the page has used up its %zu MB of JavaScript memory; its scripts are stopped until it is "
+                      "loaded again",
+                      kMaxHeapBytes / (1024u * 1024u));
+    }
+    // Takes effect at the next loop iteration or call. The optimiser leaves that
+    // check out of a loop that calls no script function. One that calls into the
+    // runtime ends there (see forScript), but one with nothing except built-ins of
+    // the engine gets here again and again, until V8's own 4 GB limit ends the
+    // process.
+    self->isolate_->TerminateExecution();
+    return currentLimit + kHeapGraceBytes;
+}
+
+void V8Runtime::terminate() {
+    std::lock_guard lock(terminateMutex_);
+    terminated_.store(true, std::memory_order_release);
+    if (isolate_) {
+        isolate_->TerminateExecution();
+    }
 }
 
 void V8Runtime::installGlobals(v8::Local<v8::Context> context) {
@@ -150,7 +213,7 @@ v8::Local<v8::Context> V8Runtime::context() const {
 
 void V8Runtime::callFunction(v8::Local<v8::Function> function, v8::Local<v8::Value> thisValue, int argc,
                              v8::Local<v8::Value> argv[]) {
-    if (!isolate_ || function.IsEmpty() || context_.IsEmpty()) {
+    if (!isolate_ || terminated_ || function.IsEmpty() || context_.IsEmpty()) {
         return;
     }
     const LogViewScope logScope(view_.id());
@@ -160,7 +223,10 @@ void V8Runtime::callFunction(v8::Local<v8::Function> function, v8::Local<v8::Val
     v8::Context::Scope contextScope(context);
     v8::TryCatch tryCatch(isolate_);
     v8::Local<v8::Value> result;
-    if (!function->Call(context, thisValue, argc, argv).ToLocal(&result)) {
+    ++callDepth_;
+    const bool returned = function->Call(context, thisValue, argc, argv).ToLocal(&result);
+    --callDepth_;
+    if (!returned) {
         reportException(tryCatch, context);
     }
     performMicrotaskCheckpoint();
@@ -171,13 +237,13 @@ void V8Runtime::callFunction(v8::Local<v8::Function> function, v8::Local<v8::Val
 
 void V8Runtime::deliverBridgeMessage(const BridgeMessage& message) {
     const LogViewScope logScope(view_.id());
-    if (unity_) {
+    if (unity_ && !terminated_) {
         unity_->deliver(message);
     }
 }
 
 void V8Runtime::evaluate(std::string_view source, std::string_view originName) {
-    if (!isolate_) {
+    if (!isolate_ || terminated_) {
         return;
     }
     const LogViewScope logScope(view_.id());
@@ -205,7 +271,10 @@ void V8Runtime::evaluate(std::string_view source, std::string_view originName) {
         return;
     }
     v8::Local<v8::Value> result;
-    if (!script->Run(context).ToLocal(&result)) {
+    ++callDepth_;
+    const bool completed = script->Run(context).ToLocal(&result);
+    --callDepth_;
+    if (!completed) {
         reportException(tryCatch, context);
     }
     performMicrotaskCheckpoint();
@@ -215,7 +284,7 @@ void V8Runtime::evaluate(std::string_view source, std::string_view originName) {
 }
 
 void V8Runtime::tick(double timeSeconds) {
-    if (!isolate_) {
+    if (!isolate_ || terminated_) {
         return;
     }
     const LogViewScope logScope(view_.id());
@@ -229,6 +298,9 @@ void V8Runtime::tick(double timeSeconds) {
         }
         performMicrotaskCheckpoint();
     }
+    if (dom_) {
+        dom_->beginFrame(); // `resize` and `scroll`
+    }
     // Timers and animation frames run after the engine's own work, before the
     // frame is restyled, which is where a browser fires them too.
     if (timers_) {
@@ -238,6 +310,31 @@ void V8Runtime::tick(double timeSeconds) {
 
 V8Runtime* V8Runtime::fromIsolate(v8::Isolate* isolate) {
     return isolate ? static_cast<V8Runtime*>(isolate->GetData(kIsolateDataSlot)) : nullptr;
+}
+
+V8Runtime* V8Runtime::forScript(v8::Isolate* isolate) {
+    V8Runtime* runtime = fromIsolate(isolate);
+    if (runtime && runtime->terminated_.load(std::memory_order_relaxed)) {
+        runtime->endScriptAgain();
+        return nullptr;
+    }
+    return runtime;
+}
+
+bool V8Runtime::isStopped(v8::Isolate* isolate) {
+    const V8Runtime* runtime = fromIsolate(isolate);
+    return runtime && runtime->terminated_.load(std::memory_order_relaxed);
+}
+
+void V8Runtime::endScriptAgain() {
+    if (isolate_->IsExecutionTerminating() || emptyFunction_.IsEmpty()) {
+        return;
+    }
+    isolate_->TerminateExecution();
+    // The request becomes an exception at the next function that is entered, and
+    // that one then also ends the script that called us.
+    v8::HandleScope handleScope(isolate_);
+    (void)emptyFunction_.Get(isolate_)->Call(context_.Get(isolate_), v8::Undefined(isolate_), 0, nullptr);
 }
 
 void V8Runtime::installDom(dom::Document& document) {
@@ -254,6 +351,9 @@ void V8Runtime::installDom(dom::Document& document) {
 void V8Runtime::dispose() {
     if (!isolate_) {
         return;
+    }
+    if (terminated_) {
+        isolate_->CancelTerminateExecution(); // what follows needs a working isolate
     }
     {
         v8::Isolate::Scope isolateScope(isolate_);
@@ -275,6 +375,7 @@ void V8Runtime::dispose() {
             inspector_->contextDestroyed(context_.Get(isolate_));
         }
         pendingRejections_.clear();
+        emptyFunction_.Reset();
         context_.Reset();
     }
     timers_.reset();
@@ -284,8 +385,12 @@ void V8Runtime::dispose() {
         v8::Isolate::Scope isolateScope(isolate_);
         inspector_.reset();
     }
-    isolate_->Dispose();
-    isolate_ = nullptr;
+    v8::Isolate* isolate = nullptr;
+    {
+        std::lock_guard lock(terminateMutex_);
+        isolate = std::exchange(isolate_, nullptr);
+    }
+    isolate->Dispose();
     allocator_.reset();
     XGU_LOG_DEBUG("view \"%s\": V8 isolate disposed", view_.desc().name.c_str());
 }
@@ -293,6 +398,9 @@ void V8Runtime::dispose() {
 std::string V8Runtime::formatValue(v8::Local<v8::Context> context, v8::Local<v8::Value> value) {
     if (value.IsEmpty()) {
         return "undefined";
+    }
+    if (terminated_) {
+        return {}; // what runs below could not be ended a second time
     }
     if (value->IsString()) {
         return toUtf8(isolate_, value);
@@ -307,11 +415,17 @@ std::string V8Runtime::formatValue(v8::Local<v8::Context> context, v8::Local<v8:
             return toUtf8(isolate_, stack);
         }
     }
+    if (std::string text = DomBindings::describe(value); !text.empty()) {
+        return text;
+    }
     if (value->IsObject() && !value->IsFunction()) {
         v8::TryCatch guard(isolate_);
         v8::Local<v8::String> json;
         if (v8::JSON::Stringify(context, value).ToLocal(&json) && json->Length() > 0) {
             return toUtf8(isolate_, json);
+        }
+        if (guard.HasTerminated()) {
+            return {};
         }
     }
     v8::TryCatch guard(isolate_);
@@ -324,6 +438,14 @@ std::string V8Runtime::formatValue(v8::Local<v8::Context> context, v8::Local<v8:
 
 void V8Runtime::reportException(v8::TryCatch& tryCatch, v8::Local<v8::Context> context) {
     if (!tryCatch.HasCaught()) {
+        return;
+    }
+    if (tryCatch.HasTerminated()) {
+        // Not the page's error, and the engine refuses most calls until the script
+        // is off the stack. The script that called this one has to end as well.
+        if (callDepth_ > 0) {
+            isolate_->TerminateExecution();
+        }
         return;
     }
     std::string text;
@@ -350,7 +472,7 @@ void V8Runtime::reportException(v8::TryCatch& tryCatch, v8::Local<v8::Context> c
 void V8Runtime::consoleCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
     v8::Isolate* isolate = info.GetIsolate();
     v8::HandleScope handleScope(isolate);
-    auto* self = static_cast<V8Runtime*>(isolate->GetData(kIsolateDataSlot));
+    V8Runtime* self = forScript(isolate);
     if (!self) {
         return;
     }
@@ -369,6 +491,9 @@ void V8Runtime::consoleCallback(const v8::FunctionCallbackInfo<v8::Value>& info)
         }
         line += self->formatValue(context, info[i]);
     }
+    if (!forScript(isolate)) {
+        return; // stopped while a value was being formatted, which swallows it
+    }
     Log::write(toLogLevel(level), line);
 
     // Then the built-in method, for DevTools. Its echo to the log is muted,
@@ -383,6 +508,7 @@ void V8Runtime::consoleCallback(const v8::FunctionCallbackInfo<v8::Value>& info)
         v8::TryCatch guard(isolate);
         (void)original.As<v8::Function>()->Call(context, info.This(), static_cast<int>(args.size()), args.data());
         self->inspector_->setConsoleEcho(true);
+        (void)forScript(isolate);
     }
 }
 
@@ -411,11 +537,13 @@ void V8Runtime::promiseRejectCallback(v8::PromiseRejectMessage message) {
 }
 
 void V8Runtime::performMicrotaskCheckpoint() {
-    if (!isolate_) {
+    if (!isolate_ || terminated_ || callDepth_ > 0) {
         return;
     }
+    ++callDepth_; // a reaction that dispatches an event is inside script too
     isolate_->PerformMicrotaskCheckpoint();
-    if (pendingRejections_.empty() || context_.IsEmpty()) {
+    --callDepth_;
+    if (terminated_ || pendingRejections_.empty() || context_.IsEmpty()) {
         return;
     }
     v8::HandleScope handleScope(isolate_);

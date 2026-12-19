@@ -201,6 +201,19 @@ TEST_F(DamageTest, ChangingOneTextLeavesTheRestAlone) {
     EXPECT_LE(after.damage_height, 40);
 }
 
+TEST_F(DamageTest, WritingTheSameTextProducesNoFrame) {
+    load(R"html(<div id="hp" style="width:50px;height:20px">100</div>)html");
+
+    xgu_tick(0.0);
+    const uint64_t before = stats().frames_published;
+    for (int i = 1; i <= 10; ++i) {
+        run("const hp = document.getElementById('hp'); hp.textContent = '100'; hp.className = ''; "
+            "hp.style.width = '50px';");
+        xgu_tick(static_cast<double>(i));
+    }
+    EXPECT_EQ(stats().frames_published, before);
+}
+
 TEST_F(DamageTest, AnAnimationNobodyCanSeeProducesNoFrames) {
     load(R"html(
       <style>@keyframes spin { to { transform: rotate(360deg) } }

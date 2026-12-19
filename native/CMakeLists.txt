@@ -179,7 +179,15 @@ add_library(xgu_js STATIC
     src/js/v8/V8Platform.cpp
     src/js/v8/Inspector.cpp
     src/js/v8/V8Runtime.cpp
+    src/js/v8/BindingSupport.cpp
+    src/js/v8/ComputedStyleText.cpp
     src/js/v8/DomBindings.cpp
+    src/js/v8/EventBindings.cpp
+    src/js/v8/FormBindings.cpp
+    src/js/v8/GeometryBindings.cpp
+    src/js/v8/NodeBindings.cpp
+    src/js/v8/StyleBindings.cpp
+    src/js/v8/WindowBindings.cpp
     src/js/v8/Timers.cpp
     src/js/v8/UnityBindings.cpp)
 # The DOM bindings read box geometry for getBoundingClientRect and the scroll
@@ -282,6 +290,9 @@ if(XGU_BUILD_TESTS)
         tests/unit/D3D12ProviderTest.cpp
         tests/unit/IncrementalRenderTest.cpp
         tests/unit/RuntimeThreadTest.cpp
+        tests/unit/DomApiTest.cpp
+        tests/unit/GcTest.cpp
+        tests/unit/StressTest.cpp
         tests/unit/DevToolsTest.cpp)
     target_compile_definitions(xgu_tests PRIVATE
         XGU_STATIC

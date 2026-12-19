@@ -136,6 +136,40 @@ TEST_F(V8Test, MicrotasksRunAfterTheScript) {
     EXPECT_LT(syncIndex, microIndex);
 }
 
+TEST_F(V8Test, MicrotasksDoNotRunInTheMiddleOfAStatement) {
+    // dispatchEvent() runs its listeners inside the caller's statement; what a
+    // listener awaits has to wait until the whole script is done.
+    ASSERT_EQ(xgu_view_load_html(view_, R"html(<div id="d"></div><script>
+      const order = [];
+      const d = document.getElementById('d');
+      d.addEventListener('ping', function () {
+        Promise.resolve().then(function () { order.push('reaction'); });
+        order.push('listener');
+      });
+      d.dispatchEvent(new Event('ping'));
+      order.push('after');
+      Promise.resolve().then(function () { console.log('order=' + order.join(',')); });
+    </script>)html",
+                                 nullptr),
+              XGU_OK);
+    EXPECT_TRUE(anyLogContains("order=listener,after,reaction"));
+}
+
+TEST_F(V8Test, DeepRecursionIsARangeErrorAndNotACrash) {
+    run("function down(n) { return down(n + 1) + 1; } try { down(0); } catch (e) { console.log('caught ' + e.name); }");
+    EXPECT_TRUE(anyLogContains("caught RangeError"));
+}
+
+TEST_F(V8Test, APageThatUsesUpItsMemoryIsStoppedInsteadOfTheProcess) {
+    run("const hog = []; for (;;) { hog.push({ id: hog.length, items: [1, 2, hog.length] }); }");
+    EXPECT_TRUE(anyLogContains("JavaScript memory", XGU_LOG_ERROR));
+
+    run("console.log('ran afterwards');");
+    EXPECT_FALSE(anyLogContains("ran afterwards")) << "this page is done with scripting";
+    ASSERT_EQ(xgu_view_load_html(view_, "<script>console.log('a fresh start');</script>", nullptr), XGU_OK);
+    EXPECT_TRUE(anyLogContains("a fresh start"));
+}
+
 TEST_F(V8Test, UnhandledRejectionIsLogged) {
     run("Promise.reject(new Error('nobody catches me'));");
     EXPECT_TRUE(anyLogContains("Unhandled promise rejection", XGU_LOG_ERROR));

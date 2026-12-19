@@ -34,6 +34,10 @@ public:
     // Unity.on listeners, or a Reply that settles a Unity.call promise.
     virtual void deliverBridgeMessage(const BridgeMessage& message) = 0;
 
+    // Any thread, unlike the rest. Ends the script that is running, if any, and
+    // lets no other one start; the host is done with the page.
+    virtual void terminate() = 0;
+
     // Releases every engine object. Safe to call twice.
     virtual void dispose() = 0;
 };

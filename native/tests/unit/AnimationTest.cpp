@@ -293,6 +293,56 @@ TEST_F(AnimationTest, AnUnknownAnimationNameChangesNothing) {
     EXPECT_GT(at(50, 50).r, 240) << "the element keeps its own style";
 }
 
+TEST_F(AnimationTest, AlternateEndsWhereItsLastRunEnds) {
+    load(R"html(
+      <style>
+        @keyframes fade { from { background: #ff0000 } to { background: #0000ff } }
+        #box { position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+               animation: fade 1s linear 2 alternate forwards; }
+      </style>
+      <div id="box"></div>)html");
+
+    tick(0.0);
+    tick(5.0);
+    EXPECT_GT(at(50, 50).r, 240) << "there and back again";
+    EXPECT_LT(at(50, 50).b, 16);
+}
+
+TEST_F(AnimationTest, AFadingMenuIsPaintedUntilItIsGone) {
+    load(R"html(
+      <style>
+        #menu { transition: opacity 1s linear, visibility 1s linear; }
+        #menu.closed { opacity: 0; visibility: hidden }
+        #item { position: absolute; left: 0; top: 0; width: 100px; height: 100px; background: #ff0000; }
+      </style>
+      <div id="menu"><div id="item"></div></div>)html");
+
+    tick(0.0);
+    run("document.getElementById('menu').classList.add('closed');");
+    tick(0.0);
+    tick(0.5);
+    EXPECT_NEAR(at(50, 50).a, 128, 24) << "the item inherits the visibility of the menu that fades";
+    tick(1.0);
+    EXPECT_EQ(at(50, 50).a, 0);
+}
+
+TEST_F(AnimationTest, AFullTurnActuallyTurns) {
+    load(R"html(
+      <style>
+        @keyframes spin { to { transform: rotate(360deg) } }
+        #box { position: absolute; left: 0; top: 0; width: 50px; height: 100px; background: #ff0000;
+               transform-origin: right center; animation: spin 1s linear infinite; }
+      </style>
+      <div id="box"></div>)html");
+
+    tick(0.0);
+    EXPECT_GT(at(10, 50).r, 240);
+    EXPECT_EQ(at(90, 50).a, 0);
+    tick(0.5);
+    EXPECT_GT(at(90, 50).r, 240) << "half a turn swaps the sides";
+    EXPECT_EQ(at(10, 50).a, 0);
+}
+
 TEST_F(AnimationTest, TransitionsSurviveARetargetMidFlight) {
     load(R"html(
       <style>
