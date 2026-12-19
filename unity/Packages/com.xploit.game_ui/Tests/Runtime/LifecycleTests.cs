@@ -397,5 +397,22 @@ namespace Xploit.GameUI.Tests
             ((RectTransform)view.transform).GetWorldCorners(corners);
             Assert.IsFalse(view.ScreenToView((corners[0] + corners[2]) * 0.5f, null, out _));
         }
+
+        [UnityTest]
+        public IEnumerator APageThatNeverStopsSendingDoesNotStopTheGame()
+        {
+            var view = CreateView();
+            var received = 0;
+            view.On("pong", _ =>
+            {
+                received++;
+                view.Send("ping");
+                view.Send("ping");
+            });
+            view.LoadHtml("<script>Unity.on('ping', () => Unity.emit('pong'));" +
+                          "for (let i = 0; i < 3000; i++) Unity.emit('pong');</script>");
+            yield return Settle(); // used to never come back
+            Assert.Greater(received, 2000, "the rest of the messages came in later frames");
+        }
     }
 }

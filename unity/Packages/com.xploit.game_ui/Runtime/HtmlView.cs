@@ -1378,7 +1378,7 @@ namespace Xploit.GameUI
         public ulong BridgeDroppedCount => IsCreated ? Native.xgu_view_bridge_dropped(m_handle) : 0;
 
         /// <summary>
-        /// Delivers everything the page queued. Called once a frame by
+        /// Delivers what the page queued. Called once a frame by
         /// <see cref="HtmlViewManager"/>, on the main thread.
         /// </summary>
         internal void PumpMessages()
@@ -1392,8 +1392,10 @@ namespace Xploit.GameUI
                 StructSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Native.Message>(),
             };
             // A handler may call Send or even Load, so the loop re-reads the
-            // handle state every time.
-            while (IsCreated && Native.xgu_view_poll_message(m_handle, ref message))
+            // handle state every time. Bounded, because the page answers on a thread
+            // of its own and may do so faster than the handlers run.
+            const int maxPerFrame = 1024;
+            for (int i = 0; i < maxPerFrame && IsCreated && Native.xgu_view_poll_message(m_handle, ref message); i++)
             {
                 var eventName = message.Name == IntPtr.Zero
                     ? string.Empty
