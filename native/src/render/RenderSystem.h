@@ -6,6 +6,7 @@
 
 #include <d3d12.h>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -73,8 +74,12 @@ public:
 
     D3D12GrContext* grContext() const { return context_.get(); }
 
+    // Any thread: surfaces of closed or resized views wait for a render event.
+    bool hasGarbage() const { return hasGarbage_.load(std::memory_order_acquire); }
+
 private:
     void flushPendingRetires();
+    void updateGarbageFlag(); // mutex_ held by the caller
 
     ViewRegistry& views_;
     mutable std::recursive_mutex mutex_;
@@ -82,6 +87,7 @@ private:
     std::unique_ptr<D3D12TextureProvider> d3d12_;
     std::unique_ptr<CpuTextureProvider> cpu_;
     std::vector<std::unique_ptr<ViewSurface>> pendingRetire_;
+    std::atomic<bool> hasGarbage_{false};
     ProviderKind active_ = ProviderKind::None;
     int eventBase_ = 0;
     bool deviceLost_ = false;

@@ -50,6 +50,7 @@ public:
     bool paint(View& view, const DisplayList& frame) override;
     void retire(std::unique_ptr<ViewSurface> surface) override;
     void collectGarbage() override;
+    bool hasRetired() const { return !retired_.empty(); }
     void* nativeTexture(const View& view, uint32_t* outWidth, uint32_t* outHeight) const override;
     bool acquirePixels(View&, const void**, uint32_t*, uint32_t*, uint32_t*, uint64_t*) override { return false; }
     void releasePixels(View&) override {}

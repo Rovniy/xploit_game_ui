@@ -225,6 +225,12 @@ namespace Xploit.GameUI
                     view.PumpMessages();
                 }
             }
+            // One event right after a view closed comes too early: the GPU still uses
+            // its texture. With nothing left to paint no other event would follow.
+            if (Native.HasPendingGarbage())
+            {
+                IssueGc();
+            }
         }
 
         /// <summary>

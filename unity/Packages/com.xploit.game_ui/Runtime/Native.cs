@@ -365,6 +365,36 @@ namespace Xploit.GameUI
         [return: MarshalAs(UnmanagedType.I1)]
         public static extern bool xgu_view_get_stats(ulong view, ref FrameStats stats);
 
+        // ---- functions an older DLL does not have ---------------------------
+
+        // The scripts of an updated package meet the old DLL until the editor is
+        // restarted. A missing function throws on every call, so the first
+        // exception is remembered and the caller gets the answer that keeps the
+        // earlier behaviour.
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        static extern int xgu_has_pending_garbage();
+
+        static bool s_noPendingGarbage;
+
+        /// <summary>Whether textures of closed or resized views wait for a GC event to be freed.</summary>
+        public static bool HasPendingGarbage()
+        {
+            if (s_noPendingGarbage)
+            {
+                return false;
+            }
+            try
+            {
+                return xgu_has_pending_garbage() != 0;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                s_noPendingGarbage = true;
+                return false;
+            }
+        }
+
         // ---- helpers -------------------------------------------------------
 
         public static string Version()

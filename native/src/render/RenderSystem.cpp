@@ -38,6 +38,7 @@ void RenderSystem::onDeviceLost() {
     context_->abandonContext();
     d3d12_->releaseAll(false);
     pendingRetire_.clear();
+    updateGarbageFlag();
     views_.forEach([](ViewId, View& view) {
         if (view.provider() == ProviderKind::Cpu) {
             return; // its pixels are in main memory, and the host may be reading them
@@ -56,6 +57,7 @@ void RenderSystem::shutdownDevice(bool waitIdle) {
     });
     pendingRetire_.clear();
     d3d12_->releaseAll(waitIdle);
+    updateGarbageFlag();
     context_->reset();
     if (active_ == ProviderKind::D3D12External || active_ == ProviderKind::D3D12Copy) {
         active_ = ProviderKind::None;
@@ -122,6 +124,7 @@ void RenderSystem::destroyView(std::unique_ptr<View> view) {
     // GPU surfaces need a fence value that is only obtainable on the submission
     // thread; hand them over via the next PAINT/GC event.
     pendingRetire_.push_back(std::move(surface));
+    updateGarbageFlag();
 }
 
 void* RenderSystem::nativeTexture(View& view, uint32_t* outWidth, uint32_t* outHeight) {
@@ -241,6 +244,11 @@ void RenderSystem::collectGarbage() {
         ctx->checkAsyncWorkCompletion();
         ctx->performDeferredCleanup(std::chrono::seconds(2));
     }
+    updateGarbageFlag();
+}
+
+void RenderSystem::updateGarbageFlag() {
+    hasGarbage_.store(!pendingRetire_.empty() || d3d12_->hasRetired(), std::memory_order_release);
 }
 
 } // namespace xgu::render

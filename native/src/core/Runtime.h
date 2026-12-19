@@ -7,6 +7,7 @@
 #include "input/InputRouter.h"
 #include "render/RenderSystem.h"
 
+#include <atomic>
 #include <memory>
 #include <string>
 
@@ -59,6 +60,10 @@ public:
     // Advances all views by one frame (JS message loop, later timers/rAF/layout).
     void tick(double timeSeconds);
 
+    // True while closed views still hold GPU memory that only a render event can
+    // free: when the last view is gone, no PAINT event comes to do it.
+    bool hasPendingGarbage() const;
+
 private:
     Runtime();
     ~Runtime();
@@ -66,10 +71,14 @@ private:
     void onTick(double timeSeconds);              // runtime thread
     void disposeView(std::unique_ptr<View> view); // runtime thread
 
+    // Takes a removed view to the runtime thread, where its isolate lives.
+    void scheduleDisposal(std::unique_ptr<View> view);
+
     bool initialized_ = false;
     RuntimeInitDesc desc_;
     ViewRegistry views_;
     std::unique_ptr<render::RenderSystem> render_;
+    std::atomic<int> disposals_{0};
     RuntimeThread thread_;
 };
 

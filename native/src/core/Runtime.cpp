@@ -85,18 +85,29 @@ bool Runtime::destroyView(ViewId id) {
     if (!view) {
         return false;
     }
-    // The JS isolate lives on the runtime thread; dispose it there. The view is
-    // already unreachable from the registry, so no new work can target it.
-    View* raw = view.release();
-    thread_.post([this, raw] { disposeView(std::unique_ptr<View>(raw)); });
+    scheduleDisposal(std::move(view));
     return true;
 }
 
 void Runtime::destroyAllViews() {
     for (auto& view : views_.removeAll()) {
-        View* raw = view.release();
-        thread_.post([this, raw] { disposeView(std::unique_ptr<View>(raw)); });
+        scheduleDisposal(std::move(view));
     }
+}
+
+void Runtime::scheduleDisposal(std::unique_ptr<View> view) {
+    disposals_.fetch_add(1, std::memory_order_acq_rel);
+    // The JS isolate lives on the runtime thread; dispose it there. The view is
+    // already unreachable from the registry, so no new work can target it.
+    View* raw = view.release();
+    thread_.post([this, raw] {
+        disposeView(std::unique_ptr<View>(raw));
+        disposals_.fetch_sub(1, std::memory_order_acq_rel);
+    });
+}
+
+bool Runtime::hasPendingGarbage() const {
+    return disposals_.load(std::memory_order_acquire) > 0 || render_->hasGarbage();
 }
 
 bool Runtime::executeJavaScript(ViewId id, std::string source, std::string origin) {

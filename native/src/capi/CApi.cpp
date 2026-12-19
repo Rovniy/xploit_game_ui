@@ -464,4 +464,6 @@ XGU_API xgu_status xgu_view_draw_test_frame(xgu_view_id view) {
     return status;
 }
 
+XGU_API int32_t xgu_has_pending_garbage(void) { return Runtime::instance().hasPendingGarbage() ? 1 : 0; }
+
 } // extern "C"

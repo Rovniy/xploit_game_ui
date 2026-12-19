@@ -388,6 +388,11 @@ XGU_API void xgu_views_destroy_all(void);
    Removed when the HTML pipeline lands in Stage 5. */
 XGU_API xgu_status xgu_view_draw_test_frame(xgu_view_id view);
 
+/* 1 while closed or resized views still hold textures that only a render event
+   can free. XGU_EVT_PAINT does it along the way; a host with no view left to
+   paint issues XGU_EVT_GC until this returns 0. */
+XGU_API int32_t xgu_has_pending_garbage(void);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
