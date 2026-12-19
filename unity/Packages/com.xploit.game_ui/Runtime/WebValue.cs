@@ -85,7 +85,7 @@ namespace Xploit.GameUI
             Kind.String => m_string,
             Kind.Null => null,
             Kind.Bool => m_bool ? "true" : "false",
-            Kind.Number => m_number.ToString("R", CultureInfo.InvariantCulture),
+            Kind.Number => FormatNumber(m_number),
             _ => ToJson(),
         };
 
@@ -227,6 +227,10 @@ namespace Xploit.GameUI
                 }
                 return false;
             }
+            if (Type == Kind.String && TryReadDigits(m_string, target, out result))
+            {
+                return true;
+            }
             if (target.IsPrimitive || target == typeof(decimal))
             {
                 return TryReadNumber(out var number) && TryConvertNumber(number, target, out result);
@@ -253,6 +257,35 @@ namespace Xploit.GameUI
             {
                 return false; // JsonUtility throws for a type it cannot create
             }
+        }
+
+        // Types with more digits than a double. Ids are sent as strings for exactly
+        // this reason.
+        static bool TryReadDigits(string text, Type target, out object result)
+        {
+            result = null;
+            var culture = CultureInfo.InvariantCulture;
+            if (target == typeof(long) && long.TryParse(text, NumberStyles.Integer, culture, out var signed))
+            {
+                result = signed;
+            }
+            else if (target == typeof(ulong) && ulong.TryParse(text, NumberStyles.Integer, culture, out var unsigned))
+            {
+                result = unsigned;
+            }
+            else if (target == typeof(decimal) && decimal.TryParse(text, NumberStyles.Float, culture, out var precise))
+            {
+                result = precise;
+            }
+            return result != null;
+        }
+
+        // A whole number the way JavaScript writes it: "R" turns 1e15 into "1E+15".
+        internal static string FormatNumber(double number)
+        {
+            return Math.Abs(number) < 1e18 && Math.Floor(number) == number
+                ? ((long)number).ToString(CultureInfo.InvariantCulture)
+                : number.ToString("R", CultureInfo.InvariantCulture);
         }
 
         bool TryReadNumber(out double number)
@@ -414,7 +447,7 @@ namespace Xploit.GameUI
                     builder.Append(m_bool ? "true" : "false");
                     break;
                 case Kind.Number:
-                    builder.Append(m_number.ToString("R", CultureInfo.InvariantCulture));
+                    builder.Append(FormatNumber(m_number));
                     break;
                 case Kind.String:
                     builder.Append(WebJson.Serialize(m_string));

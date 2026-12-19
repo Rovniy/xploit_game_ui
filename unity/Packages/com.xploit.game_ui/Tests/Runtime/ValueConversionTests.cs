@@ -140,5 +140,21 @@ namespace Xploit.GameUI.Tests
             Assert.IsNotNull(Parse(new string('[', 500) + new string(']', 500)));
             Assert.IsNull(Parse(new string('[', 100000) + new string(']', 100000)));
         }
+
+        [Test]
+        public void LongIdsKeepTheirDigits()
+        {
+            Assert.AreEqual(76561198000000001L, Parse("\"76561198000000001\"").Get<long>());
+            Assert.AreEqual(ulong.MaxValue, Parse("\"18446744073709551615\"").Get<ulong>());
+            Assert.AreEqual(0.1234567890123456789m, Parse("\"0.1234567890123456789\"").Get<decimal>());
+            Assert.AreEqual(2L, Parse("\"2.7\"").Get<long>(), "a fraction is still cut off");
+            Assert.AreEqual("1000000000000000", Parse("1e15").Get<string>());
+            Assert.AreEqual("-1000000000000000", WebJson.Serialize(-1e15));
+
+            Assert.AreEqual("9007199254740991", WebJson.Serialize(9007199254740991L));
+            LogAssert.Expect(LogType.Warning, new Regex("76561198000000001 has more digits"));
+            Assert.AreEqual("76561198000000001", WebJson.Serialize(76561198000000001L));
+            WebJson.Serialize(ulong.MaxValue); // reported once
+        }
     }
 }

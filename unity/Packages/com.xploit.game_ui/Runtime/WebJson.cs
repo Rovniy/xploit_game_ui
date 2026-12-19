@@ -145,10 +145,20 @@ namespace Xploit.GameUI
                     builder.Append(number.ToString(CultureInfo.InvariantCulture));
                     return;
                 case sbyte or byte or short or ushort or int or uint or long:
-                    builder.Append(Convert.ToInt64(value, CultureInfo.InvariantCulture)
-                        .ToString(CultureInfo.InvariantCulture));
+                {
+                    var number = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                    if (number > MaxSafeInteger || number < -MaxSafeInteger)
+                    {
+                        WarnAboutLostDigits(value);
+                    }
+                    builder.Append(number.ToString(CultureInfo.InvariantCulture));
                     return;
+                }
                 case ulong number:
+                    if (number > MaxSafeInteger)
+                    {
+                        WarnAboutLostDigits(value);
+                    }
                     builder.Append(number.ToString(CultureInfo.InvariantCulture));
                     return;
                 case DateTime date:
@@ -194,6 +204,22 @@ namespace Xploit.GameUI
                 WarnAboutLostData(value.GetType(), json);
             }
             builder.Append(json);
+        }
+
+        // Number.MAX_SAFE_INTEGER: beyond it a JavaScript number skips some integers.
+        const long MaxSafeInteger = (1L << 53) - 1;
+
+        static bool s_lostDigitsReported;
+
+        static void WarnAboutLostDigits(object number)
+        {
+            if (s_lostDigitsReported)
+            {
+                return;
+            }
+            s_lostDigitsReported = true;
+            Debug.LogWarning($"[xploit_game_ui] {number} has more digits than a JavaScript number can hold, so the page " +
+                             "gets another one. Send ids as strings: id.ToString().");
         }
 
         static readonly HashSet<Type> s_emptyTypes = new HashSet<Type>();
@@ -260,7 +286,7 @@ namespace Xploit.GameUI
                 builder.Append("null"); // JSON has no NaN or Infinity
                 return;
             }
-            builder.Append(number.ToString("R", CultureInfo.InvariantCulture));
+            builder.Append(WebValue.FormatNumber(number));
         }
 
         static void WriteString(StringBuilder builder, string text)
