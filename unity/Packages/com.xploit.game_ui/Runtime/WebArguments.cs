@@ -49,15 +49,22 @@ namespace Xploit.GameUI
         public WebValue this[int index] =>
             index >= 0 && index < m_values.Count ? m_values[index] : WebValue.Null;
 
-        /// <summary>Argument <paramref name="index"/> as <typeparamref name="T"/>.</summary>
+        /// <summary>Argument <paramref name="index"/> as <typeparamref name="T"/>; see <see cref="WebValue.Get{T}"/>.</summary>
         public T Get<T>(int index) => this[index].Get<T>();
+
+        /// <summary>Same, and false when the page sent something else or left the argument out.</summary>
+        public bool TryGet<T>(int index, out T value)
+        {
+            value = default;
+            return index >= 0 && index < m_values.Count && m_values[index].TryGet(out value);
+        }
 
         /// <summary>Argument <paramref name="index"/> mapped onto a [Serializable] type.</summary>
         public T GetObject<T>(int index) => this[index].GetObject<T>();
 
         public string GetString(int index) => this[index].AsString;
         public double GetNumber(int index) => this[index].AsNumber;
-        public int GetInt(int index) => (int)this[index].AsNumber;
+        public int GetInt(int index) => (int)WebValue.ToInteger(this[index].AsNumber, int.MinValue, int.MaxValue);
         public bool GetBool(int index) => this[index].AsBool;
 
         /// <summary>The arguments as plain C# values (null, bool, double, string, List, Dictionary).</summary>

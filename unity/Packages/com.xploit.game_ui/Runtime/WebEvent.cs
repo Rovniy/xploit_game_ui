@@ -1,6 +1,6 @@
 namespace Xploit.GameUI
 {
-    /// <summary>An event emitted from JavaScript via Unity.emit(name, payload). Filled in Stage 7.</summary>
+    /// <summary>An event emitted from JavaScript via Unity.emit(name, ...args).</summary>
     public sealed class WebEvent
     {
         public string Name { get; internal set; }

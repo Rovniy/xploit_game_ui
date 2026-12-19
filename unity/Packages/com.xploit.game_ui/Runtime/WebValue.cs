@@ -118,7 +118,18 @@ namespace Xploit.GameUI
             }
         }
 
-        public bool Has(string key) => !ReferenceEquals(this[key], Null);
+        /// <summary>Whether an object has this member, also when the member is null.</summary>
+        public bool Has(string key)
+        {
+            foreach (var member in m_members ?? EmptyMembers)
+            {
+                if (member.Key == key)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
 
         public IEnumerable<string> Keys
         {
@@ -134,59 +145,222 @@ namespace Xploit.GameUI
         public IEnumerable<WebValue> Items => m_items ?? EmptyItems;
 
         /// <summary>
-        /// Converts to a primitive, a string or an enum. Anything else goes
-        /// through <see cref="GetObject{T}"/>.
+        /// Converts to a number, a string, a bool, an enum (by name, in any case, or
+        /// by number), a nullable of those, an array or a List of any of them, or a
+        /// [Serializable] type. Returns the default value when the value does not
+        /// fit; <see cref="TryGet{T}"/> tells the two apart.
+        ///
+        /// A fraction is cut off for an integer type, as a cast does, and a number
+        /// out of its range becomes the nearest one in it.
         /// </summary>
-        public T Get<T>()
+        public T Get<T>() => TryGet<T>(out var value) ? value : default;
+
+        /// <summary>
+        /// Same as <see cref="Get{T}"/>, and false when the page sent something
+        /// that cannot be read as a <typeparamref name="T"/>: a word where a number
+        /// is expected, a name the enum does not have, or null for a value type.
+        /// </summary>
+        public bool TryGet<T>(out T value)
         {
-            var target = typeof(T);
-            if (target == typeof(string))
+            if (TryConvert(typeof(T), out var converted))
             {
-                return (T)(object)AsString;
+                value = (T)converted;
+                return true;
             }
-            if (target == typeof(bool))
-            {
-                return (T)(object)AsBool;
-            }
-            if (target.IsEnum)
-            {
-                // The serialiser writes enums by name, so read them back by name
-                // and still accept a number.
-                if (Type == Kind.String && Enum.IsDefined(target, m_string))
-                {
-                    return (T)Enum.Parse(target, m_string);
-                }
-                return (T)Enum.ToObject(target, (long)AsNumber);
-            }
-            if (target == typeof(WebValue))
-            {
-                return (T)(object)this;
-            }
-            if (target.IsPrimitive || target == typeof(decimal))
-            {
-                return (T)Convert.ChangeType(AsNumber, target, CultureInfo.InvariantCulture);
-            }
-            return GetObject<T>();
+            value = default;
+            return false;
         }
 
         /// <summary>
-        /// Maps an object value onto a [Serializable] type through JsonUtility.
+        /// Maps an object value onto a [Serializable] type through JsonUtility, and
+        /// an array onto an array or a List.
         /// Returns the default value when the shape does not fit.
         /// </summary>
         public T GetObject<T>()
         {
-            if (Type != Kind.Object && Type != Kind.Array)
+            return (Type == Kind.Object || Type == Kind.Array) && TryGet<T>(out var value) ? value : default;
+        }
+
+        bool TryConvert(Type target, out object result)
+        {
+            result = null;
+            var nullable = Nullable.GetUnderlyingType(target);
+            if (Type == Kind.Null)
             {
-                return default;
+                if (target == typeof(WebValue))
+                {
+                    result = this;
+                }
+                return !target.IsValueType || nullable != null;
+            }
+            target = nullable ?? target;
+            if (target == typeof(string))
+            {
+                result = AsString;
+                return true;
+            }
+            if (target == typeof(bool))
+            {
+                result = AsBool;
+                return true;
+            }
+            if (target == typeof(WebValue))
+            {
+                result = this;
+                return true;
+            }
+            if (target == typeof(object))
+            {
+                result = ToObject();
+                return true;
+            }
+            if (target.IsEnum)
+            {
+                return TryConvertToEnum(target, out result);
+            }
+            if (target == typeof(char))
+            {
+                if (Type == Kind.String && m_string.Length > 0)
+                {
+                    result = m_string[0];
+                    return true;
+                }
+                return false;
+            }
+            if (target.IsPrimitive || target == typeof(decimal))
+            {
+                return TryReadNumber(out var number) && TryConvertNumber(number, target, out result);
+            }
+            if (Type == Kind.Array)
+            {
+                return TryConvertToList(target, out result);
+            }
+            if (Type != Kind.Object)
+            {
+                return false;
+            }
+            if (target.IsAssignableFrom(typeof(Dictionary<string, object>)))
+            {
+                result = ToObject();
+                return true;
             }
             try
             {
-                return JsonUtility.FromJson<T>(ToJson());
+                result = JsonUtility.FromJson(ToJson(), target);
+                return result != null;
             }
             catch (Exception)
             {
-                return default;
+                return false; // JsonUtility throws for a type it cannot create
             }
+        }
+
+        bool TryReadNumber(out double number)
+        {
+            number = AsNumber;
+            return Type == Kind.Number || Type == Kind.Bool ||
+                   (Type == Kind.String &&
+                    double.TryParse(m_string, NumberStyles.Float, CultureInfo.InvariantCulture, out number));
+        }
+
+        // The serialiser writes enums by name, so they are read back by name. Page
+        // code tends to write them in lower case, which costs nothing to accept.
+        bool TryConvertToEnum(Type target, out object result)
+        {
+            result = null;
+            if (Type == Kind.String)
+            {
+                try
+                {
+                    result = Enum.Parse(target, m_string, true);
+                    return true;
+                }
+                catch (Exception)
+                {
+                    return false; // the enum has no such name
+                }
+            }
+            if (!TryReadNumber(out var number) ||
+                !TryConvertNumber(number, Enum.GetUnderlyingType(target), out var underlying))
+            {
+                return false;
+            }
+            result = Enum.ToObject(target, underlying);
+            return true;
+        }
+
+        // JsonUtility cannot read an array at the top level.
+        bool TryConvertToList(Type target, out object result)
+        {
+            result = null;
+            var isList = target.IsGenericType && target.GetGenericTypeDefinition() == typeof(List<>);
+            if (!isList && !(target.IsArray && target.GetArrayRank() == 1))
+            {
+                return false;
+            }
+            var itemType = isList ? target.GetGenericArguments()[0] : target.GetElementType();
+            var list = isList
+                ? (System.Collections.IList)Activator.CreateInstance(target)
+                : Array.CreateInstance(itemType, m_items.Count);
+            for (int i = 0; i < m_items.Count; i++)
+            {
+                if (!m_items[i].TryConvert(itemType, out var item))
+                {
+                    return false;
+                }
+                if (isList)
+                {
+                    list.Add(item);
+                }
+                else
+                {
+                    list[i] = item;
+                }
+            }
+            result = list;
+            return true;
+        }
+
+        static bool TryConvertNumber(double number, Type target, out object result)
+        {
+            result = null;
+            switch (System.Type.GetTypeCode(target))
+            {
+                case TypeCode.Double: result = number; return true;
+                case TypeCode.Single: result = (float)number; return true;
+                case TypeCode.SByte: result = (sbyte)ToInteger(number, sbyte.MinValue, sbyte.MaxValue); return true;
+                case TypeCode.Byte: result = (byte)ToInteger(number, byte.MinValue, byte.MaxValue); return true;
+                case TypeCode.Int16: result = (short)ToInteger(number, short.MinValue, short.MaxValue); return true;
+                case TypeCode.UInt16: result = (ushort)ToInteger(number, ushort.MinValue, ushort.MaxValue); return true;
+                case TypeCode.Int32: result = (int)ToInteger(number, int.MinValue, int.MaxValue); return true;
+                case TypeCode.UInt32: result = (uint)ToInteger(number, uint.MinValue, uint.MaxValue); return true;
+                case TypeCode.Int64: result = ToInteger(number, long.MinValue, long.MaxValue); return true;
+                case TypeCode.UInt64:
+                    result = double.IsNaN(number) || number <= 0 ? 0UL
+                        : number >= ulong.MaxValue ? ulong.MaxValue
+                        : (ulong)number;
+                    return true;
+                case TypeCode.Decimal:
+                    if (double.IsNaN(number) || Math.Abs(number) >= (double)decimal.MaxValue)
+                    {
+                        return false;
+                    }
+                    result = (decimal)number;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        // What a cast gives, except that a number out of range stops at the limit
+        // instead of turning into an arbitrary one.
+        internal static long ToInteger(double number, long min, long max)
+        {
+            if (double.IsNaN(number))
+            {
+                return 0;
+            }
+            return number <= min ? min : number >= max ? max : (long)number;
         }
 
         /// <summary>A plain C# tree: null, bool, double, string, List or Dictionary.</summary>

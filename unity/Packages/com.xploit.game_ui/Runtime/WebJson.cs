@@ -14,7 +14,12 @@ namespace Xploit.GameUI
     /// </summary>
     public static class WebJson
     {
-        /// <summary>Serialises one value. Unsupported types fall back to JsonUtility.</summary>
+        /// <summary>
+        /// Serialises one value: numbers, strings, enums (by name), dates (ISO 8601),
+        /// dictionaries, sequences, and through JsonUtility everything Unity itself
+        /// can serialise. What it cannot, properties among them, is left out; when
+        /// nothing of a type crosses, the Console says so once.
+        /// </summary>
         public static string Serialize(object value)
         {
             var builder = new StringBuilder(64);
@@ -100,7 +105,14 @@ namespace Xploit.GameUI
                     WriteString(builder, enumeration.ToString());
                     return;
                 case float number:
-                    WriteNumber(builder, number);
+                    // Formatted as a float: widened to double first, 0.1f would reach the
+                    // page as 0.10000000149011612.
+                    if (float.IsNaN(number) || float.IsInfinity(number))
+                    {
+                        builder.Append("null");
+                        return;
+                    }
+                    builder.Append(number.ToString("R", CultureInfo.InvariantCulture));
                     return;
                 case double number:
                     WriteNumber(builder, number);
@@ -114,6 +126,15 @@ namespace Xploit.GameUI
                     return;
                 case ulong number:
                     builder.Append(number.ToString(CultureInfo.InvariantCulture));
+                    return;
+                case DateTime date:
+                    WriteString(builder, date.ToString("o", CultureInfo.InvariantCulture));
+                    return;
+                case DateTimeOffset date:
+                    WriteString(builder, date.ToString("o", CultureInfo.InvariantCulture));
+                    return;
+                case Guid id:
+                    WriteString(builder, id.ToString());
                     return;
                 case WebValue web:
                     builder.Append(web.ToJson());
@@ -131,14 +152,36 @@ namespace Xploit.GameUI
 
             // Anything else: let Unity serialise it as a leaf object. That covers
             // [Serializable] types and the built-in structs such as Vector3.
+            var json = "null";
             try
             {
-                var json = JsonUtility.ToJson(value);
-                builder.Append(string.IsNullOrEmpty(json) ? "null" : json);
+                json = JsonUtility.ToJson(value);
             }
             catch (Exception)
             {
-                builder.Append("null");
+                // JsonUtility refuses some engine types altogether; reported below.
+            }
+            if (string.IsNullOrEmpty(json))
+            {
+                json = "null";
+            }
+            if (json == "null" || json == "{}")
+            {
+                WarnAboutLostData(value.GetType(), json);
+            }
+            builder.Append(json);
+        }
+
+        static readonly HashSet<Type> s_emptyTypes = new HashSet<Type>();
+
+        static void WarnAboutLostData(Type type, string json)
+        {
+            // A [Serializable] type without any data is rightly {}.
+            if (s_emptyTypes.Add(type) &&
+                (json == "null" || !type.IsSerializable || type.GetProperties().Length > 0))
+            {
+                Debug.LogWarning($"[xploit_game_ui] {type} reaches the page as {json}: Unity cannot serialise it. Mark " +
+                                 "the type [Serializable] and keep the data in fields, or send a dictionary.");
             }
         }
 

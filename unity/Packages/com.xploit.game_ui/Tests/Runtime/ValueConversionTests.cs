@@ -1,0 +1,124 @@
+using System;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+
+namespace Xploit.GameUI.Tests
+{
+    /// <summary>What C# values look like to the page, and what the page's values become in C#.</summary>
+    public class ValueConversionTests
+    {
+        enum Difficulty
+        {
+            Easy,
+            Normal,
+            Hard,
+        }
+
+        [Serializable]
+        struct Item
+        {
+            public int id;
+            public string title;
+        }
+
+        // Unity serialises fields, not properties.
+        class OnlyProperties
+        {
+            public int Lost { get; set; } = 1;
+        }
+
+        static WebValue Parse(string json) => WebJson.Parse(json);
+
+        // ---- to the page ---------------------------------------------------
+
+        [Test]
+        public void AFloatKeepsItsDigits()
+        {
+            Assert.AreEqual("0.1", WebJson.Serialize(0.1f));
+            Assert.AreEqual("3.3", WebJson.Serialize(3.3f));
+            Assert.AreEqual("0.1", WebJson.Serialize(0.1));
+            Assert.AreEqual("null", WebJson.Serialize(float.PositiveInfinity));
+        }
+
+        [Test]
+        public void DatesAndGuidsCrossAsStrings()
+        {
+            var date = new DateTime(2026, 12, 19, 10, 30, 0, DateTimeKind.Utc);
+            Assert.AreEqual("\"2026-12-19T10:30:00.0000000Z\"", WebJson.Serialize(date));
+            var id = Guid.NewGuid();
+            Assert.AreEqual("\"" + id + "\"", WebJson.Serialize(id));
+        }
+
+        [Test]
+        public void ATypeThatLosesItsDataIsReported()
+        {
+            LogAssert.Expect(LogType.Warning, new Regex("OnlyProperties.*\\[Serializable\\]"));
+            Assert.AreEqual("{}", WebJson.Serialize(new OnlyProperties()));
+            Assert.AreEqual("{\"id\":1,\"title\":\"a\"}", WebJson.Serialize(new Item { id = 1, title = "a" }));
+        }
+
+        // ---- from the page -------------------------------------------------
+
+        [Test]
+        public void ANumberBecomesTheNearestOneThatFits()
+        {
+            Assert.AreEqual(2, Parse("2.7").Get<int>(), "cut off, as a cast does");
+            Assert.AreEqual(2, new List<WebValue>(WebArguments.FromJson("[2.7]"))[0].Get<int>());
+            Assert.AreEqual(2, WebArguments.FromJson("[2.7]").GetInt(0));
+            Assert.AreEqual(int.MaxValue, Parse("99999999999").Get<int>());
+            Assert.AreEqual(0, Parse("-1").Get<byte>());
+            Assert.AreEqual(2.5f, Parse("2.5").Get<float>());
+            Assert.AreEqual(42, Parse("\"42\"").Get<int>());
+        }
+
+        [Test]
+        public void NullablesKnowNull()
+        {
+            Assert.AreEqual(5, Parse("5").Get<int?>());
+            Assert.IsNull(Parse("null").Get<int?>());
+            Assert.IsTrue(Parse("null").TryGet<int?>(out _));
+            Assert.IsFalse(Parse("null").TryGet<int>(out _));
+        }
+
+        [Test]
+        public void EnumsAreReadByNameInAnyCase()
+        {
+            Assert.AreEqual(Difficulty.Hard, Parse("\"hard\"").Get<Difficulty>());
+            Assert.AreEqual(Difficulty.Hard, Parse("2").Get<Difficulty>());
+            Assert.IsFalse(Parse("\"impossible\"").TryGet<Difficulty>(out _), "no such name");
+        }
+
+        [Test]
+        public void ArraysAndObjectsBecomeCollectionsAndTypes()
+        {
+            CollectionAssert.AreEqual(new[] { 1, 2, 3 }, Parse("[1,2,3]").Get<int[]>());
+            CollectionAssert.AreEqual(new[] { "a", null }, Parse("[\"a\",null]").Get<List<string>>());
+            var items = Parse("[{\"id\":1,\"title\":\"a\"},{\"id\":2,\"title\":\"b\"}]").GetObject<Item[]>();
+            Assert.AreEqual(2, items.Length);
+            Assert.AreEqual("b", items[1].title);
+            Assert.AreEqual(7, Parse("{\"id\":7}").Get<Item>().id);
+            Assert.IsFalse(Parse("[1,\"two\"]").TryGet<int[]>(out _));
+        }
+
+        [Test]
+        public void WhatDoesNotFitIsTold()
+        {
+            Assert.IsFalse(Parse("\"many\"").TryGet<int>(out var number));
+            Assert.AreEqual(0, number);
+            var args = WebArguments.FromJson("[\"only one\"]");
+            Assert.IsTrue(args.TryGet<string>(0, out _));
+            Assert.IsFalse(args.TryGet<string>(1, out _), "left out");
+        }
+
+        [Test]
+        public void AMemberThatIsNullIsThere()
+        {
+            var value = Parse("{\"target\":null}");
+            Assert.IsTrue(value.Has("target"));
+            Assert.IsFalse(value.Has("other"));
+        }
+    }
+}

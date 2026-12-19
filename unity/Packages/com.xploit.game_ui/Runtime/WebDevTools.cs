@@ -162,18 +162,10 @@ namespace Xploit.GameUI
                     break;
                 }
                 var text = System.Runtime.InteropServices.Marshal.PtrToStringUTF8(messagePtr);
-                WebValue message;
-                try
+                var message = WebJson.Parse(text);
+                if (message == null || !message.Has("id"))
                 {
-                    message = WebJson.Parse(text);
-                }
-                catch (Exception)
-                {
-                    continue;
-                }
-                if (!message.Has("id"))
-                {
-                    continue; // a notification; the host session enables no domain
+                    continue; // not JSON, or a notification; the host session enables no domain
                 }
                 var key = (view, (int)message["id"].AsNumber);
                 if (!s_pending.TryGetValue(key, out var source))
