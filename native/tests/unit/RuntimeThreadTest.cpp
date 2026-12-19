@@ -1,0 +1,287 @@
+// The runtime thread itself, and the runtime on a thread of its own the way Unity
+// uses it: batches, coalesced input, the stack, and scripts that never end.
+
+#include "core/Runtime.h"
+#include "core/RuntimeThread.h"
+#include "render/RenderSystem.h"
+
+#include <xploit_game_ui/xgu.h>
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace std::chrono_literals;
+
+namespace {
+
+bool waitUntil(const std::function<bool()>& condition, std::chrono::milliseconds limit = 10s) {
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(2ms);
+    }
+    return true;
+}
+
+// Uses `depth` pages of stack; the sum keeps the compiler from removing it.
+int useStack(int depth) {
+    volatile char page[4096];
+    page[0] = static_cast<char>(depth);
+    page[4095] = 1;
+    return depth == 0 ? page[0] : useStack(depth - 1) + page[4095];
+}
+
+} // namespace
+
+TEST(RuntimeThreadTest, RunsTheBatchHandlerOnceAfterTheWaitingTasks) {
+    xgu::RuntimeThread thread;
+    std::vector<std::string> order;
+    std::promise<void> done;
+    thread.setBatchHandler([&] {
+        order.emplace_back("batch");
+        if (order.size() > 4) {
+            done.set_value();
+        }
+    });
+    ASSERT_TRUE(thread.start(false));
+    std::promise<void> gate;
+    std::promise<void> started;
+    thread.post([&] {
+        started.set_value();
+        gate.get_future().wait();
+        order.emplace_back("gate");
+    });
+    started.get_future().wait();
+    for (const char* name : {"a", "b"}) {
+        thread.post([&order, name] { order.emplace_back(name); });
+    }
+    gate.set_value();
+    ASSERT_EQ(done.get_future().wait_for(5s), std::future_status::ready);
+    thread.stop();
+    EXPECT_EQ(order, (std::vector<std::string>{"gate", "batch", "a", "b", "batch"}));
+}
+
+TEST(RuntimeThreadTest, InlineTheBatchHandlerFollowsTheOutermostTask) {
+    xgu::RuntimeThread thread;
+    std::vector<std::string> order;
+    thread.setBatchHandler([&] { order.emplace_back("batch"); });
+    ASSERT_TRUE(thread.start(true));
+    thread.post([&] {
+        thread.post([&] { order.emplace_back("inner"); });
+        order.emplace_back("outer");
+    });
+    EXPECT_EQ(order, (std::vector<std::string>{"inner", "outer", "batch"}));
+}
+
+TEST(RuntimeThreadTest, ATaskReplacesOnlyTheOneQueuedRightBeforeIt) {
+    xgu::RuntimeThread thread;
+    ASSERT_TRUE(thread.start(false));
+    std::vector<int> ran;
+    std::promise<void> gate;
+    thread.post([&] { gate.get_future().wait(); });
+    std::this_thread::sleep_for(20ms); // let it take the gate on its own
+    thread.post([&] { ran.push_back(1); }, 7);
+    thread.post([&] { ran.push_back(2); }, 7);
+    thread.post([&] { ran.push_back(3); });
+    thread.post([&] { ran.push_back(4); }, 7);
+    thread.post([&] { ran.push_back(5); }, 8);
+    gate.set_value();
+    thread.stop(); // drains
+    EXPECT_EQ(ran, (std::vector<int>{2, 3, 4, 5}));
+}
+
+TEST(RuntimeThreadTest, AnExceptionEndsTheTaskAndNotTheProcess) {
+    xgu::RuntimeThread thread;
+    ASSERT_TRUE(thread.start(false));
+    std::atomic<bool> ran{false};
+    thread.post([] { throw std::runtime_error("boom"); });
+    thread.post([&] { ran = true; });
+    thread.stop();
+    EXPECT_TRUE(ran);
+}
+
+TEST(RuntimeThreadTest, HasRoomForDeepRecursion) {
+    xgu::RuntimeThread thread;
+    ASSERT_TRUE(thread.start(false));
+    std::atomic<int> result{0};
+    thread.post([&] { result = useStack(2500); }); // 10 MB
+    thread.stop();
+    EXPECT_EQ(result, 2500);
+}
+
+TEST(RuntimeThreadTest, ReportsAStallOnce) {
+    xgu::RuntimeThread thread;
+    std::atomic<int> reports{0};
+    thread.setStallHandler([&](double seconds) {
+        EXPECT_GE(seconds, 0.05);
+        ++reports;
+    }, 50ms);
+    ASSERT_TRUE(thread.start(false));
+    thread.post([] { std::this_thread::sleep_for(5ms); });
+    thread.post([] { std::this_thread::sleep_for(400ms); });
+    thread.stop();
+    EXPECT_EQ(reports, 1);
+}
+
+// --- the whole runtime ---------------------------------------------------------
+
+namespace {
+
+std::mutex g_logMutex;
+std::vector<std::string> g_logs;
+
+void captureLog(void*, int, const char* message) {
+    std::lock_guard lock(g_logMutex);
+    g_logs.emplace_back(message ? message : "");
+}
+
+bool logged(const std::string& needle) {
+    std::lock_guard lock(g_logMutex);
+    for (const std::string& line : g_logs) {
+        if (line.find(needle) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+class ThreadedRuntimeTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        {
+            std::lock_guard lock(g_logMutex);
+            g_logs.clear();
+        }
+        xgu_shutdown(); // an earlier test may have left the single-threaded one
+        xgu_init_desc init{};
+        init.struct_size = sizeof(init);
+        init.log_fn = &captureLog;
+        ASSERT_EQ(xgu_initialize(&init), XGU_OK);
+        xgu_set_log_callback(&captureLog, nullptr);
+        xgu::Runtime::instance().render().setNoDevice();
+    }
+
+    void TearDown() override {
+        xgu_shutdown();
+        xgu_set_log_callback(nullptr, nullptr);
+    }
+
+    static xgu_view_id create(uint32_t size = 64) {
+        xgu_view_desc desc{};
+        desc.struct_size = sizeof(desc);
+        desc.width = size;
+        desc.height = size;
+        desc.device_pixel_ratio = 1.0f;
+        desc.format = XGU_FORMAT_RGBA8;
+        desc.provider = XGU_PROVIDER_CPU;
+        desc.name = "threaded-test";
+        return xgu_view_create(&desc);
+    }
+
+    static xgu_view_id load(const std::string& html) {
+        const xgu_view_id view = create();
+        EXPECT_EQ(xgu_view_load_html(view, html.c_str(), nullptr), XGU_OK);
+        EXPECT_TRUE(waitUntil([&] { return xgu_view_get_state(view) == XGU_STATE_INTERACTIVE; }));
+        return view;
+    }
+
+    // Keeps the runtime thread busy until the returned gate is opened, so what
+    // the test sends next is all waiting when it goes on.
+    static std::promise<void> holdRuntimeThread() {
+        std::promise<void> gate;
+        auto held = std::make_shared<std::promise<void>>();
+        std::future<void> holding = held->get_future();
+        auto opened = std::make_shared<std::future<void>>(gate.get_future());
+        xgu::Runtime::instance().thread().post([opened, held] {
+            held->set_value();
+            opened->wait();
+        });
+        holding.wait();
+        return gate;
+    }
+
+    // Not a lambda in the test: MSVC 14.52 takes one with a gtest macro in it for
+    // a constant expression and gives 0.
+    static uint64_t framesPublished(xgu_view_id view) {
+        xgu_frame_stats stats{};
+        stats.struct_size = sizeof(stats);
+        EXPECT_TRUE(xgu_view_get_stats(view, &stats));
+        return stats.frames_published;
+    }
+
+    static void sendMouse(xgu_view_id view, xgu_input_type type, float x) {
+        xgu_input_event event{};
+        event.struct_size = sizeof(event);
+        event.type = type;
+        event.x = x;
+        event.y = 5.0f;
+        event.button = type == XGU_INPUT_MOUSE_MOVE ? XGU_BUTTON_NONE : XGU_BUTTON_LEFT;
+        ASSERT_EQ(xgu_view_send_input(view, &event), XGU_OK);
+    }
+};
+
+const char* const kEndless = "<script>console.log('looping'); for (;;) {}</script>";
+
+} // namespace
+
+TEST_F(ThreadedRuntimeTest, WaitingMouseMovesBecomeOne) {
+    const xgu_view_id view = load(R"html(<style>html,body{margin:0;height:100%}</style><script>
+      let moves = 0;
+      document.addEventListener('mousemove', function (e) { ++moves; });
+      document.addEventListener('mousedown', function (e) { console.log('down after ' + moves + ' at ' + e.clientX); });
+      document.addEventListener('mouseup', function (e) { console.log('up after ' + moves + ' at ' + e.clientX); });
+    </script>)html");
+
+    std::promise<void> gate = holdRuntimeThread();
+    for (int i = 0; i < 50; ++i) {
+        sendMouse(view, XGU_INPUT_MOUSE_MOVE, static_cast<float>(i));
+    }
+    sendMouse(view, XGU_INPUT_MOUSE_DOWN, 49.0f);
+    sendMouse(view, XGU_INPUT_MOUSE_MOVE, 20.0f);
+    sendMouse(view, XGU_INPUT_MOUSE_UP, 20.0f);
+    gate.set_value();
+    EXPECT_TRUE(waitUntil([] { return logged("up after 2 at 20"); }));
+    EXPECT_TRUE(logged("down after 1 at 49")) << "moves stay on their side of the button";
+}
+
+TEST_F(ThreadedRuntimeTest, WaitingMessagesArePaintedOnce) {
+    const xgu_view_id view = load(R"html(<div id="box" style="width:10px;height:10px;background:#000000"></div><script>
+      const box = document.getElementById('box');
+      Unity.on('colour', function (c) { box.style.backgroundColor = c; });
+      Unity.on('last', function () { console.log('last one'); });
+    </script>)html");
+    // The frame of the load itself is behind us once the thread is held.
+    ASSERT_TRUE(waitUntil([view] { return framesPublished(view) > 0; }));
+    std::promise<void> gate = holdRuntimeThread();
+    const uint64_t before = framesPublished(view);
+    for (const char* colour : {"[\"#ff0000\"]", "[\"#00ff00\"]", "[\"#0000ff\"]", "[\"#ffffff\"]"}) {
+        ASSERT_EQ(xgu_view_send_event(view, "colour", colour), XGU_OK);
+    }
+    ASSERT_EQ(xgu_view_send_event(view, "last", nullptr), XGU_OK);
+    gate.set_value();
+    ASSERT_TRUE(waitUntil([] { return logged("last one"); }));
+    ASSERT_TRUE(waitUntil([&] { return framesPublished(view) > before; }));
+    holdRuntimeThread().set_value(); // and everything after it
+    EXPECT_EQ(framesPublished(view), before + 1);
+}
+
+TEST_F(ThreadedRuntimeTest, ADeeplyNestedPageFitsOnTheStack) {
+    std::string html = "<style>div{padding-left:0.01px}</style>";
+    for (int i = 0; i < 700; ++i) {
+        html += "<div>";
+    }
+    load(html + "deep");
+}
+

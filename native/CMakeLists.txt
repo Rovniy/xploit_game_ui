@@ -281,6 +281,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/CpuProviderTest.cpp
         tests/unit/D3D12ProviderTest.cpp
         tests/unit/IncrementalRenderTest.cpp
+        tests/unit/RuntimeThreadTest.cpp
         tests/unit/DevToolsTest.cpp)
     target_compile_definitions(xgu_tests PRIVATE
         XGU_STATIC

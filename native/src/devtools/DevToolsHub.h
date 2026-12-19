@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -7,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -66,6 +68,11 @@ public:
 
     // Stops the server and releases a runtime thread waiting at a breakpoint.
     void shutdown();
+    // The view is about to be destroyed: if the runtime thread waits at one of
+    // its breakpoints, let it go, or the view never gets to its disposal.
+    void abandonPause(TargetId target);
+    // Any thread. The runtime thread stands still because a developer wants it to.
+    bool waitingAtBreakpoint() const { return waiting_.load(std::memory_order_acquire); }
 
     // --- runtime thread --------------------------------------------------------
     void addTarget(TargetId id, IInspectorTarget* target, std::string title, std::string url);
@@ -82,8 +89,8 @@ public:
     void attachPending(TargetId id);
     void drainAll();
     // The pause loop: waits for work for `id` and handles it. Returns false when
-    // the hub shuts down, which has to end the pause. `done` is re-checked each
-    // time something arrives.
+    // the hub shuts down or the view is going away, which has to end the pause.
+    // `done` is re-checked each time something arrives.
     bool waitAndDrain(TargetId id, const std::function<bool()>& done);
     // True for the single-threaded runtime, whose tick has to call drainAll.
     bool drainsOnTick() const;
@@ -131,6 +138,8 @@ private:
     std::unique_ptr<DevToolsServer> server_;
     uint16_t port_ = 0;
     bool stopping_ = false;
+    std::set<TargetId> abandoned_; // until forgetTarget
+    std::atomic<bool> waiting_{false};
     std::deque<Event> events_;
     std::map<TargetId, Target> targets_;
     std::map<ConnectionId, Connection> connections_;

@@ -10,6 +10,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace xgu {
 
@@ -68,8 +69,13 @@ private:
     Runtime();
     ~Runtime();
 
-    void onTick(double timeSeconds);              // runtime thread
-    void disposeView(std::unique_ptr<View> view); // runtime thread
+    // --- runtime thread ------------------------------------------------------
+    void onTick(double timeSeconds);
+    void disposeView(std::unique_ptr<View> view);
+    // Asks for a frame of this view once the waiting tasks are done, however many
+    // of them ask.
+    void requestPaint(ViewId id);
+    void paintRequested();
 
     // Takes a removed view to the runtime thread, where its isolate lives.
     void scheduleDisposal(std::unique_ptr<View> view);
@@ -78,6 +84,7 @@ private:
     RuntimeInitDesc desc_;
     ViewRegistry views_;
     std::unique_ptr<render::RenderSystem> render_;
+    std::vector<ViewId> toPaint_; // runtime thread only
     std::atomic<int> disposals_{0};
     RuntimeThread thread_;
 };

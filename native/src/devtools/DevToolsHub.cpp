@@ -354,6 +354,7 @@ void DevToolsHub::forgetTarget(TargetId id) {
             it = connections_.erase(it);
         }
         hostConnections_.erase(id);
+        abandoned_.erase(id);
         std::erase_if(events_, [id](const Event& event) { return event.target == id; });
     }
     for (const ConnectionId connection : remote) {
@@ -469,14 +470,23 @@ bool DevToolsHub::waitAndDrain(TargetId id, const std::function<bool()>& done) {
             }
             return false;
         };
-        cv_.wait(lock, [&] { return stopping_ || hasWork() || done(); });
-        if (stopping_) {
+        const auto released = [&] { return stopping_ || abandoned_.contains(id); };
+        waiting_.store(true, std::memory_order_release);
+        cv_.wait(lock, [&] { return released() || hasWork() || done(); });
+        waiting_.store(false, std::memory_order_release);
+        if (released()) {
             return false;
         }
         events = takeEvents(id);
     }
     handle(id, events);
     return true;
+}
+
+void DevToolsHub::abandonPause(TargetId target) {
+    std::lock_guard lock(mutex_);
+    abandoned_.insert(target);
+    cv_.notify_all();
 }
 
 void DevToolsHub::shutdown() {

@@ -7,12 +7,23 @@
 #include "js/v8/V8Runtime.h"
 #include "render/skia/TestFrame.h"
 
+#include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace xgu {
 
 Runtime::Runtime() : render_(std::make_unique<render::RenderSystem>(views_)) {
     thread_.setTickHandler([this](double time) { onTick(time); });
+    thread_.setBatchHandler([this] { paintRequested(); });
+    thread_.setStallHandler([](double seconds) {
+        if (devtools::DevToolsHub::instance().waitingAtBreakpoint()) {
+            return;
+        }
+        XGU_LOG_WARNING("the UI runtime has been busy for %.0f s with one task; every view is frozen until it ends. "
+                        "Is a script looping forever?",
+                        seconds);
+    });
     View::setJavaScriptRuntimeFactory(&js::V8Runtime::create);
 }
 
@@ -32,7 +43,9 @@ bool Runtime::initialize(const RuntimeInitDesc& desc) {
     }
     desc_ = desc;
     render::registerImageCodecs();
-    thread_.start(desc.singleThreaded);
+    if (!thread_.start(desc.singleThreaded)) {
+        return false;
+    }
     // DevTools messages go to the runtime thread; the single-threaded runtime
     // picks them up in tick() instead, never on the server's own thread.
     if (desc.singleThreaded) {
@@ -110,6 +123,27 @@ bool Runtime::hasPendingGarbage() const {
     return disposals_.load(std::memory_order_acquire) > 0 || render_->hasGarbage();
 }
 
+void Runtime::requestPaint(ViewId id) {
+    if (std::find(toPaint_.begin(), toPaint_.end(), id) == toPaint_.end()) {
+        toPaint_.push_back(id);
+    }
+}
+
+void Runtime::paintRequested() {
+    const std::vector<ViewId> ids = std::exchange(toPaint_, {});
+    for (const ViewId id : ids) {
+        View* view = views_.resolve(id);
+        if (!view) {
+            continue;
+        }
+        if (view->updateAndPaint()) {
+            // The software provider rasterises right here; GPU providers wait for
+            // the host's render event.
+            render_->paintIfCpu(*view);
+        }
+    }
+}
+
 bool Runtime::executeJavaScript(ViewId id, std::string source, std::string origin) {
     if (!views_.resolve(id)) {
         return false;
@@ -177,33 +211,29 @@ bool Runtime::repaintView(ViewId id) {
     if (!views_.resolve(id)) {
         return false;
     }
-    thread_.post([this, id] {
-        if (View* view = views_.resolve(id)) {
-            if (view->updateAndPaint()) {
-                // GPU providers wait for the host's render event; the software
-                // provider rasterises right here.
-                render_->paintIfCpu(*view);
-            }
-        }
-    });
+    thread_.post([this, id] { requestPaint(id); });
     return true;
 }
 
 bool Runtime::sendInput(ViewId id, input::InputEvent event) {
-    if (!views_.resolve(id)) {
+    View* target = views_.resolve(id);
+    if (!target) {
         return false;
     }
-    thread_.post([this, id, event = std::move(event)] {
-        View* view = views_.resolve(id);
-        if (!view || !view->sendInput(event)) {
-            return;
-        }
-        // Hover, focus and the page's own listeners can all change what is on
-        // screen, so paint right away instead of waiting for the next tick.
-        if (view->updateAndPaint()) {
-            render_->paintIfCpu(*view);
-        }
-    });
+    if (target->paused()) {
+        return true; // nobody sees the page, so nobody can have meant it
+    }
+    const uint64_t replaceKey = event.type == input::InputEventType::MouseMove ? id : 0;
+    thread_.post(
+        [this, id, event = std::move(event)] {
+            View* view = views_.resolve(id);
+            // Hover, focus and the page's own listeners can all change what is on
+            // screen, so paint with this batch instead of waiting for the next tick.
+            if (view && view->sendInput(event)) {
+                requestPaint(id);
+            }
+        },
+        replaceKey);
     return true;
 }
 
@@ -224,9 +254,7 @@ bool Runtime::sendEvent(ViewId id, std::string name, std::string json) {
     thread_.post([this, id] {
         if (View* target = views_.resolve(id)) {
             target->pumpBridge();
-            if (target->updateAndPaint()) {
-                render_->paintIfCpu(*target);
-            }
+            requestPaint(id);
         }
     });
     return true;
@@ -248,9 +276,7 @@ bool Runtime::reply(ViewId id, uint64_t callId, bool ok, std::string json) {
     thread_.post([this, id] {
         if (View* target = views_.resolve(id)) {
             target->pumpBridge();
-            if (target->updateAndPaint()) {
-                render_->paintIfCpu(*target);
-            }
+            requestPaint(id);
         }
     });
     return true;
@@ -271,11 +297,8 @@ bool Runtime::setFocus(ViewId id, std::string elementId) {
             return;
         }
         dom::Element* element = elementId.empty() ? nullptr : view->documentOrNull()->getElementById(elementId);
-        if (!view->inputRouter()->setFocus(element)) {
-            return;
-        }
-        if (view->updateAndPaint()) {
-            render_->paintIfCpu(*view);
+        if (view->inputRouter()->setFocus(element)) {
+            requestPaint(id);
         }
     });
     return true;
@@ -305,9 +328,7 @@ void Runtime::onTick(double timeSeconds) {
         }
         // Repaint when the document changed since the last frame. Style and
         // layout decide that by looking at the dirty bits they were given.
-        if (view->updateAndPaint()) {
-            render_->paintIfCpu(*view);
-        }
+        requestPaint(id);
     }
 }
 
