@@ -372,10 +372,40 @@ namespace Xploit.GameUI
         // exception is remembered and the caller gets the answer that keeps the
         // earlier behaviour.
 
+        public enum LoadStatus
+        {
+            /// <summary>The DLL cannot tell.</summary>
+            Unknown = -1,
+            /// <summary>Nothing has been asked for yet.</summary>
+            None = 0,
+            /// <summary>The newest request waits for the runtime thread; the state is still the previous document's.</summary>
+            Queued = 1,
+            /// <summary>The newest request is being loaded or is the current document.</summary>
+            Current = 2,
+            /// <summary>The newest request failed; the previous document is still there.</summary>
+            Failed = 3,
+        }
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        static extern int xgu_view_load_status(ulong view);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        static extern int xgu_view_js_available(ulong view);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        static extern int xgu_view_is_text_input_focused(ulong view);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        static extern int xgu_view_hit_test(ulong view, float x, float y);
+
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         static extern int xgu_has_pending_garbage();
 
         static bool s_noPendingGarbage;
+        static bool s_noLoadStatus;
+        static bool s_noJsAvailable;
+        static bool s_noTextInputFocused;
+        static bool s_noHitTest;
 
         /// <summary>Whether textures of closed or resized views wait for a GC event to be freed.</summary>
         public static bool HasPendingGarbage()
@@ -392,6 +422,80 @@ namespace Xploit.GameUI
             {
                 s_noPendingGarbage = true;
                 return false;
+            }
+        }
+
+        public static LoadStatus GetLoadStatus(ulong view)
+        {
+            if (s_noLoadStatus)
+            {
+                return LoadStatus.Unknown;
+            }
+            try
+            {
+                return (LoadStatus)xgu_view_load_status(view);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                s_noLoadStatus = true;
+                return LoadStatus.Unknown;
+            }
+        }
+
+        /// <summary>False once the view's JavaScript runtime failed to start.</summary>
+        public static bool IsJavaScriptAvailable(ulong view)
+        {
+            if (s_noJsAvailable)
+            {
+                return true;
+            }
+            try
+            {
+                return xgu_view_js_available(view) != 0;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                s_noJsAvailable = true;
+                return true;
+            }
+        }
+
+        public static bool IsTextInputFocused(ulong view)
+        {
+            if (s_noTextInputFocused || view == InvalidView)
+            {
+                return false;
+            }
+            try
+            {
+                return xgu_view_is_text_input_focused(view) != 0;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                s_noTextInputFocused = true;
+                return false;
+            }
+        }
+
+        /// <summary>Whether the page has something at this point, in CSS pixels. An older DLL: everywhere.</summary>
+        public static bool HitTest(ulong view, float x, float y)
+        {
+            if (view == InvalidView)
+            {
+                return false;
+            }
+            if (s_noHitTest)
+            {
+                return true;
+            }
+            try
+            {
+                return xgu_view_hit_test(view, x, y) != 0;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                s_noHitTest = true;
+                return true;
             }
         }
 

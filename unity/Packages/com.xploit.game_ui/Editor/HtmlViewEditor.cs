@@ -19,6 +19,7 @@ namespace Xploit.GameUI.Editor
         SerializedProperty m_size;
         SerializedProperty m_sizeFromRectTransform;
         SerializedProperty m_devicePixelRatio;
+        SerializedProperty m_scaleWithCanvas;
         SerializedProperty m_targetImage;
         SerializedProperty m_drawTestFrameOnEnable;
         SerializedProperty m_documentPath;
@@ -37,6 +38,7 @@ namespace Xploit.GameUI.Editor
             m_size = serializedObject.FindProperty("m_size");
             m_sizeFromRectTransform = serializedObject.FindProperty("m_sizeFromRectTransform");
             m_devicePixelRatio = serializedObject.FindProperty("m_devicePixelRatio");
+            m_scaleWithCanvas = serializedObject.FindProperty("m_scaleWithCanvas");
             m_targetImage = serializedObject.FindProperty("m_targetImage");
             m_drawTestFrameOnEnable = serializedObject.FindProperty("m_drawTestFrameOnEnable");
             m_documentPath = serializedObject.FindProperty("m_documentPath");
@@ -81,6 +83,7 @@ namespace Xploit.GameUI.Editor
                 EditorGUILayout.PropertyField(m_size, new GUIContent("Size (device px)"));
             }
             EditorGUILayout.PropertyField(m_devicePixelRatio, new GUIContent("Device Pixel Ratio"));
+            EditorGUILayout.PropertyField(m_scaleWithCanvas, new GUIContent("Scale With Canvas"));
             EditorGUILayout.PropertyField(m_targetImage, new GUIContent("Target Image"));
             EditorGUILayout.PropertyField(m_targetRenderer, new GUIContent("Target Renderer"));
             if (m_targetRenderer.objectReferenceValue != null || ((HtmlView)target).GetComponent<Renderer>() != null)
@@ -164,7 +167,7 @@ namespace Xploit.GameUI.Editor
             }
 
             if (view.GetComponent<WebInput>() != null && EventSystem.current == null &&
-                Object.FindFirstObjectByType<EventSystem>() == null)
+                Object.FindAnyObjectByType<EventSystem>() == null)
             {
                 EditorGUILayout.HelpBox(
                     "Web Input needs an EventSystem in the scene to receive pointer events.", MessageType.Warning);
@@ -216,7 +219,7 @@ namespace Xploit.GameUI.Editor
                     "Pointer events reach the GameObject with the collider. Keep the Target Renderer, the " +
                     "Collider and Web Input on the same GameObject as the Html View.", MessageType.Warning);
             }
-            if (Object.FindFirstObjectByType<PhysicsRaycaster>() == null)
+            if (Object.FindAnyObjectByType<PhysicsRaycaster>() == null)
             {
                 EditorGUILayout.HelpBox(
                     "Web Input on a mesh needs a PhysicsRaycaster on the camera, otherwise the EventSystem " +

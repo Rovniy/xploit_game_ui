@@ -240,8 +240,8 @@ namespace Xploit.GameUI.Tests
             yield return Settle();
 
             // Click the button the way the host would.
-            view.SendInput(WebInputEvent.Mouse(WebInputType.MouseDown, new Vector2(24f, 28f)));
-            view.SendInput(WebInputEvent.Mouse(WebInputType.MouseUp, new Vector2(24f, 28f)));
+            view.SendInput(WebInputEvent.Mouse(WebInputType.MouseDown, new Vector2(24f, 20f)));
+            view.SendInput(WebInputEvent.Mouse(WebInputType.MouseUp, new Vector2(24f, 20f)));
             yield return Settle();
 
             Assert.IsTrue(played, "the click never reached C#");

@@ -217,12 +217,21 @@ namespace Xploit.GameUI
             for (int i = 0; i < m_views.Count; i++)
             {
                 var view = m_views[i];
-                if (view != null && view.isActiveAndEnabled)
+                if (view == null || !view.isActiveAndEnabled)
+                {
+                    continue;
+                }
+                try
                 {
                     view.Tick();
                     // Bridge messages run here so page handlers and Unity.call
                     // implementations always see the main thread.
                     view.PumpMessages();
+                }
+                catch (Exception error)
+                {
+                    // Whatever went wrong in one view, the others still get their frame.
+                    Debug.LogException(error, view);
                 }
             }
             // One event right after a view closed comes too early: the GPU still uses
@@ -255,7 +264,7 @@ namespace Xploit.GameUI
                 }
                 s_recentLogs.Add(message);
                 message.View?.RaiseLog(message);
-                Log?.Invoke(message);
+                RaiseLog(message);
                 if (SuppressConsoleOutput)
                 {
                     continue;
@@ -277,6 +286,19 @@ namespace Xploit.GameUI
             if (dropped > 0)
             {
                 Debug.LogWarning($"[xploit_game_ui] {dropped} log message(s) dropped (queue overflow)");
+            }
+        }
+
+        // A handler that throws must not cost the rest of the messages, nor the frame.
+        static void RaiseLog(in WebLogMessage message)
+        {
+            try
+            {
+                Log?.Invoke(message);
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error);
             }
         }
 

@@ -7,9 +7,13 @@ using UnityEngine.UI;
 namespace Xploit.GameUI
 {
     /// <summary>
-    /// One HTML document rendered to a texture. Stage 1 exposes the texture and
-    /// the built-in test frame; Load/ExecuteJS/Send/On/RegisterFunction arrive
-    /// with their stages (3, 2, 7, 7, 7).
+    /// One HTML document rendered to a texture, shown by a RawImage or on a mesh.
+    ///
+    /// Disabling the component destroys the native view, and enabling it again
+    /// loads the same document from the start: the page's own state is gone, the
+    /// handlers registered here stay. Push the game's state from
+    /// <see cref="JsReady"/>, which is raised for every load, and the page is
+    /// right after each of them.
     /// </summary>
     [AddComponentMenu("Xploit/Game UI/Html View")]
     [DisallowMultipleComponent]
@@ -27,6 +31,10 @@ namespace Xploit.GameUI
         [Tooltip("CSS px → device px scale.")]
         [SerializeField] float m_devicePixelRatio = 1f;
 
+        [Tooltip("Multiply the ratio by the Canvas scale factor: one CSS px is then one canvas unit, and the page " +
+                 "follows the CanvasScaler like the rest of the UI.")]
+        [SerializeField] bool m_scaleWithCanvas;
+
         [Tooltip("RawImage that displays the view texture (optional; defaults to a RawImage on this GameObject).")]
         [SerializeField] RawImage m_targetImage;
 
@@ -42,13 +50,12 @@ namespace Xploit.GameUI
                  "(_MainTex for most shaders, _BaseMap for URP).")]
         [SerializeField] string m_rendererTextureProperty = "_MainTex";
 
-        [Tooltip("Stage 1: paint the built-in Skia test frame right after the view is created.")]
-        [SerializeField] bool m_drawTestFrameOnEnable = true;
+        [Tooltip("Paint the built-in test frame while the view has no document, to check that rendering works.")]
+        [SerializeField] bool m_drawTestFrameOnEnable;
 
         [Tooltip("Document to load on enable, relative to StreamingAssets (for example UI/MainMenu/index.html).")]
         [SerializeField] string m_documentPath = "";
 
-        string m_loadedPath;
         ulong m_handle = Native.InvalidView;
         WebTexture m_webTexture;
         Material m_material;
@@ -59,6 +66,9 @@ namespace Xploit.GameUI
         bool m_replacedMaterial;
         Vector2 m_lastWorldPoint;
         Vector2Int m_currentSize;
+        float m_currentRatio = 1f;
+        Texture m_placeholder;
+        double m_nextRecovery;
         HtmlViewManager m_manager;
 
         /// <summary>Texture with the rendered UI (premultiplied alpha, sRGB). Null until the first frame.</summary>
@@ -81,7 +91,7 @@ namespace Xploit.GameUI
                 m_size = value;
                 if (!m_sizeFromRectTransform)
                 {
-                    ApplySize(value);
+                    UpdateSurface();
                 }
             }
         }
@@ -92,16 +102,40 @@ namespace Xploit.GameUI
             set => m_sizeFromRectTransform = value;
         }
 
+        /// <summary>CSS px to device px scale. A change takes effect with the next frame.</summary>
         public float DevicePixelRatio
         {
             get => m_devicePixelRatio;
             set => m_devicePixelRatio = Mathf.Max(0.1f, value);
         }
 
+        /// <summary>
+        /// Multiplies <see cref="DevicePixelRatio"/> by the Canvas scale factor, so
+        /// that one CSS px is one canvas unit and the page follows the
+        /// CanvasScaler. Off, the page is laid out in screen pixels.
+        /// </summary>
+        public bool ScaleWithCanvas
+        {
+            get => m_scaleWithCanvas;
+            set => m_scaleWithCanvas = value;
+        }
+
         public RawImage TargetImage
         {
             get => m_targetImage;
-            set => m_targetImage = value;
+            set
+            {
+                if (m_targetImage == value)
+                {
+                    return;
+                }
+                ClearImage();
+                m_targetImage = value;
+                if (IsCreated)
+                {
+                    PrepareImage();
+                }
+            }
         }
 
         /// <summary>
@@ -144,6 +178,7 @@ namespace Xploit.GameUI
             }
         }
 
+        /// <summary>Paints the built-in test frame while the view has no document. Off by default.</summary>
         public bool DrawTestFrameOnEnable
         {
             get => m_drawTestFrameOnEnable;
@@ -178,14 +213,7 @@ namespace Xploit.GameUI
             }
             CreateNativeView();
             m_manager.Register(this);
-            if (m_drawTestFrameOnEnable && IsCreated)
-            {
-                DrawTestFrame();
-            }
-            if (!string.IsNullOrEmpty(m_documentPath) && IsCreated)
-            {
-                Load(m_documentPath);
-            }
+            OpenRememberedDocument();
         }
 
         void OnDisable()
@@ -203,7 +231,8 @@ namespace Xploit.GameUI
 
         void CreateNativeView()
         {
-            var size = ResolveSize();
+            m_scale = Vector2.zero; // no scale to compare with yet
+            ResolveSurface(out var size, out var ratio);
             var provider = HtmlViewManager.Provider;
             if (provider == RenderProvider.D3D12External && QualitySettings.activeColorSpace == ColorSpace.Linear)
             {
@@ -215,7 +244,7 @@ namespace Xploit.GameUI
                 struct_size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Native.ViewDesc>(),
                 width = (uint)Mathf.Max(1, size.x),
                 height = (uint)Mathf.Max(1, size.y),
-                device_pixel_ratio = m_devicePixelRatio,
+                device_pixel_ratio = ratio,
                 format = format,
                 provider = provider == RenderProvider.D3D12Copy ? provider : RenderProvider.Auto,
                 ui_root = Native.Utf8(Application.streamingAssetsPath),
@@ -237,8 +266,10 @@ namespace Xploit.GameUI
             }
             Provider = provider == RenderProvider.None ? RenderProvider.Cpu : provider;
             m_currentSize = size;
+            m_currentRatio = ratio;
             m_webTexture = new WebTexture(m_handle, Provider, format);
             EnsureMaterial();
+            PrepareImage();
             if (EnableDebug)
             {
                 Debug.Log($"[xploit_game_ui] view \"{name}\" created: {size.x}x{size.y}, provider {Provider}");
@@ -247,10 +278,7 @@ namespace Xploit.GameUI
 
         internal void ReleaseNativeView()
         {
-            if (m_targetImage != null)
-            {
-                m_targetImage.texture = null;
-            }
+            ClearImage();
             ClearRenderer();
             WebDevTools.CancelFor(m_handle);
             m_webTexture?.Dispose();
@@ -270,37 +298,99 @@ namespace Xploit.GameUI
             {
                 return;
             }
-            var size = ResolveSize();
-            if (size != m_currentSize && size.x > 0 && size.y > 0)
-            {
-                ApplySize(size);
-            }
+            UpdateSurface();
             if (Native.xgu_view_has_pending_frame(m_handle))
             {
                 m_manager.IssuePaint(m_handle);
             }
             ReportStateChanges();
+            if (!IsCreated)
+            {
+                return; // a handler disabled or destroyed this view
+            }
             var status = Native.xgu_view_status(m_handle);
             if ((status & Native.ViewStatus.DeviceLost) != 0)
             {
-                Debug.LogWarning($"[xploit_game_ui] view \"{name}\": graphics device lost, recreating");
-                ReleaseNativeView();
-                CreateNativeView();
-                if (m_drawTestFrameOnEnable)
-                {
-                    DrawTestFrame();
-                }
+                RecoverFromDeviceLoss();
                 return;
             }
             m_webTexture.Update();
-            if (m_targetImage != null && m_targetImage.texture != m_webTexture.Texture)
+            var texture = m_webTexture.Texture;
+            if (texture == null)
             {
-                m_targetImage.texture = m_webTexture.Texture;
+                return; // no frame yet: whatever is shown now stays
+            }
+            if (m_targetImage != null && m_targetImage.texture != texture)
+            {
+                m_targetImage.texture = texture;
                 m_targetImage.material = m_material;
             }
-            if (m_targetRenderer != null && m_rendererTexture != m_webTexture.Texture)
+            if (m_targetRenderer != null && m_rendererTexture != texture)
             {
-                ApplyRenderer(m_webTexture.Texture);
+                ApplyRenderer(texture);
+            }
+        }
+
+        void RecoverFromDeviceLoss()
+        {
+            // The device may stay lost for a while, and a new view with its whole
+            // document every frame would not bring it back sooner.
+            if (Time.unscaledTimeAsDouble < m_nextRecovery)
+            {
+                return;
+            }
+            m_nextRecovery = Time.unscaledTimeAsDouble + 1.0;
+            Debug.LogWarning($"[xploit_game_ui] view \"{name}\": graphics device lost, recreating");
+            ReleaseNativeView();
+            CreateNativeView();
+            OpenRememberedDocument();
+        }
+
+        // ---- the RawImage --------------------------------------------------
+
+        static Texture2D s_blank;
+
+        // A RawImage without a texture draws a white rectangle, so one that is
+        // waiting for its first frame, or whose view is gone, gets a transparent one.
+        static Texture2D Blank
+        {
+            get
+            {
+                if (s_blank == null)
+                {
+                    s_blank = new Texture2D(1, 1, TextureFormat.RGBA32, false)
+                    {
+                        name = "xploit_game_ui blank",
+                        hideFlags = HideFlags.HideAndDontSave,
+                    };
+                    s_blank.SetPixel(0, 0, Color.clear);
+                    s_blank.Apply(false, false);
+                }
+                return s_blank;
+            }
+        }
+
+        void PrepareImage()
+        {
+            if (m_targetImage == null)
+            {
+                return;
+            }
+            // A texture of the author's own is a loading picture: it stays until the
+            // first frame and comes back when the view goes.
+            m_placeholder = m_targetImage.texture;
+            if (m_placeholder == null)
+            {
+                m_targetImage.texture = Blank;
+            }
+        }
+
+        void ClearImage()
+        {
+            var texture = m_webTexture?.Texture;
+            if (m_targetImage != null && texture != null && m_targetImage.texture == texture)
+            {
+                m_targetImage.texture = m_placeholder != null ? m_placeholder : Blank;
             }
         }
 
@@ -351,37 +441,91 @@ namespace Xploit.GameUI
             m_rendererTexture = null;
         }
 
-        Vector2Int ResolveSize()
+        // Texture size and pixel ratio the view should have now.
+        void ResolveSurface(out Vector2Int size, out float ratio)
         {
-            if (m_sizeFromRectTransform)
+            size = m_size;
+            ratio = Mathf.Max(0.1f, m_devicePixelRatio);
+            var rt = m_targetImage != null ? m_targetImage.rectTransform : transform as RectTransform;
+            if (rt == null || (!m_sizeFromRectTransform && !m_scaleWithCanvas))
             {
-                var rt = m_targetImage != null ? m_targetImage.rectTransform : transform as RectTransform;
-                if (rt != null)
-                {
-                    var rect = rt.rect;
-                    var scale = rt.lossyScale;
-                    var canvas = rt.GetComponentInParent<Canvas>();
-                    float pixelScale = canvas != null ? canvas.scaleFactor : 1f;
-                    int w = Mathf.RoundToInt(rect.width * Mathf.Abs(scale.x) * pixelScale / Mathf.Max(0.0001f, canvas != null ? canvas.transform.lossyScale.x : 1f));
-                    int h = Mathf.RoundToInt(rect.height * Mathf.Abs(scale.y) * pixelScale / Mathf.Max(0.0001f, canvas != null ? canvas.transform.lossyScale.y : 1f));
-                    if (w > 0 && h > 0)
-                    {
-                        return new Vector2Int(w, h);
-                    }
-                }
+                return;
             }
-            return m_size;
+            var canvas = rt.GetComponentInParent<Canvas>();
+            float pixelScale = canvas != null ? canvas.scaleFactor : 1f;
+            if (m_scaleWithCanvas && pixelScale > 0f)
+            {
+                ratio *= pixelScale;
+            }
+            if (!m_sizeFromRectTransform)
+            {
+                return;
+            }
+            var rect = rt.rect;
+            var canvasScale = canvas != null ? canvas.transform.lossyScale : Vector3.one;
+            var own = rt.lossyScale;
+            var scale = SettledScale(new Vector2(
+                Mathf.Abs(own.x) / Mathf.Max(0.0001f, canvasScale.x),
+                Mathf.Abs(own.y) / Mathf.Max(0.0001f, canvasScale.y)));
+            int w = Mathf.RoundToInt(rect.width * scale.x * pixelScale);
+            int h = Mathf.RoundToInt(rect.height * scale.y * pixelScale);
+            if (w > 0 && h > 0)
+            {
+                size = new Vector2Int(w, h);
+            }
+            else if (IsCreated)
+            {
+                size = m_currentSize; // collapsed for now: keep what there is
+            }
         }
 
-        void ApplySize(Vector2Int size)
+        const double ScaleSettleSeconds = 0.2;
+        Vector2 m_scale;
+        Vector2 m_lastScale;
+        double m_scaleChangedAt;
+
+        // A window that pops in by animating its scale would otherwise get a new
+        // texture and a new page layout on every frame of the animation. The old
+        // texture is stretched instead, and the size follows once the scale rests.
+        Vector2 SettledScale(Vector2 scale)
         {
-            if (!IsCreated || size.x <= 0 || size.y <= 0)
+            if (m_scale == Vector2.zero)
+            {
+                // A new view. A very small scale is the first frame of such an
+                // animation far more often than the size that is wanted.
+                m_scale = scale.x < 0.5f || scale.y < 0.5f ? Vector2.one : scale;
+                m_lastScale = scale;
+                m_scaleChangedAt = Time.unscaledTimeAsDouble;
+                return m_scale;
+            }
+            if (scale != m_lastScale)
+            {
+                m_lastScale = scale;
+                m_scaleChangedAt = Time.unscaledTimeAsDouble;
+            }
+            else if (scale != m_scale && scale.x > 0f && scale.y > 0f &&
+                     Time.unscaledTimeAsDouble - m_scaleChangedAt >= ScaleSettleSeconds)
+            {
+                m_scale = scale;
+            }
+            return m_scale;
+        }
+
+        void UpdateSurface()
+        {
+            if (!IsCreated)
+            {
+                return;
+            }
+            ResolveSurface(out var size, out var ratio);
+            if (size.x <= 0 || size.y <= 0 || (size == m_currentSize && ratio == m_currentRatio))
             {
                 return;
             }
             m_currentSize = size;
-            Native.xgu_view_resize(m_handle, (uint)size.x, (uint)size.y, m_devicePixelRatio);
-            if (m_drawTestFrameOnEnable)
+            m_currentRatio = ratio;
+            Native.xgu_view_resize(m_handle, (uint)size.x, (uint)size.y, ratio);
+            if (m_drawTestFrameOnEnable && m_source.IsEmpty)
             {
                 DrawTestFrame();
             }
@@ -432,9 +576,9 @@ namespace Xploit.GameUI
             }
         }
 
-        // ---- Stage 1 API ---------------------------------------------------
+        // ---- test frame ----------------------------------------------------
 
-        /// <summary>Stage 1 spike: paints the built-in Skia test frame (rounded panel, image, text).</summary>
+        /// <summary>Paints the built-in Skia test frame (rounded panel, image, text).</summary>
         public void DrawTestFrame()
         {
             if (!IsCreated)
@@ -537,7 +681,7 @@ namespace Xploit.GameUI
             }
             // Local point is centred with y up; the view is top-left with y down.
             var normalized = new Vector2((local.x - rect.rect.x) / size.x, 1f - (local.y - rect.rect.y) / size.y);
-            viewPoint = new Vector2(normalized.x * m_currentSize.x, normalized.y * m_currentSize.y) / DevicePixelRatio;
+            viewPoint = new Vector2(normalized.x * m_currentSize.x, normalized.y * m_currentSize.y) / m_currentRatio;
             return normalized.x >= 0f && normalized.x <= 1f && normalized.y >= 0f && normalized.y <= 1f;
         }
 
@@ -578,71 +722,186 @@ namespace Xploit.GameUI
                 uv = new Vector2(local.x + 0.5f, local.y + 0.5f);
             }
             // UV has v up; the view is top-left with y down.
-            viewPoint = new Vector2(uv.x * m_currentSize.x, (1f - uv.y) * m_currentSize.y) / DevicePixelRatio;
+            viewPoint = new Vector2(uv.x * m_currentSize.x, (1f - uv.y) * m_currentSize.y) / m_currentRatio;
             m_lastWorldPoint = viewPoint;
             return uv.x >= 0f && uv.x <= 1f && uv.y >= 0f && uv.y <= 1f;
         }
 
-        // ---- public API (implemented in later stages) ----------------------
+        // ---- documents -----------------------------------------------------
+
+        // Where a document came from. Kept for as long as the component lives, so
+        // that a view the game disabled, or whose graphics device was lost, comes
+        // back with the same one.
+        readonly struct DocumentSource
+        {
+            public readonly string Path;
+            public readonly string Html;
+            public readonly string BasePath;
+
+            public DocumentSource(string path, string html, string basePath)
+            {
+                Path = path;
+                Html = html;
+                BasePath = basePath;
+            }
+
+            public bool IsEmpty => Path == null && Html == null;
+        }
+
+        DocumentSource m_source;
+        DocumentSource m_previousSource;
+        string m_documentPathSeen;
+        bool m_awaitingLoad;
+        int m_loadFrame;
+        int m_loadCount;
+        int m_stageBeforeLoad;
+        string m_loadFailure;
 
         /// <summary>
         /// Loads an HTML document. The path is relative to StreamingAssets, for
         /// example "UI/MainMenu/index.html". Parsing and script execution happen
-        /// on the native runtime thread; watch <see cref="State"/> for progress.
+        /// on the native runtime thread; <see cref="JsReady"/> or
+        /// <see cref="LoadFailed"/> tells how it went. A document that cannot be
+        /// loaded leaves the current one in place.
         /// References that would leave StreamingAssets are refused.
+        ///
+        /// The view remembers the document: while the component is disabled this
+        /// only notes it, and enabling the component loads it.
         /// </summary>
         public void Load(string path)
         {
-            if (!IsCreated)
-            {
-                Debug.LogWarning($"[xploit_game_ui] Load on a view that is not created (\"{name}\")");
-                return;
-            }
             if (string.IsNullOrEmpty(path))
             {
                 Debug.LogError("[xploit_game_ui] Load: the path is empty");
                 return;
             }
-            m_loadedPath = path;
-            m_reportedStage = 0;
-            var status = Native.xgu_view_load(m_handle, path);
-            if (status != Native.Status.Ok)
-            {
-                Debug.LogError($"[xploit_game_ui] Load(\"{path}\") failed: {status}");
-            }
+            Open(new DocumentSource(path, null, null), false);
         }
 
-        /// <summary>Loads HTML held in memory. <paramref name="basePath"/> anchors relative references.</summary>
+        /// <summary>
+        /// Loads HTML held in memory. <paramref name="basePath"/> anchors relative
+        /// references. Remembered like the path given to <see cref="Load"/>.
+        /// </summary>
         public void LoadHtml(string html, string basePath = null)
         {
-            if (!IsCreated || html == null)
+            if (html == null)
             {
                 return;
             }
-            m_loadedPath = null;
-            var status = Native.xgu_view_load_html(m_handle, html, basePath ?? string.Empty);
-            if (status != Native.Status.Ok)
-            {
-                Debug.LogError($"[xploit_game_ui] LoadHtml failed: {status}");
-            }
+            Open(new DocumentSource(null, html, basePath ?? string.Empty), false);
         }
 
-        /// <summary>Re-reads the document passed to <see cref="Load"/>, with a fresh JavaScript isolate.</summary>
+        /// <summary>
+        /// Loads the current document again, with a fresh JavaScript isolate. A
+        /// document given to <see cref="Load"/> is read from disk again.
+        /// </summary>
         public void Reload()
         {
             if (!IsCreated)
             {
                 return;
             }
-            var status = Native.xgu_view_reload(m_handle);
-            if (status != Native.Status.Ok)
+            if (!m_source.IsEmpty)
             {
-                Debug.LogError($"[xploit_game_ui] Reload failed: {status}");
+                Open(m_source, true);
+            }
+            else if (!string.IsNullOrEmpty(m_documentPath))
+            {
+                Load(m_documentPath);
             }
         }
 
-        /// <summary>Document passed to <see cref="Load"/>, or null.</summary>
-        public string LoadedPath => m_loadedPath;
+        /// <summary>Path of the current document, or null when it came from memory or there is none.</summary>
+        public string LoadedPath => m_source.Path;
+
+        void OpenRememberedDocument()
+        {
+            if (!IsCreated)
+            {
+                return;
+            }
+            var source = m_source;
+            // DocumentPath was changed after the last load, so it is the newer wish.
+            if (source.IsEmpty || (m_documentPathSeen ?? string.Empty) != (m_documentPath ?? string.Empty))
+            {
+                source = new DocumentSource(string.IsNullOrEmpty(m_documentPath) ? null : m_documentPath, null, null);
+            }
+            m_source = default;
+            m_reportedStage = 0;
+            m_awaitingLoad = false;
+            if (!source.IsEmpty)
+            {
+                Open(source, false);
+            }
+            else if (m_drawTestFrameOnEnable)
+            {
+                DrawTestFrame();
+            }
+        }
+
+        void Open(DocumentSource source, bool reload)
+        {
+            m_documentPathSeen = m_documentPath;
+            if (!IsCreated)
+            {
+                m_source = source;
+                return;
+            }
+            m_loadFailure = null;
+            if (source.Path != null && IsMissing(source.Path))
+            {
+                // The runtime would find out too, but only on its own thread. Nothing
+                // has been touched yet, so the current document simply stays.
+                m_loadFailure = $"cannot read \"{source.Path}\" in StreamingAssets";
+                Debug.LogError($"[xploit_game_ui] view \"{name}\": {m_loadFailure}", this);
+                return;
+            }
+            Native.Status status;
+            if (source.Html != null)
+            {
+                status = Native.xgu_view_load_html(m_handle, source.Html, source.BasePath);
+            }
+            else
+            {
+                status = reload
+                    ? Native.xgu_view_reload(m_handle)
+                    : Native.xgu_view_load(m_handle, source.Path);
+            }
+            if (status != Native.Status.Ok)
+            {
+                m_loadFailure = $"the runtime refused the document ({status})";
+                Debug.LogError($"[xploit_game_ui] view \"{name}\": {m_loadFailure}", this);
+                return;
+            }
+            m_previousSource = m_source;
+            m_stageBeforeLoad = m_reportedStage;
+            m_source = source;
+            m_reportedStage = 0;
+            m_awaitingLoad = true;
+            m_loadFrame = Time.frameCount;
+            m_loadCount++;
+        }
+
+        // Only what is certainly not there. The runtime drops a query and a fragment
+        // and decodes %-escapes, so both readings of the path count.
+        static bool IsMissing(string path)
+        {
+            try
+            {
+                var root = Application.streamingAssetsPath;
+                if (System.IO.File.Exists(System.IO.Path.Combine(root, path)))
+                {
+                    return false;
+                }
+                var end = path.IndexOfAny(new[] { '?', '#' });
+                var plain = Uri.UnescapeDataString(end >= 0 ? path.Substring(0, end) : path);
+                return !System.IO.File.Exists(System.IO.Path.Combine(root, plain));
+            }
+            catch (ArgumentException)
+            {
+                return false; // not a path at all: the runtime says what is wrong with it
+            }
+        }
 
         /// <summary>
         /// Compiles and runs JavaScript in this view's isolate (on the native runtime thread).
@@ -729,16 +988,28 @@ namespace Xploit.GameUI
         public ViewState State => IsCreated ? Native.xgu_view_get_state(m_handle) : ViewState.Destroyed;
 
         /// <summary>
-        /// Raised once the document is parsed and the DOM can be queried, before
-        /// its scripts have run.
+        /// Raised once the document is parsed and the DOM can be queried. This and
+        /// the two events below come for every load: the first one, another
+        /// document, a reload, and the view being enabled again.
         /// </summary>
         public event Action<HtmlView> DomReady;
 
-        /// <summary>Raised once the document's scripts have run.</summary>
+        /// <summary>
+        /// Raised once the document's scripts have run, which is the moment to send
+        /// the page its state. When JavaScript could not be started neither this nor
+        /// <see cref="Interactive"/> is raised; the Console says why.
+        /// </summary>
         public event Action<HtmlView> JsReady;
 
         /// <summary>Raised once a frame has been painted and the view accepts input.</summary>
         public event Action<HtmlView> Interactive;
+
+        /// <summary>
+        /// Raised when a document could not be loaded, with the reason. The document
+        /// that was there before is still there, and none of the events above are
+        /// raised for the failed one.
+        /// </summary>
+        public event Action<HtmlView, string> LoadFailed;
 
         /// <summary>
         /// Raised for every runtime message this view's document produced:
@@ -766,6 +1037,17 @@ namespace Xploit.GameUI
         // Turns the native state into the events above. Called once a frame.
         void ReportStateChanges()
         {
+            if (m_loadFailure != null)
+            {
+                // Here rather than inside Load, so that a game may subscribe after it.
+                var reason = m_loadFailure;
+                m_loadFailure = null;
+                RaiseLoadFailed(reason);
+            }
+            if (m_awaitingLoad && !LoadHasStarted())
+            {
+                return;
+            }
             var reached = State switch
             {
                 ViewState.DomReady => 1,
@@ -775,15 +1057,67 @@ namespace Xploit.GameUI
             };
             // A load can pass several stages between two frames, so each one it
             // went through is reported, in order.
+            var handle = m_handle;
+            var load = m_loadCount;
             while (m_reportedStage < reached)
             {
                 m_reportedStage++;
                 switch (m_reportedStage)
                 {
                     case 1: RaiseLifecycle(DomReady); break;
-                    case 2: RaiseLifecycle(JsReady); break;
+                    case 2: RaiseJsReady(); break;
                     case 3: RaiseLifecycle(Interactive); break;
                 }
+                if (m_handle != handle || m_loadCount != load)
+                {
+                    return; // the handler closed the view or loaded another document
+                }
+            }
+            if (m_reportedStage == 3)
+            {
+                m_awaitingLoad = false;
+            }
+        }
+
+        // Whether the native state already speaks for the document asked for last.
+        // Until the runtime thread gets to it, the state is the previous one's.
+        bool LoadHasStarted()
+        {
+            switch (Native.GetLoadStatus(m_handle))
+            {
+                case Native.LoadStatus.Queued:
+                    return false;
+                case Native.LoadStatus.Failed:
+                    m_awaitingLoad = false;
+                    m_source = m_previousSource;
+                    m_reportedStage = m_stageBeforeLoad;
+                    RaiseLoadFailed("the runtime could not load the document; the Console says why");
+                    return false;
+                case Native.LoadStatus.Unknown:
+                    // An older DLL: give the runtime thread a frame to start.
+                    return Time.frameCount != m_loadFrame;
+                default:
+                    return true;
+            }
+        }
+
+        void RaiseJsReady()
+        {
+            if (Native.IsJavaScriptAvailable(m_handle))
+            {
+                RaiseLifecycle(JsReady);
+            }
+        }
+
+        void RaiseLoadFailed(string reason)
+        {
+            try
+            {
+                LoadFailed?.Invoke(this, reason);
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error, this);
             }
         }
 
