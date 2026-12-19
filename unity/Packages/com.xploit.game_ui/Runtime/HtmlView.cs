@@ -815,8 +815,12 @@ namespace Xploit.GameUI
 
         // ---- bridge --------------------------------------------------------
 
-        readonly Dictionary<string, List<Action<WebEvent>>> m_eventHandlers =
-            new Dictionary<string, List<Action<WebEvent>>>();
+        // Largest payload the runtime takes in one message (QueueBridge::kMaxPayloadBytes).
+        const int MaxPayloadBytes = 4 * 1024 * 1024;
+
+        // The arrays are replaced, never changed, so that a handler may call On or
+        // Off while its event is being delivered, without a copy for every event.
+        readonly Dictionary<string, Action<WebEvent>[]> m_eventHandlers = new Dictionary<string, Action<WebEvent>[]>();
         readonly Dictionary<string, Func<WebArguments, object>> m_functions =
             new Dictionary<string, Func<WebArguments, object>>();
         readonly Dictionary<string, Func<WebArguments, Task<object>>> m_asyncFunctions =
@@ -826,7 +830,7 @@ namespace Xploit.GameUI
         /// Sends an event to the page: every handler registered with
         /// Unity.on(eventName, ...) runs with these arguments. Values are
         /// serialised as JSON, so primitives, strings, arrays, dictionaries and
-        /// [Serializable] types all cross.
+        /// [Serializable] types all cross. One call carries up to 4 MB of JSON.
         /// </summary>
         public void Send(string eventName, params object[] args)
         {
@@ -840,7 +844,13 @@ namespace Xploit.GameUI
                 Debug.LogError("[xploit_game_ui] Send: the event name is empty");
                 return;
             }
-            var status = Native.xgu_view_send_event(m_handle, eventName, WebJson.SerializeArguments(args));
+            var json = WebJson.SerializeArguments(args);
+            if (IsTooLarge(json))
+            {
+                Debug.LogError($"[xploit_game_ui] Send(\"{eventName}\"): {DescribeTooLarge(json)}; nothing was sent", this);
+                return;
+            }
+            var status = Native.xgu_view_send_event(m_handle, eventName, json);
             if (status != Native.Status.Ok)
             {
                 Debug.LogError($"[xploit_game_ui] Send(\"{eventName}\") failed: {status}");
@@ -856,10 +866,12 @@ namespace Xploit.GameUI
             }
             if (!m_eventHandlers.TryGetValue(eventName, out var handlers))
             {
-                handlers = new List<Action<WebEvent>>();
-                m_eventHandlers[eventName] = handlers;
+                handlers = Array.Empty<Action<WebEvent>>();
             }
-            handlers.Add(callback);
+            var longer = new Action<WebEvent>[handlers.Length + 1];
+            handlers.CopyTo(longer, 0);
+            longer[handlers.Length] = callback;
+            m_eventHandlers[eventName] = longer;
         }
 
         /// <summary>
@@ -877,11 +889,20 @@ namespace Xploit.GameUI
                 m_eventHandlers.Remove(eventName);
                 return;
             }
-            handlers.Remove(callback);
-            if (handlers.Count == 0)
+            var index = Array.IndexOf(handlers, callback);
+            if (index < 0)
+            {
+                return;
+            }
+            if (handlers.Length == 1)
             {
                 m_eventHandlers.Remove(eventName);
+                return;
             }
+            var shorter = new Action<WebEvent>[handlers.Length - 1];
+            Array.Copy(handlers, 0, shorter, 0, index);
+            Array.Copy(handlers, index + 1, shorter, index, shorter.Length - index);
+            m_eventHandlers[eventName] = shorter;
         }
 
         /// <summary>
@@ -996,7 +1017,7 @@ namespace Xploit.GameUI
 
         void DispatchEmit(string eventName, string json)
         {
-            if (!m_eventHandlers.TryGetValue(eventName, out var handlers) || handlers.Count == 0)
+            if (!m_eventHandlers.TryGetValue(eventName, out var handlers))
             {
                 if (EnableDebug)
                 {
@@ -1005,8 +1026,7 @@ namespace Xploit.GameUI
                 return;
             }
             var webEvent = new WebEvent(eventName, WebArguments.FromJson(json), this);
-            // Copy: a handler may call Off while it runs.
-            foreach (var handler in handlers.ToArray())
+            foreach (var handler in handlers)
             {
                 try
                 {
@@ -1023,53 +1043,78 @@ namespace Xploit.GameUI
         void DispatchCall(ulong id, string functionName, string json)
         {
             var args = WebArguments.FromJson(json);
+            var handle = m_handle;
             if (m_functions.TryGetValue(functionName, out var sync))
             {
                 try
                 {
-                    Reply(id, true, WebJson.Serialize(sync(args)));
+                    Reply(handle, id, functionName, true, WebJson.Serialize(sync(args)));
                 }
                 catch (Exception error)
                 {
-                    Reply(id, false, DescribeError(error));
+                    Reply(handle, id, functionName, false, DescribeError(error));
                     Debug.LogException(error, this);
                 }
                 return;
             }
             if (m_asyncFunctions.TryGetValue(functionName, out var async))
             {
-                RunAsyncCall(id, functionName, async, args);
+                RunAsyncCall(handle, id, functionName, async, args);
                 return;
             }
-            Reply(id, false, WebJson.Serialize(new Dictionary<string, object>
-            {
-                { "name", "ReferenceError" },
-                { "message", $"no C# function is registered as \"{functionName}\"" },
-            }));
+            Reply(handle, id, functionName, false,
+                DescribeError("ReferenceError", $"no C# function is registered as \"{functionName}\""));
         }
 
-        async void RunAsyncCall(ulong id, string functionName, Func<WebArguments, Task<object>> handler,
+        async void RunAsyncCall(ulong handle, ulong id, string functionName, Func<WebArguments, Task<object>> handler,
             WebArguments args)
         {
             try
             {
                 var result = await handler(args);
-                Reply(id, true, WebJson.Serialize(result));
+                Reply(handle, id, functionName, true, WebJson.Serialize(result));
             }
             catch (Exception error)
             {
-                Reply(id, false, DescribeError(error));
-                Debug.LogError($"[xploit_game_ui] Unity.call(\"{functionName}\") failed: {error.Message}");
+                Reply(handle, id, functionName, false, DescribeError(error));
+                Debug.LogError($"[xploit_game_ui] Unity.call(\"{functionName}\") failed: {error}", this);
             }
         }
 
-        void Reply(ulong id, bool ok, string json)
+        void Reply(ulong handle, ulong id, string functionName, bool ok, string json)
         {
-            if (!IsCreated)
+            if (!IsCreated || m_handle != handle)
             {
-                return; // the view went away while the call was running
+                return; // the view that asked went away while the call was running
             }
-            Native.xgu_view_reply(m_handle, id, ok, json);
+            if (IsTooLarge(json))
+            {
+                // The page is waiting, so it has to hear about it as well.
+                var reason = DescribeTooLarge(json);
+                Debug.LogError($"[xploit_game_ui] Unity.call(\"{functionName}\"): {reason}; the call is rejected", this);
+                ok = false;
+                json = DescribeError("RangeError", reason);
+            }
+            var status = Native.xgu_view_reply(m_handle, id, ok, json);
+            if (status != Native.Status.Ok && EnableDebug)
+            {
+                Debug.LogWarning($"[xploit_game_ui] the answer to Unity.call(\"{functionName}\") was not delivered: {status}",
+                    this);
+            }
+        }
+
+        static bool IsTooLarge(string json)
+        {
+            // A UTF-16 unit is at most three bytes of UTF-8, so a message of ordinary
+            // size is never counted.
+            return json != null && json.Length > MaxPayloadBytes / 3 &&
+                   System.Text.Encoding.UTF8.GetByteCount(json) > MaxPayloadBytes;
+        }
+
+        static string DescribeTooLarge(string json)
+        {
+            return $"{System.Text.Encoding.UTF8.GetByteCount(json) / (1024f * 1024f):0.0} MB of JSON is more than the " +
+                   $"{MaxPayloadBytes / (1024 * 1024)} MB one message can carry";
         }
 
         static string DescribeError(Exception error)
@@ -1079,6 +1124,15 @@ namespace Xploit.GameUI
                 { "name", error.GetType().Name },
                 { "message", error.Message },
                 { "stack", error.StackTrace ?? string.Empty },
+            });
+        }
+
+        static string DescribeError(string errorName, string message)
+        {
+            return WebJson.Serialize(new Dictionary<string, object>
+            {
+                { "name", errorName },
+                { "message", message },
             });
         }
     }
