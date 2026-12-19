@@ -48,6 +48,9 @@ const InterfaceInfo& infoOf(DomBindings::Interface interface) {
         {"HTMLAnchorElement", I::HTMLElement, kContainerFieldCount},
         {"HTMLLabelElement", I::HTMLElement, kContainerFieldCount},
         {"HTMLTemplateElement", I::HTMLElement, kContainerFieldCount},
+        {"HTMLLinkElement", I::HTMLElement, kContainerFieldCount},
+        {"HTMLStyleElement", I::HTMLElement, kContainerFieldCount},
+        {"HTMLScriptElement", I::HTMLElement, kContainerFieldCount},
         {"SVGElement", I::Element, kContainerFieldCount}, // nothing is one, but frameworks ask
         {"DOMTokenList", I::Count, kViewFieldCount},
         {"CSSStyleDeclaration", I::Count, kViewFieldCount},
@@ -97,6 +100,12 @@ DomBindings::Interface interfaceOf(const dom::Node& node) {
         return I::HTMLLabelElement;
     case html::HtmlTag::Template:
         return I::HTMLTemplateElement;
+    case html::HtmlTag::Link:
+        return I::HTMLLinkElement;
+    case html::HtmlTag::Style:
+        return I::HTMLStyleElement;
+    case html::HtmlTag::Script:
+        return I::HTMLScriptElement;
     default:
         return I::HTMLElement;
     }

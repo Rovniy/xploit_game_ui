@@ -424,3 +424,23 @@ TEST_F(DocumentLoadTest, InvalidArgumentsAreRejected) {
     EXPECT_EQ(xgu_view_load_html(view, nullptr, nullptr), XGU_ERR_INVALID_ARGUMENT);
     EXPECT_EQ(xgu_view_reload(0x9999000000000001ull), XGU_ERR_INVALID_VIEW);
 }
+
+TEST_F(DocumentLoadTest, AThemeSwitchWritesTheHrefOfALink) {
+    write("UI/Menu/day.css", "#x{width:10px}");
+    write("UI/Menu/night.css", "#x{width:20px}");
+    write("UI/Menu/index.html", "<link id='theme' rel='stylesheet' href='day.css'><div id='x'></div>");
+    const xgu_view_id view = createView();
+    ASSERT_EQ(xgu_view_load(view, "UI/Menu/index.html"), XGU_OK);
+    const auto width = [&] {
+        EXPECT_EQ(xgu_view_execute_js(view, "console.log('width', document.getElementById('x').offsetWidth);", nullptr),
+                  XGU_OK);
+    };
+    width();
+    EXPECT_TRUE(logContains("width 10"));
+    ASSERT_EQ(xgu_view_execute_js(view, "const link = document.getElementById('theme'); link.href = 'night.css';"
+                                        "console.log(link.rel, link instanceof HTMLLinkElement,"
+                                        " link.getAttribute('href'));", nullptr), XGU_OK);
+    width();
+    EXPECT_TRUE(logContains("stylesheet true night.css"));
+    EXPECT_TRUE(logContains("width 20"));
+}

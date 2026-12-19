@@ -51,6 +51,17 @@ constexpr Reflected kButton[] = {{"type", "type", Kind::Text, "submit"},
 constexpr Reflected kImage[] = {{"src", "src"}, {"alt", "alt"}};
 constexpr Reflected kAnchor[] = {{"href", "href"}, {"target", "target"}};
 constexpr Reflected kLabel[] = {{"htmlFor", "for"}};
+constexpr Reflected kLink[] = {{"href", "href"},
+                               {"rel", "rel"},
+                               {"type", "type"},
+                               {"media", "media"},
+                               {"disabled", "disabled", Kind::Flag}};
+constexpr Reflected kStyle[] = {
+    {"type", "type"}, {"media", "media"}, {"disabled", "disabled", Kind::Flag}};
+constexpr Reflected kScript[] = {{"src", "src"},
+                                 {"type", "type"},
+                                 {"async", "async", Kind::Flag},
+                                 {"defer", "defer", Kind::Flag}};
 
 const Reflected& reflectedOf(const Args& info) {
     return *static_cast<const Reflected*>(info.Data().As<v8::External>()->Value());
@@ -358,6 +369,28 @@ void defineFormMembers(Interface interface, const Members& members) {
         break;
     case Interface::HTMLAnchorElement:
         reflect(members, kAnchor);
+        break;
+    case Interface::HTMLLinkElement:
+        reflect(members, kLink);
+        break;
+    case Interface::HTMLStyleElement:
+        reflect(members, kStyle);
+        break;
+    case Interface::HTMLScriptElement:
+        reflect(members, kScript);
+        members.property("text",
+                         [](const Args& info) {
+                             if (const dom::Element* element = receiverElement(info)) {
+                                 info.GetReturnValue().Set(toV8(info.GetIsolate(), element->textContent()));
+                             }
+                         },
+                         [](const Args& info) {
+                             dom::Element* element = receiverElement(info);
+                             if (const std::optional<std::string> text =
+                                     element ? textArgument(info, 0) : std::nullopt) {
+                                 element->setTextContent(*text);
+                             }
+                         });
         break;
     case Interface::HTMLLabelElement:
         reflect(members, kLabel);
