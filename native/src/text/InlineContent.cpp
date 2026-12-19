@@ -211,7 +211,7 @@ std::string processWhiteSpace(std::string_view text, css::WhiteSpace mode, bool 
         pendingSpace = false;
         result.push_back(c);
     }
-    if (pendingSpace && !trimTrailing && !result.empty()) {
+    if (pendingSpace && !trimTrailing && (!result.empty() || !trimLeading)) {
         result.push_back(' ');
     }
     return result;

@@ -421,3 +421,22 @@ TEST_F(PaintTest, RemIsTheRootFontSizeInEveryProperty) {
     EXPECT_EQ(frame.at(0, 0), kTransparent);
     EXPECT_EQ(frame.at(5, 5), kRed);
 }
+
+TEST_F(PaintTest, ASpaceBetweenInlineElementsIsKept) {
+    // Two boxes without any text, so the gap is the space and nothing else.
+    const std::string box = "<span style=\"display:inline-block;width:20px;height:20px;background:#ff0000\"></span>";
+    const auto redEnd = [](const Frame& frame) {
+        uint32_t end = 0;
+        for (uint32_t x = 0; x < 200; ++x) {
+            end = frame.at(x, 10) == kRed ? x + 1 : end;
+        }
+        return end;
+    };
+    const std::string open = "<div style=\"font-size:20px;line-height:20px\">";
+    EXPECT_EQ(redEnd(paint(open + box + box + "</div>")), 40u);
+    const uint32_t apart = redEnd(paint(open + box + "\n  " + box + "</div>"));
+    EXPECT_GT(apart, 42u);
+    EXPECT_LT(apart, 55u);
+    EXPECT_EQ(redEnd(paint(open + " " + box + " </div>")), 20u) << "the line does not start with a space";
+    EXPECT_EQ(redEnd(paint(open + box + " <b> </b> " + box + "</div>")), apart) << "several spaces are one";
+}
