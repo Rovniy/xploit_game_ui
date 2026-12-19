@@ -8,17 +8,17 @@
 //   xgu_cli layout <page.html> [--width W] [--height H] [--dpr F]
 //       Loads the page, styles and lays it out, and prints the box tree as JSON
 //       (used by the layout golden tests in CI).
-//   xgu_cli render <page.html> <out.png> [--width W] [--height H] [--dpr F]
+//   xgu_cli render <page.html> <out.png> [--width W] [--height H] [--dpr F] [--frames N]
 //       Loads, lays out and paints the page, then writes the result as PNG
-//       (used by the golden image tests).
+//       (used by the golden image tests). With --frames the page first runs for
+//       N frames at 60 Hz, so animations and requestAnimationFrame get somewhere.
 //   xgu_cli bench <page.html> [--frames N] [--width W] [--height H]
-//       Paints N frames and reports where the time goes.
+//       Ticks the page N times and reports what a frame costs, split into
+//       style, layout, recording and rasterising.
 //   xgu_cli serve <page.html> [--port P] [--seconds S] [--width W] [--height H]
 //       Runs the page on the runtime thread with Chrome DevTools on
 //       127.0.0.1:P (9222) until Ctrl+C, or for S seconds: a way to debug a
 //       page without Unity.
-//       Ticks the page N times and reports what a frame costs, split into
-//       style, layout, recording and rasterising.
 //
 // A later stage adds `run <html>` for scripted input.
 
@@ -68,7 +68,7 @@ void usage() {
                  "  xgu_cli --test-frame <out.png> [--width W] [--height H] [--dpr F]\n"
                  "  xgu_cli js <script.js> [--origin NAME]\n"
                  "  xgu_cli layout <page.html> [--width W] [--height H] [--dpr F]\n"
-                 "  xgu_cli render <page.html> <out.png> [--width W] [--height H] [--dpr F]\n"
+                 "  xgu_cli render <page.html> <out.png> [--width W] [--height H] [--dpr F] [--frames N]\n"
                  "  xgu_cli bench <page.html> [--frames N] [--width W] [--height H]\n"
                  "  xgu_cli serve <page.html> [--port P] [--seconds S] [--width W] [--height H]\n",
                  xgu_version());
@@ -464,6 +464,7 @@ int commandRender(int argc, char** argv) {
     uint32_t width = 800;
     uint32_t height = 600;
     float dpr = 1.0f;
+    int frames = 0;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--width" && i + 1 < argc) {
@@ -472,6 +473,8 @@ int commandRender(int argc, char** argv) {
             height = static_cast<uint32_t>(std::atoi(argv[++i]));
         } else if (arg == "--dpr" && i + 1 < argc) {
             dpr = static_cast<float>(std::atof(argv[++i]));
+        } else if (arg == "--frames" && i + 1 < argc) {
+            frames = std::atoi(argv[++i]);
         } else if (path.empty()) {
             path = arg;
         } else if (output.empty()) {
@@ -510,6 +513,10 @@ int commandRender(int argc, char** argv) {
     if (xgu_view_load(view, fileName.c_str()) != XGU_OK) {
         std::fprintf(stderr, "load failed\n");
         return 5;
+    }
+    // One tick more than frames: the first only sets the time to count from.
+    for (int i = 0; frames > 0 && i <= frames; ++i) {
+        xgu_tick(static_cast<double>(i) / 60.0);
     }
     xgu_view_repaint(view);
 
