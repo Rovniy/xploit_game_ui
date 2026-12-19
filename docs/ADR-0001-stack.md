@@ -86,12 +86,12 @@ at runtime: script serialises through `v8::JSON` and C# through the bundled
 | 2 | The V8 NuGet package has a single maintainer and was last updated in February 2025 | `IJavaScriptRuntime`; a documented `v8_monolith` build through depot_tools; local UI has no network, which bounds the exposure |
 | 3 | Building Skia through vcpkg takes 30–60 minutes and the port has known Windows failures | A vcpkg binary cache (`build/vcpkg-cache`) and a CI cache; on a port failure, pin a patch in a `native/vcpkg-overlays` overlay |
 | 4 | ICU data is tens of megabytes, and there are two copies of ICU (Skia's and V8's) | Accepted for the MVP; ICU data filters are later work |
-| 5 | Premultiplied alpha and sRGB versus Unity's stock UI shader | The `XploitGameUI/RawImagePremultiplied` shader (`Blend One OneMinusSrcAlpha`) and an external texture created with `linear: false` |
+| 5 | Premultiplied alpha and sRGB versus Unity's stock UI shader | The `XploitGameUI/RawImagePremultiplied` shader (`Blend One OneMinusSrcAlpha`) and an external texture created with `linear: false`. Unity reads that through an sRGB view in a Linear project, which D3D12 allows on a typeless resource only, and Skia cannot draw into one: such projects use `D3D12Copy`, which adds a GPU copy of the changed rectangle |
 | 6 | lexbor leaves `border-radius`, `background-*`, `box-shadow`, `transform` and `gap` untyped (`_custom`) | Resolved by writing our own parser; see the spike below |
 | 7 | The V8 NuGet `.props` does not set the preprocessor defines for pointer compression and the sandbox | Take the flags from the shipped `v8config.h` / `v8_build_config.json` |
-| 8 | Unity does not document the expected state of an external D3D12 texture | Simultaneous access plus `flush(kPresent)` leaves it in `COMMON`; the `D3D12Copy` provider, which uses `RequestResourceState`/`NotifyResourceState`, makes no assumption at all |
+| 8 | Unity does not document the expected state of an external D3D12 texture | Simultaneous access plus `flush(kPresent)` leaves it in `COMMON`; the `D3D12Copy` provider copies into a second texture and leaves that one in `COMMON` as well |
 | 9 | The accuracy of our own inline layout | A golden corpus built from real HUD and menu mock-ups; every deviation is recorded in [css-support.md](css-support.md) |
-| 10 | The `IUnityGraphicsD3D12v8` GUID is marked `// TODO: Get proper values` in Unity's header | Falls back to `IUnityGraphicsD3D12v7`; the `D3D12Copy` provider needs v8 and disables itself without it |
+| 10 | The `IUnityGraphicsD3D12v8` GUID is marked `// TODO: Get proper values` in Unity's header | Falls back to `IUnityGraphicsD3D12v7`, which is enough for both D3D12 providers |
 
 ## Spike results
 

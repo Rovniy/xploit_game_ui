@@ -16,13 +16,14 @@ lays out and paints.
 |---|---|---|
 | `html`, `head`, `body` | done | |
 | `div`, `p`, `ul`, `li` | done | list markers are not drawn |
-| `span`, `label` | done | `label for=` forwards the click and the focus |
-| `img` | done | PNG/JPEG/WebP, intrinsic sizing, a `load` event |
-| `button` | done | inline-block, user-agent styles, focusable |
-| `input` | done | `type=text` and `type=password`; `placeholder`, `value`, `disabled`; `input` and `change` events |
-| `textarea` | done | multi-line, `pre-wrap` |
+| `span`, `label` | done | inline elements get events, `:hover` and a geometry of their own; a `label` passes the click and the focus on to its control, named by `for` or nested |
+| `img` | done | PNG/JPEG/WebP, intrinsic sizing; no `load` or `error` event |
+| `button` | done | inline-block, user-agent styles, focusable; Enter and Space click it; a `disabled` one gets no clicks |
+| `input` | done | `type=text`, `password` and the other text types; `type=checkbox` and `radio` are switched by a click, Space or their label, and draw nothing of their own: style them with `:checked`; `placeholder`, `value`, `disabled`, `readonly`, `maxlength`; `input` and `change` events |
+| `textarea` | done | multi-line, `pre-wrap`; scrolls along with the caret |
 | `script` | done | inline and `src`, in document order; `type="module"` is not supported |
 | `link rel=stylesheet`, `style` | done | |
+| `template` | done | its content is in `content`, apart from the document; `innerHTML` reads and replaces it |
 | `table`, `select`, `canvas`, `video`, `iframe` | later / not planned | |
 
 ## CSS properties
@@ -30,29 +31,33 @@ lays out and paints.
 | Property | Status | Notes |
 |---|---|---|
 | `width`, `height`, `min-*`, `max-*` | done | px, %, em, rem, vw, vh, auto |
+| `aspect-ratio` | done | a number, `16 / 9` or `auto` |
+| `object-fit` | done | fill, contain, cover, none, scale-down |
 | `margin`, `padding` (and the per-side longhands) | done | no margin collapsing; `margin: auto` centres |
-| `border` (and per-side), `border-radius` | done | a uniform colour goes through `drawDRRect`; sides with different colours are drawn as trapezoids, without rounding |
-| `position`, `top/right/bottom/left`, `inset` | done | static, relative, absolute; `fixed` behaves as absolute to the viewport |
+| `border` (and per-side), `border-radius` | done | sides may differ in width and colour, with round corners too; `solid`, and `dashed`, `dotted`, `double` when all sides are alike |
+| `position`, `top/right/bottom/left`, `inset` | done | static, relative, absolute, fixed |
 | `z-index` | done | stacking contexts per CSS 2.1 Appendix E |
 | `display` | done | block, inline, inline-block, flex, none, contents |
 | `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-self`, `align-content` | done | |
 | `flex`, `flex-grow`, `flex-shrink`, `flex-basis` | done | |
 | `gap`, `row-gap`, `column-gap` | done | |
-| `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` | done | one layer; PNG/JPEG/WebP; `cover`, `contain` or an explicit size; repeats through a shader |
-| `linear-gradient`, `radial-gradient` in `background-image` | done | an angle in degrees or `to <side>`; colour stops positioned in per cent; `currentColor` |
+| `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` | done | one layer; PNG/JPEG/WebP; `cover`, `contain` or an explicit size; repeats through a shader; a `background` with several layers uses the first and logs a warning |
+| `linear-gradient`, `radial-gradient` in `background-image` and `background` | done | an angle in degrees or `to <side>`; colour stops positioned in per cent; `currentColor` |
 | `color`, `opacity` | done | |
-| `box-shadow` | done | outer shadows (offset, blur, spread), clipped out of the border box; `inset` is not supported |
+| `box-shadow` | done | outer and `inset` shadows (offset, blur, spread), several separated by commas, the first on top; outer ones are clipped out of the border box |
 | `font-family`, `font-size`, `font-weight`, `font-style` | done | system fonts through DirectWrite, plus `fonts/` under the UI root and `@font-face` |
-| `line-height` | done | a number, a length, or `normal` |
+| `line-height` | done | a number, a length, a percentage or `normal`; a number is inherited as a factor |
+| `vertical-align` | done | `baseline`, `top`, `middle`, `bottom`, for inline-blocks, images and other boxes in a line |
 | `text-align`, `text-decoration`, `text-transform`, `letter-spacing` | done | |
 | `text-shadow` | done | several shadows separated by commas, the first on top; offsets, blur and colour (`currentColor` when omitted, taken from the text it is under); inherited |
 | `white-space` | done | normal, nowrap, pre, pre-wrap, pre-line |
 | `text-overflow: ellipsis` | done | with `nowrap` and `overflow: hidden` |
-| `transform`, `transform-origin` | done | translate/scale/rotate/skew/matrix; visual only, layout is unaffected |
+| `transform`, `transform-origin` | done | translate/scale/rotate/skew/matrix; a percentage in `translate` is of the element's own border box; visual only, layout is unaffected |
 | `overflow` | done | visible, hidden, scroll, auto; clipped to the rounded padding box, wheel scrolling chains to the ancestor |
 | `box-sizing`, `visibility`, `pointer-events`, `cursor` | done | |
-| `transition`, `@keyframes` and `animation` | done | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier()`; direction, iteration count, `forwards`/`backwards`/`both` |
-| `grid-*`, `float`, `clear`, `filter`, `backdrop-filter`, custom properties, `calc()` | later | grid is the first candidate |
+| `transition`, `@keyframes` and `animation`, with their longhands | done | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier()`; direction, iteration count, `forwards`/`backwards`/`both` |
+| custom properties (`--name`) and `var(--name, fallback)` | done | inherited; in any property, in shorthands and in keyframes; a value that turns out invalid leaves the property unset and logs a warning |
+| `grid-*`, `float`, `clear`, `filter`, `backdrop-filter` | later | grid is the first candidate |
 
 ## Selectors
 
@@ -63,59 +68,70 @@ lays out and paints.
 | attribute `[a]`, `[a=v]`, `[a~=v]`, `[a\|=v]`, `[a^=v]`, `[a$=v]`, `[a*=v]`, and the `i` flag | done |
 | `:disabled`, `:enabled`, `:checked`, `:root`, `:empty` | done |
 | `:hover`, `:active`, `:focus`, `:focus-within` | done |
-| `:first-child`, `:last-child`, `:only-child`, `:not()` | done |
-| `:nth-child()`, `::before`, `::after` | later |
+| `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()` | done |
+| `:first-of-type`, `:last-of-type`, `:nth-of-type()` | done |
+| `:not()`, `:is()`, `:where()` | done |
+| `::before`, `::after` | later |
 
 ## Units and values
 
 | Category | Support |
 |---|---|
 | Lengths | `px`, `%`, `em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, `auto`, `none`, a unitless `0`; `pt/pc/in/cm/mm` convert to px |
+| `calc()` | `+`, `-`, `*`, `/`, parentheses and nesting, over lengths, over numbers or over percentages; percentages do not mix with lengths |
 | Colours | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `currentcolor`, `transparent`, and 30+ named colours |
 | Numbers | `line-height`, `flex-grow`, `flex-shrink`, `opacity` (and `%`), `z-index`, `font-weight` |
 | Angles | `deg`, `rad`, `grad`, `turn`, inside `transform` functions |
 | `transform` functions | `translate/translateX/translateY`, `scale/scaleX/scaleY`, `rotate`, `skew/skewX/skewY`, `matrix`; no 3D and no `perspective` |
-| Global keywords | `inherit`, `initial`, `unset`, `revert`, for the commonly used properties |
+| Global keywords | `inherit`, `initial`, `unset`, for every property and shorthand; `revert` does what `unset` does |
 
 ## Shorthands
 
 Shorthands expand to longhands while parsing, so declaration order behaves as it
 does in a browser: `margin`, `padding`, `inset`, `border`,
 `border-{top,right,bottom,left}`, `border-width/style/color`, `border-radius`,
-`flex`, `flex-flow`, `gap`, `overflow`, `background`, `text-decoration`.
+`flex`, `flex-flow`, `gap`, `overflow`, `background`, `font`, `text-decoration`.
 
 ## DOM and JavaScript API
 
 | API | Status |
 |---|---|
-| `document.getElementById`, `querySelector`, `querySelectorAll`, `createElement`, `createTextNode`, `createComment` | done |
-| `document.documentElement`, `head`, `body`, `title`, `URL`, `getElementsByClassName`, `getElementsByTagName` | done |
-| `Element`: `id`, `className`, `classList` (add/remove/toggle/contains/item/length/value), `getAttribute`/`setAttribute`/`removeAttribute`/`hasAttribute`, `textContent`, `innerHTML`, `outerHTML`, `children`, `childNodes`, `parentNode`, `parentElement`, `firstChild`/`lastChild`/`nextSibling`/`previousSibling`, `appendChild`, `insertBefore`, `removeChild`, `remove`, `contains`, `matches`, `tagName`, `nodeType`, `nodeName`, `isConnected` | done |
-| `Element.style` (camelCase properties, shorthands, `setProperty`, `getPropertyValue`, `removeProperty`, `cssText`) | done |
-| `getBoundingClientRect` | done (a plain object, not a live `DOMRect`) |
-| `scrollTop`, `scrollLeft`, `scrollWidth`, `scrollHeight`, `clientWidth`, `clientHeight`, `offsetWidth`, `offsetHeight` | done |
+| `document.getElementById`, `querySelector`, `querySelectorAll`, `createElement`, `createTextNode`, `createComment`, `new Text()`, `new Comment()`, `new DocumentFragment()` | done |
+| `document.documentElement`, `head`, `body`, `title`, `URL`, `readyState`, `defaultView`, `hasFocus`, `getElementsByClassName`, `getElementsByTagName`, `createDocumentFragment`, `elementFromPoint` | done |
+| `Element`: `id`, `className`, `classList` (add/remove/toggle/replace/contains/item/forEach/length/value), `dataset`, `getAttribute`/`setAttribute`/`removeAttribute`/`hasAttribute`/`toggleAttribute`/`getAttributeNames`, `textContent`, `innerText` (the same as `textContent`), `innerHTML`, `outerHTML`, `children`, `childNodes`, `childElementCount`, `parentNode`, `parentElement`, `firstChild`/`lastChild`/`nextSibling`/`previousSibling` and their `Element` variants, `appendChild`, `insertBefore`, `removeChild`, `replaceChild`, `append`, `prepend`, `before`, `after`, `replaceWith`, `replaceChildren`, `insertAdjacentHTML`/`insertAdjacentElement`/`insertAdjacentText`, `cloneNode`, `remove`, `contains`, `closest`, `matches`, `attributes`, `tagName`, `nodeType`, `nodeName`, `isConnected` | done |
+| Properties that mirror an attribute: `title`, `hidden`, `tabIndex`, `lang`, `dir`, and on their elements `type`, `name`, `placeholder`, `disabled`, `readOnly`, `required`, `maxLength`, `src`, `alt`, `href`, `htmlFor` | done |
+| `Element.style` (camelCase properties, shorthands, custom properties, `setProperty` with a priority, `getPropertyValue`, `removeProperty`, `cssText`) | done; an invalid value is ignored and logged once |
+| `getComputedStyle` | done for the properties in the table above; lengths in px, percentages as they were written except for `width` and `height` |
+| `getBoundingClientRect`, `getClientRects` | done, transforms included (plain objects, not live `DOMRect`s) |
+| `scrollTop`, `scrollLeft`, `scrollWidth`, `scrollHeight`, `clientWidth`, `clientHeight`, `clientLeft`, `clientTop`, `offsetWidth`, `offsetHeight`, `offsetLeft`, `offsetTop`, `offsetParent` | done |
 | `scrollTo`, `scrollBy`, `scrollIntoView` | done (no smooth scrolling; `behavior: smooth` is ignored) |
-| `addEventListener`/`removeEventListener`/`dispatchEvent`, `new Event(type, init)`, `Event` (`preventDefault`, `stopPropagation`, `stopImmediatePropagation`, `target`, `currentTarget`, `eventPhase`), `MouseEvent`, `KeyboardEvent`, `InputEvent`, `FocusEvent`, `WheelEvent`, the `capture` and `once` options | done |
+| `addEventListener`/`removeEventListener`/`dispatchEvent`, `Event` (`preventDefault`, `stopPropagation`, `stopImmediatePropagation`, `target`, `currentTarget`, `eventPhase`, `composedPath`), `CustomEvent`, `MouseEvent`, `KeyboardEvent`, `InputEvent`, `FocusEvent`, `WheelEvent`, `TransitionEvent`, `AnimationEvent` and their constructors, `document.createEvent` with `initEvent`, the `capture` and `once` options, listener objects with `handleEvent` | done |
+| `onclick` and the other `on*` handlers, as attributes and as properties, `<body onload>` included | done |
+| `window`: `innerWidth`, `innerHeight`, `devicePixelRatio`, `self`, `navigator.userAgent`, `queueMicrotask`, `structuredClone` | done |
+| `localStorage`, `sessionStorage` | partial: in memory, and empty again after a reload |
 | `setTimeout`/`setInterval`/`clearTimeout`/`clearInterval`, `requestAnimationFrame`/`cancelAnimationFrame`, `performance.now` | done |
 | `console.log/warn/error/info/debug` → the Unity Console | done |
 | The rest of `console` (`table`, `group`, `time`, `count`, `assert`, `dir`, `trace`) | done (V8's own; its text reaches the Unity Console) |
 | Chrome DevTools: Console, Sources (breakpoints), Profiler, Memory | done (`WebDevTools`, `chrome://inspect`); no Elements or Styles panel |
-| `element.focus()`, `element.blur()`, `document.activeElement` | done |
-| `input`/`textarea`: `value`, `selectionStart`, `selectionEnd`, `setSelectionRange`, `select()` | done |
+| `element.focus()` (with `preventScroll`), `element.blur()`, `element.click()`, `document.activeElement` | done; a dispatched `click` event switches a checkbox and follows a label like a real one |
+| `input`/`textarea`: `value`, `defaultValue`, `checked`, `selectionStart`, `selectionEnd`, `setSelectionRange`, `select()` | done |
 | `Unity.emit`, `Unity.on`, `Unity.off`, `Unity.call` (returns a Promise) | done |
-| `fetch`, `XMLHttpRequest`, `localStorage`, `history`, `location`, ES modules | not planned |
+| `MutationObserver`, `ResizeObserver`, `IntersectionObserver`, custom elements | later |
+| `fetch`, `XMLHttpRequest`, `WebSocket`, `history`, `location`, ES modules | not planned; the globals are `undefined`, and the first use logs a warning |
 
 ## Events and input
 
 | Feature | Status | Notes |
 |---|---|---|
-| Mouse: `mousedown`, `mouseup`, `click`, `dblclick`, `mousemove`, `mouseover`, `mouseout`, `mouseenter`, `mouseleave` | done | `click` fires on the common ancestor of the press and the release; `dblclick` within 500 ms and 4 px |
+| Mouse: `mousedown`, `mouseup`, `click`, `dblclick`, `mousemove`, `mouseover`, `mouseout`, `mouseenter`, `mouseleave`, `contextmenu` | done | `click` fires on the common ancestor of the press and the release; `dblclick` within 500 ms and 4 px; while a button is held, moves and the release outside the view go to `<html>`; hover follows what moves or scrolls under a resting pointer; `contextmenu` comes with the release of the right button, the Menu key or Shift+F10 |
 | Wheel: `wheel` | done | `deltaMode` is always 0 (pixels); the host converts notches |
-| Keyboard: `keydown`, `keyup` | done | delivered to the focused element, or to `body` |
+| Keyboard: `keydown`, `keyup` | done | delivered to the focused element, or to `body`; `key` is the character on the player's layout, `code` the physical key; a held key repeats with `repeat` set; preventing the default of a character key also keeps the character out of the field; Enter and Space click the focused control |
 | Text: `beforeinput`, `input`, `change` | done | `change` fires on blur, and on Enter in a single-line field |
-| Focus: `focus`, `blur`, `focusin`, `focusout` | done | a press moves focus to the nearest focusable ancestor |
+| Focus: `focus`, `blur`, `focusin`, `focusout` | done | a press moves focus to the nearest focusable ancestor; Tab and Shift+Tab walk through the focusable elements, `tabindex` included, and the arrow keys through the radio buttons of a group; only an element that is shown takes the focus, and one that gets hidden or disabled gives it up |
+| Page: `DOMContentLoaded`, `load`, `resize`, `scroll` | done | `scroll` is fired at the box and does not bubble; what scripts scroll is reported at the beginning of the next frame, once for each box |
+| `transitionend`, `animationend` | done | with `propertyName` or `animationName`, and `elapsedTime` |
 | `:hover`, `:active`, `:focus`, `:focus-within` | done | the state is set on the whole ancestor chain |
-| Editing in `input`/`textarea` | done | insertion, Backspace/Delete, arrows, Home/End, Shift selection, Ctrl+A, caret placement by mouse, drag selection, password masking, placeholder |
+| Editing in `input`/`textarea` | done | insertion, Backspace/Delete, arrows, Home/End, word by word with Ctrl, Shift selection, Ctrl+A, caret placement by mouse, drag selection, a word with a double and everything with a triple click, password masking, placeholder; text that does not fit scrolls along with the caret; an emoji or a letter with its accents counts as one character; the text of a `readonly` field can be selected |
 | Touch | partial | the first finger is mirrored to the mouse; multi-touch and `TouchEvent` are not delivered |
 | Clipboard, IME composition, undo/redo | not planned | Unity delivers text that is already composed |
 
@@ -124,43 +140,60 @@ does in a browser: `margin`, `padding`, `inset`, `border`,
 | Feature | Status | Notes |
 |---|---|---|
 | `transition: <property> <duration> [<easing>] [<delay>]` | done | several transitions separated by commas; `all` covers every animatable property |
-| `@keyframes` with `from`/`to` and percentages | done | keyframes go through the cascade, so units and `currentColor` behave as they do anywhere else |
+| `@keyframes` with `from`/`to` and percentages | done | keyframes go through the cascade, so units, `var()` and `currentColor` behave as they do anywhere else; every property moves between the keyframes that name it, and starts or ends at the element's own value where `0%` or `100%` does not |
 | `animation: <name> <duration> [<easing>] [<delay>] [<count>] [<direction>] [<fill>]` | done | `infinite`, `reverse`, `alternate`, `alternate-reverse`, `forwards`, `backwards`, `both` |
-| Animatable properties | done | `opacity`, colours (`color`, `background-color`, border colours), lengths (sizes, spacing, offsets, radii, `font-size`, `letter-spacing`, `gap`), `transform`, `flex-grow`, `flex-shrink` |
+| Animatable properties | done | `opacity`, colours (`color`, `background-color`, border colours), lengths (sizes, spacing, offsets, radii, `font-size`, `letter-spacing`, `gap`), `transform`, `flex-grow`, `flex-shrink`, `visibility` (visible until the end while either end is, so it can accompany a fade) |
+
+## Libraries
+
+A library runs if it needs nothing beyond the tables above. These were tried, with
+a component that has state, a list, an event handler and, where there is one, the
+template compiler:
+
+| Library | |
+|---|---|
+| Vue 3.5, Vue 2.7, petite-vue 0.4 | work |
+| Preact 10, with hooks and htm | works |
+| Alpine 3 | does not work: it needs `MutationObserver` |
+
+Load the library with a plain `<script src>` from the UI root, in the build made for
+a `<script>` tag (`.global.js`, `.iife.js` or `.umd.js`); the bundle of a build tool
+works as long as it is one file and not an ES module.
 
 ## Documented deviations from browsers
 
 1. There is no margin collapsing between blocks.
 2. There is no `float` or `clear`.
-3. An inline element with block children behaves as inline-block.
-4. Borders and padding on inline elements (`span`) are not painted. An inline background is painted per line of text.
+3. A block inside an inline element (`<span><div>`) is laid out as an inline-block in its line.
+4. An inline element (`span`) paints its background, border and `border-radius` line by line; horizontal padding, borders and margins take room in the line, vertical ones do not. `background-image: url()`, `box-shadow`, `opacity`, `transform` and `position: relative` need a box: use `display: inline-block`.
 5. `overflow: hidden` also clips absolutely positioned descendants.
 6. `display: block` is implemented as a Yoga column flex container, so percentage heights behave as they do inside a flex container.
 7. List markers (`list-style`) are not drawn.
-8. `childNodes`, `children` and `querySelectorAll` return ordinary JavaScript arrays rather than live `NodeList`/`HTMLCollection` objects.
+8. `childNodes`, `children` and `querySelectorAll` return JavaScript arrays (with `item()`) rather than live `NodeList`/`HTMLCollection` objects. Those of `childNodes` and `children` are frozen; a list does not follow later changes of the tree, so read the property again. `attributes` is a copy in the same way.
 9. `<script type="module">` is not supported and logs a warning; `document.write` does not exist.
-10. `<html>` is laid out at the viewport size, so the root element covers the whole surface. In a browser the height of `html` is the height of its content. For UI the former is more convenient: backgrounds and hit testing work across the whole area.
-11. `pt/pc/in/cm/mm` convert to pixels at 96 dpi. `calc()`, custom properties and `@media` are not supported, and rules using them are skipped with a warning.
+10. `<html>` is laid out at the viewport size, so the root element covers the whole surface. In a browser the height of `html` is the height of its content. For UI the former is more convenient: hit testing works across the whole area. The background of `<html>`, or of `<body>` when `<html>` has none, fills the view as it does in a browser; gradients and images in it are sized to the view.
+11. `pt/pc/in/cm/mm` convert to pixels at 96 dpi. `@media` is not supported, and its rules are skipped with a warning. So is a declaration whose `calc()` mixes percentages with lengths (`calc(100% - 20px)`): use flexbox, padding or `left` and `right` together instead. `min()`, `max()` and `clamp()` are not supported.
 12. `border-radius` with the `/` form (elliptical corners) is not supported; the first set of radii is used.
 13. A shorthand can be written through `element.style` (`style.background = '#0b1220'`), but reading it back returns an empty string, because shorthands are not reassembled from longhands. Read the longhand instead (`style.backgroundColor`).
-14. `border-image` and `inset` shadows are not painted.
-15. `window` and `document` are the same event target: a listener added on `window` fires during the bubble phase at the document. There is no separate `Window` object above `document`.
+14. `border-image` is not supported. `dashed`, `dotted` and `double` borders are drawn `solid` when the sides differ.
+15. `window` and `document` are the same event target: a listener added on `window` runs at the document, in the order of registration, with `this` set to `window`. There is no separate `Window` object above `document`, and `load` and `resize` reach listeners on `document` too.
 16. The caret does not blink. Blinking would mean repainting twice a second for every focused field; for game UI that is wasted work, so the caret is simply visible while the field has focus.
-17. Tab order is not implemented. Focus is set by a mouse press, by `element.focus()`, or by `xgu_view_set_focus`.
-18. A listener has to be a function; an object with a `handleEvent` method is not supported, and `AbortSignal` in the options is not supported.
-19. An `input` shows its value on one line without scrolling: text longer than the field is clipped by `overflow: hidden`, and the caret does not push the content sideways.
-20. Bridge arguments travel as JSON, so `JSON.stringify` rules apply: functions and `undefined` inside an array become `null`, as do `NaN` and `Infinity`, and a cyclic structure rejects the call. C# classes without a `[Serializable]` attribute serialise as `null`.
-21. A C# enum reaches the page as the name of the value, not as a number, because comparing by name reads better in JavaScript.
+17. Tab goes round and round within the page: after the last focusable element comes the first one again, because there is no browser around the page to hand the focus to.
+18. `AbortSignal` in the options of `addEventListener` is not supported: the `signal` is ignored with a warning. `passive` is accepted and changes nothing.
+19. `checked` and the `checked` attribute are one and the same: switching a checkbox changes the attribute, so `[checked]` and `:checked` always agree.
+20. Bridge arguments travel as JSON, so `JSON.stringify` rules apply: functions and `undefined` inside an array become `null`, as do `NaN` and `Infinity`, and a cyclic structure rejects the call. C# objects go through `JsonUtility`, which writes the fields of `[Serializable]` types and no properties; a type that loses all its data that way arrives as `{}`, with a warning in the Console.
+21. A C# enum reaches the page as the name of the value, not as a number, because comparing by name reads better in JavaScript. On the way back a name counts in any case, and so does the number.
 22. Timers fire exactly once per frame, from `xgu_tick`, and measure time on the host clock (`Time.unscaledTimeAsDouble` in Unity). Their resolution is therefore one frame, and `setTimeout(fn, 0)` means "next frame" rather than "as soon as possible within this one". There is deliberately no timer thread: game UI lives on the game's beat.
 23. `setTimeout`/`setInterval` accept a function only. The string-of-code form is not supported, because the runtime does not expose `eval` to outside code.
 24. `performance.now()` counts from the view's first frame, not from process start.
 25. The scrollbar is drawn as a plain 4 px thumb and cannot be styled: `::-webkit-scrollbar` and `scrollbar-width` are not supported. UI that needs its own scrollbar builds it from elements and drives `scrollTop`.
 26. Scrolling is instant: `behavior: 'smooth'` in `scrollTo`/`scrollBy`/`scrollIntoView` is ignored, and smoothness is left to your own animation.
-27. `getBoundingClientRect` returns a plain object with fields rather than a live `DOMRect`, computed at the moment of the call.
+27. `getBoundingClientRect` and `getClientRects` return plain objects with fields rather than `DOMRect`s, computed at the moment of the call.
 28. Animations and transitions advance per frame, recomputed once a frame on the host clock, with no separate thread. Their resolution is one frame, and a `transition` shorter than a frame takes effect immediately.
-29. There are no `transitionend` or `animationend` events, and no longhand properties (`transition-duration`, `animation-name` and the rest). Only the `transition` and `animation` shorthands work.
-30. One animation per element: a comma-separated list in `animation` is not supported. A list in `transition` is.
-31. `transform` is interpolated element-wise on the matrix rather than by decomposing into translation, rotation and scale. For translations, scaling and small rotations the difference is invisible; for a rotation of more than 180° the result differs from a browser's.
+29. Of the animation events there are `transitionend` and `animationend`, fired in the frame the animation ends in; there are no `transitionstart`, `animationiteration` and the like. `animation-play-state` is not supported.
+30. One animation per element: of a comma-separated list in `animation` the first is used. A list in `transition` is supported.
+31. `transform` is interpolated function by function when both ends list the same functions, or one of them is `none`, as in a browser. Otherwise the two matrices are blended element-wise rather than decomposed into translation, rotation and scale, which shows when the ends also rotate by different angles.
 32. Lengths in different units (`10px` → `50%`) are not mixed: the value switches at the midpoint of the transition. `steps()` easing is not supported.
 33. A gradient is one layer, above `background-color` and below `background-image`. `linear-gradient` supports an angle or `to <side>`, and `radial-gradient` an optional `circle`/`ellipse`. Size and position keywords on `radial-gradient` (`closest-side`, `at 30% 70%`) are ignored: a circle is drawn from the centre to the farthest corner. Colour stops are positioned in per cent only, and `conic-gradient` and repeating gradients are not supported.
-34. `text-shadow` is not animatable: a transition or keyframes on it switch the value at once. `box-shadow` still takes a single shadow: a comma-separated list keeps only the first one.
+34. `text-shadow` and `box-shadow` are not animatable: a transition or keyframes on them leave the value as the cascade has it.
+35. An element with `position: fixed` inside a box with `overflow` other than `visible` scrolls with that box and is clipped by it. Put it directly into `<body>` to keep it in place.

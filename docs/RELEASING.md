@@ -13,7 +13,7 @@ runner has no Unity installed, so it cannot build the DLL.
 The workflow splits accordingly:
 
 - **CI verifies the tag.** `.github/workflows/release.yml` builds the whole
-  engine and runs all 310 native tests on a hosted runner, checks that the tag
+  engine and runs all native tests on a hosted runner, checks that the tag
   matches `package.json`, and opens a **draft** release with the notes filled in.
 - **You attach the binaries**, built on a machine that has Unity. One command.
 

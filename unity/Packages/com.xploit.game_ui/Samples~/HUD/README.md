@@ -11,8 +11,7 @@ means.
    `StreamingAssets`, so the page cannot reach the rest of the disk.
 2. Create a `Canvas` (Screen Space — Overlay) and, inside it, an object with a
    `RawImage`, an `HtmlView` and a `WebInput`.
-3. On the `HtmlView`, set **Path (in StreamingAssets)** to `UI/HUD/index.html`
-   and clear **Draw Test Frame On Enable**.
+3. On the `HtmlView`, set **Path (in StreamingAssets)** to `UI/HUD/index.html`.
 4. Add `Hud.cs` to the same object.
 5. Make sure the scene has an `EventSystem` — Unity adds one along with the
    Canvas. The inspector warns you if something is missing.

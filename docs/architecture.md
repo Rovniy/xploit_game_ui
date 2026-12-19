@@ -11,7 +11,7 @@ xploit_game_ui.dll  (C ABI wrapper + Unity Native Plugin API entry points)
         │
         ▼
 xgu_runtime (static library; knows nothing about Unity)
-  ├── core     Runtime, View, ViewRegistry, interfaces, queues, Log, AssetLoader, TimerHeap
+  ├── core     Runtime, RuntimeThread, View, ViewRegistry, HitMap, interfaces, Log, AssetLoader
   ├── html     LexborHtmlParser → DOM, user-agent stylesheet (ua.css)
   ├── dom      Node/Element/Text/Document, IdMap, Serializer, EventTarget/Event/EventDispatcher
   ├── css      Tokenizer + Parser → RuleSet; RuleIndex, SelectorMatcher, StyleEngine, ComputedStyle, Animator
@@ -20,8 +20,8 @@ xgu_runtime (static library; knows nothing about Unity)
   ├── paint    Painter → DisplayList (SkPicture), BoxGeometry, ImageCache, FrameMailbox
   ├── js       V8Platform, V8Runtime, IsolateData, WrapperTemplates, DomBindings, UnityBindings, Timers
   ├── bridge   BridgeMessage, MessageQueue, QueueBridge, RpcTable
-  ├── input    InputEvent, InputQueue, InputRouter, HitTester, FocusManager, KeyNames
-  └── render   D3D12GrContext, D3D12TextureProvider, D3D12CopyProvider, CpuTextureProvider
+  ├── input    InputEvent, InputRouter, HitTester
+  └── render   D3D12GrContext, D3D12TextureProvider (shared texture, or with one copy), CpuTextureProvider
 ```
 
 Hosts on top of `xgu_runtime`: `xploit_game_ui.dll` (Unity), `xgu_host` (a Win32 window for debugging without Unity), `xgu_cli` (headless: HTML → PNG, layout dump, JS run, benchmarks), and `xgu_tests`.
@@ -44,12 +44,12 @@ Invalidation runs on per-node dirty bits: `StyleSelf`, `StyleChildren`, `LayoutT
 | `ICssEngine` (+ `ICssParser`) | `css::StyleEngine` + `css::Parser` | Stylo |
 | `ILayoutEngine` | `layout::LayoutEngine` (Yoga) | Taffy (for grid), a hand-written block/inline/flex engine |
 | `IRenderer` | `paint::Painter` (display list) | a hand-written 2D renderer |
-| `ITextureProvider` | `render::D3D12TextureProvider` | `D3D12CopyProvider`, `CpuTextureProvider`, `VulkanInteropProvider` |
+| `ITextureProvider` | `render::D3D12TextureProvider` | `CpuTextureProvider`, `VulkanInteropProvider` |
 | `IJavaScriptRuntime` | `js::V8Runtime` | QuickJS-NG, Hermes |
 | `IInputProvider` | `input::QueuedInputProvider` | scripted input in tests |
 | `IBridge` | `bridge::QueueBridge` | lock-free queues |
 
-DOM listeners do not depend on the JavaScript engine: `dom::ListenerCallback` is virtual, and `js::JsListenerCallback` is the one implementation that holds a `v8::Global<v8::Function>`.
+DOM listeners do not depend on the JavaScript engine: `dom::EventListener` is virtual, and `js::JsEventListener` is the one implementation that knows a JavaScript function.
 
 ## Key structures
 
@@ -57,12 +57,14 @@ DOM listeners do not depend on the JavaScript engine: `dom::ListenerCallback` is
 - **CSS:** `RuleSet` → `RuleIndex`, bucketed by the rightmost compound selector (id > class > tag > universal). The cascade key is `(layer, important, specificity, order)`; animations sit above the author layer and below `!important`. `ComputedStyle` is immutable and reference counted, and a diff against the previous one decides what to invalidate.
 - **Layout:** `LayoutBox` ↔ `YGNodeRef`. A block is a column flex container; inline content becomes an anonymous inline formatting context box with measure and baseline callbacks over `skia::textlayout::Paragraph`; atomic inlines are placeholders positioned from `getRectsForPlaceholders()`.
 - **Paint:** stacking contexts (the root, positioned boxes with a z-index, `opacity < 1`, `transform`). The order is a simplified CSS 2.1 Appendix E, and hit testing walks the same geometry in reverse.
-- **JavaScript:** one isolate per view; one `FunctionTemplate` per interface, chained with `Inherit`. Wrapper lifetime: the wrapper holds a **strong** reference to the node, and the node's slot holds a **weak** handle back to the wrapper. The weak side breaks the cycle — once script drops the wrapper, the reference to the node goes with it, and a node still in the tree stays alive through its parent.
+- **JavaScript:** one isolate per view; one `FunctionTemplate` per interface, chained with `Inherit`. Wrapper lifetime: the wrapper holds a **strong** reference to the node, and the node's slot holds a **weak** handle back to the wrapper. The wrappers also refer to each other the way the nodes do, up to the document, whose wrapper is held strongly: properties that a script puts on an element stay for as long as the element is in the document. Event listeners hang off the wrapper of their node and are weak on the native side, so a detached subtree goes as a whole once nothing in script refers to it, listeners that close over it included.
 - **Bridge:** `BridgeMessage{kind, id, level, ok, name, json}`. The payload is a JSON string that the core never parses.
 
 ## Assets and security
 
-- The UI root is a directory (`StreamingAssets/UI`). Every path — `<img src>`, `<script src>`, `<link href>`, `url()` in CSS, `@font-face` — is resolved relative to the document and canonicalised; anything that escapes the root is rejected, including absolute paths, drive letters, UNC paths and URL schemes.
+- The UI root is a directory (`StreamingAssets/UI`). References are URLs: `%20` and the like are decoded, and `?v=2` or `#id` at the end is ignored. File names and text files are UTF-8; a byte order mark is skipped. Every path — `<img src>`, `<script src>`, `<link href>`, `url()` in CSS, `@font-face` — is resolved relative to the document and canonicalised; anything that escapes the root is rejected, including absolute paths, drive letters, UNC paths and URL schemes.
+- Decoded images are cached per UI root, 256 MB of pixels at most; a reload reads them anew. Fonts from the `fonts` directory of every UI root, and from `@font-face` rules, are shared by all views of the process.
+- A page gets 512 MB of JavaScript heap and 4 MB of stack. Running out of the first stops its scripts until it is loaded again, with an error in the log; running out of the second is the usual `RangeError`.
 - There is no network. `fetch`, `XMLHttpRequest`, `WebSocket` and dynamic `import()` do not exist, and WebAssembly is off.
 - The only native surface reachable from script is the `Unity` object (`emit`, `on`, `off`, `call`), and a C# function is callable only after `RegisterFunction`.
 

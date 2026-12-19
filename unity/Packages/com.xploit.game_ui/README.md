@@ -12,6 +12,12 @@ Full documentation: <https://github.com/Rovniy/xploit_game_ui>
 - Unity 6000.2 or newer, Windows x64.
 - **Direct3D 12** for the hardware path. On D3D11 and under `-nographics` the
   package falls back to a software provider automatically.
+- Input works with the Input Manager and with the Input System package
+  (*Project Settings ▸ Player ▸ Active Input Handling*), and with either UI input
+  module on the `EventSystem`.
+- Gamma and Linear colour space. In a Linear project use the package's own
+  shaders: a material of your own has to undo the premultiplication before the
+  texture is blended, as they do.
 
 ## Five minutes
 
@@ -20,9 +26,11 @@ Full documentation: <https://github.com/Rovniy/xploit_game_ui>
    that leaves it.
 2. On a `Canvas`, create an object with a `RawImage` and add `HtmlView` and
    `WebInput` to it.
-3. In the `HtmlView` inspector set the path to `UI/MainMenu/index.html` and clear
-   **Draw Test Frame On Enable**.
+3. In the `HtmlView` inspector set the path to `UI/MainMenu/index.html`.
 4. Press Play.
+
+A Windows x64 build needs nothing more: the pages go along with `StreamingAssets`,
+and the package adds its shaders and V8's data file (`icudtl.dat`) itself.
 
 ## On a mesh
 
@@ -51,7 +59,7 @@ public sealed class Menu : MonoBehaviour
 {
     [SerializeField] HtmlView view;
 
-    void OnEnable()
+    void Awake() // once: the view keeps its handlers while it is disabled
     {
         view.On("play", _ => StartGame());              // page: Unity.emit("play")
         view.RegisterFunction("getBestScore", _ => 42); // page: await Unity.call("getBestScore")
@@ -60,7 +68,51 @@ public sealed class Menu : MonoBehaviour
 }
 ```
 
+Send the page its state from `JsReady`, not once at start-up. The event comes with
+every load, and a view loads its document anew when you call `Reload`, when its
+GameObject is disabled and enabled again, and after the graphics device was lost.
+
 A complete worked example ships as **Samples → HUD** in the Package Manager.
+
+## Input
+
+`WebInput` hands the pointer, the wheel and the keyboard to the page.
+
+**One view has the keyboard at a time**: the one clicked last, or whose page
+focused a text field itself. A click anywhere else takes it away, and the field
+loses its caret. While no view has it, all of them hear the keys, so a page can
+have hotkeys that work without a click. Only Tab, which walks through the page's
+buttons and fields, needs a view that has the keyboard: call `Focus()` on its
+`WebInput` when you open a menu that is to work without a mouse, and `Blur()` when
+you are done.
+
+**Typing must not walk the player.** Skip the game's own keys while a text field
+has the caret:
+
+```csharp
+if (!HtmlViewManager.AnyTextInputFocused)
+{
+    Move();
+}
+```
+
+**The empty part of a page lets the pointer through**, to UI behind it and, by
+way of `EventSystem.current.IsPointerOverGameObject()`, to the game. What counts is
+an element that is visible and not `pointer-events: none`; `body` and `html` count
+only with a background. Turn off **Pass Through Empty Areas** for a page that
+listens for clicks there. A view on a mesh always takes the pointer.
+`view.IsPointerOverContent` answers the same question from code.
+
+## Size and scale
+
+A view on a `RawImage` gets a texture with one texel for one screen pixel, and one
+CSS pixel is one screen pixel. With a `CanvasScaler` the rest of the UI grows with
+the screen and the page does not; turn on **Scale With Canvas** to make one CSS
+pixel one canvas unit. **Device Pixel Ratio** is multiplied on top, and both can
+change at run time.
+
+While the scale of the object is animated, a window popping in say, the picture is
+stretched; the texture gets its new size when the scale has rested for 0.2 s.
 
 ## Debugging the page
 
@@ -110,7 +162,7 @@ DevTools panel can do, is [docs/devtools.md](https://github.com/Rovniy/xploit_ga
 ```csharp
 view.Load("UI/MainMenu/index.html");   // relative to StreamingAssets
 view.LoadHtml("<b>hello</b>");         // markup from memory
-view.Reload();
+view.Reload();                          // also after LoadHtml
 view.ExecuteJS("console.log(document.title)");
 
 view.Send("healthChanged", 75);                       // → Unity.on
@@ -119,13 +171,34 @@ view.RegisterFunction("getAmmo", _ => ammo);          // ← await Unity.call
 view.RegisterFunctionAsync("loadSave", async _ => await LoadAsync());
 
 view.SendInput(WebInputEvent.Mouse(WebInputType.MouseDown, point));
-view.SetFocus("search");
+view.SetFocus("search");                // also gives the view the keyboard
 view.Resize(1280, 720);
+view.IsTextInputFocused                 // a text field has the caret
+view.IsPointerOverContent               // the pointer is over something the page shows
 
 view.DomReady    += v => { };   // the DOM is built, no script has run yet
 view.JsReady     += v => { };   // scripts have run
 view.Interactive += v => { };   // the first frame has been painted
+view.LoadFailed  += (v, why) => { };   // not loaded; the document before is still there
 view.Log         += m => { };   // console.* and errors from this page
+```
+
+The events come for every load. A view remembers its document, also one loaded
+from code: disabling the component closes the page, and enabling it loads the
+document again from the start.
+
+### Values
+
+`Send` and the results of registered functions take numbers, strings, booleans,
+enums (the page gets the name), `DateTime` and `Guid` (strings), lists,
+dictionaries, and `[Serializable]` types through `JsonUtility`, which means their
+fields and not their properties. One message carries up to 4 MB.
+
+```csharp
+e.Args.Get<int>(0);                 // 2.7 becomes 2
+e.Args.Get<Difficulty>(1);          // "hard" or 2
+e.Args.Get<List<Item>>(2);          // Item is [Serializable]
+e.Args.TryGet<int>(0, out var n);   // false when the page sent something else
 ```
 
 ### Logs
@@ -141,8 +214,8 @@ matrix, and every documented difference from a browser, is in
 [docs/css-support.md](https://github.com/Rovniy/xploit_game_ui/blob/main/docs/css-support.md).
 The short version:
 
-- flexbox, block and inline are there; **CSS grid, `float`, `calc()`, custom
-  properties and `@media` are not**;
+- flexbox, block and inline are there, and so are custom properties and simple
+  `calc()`; **CSS grid, `float` and `@media` are not**;
 - `transition`, `@keyframes` and `animation` work, as do gradients, shadows and
   transforms;
 - there is no network — `fetch`, `XMLHttpRequest` and ES modules do not exist;

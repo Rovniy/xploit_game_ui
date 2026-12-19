@@ -64,10 +64,11 @@ each do one job well:
 | **[Yoga](https://github.com/facebook/yoga)** | flexbox layout |
 | **[Skia](https://github.com/google/skia)** | text shaping and GPU painting, the same engine as Chrome |
 
-The DOM, the CSS cascade and the paint order are ours, about 20k lines of C++20,
+The DOM, the CSS cascade and the paint order are ours, about 30k lines of C++20,
 so that every piece stays replaceable and every millisecond stays accountable.
 It runs in-process, on Unity's own D3D12 device, with no copy between Skia and
-the texture your `RawImage` samples.
+the texture your `RawImage` samples (in a project with the Linear colour space,
+one GPU copy of the rectangle that changed).
 
 No Gameface, no Ultralight, no Vuplex, no commercial WebView SDK. Apache-2.0,
 and every dependency is permissively licensed — see
@@ -79,13 +80,17 @@ A UI that is just sitting there should not burn a frame budget. The runtime
 produces a frame only when something actually changed, and redraws only the
 rectangle that changed — computed from where each box landed last frame.
 
-Measured on an 800×600 view with the software rasteriser, so the numbers are a
-floor rather than a best case:
+Measured with `xgu_cli bench` on a 1280×720 view and the software rasteriser, so
+the numbers are a floor rather than a best case. Style, layout, painting and
+rasterising together, the median of 300 frames:
 
-| Scene | Before | After |
-|---|---|---|
-| Menu, idle | 22.7 ms/frame, 301 of 301 frames published | **0.000 ms**, 24 of 301 published |
-| HUD with one animated element | 15.9 ms rasterising per frame | **0.115 ms**, redrawing 22×22 instead of 800×600 |
+| What changes in every frame | Cost of a frame |
+|---|---|
+| Nothing: an idle menu, or a script that sets what is already there | **0.002 ms**, and no frame is published |
+| `opacity` or `transform` of one element | **0.4 ms** |
+| The width of a health bar | **0.4 ms** |
+| The text of a counter | **0.5 ms** |
+| Hover moving through a list | **0.7 ms** |
 
 ---
 
@@ -115,7 +120,8 @@ floor rather than a best case:
    [On a mesh](unity/Packages/com.xploit.game_ui/README.md#on-a-mesh).
 
 4. **Talk to it** from C#, with the four calls shown above: `Load`, `On`,
-   `Send`, `RegisterFunction`.
+   `Send`, `RegisterFunction`. Send the page its state from `view.JsReady`, which
+   comes with every load.
 
 A complete working HUD — page, game script and the bridge between them — ships as
 a package sample: *Package Manager → xploit_game_ui → Samples → HUD → Import*.
@@ -142,15 +148,19 @@ System fonts plus your own `@font-face` files, `line-height`, `text-align`,
 `text-overflow: ellipsis`.
 
 **Interaction** — the full mouse event set with `hover`/`active`/`focus` states,
-keyboard events, focus handling, and editable `<input>` and `<textarea>` with
-selection, caret placement and password masking.
+keyboard events, focus and Tab order, checkboxes, radio buttons and labels, and editable
+`<input>` and `<textarea>` with selection, caret placement and password masking.
+
+**Styling** — custom properties and `var()`, `calc()`, `:nth-child()`, `:not()`,
+`:is()`, sibling and attribute selectors, styles added and edited at run time.
 
 **Animation** — `transition` and `@keyframes` with the standard easings and
 `cubic-bezier()`, driven on the game's frame clock.
 
 **Script** — V8, with the DOM API you would expect (`querySelector`,
-`classList`, `style`, `addEventListener`, `getBoundingClientRect`, `scrollTop`),
-`setTimeout`, `requestAnimationFrame`, and `console.*` wired into the Unity Console.
+`classList`, `style`, `<template>`, `addEventListener`, `getBoundingClientRect`,
+`scrollTop`), `setTimeout`, `requestAnimationFrame`, and `console.*` wired into the
+Unity Console. Vue, petite-vue and Preact [run on it](docs/css-support.md#libraries).
 
 **The bridge** — `Unity.emit` / `Unity.on` from the page, `view.On` / `view.Send`
 from C#, and `Unity.call` ↔ `RegisterFunction` for request/response, including
@@ -166,9 +176,9 @@ Being explicit about this is more useful than a longer feature list.
   absolute paths, drive letters, UNC paths, URL schemes and `..` escapes are
   rejected. The only native surface reachable from the page is the `Unity`
   object, and a C# function is callable only after you register it.
-- **No CSS grid, float, `calc()`, custom properties or `@media`** — grid is the
-  first candidate for the next round.
-- **No `::before`/`::after` or `:nth-child()`.**
+- **No CSS grid, float or `@media`** — grid is the first candidate for the next
+  round.
+- **No `::before`/`::after`.**
 - **No `<table>`, `<select>`, `<canvas>`, `<video>` or `<iframe>`.**
 - **Chrome DevTools for JavaScript only.** Console, breakpoints, profiler and
   memory work through V8's inspector; there is no Elements or Styles panel.
@@ -183,6 +193,7 @@ Being explicit about this is more useful than a longer feature list.
 
 - Unity 6000.2 or newer, with the Windows graphics API set to Direct3D 12
 - Windows 11 x64
+- The Input Manager or the Input System package, whichever the project uses
 
 To build from source you also need Visual Studio 2022 or 2026 with the
 "Desktop development with C++" workload, which supplies the CMake, Ninja and
@@ -228,11 +239,11 @@ $bin = ".\native\out\x64-windows-release\bin"
 ctest --preset x64-windows-release --output-on-failure
 ```
 
-310 native tests, including golden image comparisons. Set `XGU_UPDATE_GOLDEN=1`
+696 native tests, including golden image comparisons. Set `XGU_UPDATE_GOLDEN=1`
 to regenerate the reference images; on a mismatch a test writes
 `<name>.actual.png` and `<name>.diff.png` beside the reference.
 
-The Unity PlayMode suite (46 tests) runs against a real D3D12 device:
+The Unity PlayMode suite (92 tests) runs against a real D3D12 device:
 
 ```powershell
 & "<Unity>\Editor\Unity.exe" -batchmode -force-d3d12 -projectPath .\unity\Sandbox `

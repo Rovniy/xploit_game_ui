@@ -157,7 +157,9 @@ Nothing starts in batch mode (build machines, command-line test runs).
 The endpoint listens on the loopback address only, so other machines cannot
 reach it, and it refuses every request whose `Host` header is not
 `127.0.0.1`, `localhost` or `[::1]`, so a web page in a browser cannot reach it
-through DNS rebinding either. Anyone on the same machine who can open a socket
+through DNS rebinding either. A page that connects directly is refused by its
+`Origin` header, which browsers always send; DevTools itself, pages served from
+this machine and programs that send no `Origin` are let in. Anyone on the same machine who can open a socket
 can still run JavaScript in the page while it is on, which is why players only
 get it in Development Builds and only when asked.
 
