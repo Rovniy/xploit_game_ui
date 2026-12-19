@@ -146,6 +146,30 @@ TEST_F(BridgeTest, SendReachesTheUnityOnHandlers) {
     EXPECT_TRUE(logged("health=75 from=grenade")) << transcript();
 }
 
+TEST_F(BridgeTest, WhatWasSentBeforeTheLoadArrivesWithThePage) {
+    const xgu_view_id view = create();
+    ASSERT_EQ(xgu_view_send_event(view, "score", "[7]"), XGU_OK);
+    ASSERT_EQ(xgu_view_load_html(view, "<script>Unity.on('score', function (v) { console.log('score=' + v); });</script>",
+                                 nullptr),
+              XGU_OK);
+    EXPECT_TRUE(logged("score=7")) << transcript();
+}
+
+TEST_F(BridgeTest, ALateReplyDoesNotSettleACallOfTheNextDocument) {
+    const char* page = "<script>Unity.call('ask').then(function (v) { console.log('answer=' + v); });</script>";
+    const xgu_view_id view = load(page);
+    const Message before = poll(view);
+    ASSERT_TRUE(before.present);
+
+    ASSERT_EQ(xgu_view_reload(view), XGU_OK);
+    const Message after = poll(view);
+    ASSERT_TRUE(after.present);
+    ASSERT_EQ(xgu_view_reply(view, before.id, true, "\"stale\""), XGU_OK);
+    EXPECT_FALSE(logged("answer=stale")) << transcript();
+    ASSERT_EQ(xgu_view_reply(view, after.id, true, "\"fresh\""), XGU_OK);
+    EXPECT_TRUE(logged("answer=fresh")) << transcript();
+}
+
 TEST_F(BridgeTest, SendWithNoPayloadCallsTheHandlerWithNoArguments) {
     const xgu_view_id view = load(R"html(<script>
       Unity.on('tick', function () { console.log('tick arguments=' + arguments.length); });

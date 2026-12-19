@@ -136,3 +136,40 @@ TEST_F(ImageCacheTest, EvictForgetsOneRoot) {
     EXPECT_EQ(colourOf(cache().get(*b_, "", "icon.png")), SK_ColorRED);
 }
 
+TEST_F(ImageCacheTest, AReloadShowsTheImageThatIsThereNow) {
+    xgu_init_desc init{};
+    init.struct_size = sizeof(init);
+    init.flags = XGU_INIT_SINGLE_THREADED;
+    ASSERT_EQ(xgu_initialize(&init), XGU_OK);
+    xgu::Runtime::instance().render().setNoDevice();
+    writeImage("a/icon.png", SK_ColorRED);
+
+    const std::string root = rootOf("a");
+    xgu_view_desc desc{};
+    desc.struct_size = sizeof(desc);
+    desc.width = 64;
+    desc.height = 64;
+    desc.device_pixel_ratio = 1.0f;
+    desc.format = XGU_FORMAT_RGBA8;
+    desc.provider = XGU_PROVIDER_CPU;
+    desc.ui_root = root.c_str();
+    const xgu_view_id view = xgu_view_create(&desc);
+    ASSERT_EQ(xgu_view_load_html(view, "<style>html,body{margin:0} img{display:block;width:64px;height:64px}</style>"
+                                       "<img src=\"icon.png\">",
+                                 "index.html"),
+              XGU_OK);
+    const auto centre = [view] {
+        const void* data = nullptr;
+        EXPECT_TRUE(xgu_view_acquire_pixels(view, &data, nullptr, nullptr, nullptr, nullptr));
+        const uint8_t* pixel = data ? static_cast<const uint8_t*>(data) + (32 * 64 + 32) * 4 : nullptr;
+        const SkColor colour = pixel ? SkColorSetRGB(pixel[0], pixel[1], pixel[2]) : SK_ColorTRANSPARENT;
+        xgu_view_release_pixels(view);
+        return colour;
+    };
+    EXPECT_EQ(centre(), SK_ColorRED);
+
+    writeImage("a/icon.png", SK_ColorBLUE);
+    ASSERT_EQ(xgu_view_reload(view), XGU_OK);
+    EXPECT_EQ(centre(), SK_ColorBLUE);
+    xgu_views_destroy_all();
+}

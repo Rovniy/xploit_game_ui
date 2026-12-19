@@ -31,6 +31,11 @@ bool withView(xgu_view_id id, const Function& fn) {
     return view != nullptr;
 }
 
+// The strings a poll hands out have to outlive the call, so the last message is
+// kept here until the next poll on the same view.
+std::mutex g_polledMutex;
+std::unordered_map<xgu_view_id, BridgeMessage> g_polled;
+
 // True when `desc->struct_size` covers `field` (forward-compatible struct growth).
 template <typename Struct, typename Field>
 bool hasField(const Struct* desc, Field Struct::*field) {
@@ -72,7 +77,11 @@ XGU_API xgu_status xgu_initialize(const xgu_init_desc* desc) {
     return Runtime::instance().initialize(init) ? XGU_OK : XGU_ERR_INTERNAL;
 }
 
-XGU_API void xgu_shutdown(void) { Runtime::instance().shutdown(); }
+XGU_API void xgu_shutdown(void) {
+    Runtime::instance().shutdown();
+    std::lock_guard lock(g_polledMutex);
+    g_polled.clear();
+}
 
 XGU_API bool xgu_is_initialized(void) { return Runtime::instance().initialized(); }
 
@@ -158,6 +167,10 @@ XGU_API xgu_view_id xgu_view_create(const xgu_view_desc* desc) {
 }
 
 XGU_API xgu_status xgu_view_destroy(xgu_view_id view) {
+    {
+        std::lock_guard lock(g_polledMutex);
+        g_polled.erase(view);
+    }
     return Runtime::instance().destroyView(static_cast<ViewId>(view)) ? XGU_OK : XGU_ERR_INVALID_VIEW;
 }
 
@@ -241,7 +254,7 @@ namespace {
 
 // Copies the host's event into the engine's own struct. Strings are copied here
 // because the caller's buffers do not outlive the call.
-input::InputEvent toInputEvent(const xgu_input_event& source) {
+extern "C++" input::InputEvent toInputEvent(const xgu_input_event& source) {
     input::InputEvent event;
     event.type = static_cast<input::InputEventType>(source.type);
     event.x = source.x;
@@ -286,15 +299,6 @@ XGU_API xgu_status xgu_view_set_focus(xgu_view_id view, const char* element_id) 
     return Runtime::instance().setFocus(static_cast<ViewId>(view), element_id ? element_id : "") ? XGU_OK
                                                                                                  : XGU_ERR_INVALID_VIEW;
 }
-
-namespace {
-
-// The strings a poll hands out have to outlive the call, so the last message is
-// kept here until the next poll on the same view.
-std::mutex g_polledMutex;
-std::unordered_map<xgu_view_id, BridgeMessage> g_polled;
-
-} // namespace
 
 XGU_API bool xgu_view_poll_message(xgu_view_id view, xgu_message* out_message) {
     if (!Runtime::instance().initialized() || !out_message ||
@@ -446,7 +450,11 @@ XGU_API xgu_view_state xgu_view_get_state(xgu_view_id view) {
     return state;
 }
 
-XGU_API void xgu_views_destroy_all(void) { Runtime::instance().destroyAllViews(); }
+XGU_API void xgu_views_destroy_all(void) {
+    Runtime::instance().destroyAllViews();
+    std::lock_guard lock(g_polledMutex);
+    g_polled.clear();
+}
 
 XGU_API xgu_status xgu_view_draw_test_frame(xgu_view_id view) {
     xgu_status status = XGU_ERR_INVALID_VIEW;
@@ -462,6 +470,30 @@ XGU_API xgu_status xgu_view_draw_test_frame(xgu_view_id view) {
         status = XGU_OK;
     });
     return status;
+}
+
+XGU_API int32_t xgu_view_is_text_input_focused(xgu_view_id view) {
+    int32_t focused = 0;
+    withView(view, [&](View& v) { focused = v.textInputFocused() ? 1 : 0; });
+    return focused;
+}
+
+XGU_API int32_t xgu_view_hit_test(xgu_view_id view, float x, float y) {
+    int32_t hit = 0;
+    withView(view, [&](View& v) { hit = v.wantsPointerAt(x, y) ? 1 : 0; });
+    return hit;
+}
+
+XGU_API int32_t xgu_view_load_status(xgu_view_id view) {
+    int32_t status = 0;
+    withView(view, [&](View& v) { status = static_cast<int32_t>(v.loadStatus()); });
+    return status;
+}
+
+XGU_API int32_t xgu_view_js_available(xgu_view_id view) {
+    int32_t available = 0;
+    withView(view, [&](View& v) { available = v.javaScriptAvailable() ? 1 : 0; });
+    return available;
 }
 
 XGU_API int32_t xgu_has_pending_garbage(void) { return Runtime::instance().hasPendingGarbage() ? 1 : 0; }

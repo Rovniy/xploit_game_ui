@@ -147,6 +147,7 @@ void Runtime::paintRequested() {
             // the host's render event.
             render_->paintIfCpu(*view);
         }
+        view->publishFocus();
     }
 }
 
@@ -164,50 +165,51 @@ bool Runtime::executeJavaScript(ViewId id, std::string source, std::string origi
         if (IJavaScriptRuntime* js = view->ensureJavaScript()) {
             js->evaluate(source, origin);
         }
+        view->publishFocus();
     });
     return true;
 }
 
 bool Runtime::loadDocument(ViewId id, std::string relativePath) {
-    if (!views_.resolve(id)) {
+    View* target = views_.resolve(id);
+    if (!target) {
         return false;
     }
+    target->noteLoadQueued();
     thread_.post([this, id, relativePath = std::move(relativePath)] {
         if (View* view = views_.resolve(id)) {
             view->loadDocument(relativePath);
-            // Loading paints the first frame; the software provider
-            // rasterises it here, GPU providers on the host's render event.
-            render_->paintIfCpu(*view);
+            requestPaint(id);
         }
     });
     return true;
 }
 
 bool Runtime::loadHtml(ViewId id, std::string html, std::string basePath) {
-    if (!views_.resolve(id)) {
+    View* target = views_.resolve(id);
+    if (!target) {
         return false;
     }
+    target->noteLoadQueued();
     thread_.post([this, id, html = std::move(html), basePath = std::move(basePath)] {
         if (View* view = views_.resolve(id)) {
             view->loadHtml(html, basePath);
-            // Loading paints the first frame; the software provider
-            // rasterises it here, GPU providers on the host's render event.
-            render_->paintIfCpu(*view);
+            requestPaint(id);
         }
     });
     return true;
 }
 
 bool Runtime::reloadDocument(ViewId id) {
-    if (!views_.resolve(id)) {
+    View* target = views_.resolve(id);
+    if (!target) {
         return false;
     }
+    target->noteLoadQueued();
     thread_.post([this, id] {
         if (View* view = views_.resolve(id)) {
             view->reload();
-            // Loading paints the first frame; the software provider
-            // rasterises it here, GPU providers on the host's render event.
-            render_->paintIfCpu(*view);
+            requestPaint(id);
         }
     });
     return true;
@@ -325,12 +327,16 @@ void Runtime::onTick(double timeSeconds) {
     views_.forEach([&ids](ViewId id, View&) { ids.push_back(id); });
     for (ViewId id : ids) {
         View* view = views_.resolve(id);
-        if (!view || view->paused()) {
+        if (!view) {
             continue;
         }
-        view->setFrameTime(timeSeconds);
+        if (view->paused()) {
+            view->restartClock(); // the pause must not count when it ends
+            continue;
+        }
+        view->advanceClock(timeSeconds);
         if (IJavaScriptRuntime* js = view->javaScript()) {
-            js->tick(timeSeconds);
+            js->tick(view->frameTime());
         }
         // Repaint when the document changed since the last frame. Style and
         // layout decide that by looking at the dirty bits they were given.

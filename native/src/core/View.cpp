@@ -4,16 +4,22 @@
 #include "css/StyleEngine.h"
 #include "dom/Document.h"
 #include "dom/Element.h"
+#include "dom/Event.h"
+#include "dom/EventTarget.h"
+#include "dom/TextControl.h"
 #include "html/LexborHtmlParser.h"
 #include "js/v8/V8Runtime.h"
 #include "input/InputRouter.h"
 
-#include <chrono>
 #include "layout/LayoutEngine.h"
 #include "paint/ImageCache.h"
 #include "paint/Painter.h"
 #include "text/FontManager.h"
 
+#include <algorithm>
+#include <chrono>
+#include <iterator>
+#include <utility>
 #include <vector>
 
 namespace xgu {
@@ -54,8 +60,9 @@ void View::requestResize(uint32_t width, uint32_t height, float dpr) {
     dpr_.store(dpr, std::memory_order_release);
     if (changed) {
         // The document has not changed, but the surface has, so the next frame
-        // must be produced even though nothing is dirty.
-        frameInvalid_ = true;
+        // must be produced even though nothing is dirty. Set after the size: the
+        // runtime thread clears it before it reads the size.
+        invalidateFrame();
     }
 }
 
@@ -139,6 +146,7 @@ dom::Document& View::ensureDocument() {
         document_->setElementStateProvider(inputRouter_.get());
         document_->setFocusController(inputRouter_.get());
         document_->setBoxProvider(layoutEngine_.get());
+        document_->setLayoutUpdater([this] { updateStyleAndLayout(); });
     }
     return *document_;
 }
@@ -147,19 +155,26 @@ bool View::updateStyleAndLayout() {
     if (!document_ || !styleEngine_ || !layoutEngine_ || !document_->documentElement()) {
         return false;
     }
+    // Read once: the host may resize at any moment, and the frame has to be
+    // painted for the size it was laid out for.
     const float dpr = devicePixelRatio() > 0.0f ? devicePixelRatio() : 1.0f;
+    laidOut_ = Viewport{width(), height(), dpr};
     // Layout works in CSS pixels; the painter scales to device pixels.
-    const float cssWidth = static_cast<float>(width()) / dpr;
-    const float cssHeight = static_cast<float>(height()) / dpr;
+    const float cssWidth = static_cast<float>(laidOut_.width) / dpr;
+    const float cssHeight = static_cast<float>(laidOut_.height) / dpr;
 
     const auto styleStart = std::chrono::steady_clock::now();
     styleEngine_->recalcStyles(cssWidth, cssHeight, frameTime_);
+    // Kept for the next frame: this may be running because a script asked for a
+    // size, and no listener may run in the middle of that.
+    std::vector<css::AnimationEvent> ended = styleEngine_->takeAnimationEvents();
+    std::move(ended.begin(), ended.end(), std::back_inserter(animationEvents_));
     const auto layoutStart = std::chrono::steady_clock::now();
     layoutEngine_->layout(cssWidth, cssHeight, dpr);
     const auto layoutEnd = std::chrono::steady_clock::now();
 
-    stats_.styleMs = std::chrono::duration<double, std::milli>(layoutStart - styleStart).count();
-    stats_.layoutMs = std::chrono::duration<double, std::milli>(layoutEnd - layoutStart).count();
+    pendingStyleMs_ += std::chrono::duration<double, std::milli>(layoutStart - styleStart).count();
+    pendingLayoutMs_ += std::chrono::duration<double, std::milli>(layoutEnd - layoutStart).count();
     return true;
 }
 
@@ -168,6 +183,7 @@ bool View::loadDocument(std::string_view relativePath) {
     if (!assetLoader_) {
         XGU_LOG_ERROR("view \"%s\": no UI root configured; cannot load \"%.*s\"", desc_.name.c_str(),
                       static_cast<int>(relativePath.size()), relativePath.data());
+        settleLoad(LoadStatus::Failed);
         return false;
     }
     // The path is relative to the UI root, so resolve it against the root itself.
@@ -176,22 +192,44 @@ bool View::loadDocument(std::string_view relativePath) {
     if (!resolved) {
         XGU_LOG_ERROR("view \"%s\": load of \"%.*s\" was rejected (outside the UI root)", desc_.name.c_str(),
                       static_cast<int>(relativePath.size()), relativePath.data());
+        settleLoad(LoadStatus::Failed);
         return false;
     }
     const std::optional<std::string> html = assetLoader_->read(*resolved);
     if (!html) {
         XGU_LOG_ERROR("view \"%s\": cannot read \"%s\" under %s", desc_.name.c_str(), resolved->c_str(),
                       assetLoader_->root().c_str());
+        settleLoad(LoadStatus::Failed);
         return false;
     }
     loadedPath_ = *resolved;
-    return loadHtml(*html, *resolved);
+    loadedHtml_.clear();
+    hasLoadedHtml_ = false;
+    return openDocument(*html, *resolved);
 }
 
 bool View::loadHtml(std::string_view html, std::string_view baseRelative) {
+    loadedPath_.clear();
+    loadedHtml_ = html;
+    loadedBase_ = baseRelative;
+    hasLoadedHtml_ = true;
+    return openDocument(loadedHtml_, loadedBase_);
+}
+
+void View::settleLoad(LoadStatus status) {
+    // In this order, so the host never reads the status of the load before.
+    loadStatus_.store(static_cast<int>(status), std::memory_order_release);
+    if (queuedLoads_.load(std::memory_order_acquire) > 0) {
+        queuedLoads_.fetch_sub(1, std::memory_order_acq_rel);
+    }
+}
+
+bool View::openDocument(std::string_view html, std::string_view baseRelative) {
     const LogViewScope logScope(id_);
     setState(ViewState::Loading);
+    settleLoad(LoadStatus::Current);
     resetDocument();
+    restartClock();
     if (assetLoader_) {
         // An image that was missing may have been added since.
         paint::ImageCache::instance().forgetFailures(assetLoader_->root());
@@ -203,6 +241,7 @@ bool View::loadHtml(std::string_view html, std::string_view baseRelative) {
     if (!parser.parseDocument(html, document)) {
         XGU_LOG_ERROR("view \"%s\": failed to parse \"%.*s\"", desc_.name.c_str(),
                       static_cast<int>(baseRelative.size()), baseRelative.data());
+        loadStatus_.store(static_cast<int>(LoadStatus::Failed), std::memory_order_release);
         return false;
     }
     setState(ViewState::DomReady);
@@ -214,14 +253,46 @@ bool View::loadHtml(std::string_view html, std::string_view baseRelative) {
     styleEngine_->reloadStyleSheets();
     updateStyleAndLayout();
 
-    // Creating the runtime also binds `document`.
-    if (ensureJavaScript()) {
+    // Creating the runtime also binds `document`. Without one the page is static
+    // and the state stays at DomReady, but it is still painted.
+    const bool scripted = ensureJavaScript() != nullptr;
+    if (scripted) {
         runDocumentScripts();
     }
-    setState(ViewState::JsReady);
-    // Scripts may have changed the DOM; restyle, lay out and record a frame.
-    updateAndPaint();
+    document.setReadyState(dom::ReadyState::Interactive);
+    fireDocumentEvent(dom::eventNames::domContentLoaded(), true);
+    // Scripts may have changed the DOM, and `load` promises measurable boxes.
+    updateStyleAndLayout();
+    document.setReadyState(dom::ReadyState::Complete);
+    fireDocumentEvent(dom::eventNames::load(), false);
+    if (scripted) {
+        setState(ViewState::JsReady);
+        // What the host sent before the page could listen.
+        pumpBridge();
+    }
     return true;
+}
+
+void View::fireDocumentEvent(const Atom& type, bool bubbles) {
+    RefPtr<dom::Event> event = makeRef<dom::Event>(type, dom::EventCategory::Plain, bubbles, false);
+    dom::dispatchEvent(*document_, *event);
+}
+
+void View::fireAnimationEvents() {
+    static const Atom transitionEnd("transitionend");
+    // A listener may end up in here again, with new ones.
+    const std::vector<css::AnimationEvent> events = std::exchange(animationEvents_, {});
+    for (const css::AnimationEvent& ended : events) {
+        if (!ended.target->isConnected()) {
+            continue; // removed since, perhaps by a listener before this one
+        }
+        RefPtr<dom::Event> event = makeRef<dom::Event>(
+            ended.type,
+            ended.type == transitionEnd ? dom::EventCategory::Transition : dom::EventCategory::Animation, true, false);
+        event->animationName = ended.name;
+        event->elapsedTime = ended.elapsedSeconds;
+        dom::dispatchEvent(*ended.target, *event);
+    }
 }
 
 void View::pumpBridge() {
@@ -243,6 +314,22 @@ bool View::sendInput(const input::InputEvent& event) {
     return inputRouter_->handle(event);
 }
 
+void View::advanceClock(double hostSeconds) {
+    // A host clock that went backwards is a new clock (Unity starts one over with
+    // every play mode), and says nothing about how much time passed.
+    if (clockRunning_ && hostSeconds > lastHostTime_) {
+        frameTime_ += hostSeconds - lastHostTime_;
+    }
+    lastHostTime_ = hostSeconds;
+    clockRunning_ = true;
+}
+
+void View::publishFocus() {
+    const dom::Element* element = inputRouter_ ? inputRouter_->focusedElement() : nullptr;
+    const dom::TextControl* control = element ? element->textControl() : nullptr;
+    textInputFocused_.store(control && control->isEditable(), std::memory_order_release);
+}
+
 bool View::updateAndPaint() {
     if (!document_ || !painter_) {
         ++stats_.skipped;
@@ -250,21 +337,55 @@ bool View::updateAndPaint() {
     }
     // An idle document costs nothing: no restyle, no layout, no recording and
     // no rasterising. Animations keep asking for frames on their own.
-    const bool animating = styleEngine_ && styleEngine_->hasRunningAnimations();
-    if (!frameInvalid_ && !document_->dirty() && !animating) {
+    const bool animating = (styleEngine_ && styleEngine_->hasRunningAnimations()) || !animationEvents_.empty();
+    // Taken before the size is read: a resize that lands after this sets the flag
+    // again, and the next frame picks the new size up.
+    const bool invalid = frameInvalid_.exchange(false, std::memory_order_acq_rel);
+    if (!invalid && !document_->dirty() && !animating) {
         ++stats_.skipped;
         return false;
     }
     if (!updateStyleAndLayout()) {
+        if (invalid) {
+            invalidateFrame();
+        }
         ++stats_.skipped;
         return false;
     }
-    const float dpr = devicePixelRatio() > 0.0f ? devicePixelRatio() : 1.0f;
+    if (!animationEvents_.empty()) {
+        fireAnimationEvents();
+        if (document_->dirty()) {
+            updateStyleAndLayout(); // or what a listener changes shows a frame late
+        }
+    }
+    // What has gone from the screen gives up the focus, and what moved may have left
+    // the pointer over something else. Both may look different or run a listener.
+    if (inputRouter_->refreshFocus()) {
+        updateStyleAndLayout();
+    }
+    if (inputRouter_->refreshHover()) {
+        updateStyleAndLayout();
+    }
+    hitMap_.rebuild(layoutEngine_->root());
+
+    const bool wholeFrame = invalid || !(laidOut_ == painted_);
     const auto paintStart = std::chrono::steady_clock::now();
-    render::DisplayList frame = painter_->paint(static_cast<int>(width()), static_cast<int>(height()), dpr,
-                                                nextFrameId(), frameInvalid_);
+    render::DisplayList frame =
+        painter_->paint(static_cast<int>(laidOut_.width), static_cast<int>(laidOut_.height),
+                        laidOut_.devicePixelRatio, nextFrameId(), wholeFrame);
     stats_.paintMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - paintStart).count();
+    stats_.styleMs = std::exchange(pendingStyleMs_, 0.0);
+    stats_.layoutMs = std::exchange(pendingLayoutMs_, 0.0);
     if (!frame.valid()) {
+        invalidateFrame(); // the painter may have taken note of damage nobody will see
+        ++stats_.skipped;
+        return false;
+    }
+    painted_ = laidOut_;
+    if (frame.dirtyPx.isEmpty()) {
+        // What changed does not show. An empty rectangle in the mailbox would
+        // mean the opposite, the whole surface.
+        document_->clearDirtyFlag();
         ++stats_.skipped;
         return false;
     }
@@ -273,7 +394,6 @@ bool View::updateAndPaint() {
     stats_.damageY = frame.dirtyPx.top();
     stats_.damageWidth = frame.dirtyPx.width();
     stats_.damageHeight = frame.dirtyPx.height();
-    frameInvalid_ = false;
     document_->clearDirtyFlag();
     mailbox_.publish(std::move(frame));
     if (state() == ViewState::JsReady) {
@@ -289,6 +409,9 @@ void View::resetDocument() {
     // whatever page happens to be loaded.
     disposeJavaScript();
     jsFailed_ = false;
+    hitMap_.rebuild(nullptr);
+    invalidateFrame(); // the surface still shows the old document
+    animationEvents_.clear();
     inputRouter_.reset();
     painter_.reset();
     layoutEngine_.reset();
@@ -298,8 +421,17 @@ void View::resetDocument() {
 
 bool View::reload() {
     const LogViewScope logScope(id_);
-    if (loadedPath_.empty()) {
+    if (loadedPath_.empty() && !hasLoadedHtml_) {
+        XGU_LOG_WARNING("view \"%s\": nothing was loaded, so there is nothing to reload", desc_.name.c_str());
+        settleLoad(LoadStatus::Failed);
         return false;
+    }
+    if (assetLoader_) {
+        // The point of a reload is to see what changed on disk.
+        paint::ImageCache::instance().evict(assetLoader_->root());
+    }
+    if (loadedPath_.empty()) {
+        return openDocument(loadedHtml_, loadedBase_);
     }
     const std::string path = loadedPath_;
     return loadDocument(path);

@@ -92,7 +92,9 @@ typedef struct xgu_init_desc {
     uint32_t flags;       /* xgu_init_flags */
 } xgu_init_desc;
 
-/* Lifecycle state of a view (see docs/threading.md). */
+/* Lifecycle state of a view (see docs/threading.md). A page whose view has no
+   JavaScript (xgu_view_js_available) is drawn but stays at XGU_STATE_DOM_READY.
+   A load that failed leaves the state alone: see xgu_view_load_status. */
 typedef enum xgu_view_state {
     XGU_STATE_CREATED = 0,
     XGU_STATE_LOADING = 1,
@@ -135,9 +137,10 @@ XGU_API bool xgu_is_initialized(void);
 /* Any thread. Replaces the log callback given in xgu_initialize. */
 XGU_API void xgu_set_log_callback(xgu_log_fn fn, void* user);
 
-/* Advances every view by one frame on the runtime thread (JS message loop and
-   microtasks; timers, requestAnimationFrame and layout in later stages).
-   Call once per host frame with a monotonic time in seconds. */
+/* Advances every view by one frame on the runtime thread: JavaScript timers and
+   animation frames, CSS animations, layout and painting. Call once per host
+   frame with a monotonic time in seconds. The first tick after a load or a pause
+   only sets the time to count from. */
 XGU_API void xgu_tick(double time_seconds);
 
 /* Log queueing. With the queue enabled, log messages (including console.* from
@@ -197,15 +200,17 @@ XGU_API void xgu_view_release_pixels(xgu_view_id view);
 
 /* Loads an HTML document. `path` is relative to the view's UI root
    ("UI/MainMenu/index.html"); references that escape the root are rejected.
-   Runs asynchronously on the runtime thread; watch xgu_view_get_state. */
+   Runs asynchronously on the runtime thread; watch xgu_view_load_status and
+   xgu_view_get_state. */
 XGU_API xgu_status xgu_view_load(xgu_view_id view, const char* path);
 
 /* Loads HTML held in memory. `base_path` (may be NULL) anchors relative
    references such as <script src> and <img src>. */
 XGU_API xgu_status xgu_view_load_html(xgu_view_id view, const char* html, const char* base_path);
 
-/* Re-reads and re-runs the document last passed to xgu_view_load, with a fresh
-   JavaScript isolate. */
+/* Loads the view's last document again with a fresh JavaScript isolate: the file
+   given to xgu_view_load is read anew, HTML given to xgu_view_load_html is run
+   again as it was. Images are read anew too. */
 XGU_API xgu_status xgu_view_reload(xgu_view_id view);
 
 /* What the view's last frame cost, and how many it has produced. Times are in
@@ -297,7 +302,8 @@ typedef struct xgu_input_event {
 } xgu_input_event;
 
 /* Queues one input event for the view. Processed on the runtime thread, in
-   order, before the next frame. */
+   order, before the next frame. Of several mouse moves in a row that are still
+   queued only the last is delivered. A paused view gets no input. */
 XGU_API xgu_status xgu_view_send_input(xgu_view_id view, const xgu_input_event* event);
 
 /* Moves keyboard focus. Passing XGU_INVALID_VIEW-like empty `element_id` clears
@@ -351,6 +357,9 @@ XGU_API uint64_t xgu_view_bridge_dropped(xgu_view_id view);
    are logged as XGU_LOG_ERROR ("Uncaught ..."). */
 XGU_API xgu_status xgu_view_execute_js(xgu_view_id view, const char* source, const char* origin);
 
+/* A paused view gets no ticks and no input: timers, animations and
+   performance.now stand still and go on from there afterwards. Documents still
+   load, and messages of the bridge are still delivered. */
 XGU_API xgu_status xgu_view_set_paused(xgu_view_id view, bool paused);
 
 /* -------------------------------------------------------------------------- */
@@ -361,7 +370,8 @@ XGU_API xgu_status xgu_view_set_paused(xgu_view_id view, bool paused);
    port). Every view with JavaScript is a target in chrome://inspect, with
    Console, Sources (breakpoints), Profiler and Memory. While a script is
    stopped at a breakpoint its view does not update, and the rest of the host
-   keeps running. Requests whose Host is not the loopback address are refused.
+   keeps running. Requests whose Host is not the loopback address, or that come
+   from another site's page (Origin), are refused.
    Fails with XGU_ERR_INTERNAL when the port cannot be bound. */
 XGU_API xgu_status xgu_devtools_start(uint16_t port);
 XGU_API void xgu_devtools_stop(void);
@@ -387,6 +397,33 @@ XGU_API void xgu_views_destroy_all(void);
 /* Stage 1 spike only: records a built-in test picture (rounded rect, image, text) as the next frame.
    Removed when the HTML pipeline lands in Stage 5. */
 XGU_API xgu_status xgu_view_draw_test_frame(xgu_view_id view);
+
+/* -------------------------------------------------------------------------- */
+/* Cheap questions for every frame: none of them waits for the runtime thread  */
+/* -------------------------------------------------------------------------- */
+
+/* 1 while an editable text control of the page has the keyboard focus, so the
+   host can keep the keys it would otherwise act on. */
+XGU_API int32_t xgu_view_is_text_input_focused(xgu_view_id view);
+
+/* 1 when the page wants the pointer at (x, y), in CSS pixels from the view's
+   top-left; 0 when a click there belongs to what is behind the view. Any element
+   that is visible and not pointer-events: none counts, <html> and <body> only
+   when they have a background. Answers for the frame painted last, by the
+   elements' bounding rectangles. */
+XGU_API int32_t xgu_view_hit_test(xgu_view_id view, float x, float y);
+
+/* What became of the newest xgu_view_load, _load_html or _reload:
+     0  nothing was requested yet
+     1  it is still queued; xgu_view_get_state may describe the document before
+     2  it is being loaded or is the current document; the state is about it
+     3  it failed (cannot be read, rejected, nothing to reload); the previous
+        document is still there and the reason is in the log */
+XGU_API int32_t xgu_view_load_status(xgu_view_id view);
+
+/* 0 once creating the JavaScript runtime has failed for the view's document; the
+   page is then drawn without its scripts. Otherwise 1. */
+XGU_API int32_t xgu_view_js_available(xgu_view_id view);
 
 /* 1 while closed or resized views still hold textures that only a render event
    can free. XGU_EVT_PAINT does it along the way; a host with no view left to

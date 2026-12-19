@@ -198,6 +198,7 @@ target_link_libraries(xgu_js PUBLIC xgu_core xgu_dom xgu_layout xgu_devtools xgu
 # Runtime aggregate (process singleton wiring core + render + js)
 # ---------------------------------------------------------------------------
 add_library(xgu_runtime STATIC
+    src/core/HitMap.cpp
     src/core/Runtime.cpp
     src/core/View.cpp)
 target_link_libraries(xgu_runtime PUBLIC xgu_core xgu_dom xgu_layout xgu_render xgu_js)
@@ -283,17 +284,17 @@ if(XGU_BUILD_TESTS)
         tests/unit/GradientTest.cpp
         tests/unit/AnimationTest.cpp
         tests/unit/DamageTest.cpp
+        tests/unit/IncrementalRenderTest.cpp
         tests/unit/FrameMailboxTest.cpp
-        tests/unit/ImageCacheTest.cpp
-        tests/unit/FontManagerTest.cpp
+        tests/unit/RuntimeThreadTest.cpp
         tests/unit/CpuProviderTest.cpp
         tests/unit/D3D12ProviderTest.cpp
-        tests/unit/IncrementalRenderTest.cpp
-        tests/unit/RuntimeThreadTest.cpp
+        tests/unit/ImageCacheTest.cpp
+        tests/unit/FontManagerTest.cpp
+        tests/unit/DevToolsTest.cpp
         tests/unit/DomApiTest.cpp
         tests/unit/GcTest.cpp
-        tests/unit/StressTest.cpp
-        tests/unit/DevToolsTest.cpp)
+        tests/unit/StressTest.cpp)
     target_compile_definitions(xgu_tests PRIVATE
         XGU_STATIC
         XGU_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata")

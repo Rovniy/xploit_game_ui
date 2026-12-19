@@ -204,6 +204,53 @@ TEST_F(TimerTest, AnAnimationFrameCanCancelAnotherOneOfTheSameTick) {
     EXPECT_FALSE(logged("should not run"));
 }
 
+TEST_F(TimerTest, ADelayCountsFromTheLoadWhateverTheHostClockSays) {
+    // Unity's clock runs since the game started, not since the page was loaded.
+    load("<script>setTimeout(function () { console.log('fired'); }, 100);</script>");
+
+    xgu_tick(1000.0);
+    EXPECT_FALSE(logged("fired")) << "the page has only just been loaded";
+    xgu_tick(1000.05);
+    EXPECT_FALSE(logged("fired"));
+    xgu_tick(1000.1);
+    EXPECT_TRUE(logged("fired")) << transcript();
+}
+
+TEST_F(TimerTest, APauseStopsTheClock) {
+    const xgu_view_id view = load(R"html(<script>
+      setTimeout(function () { console.log('fired at ' + Math.round(performance.now())); }, 100);
+    </script>)html");
+
+    xgu_tick(0.0);
+    xgu_tick(0.05);
+    ASSERT_EQ(xgu_view_set_paused(view, true), XGU_OK);
+    xgu_tick(1.0);
+    xgu_tick(60.0);
+    ASSERT_EQ(xgu_view_set_paused(view, false), XGU_OK);
+    xgu_tick(60.1);
+    EXPECT_FALSE(logged("fired")) << "the minute it was paused does not count";
+    xgu_tick(60.15);
+    EXPECT_TRUE(logged("fired at 100")) << transcript();
+}
+
+TEST_F(TimerTest, AnAnimationStartsWithThePageAndNotWithTheHostClock) {
+    const xgu_view_id view = load(R"html(
+      <style>html,body{margin:0}
+             @keyframes fade { from { background-color: #ff0000 } to { background-color: #0000ff } }
+             #box{width:64px;height:64px;animation:fade 1s linear forwards}</style>
+      <div id="box"></div>)html");
+
+    xgu_tick(1000.0);
+    xgu_tick(1000.25);
+    const void* pixels = nullptr;
+    uint32_t size = 0, w = 0, h = 0;
+    ASSERT_TRUE(xgu_view_acquire_pixels(view, &pixels, &size, &w, &h, nullptr));
+    const auto* bytes = static_cast<const uint8_t*>(pixels);
+    EXPECT_NEAR(bytes[0], 191, 6) << "a quarter of the way from red to blue";
+    EXPECT_NEAR(bytes[2], 64, 6);
+    xgu_view_release_pixels(view);
+}
+
 TEST_F(TimerTest, AnimationFrameCallbacksGetTheTimestamp) {
     // The first tick starts the clock, so the timestamp is measured from it.
     load(R"html(<script>

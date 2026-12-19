@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/AssetLoader.h"
+#include "core/Atom.h"
+#include "core/HitMap.h"
 #include "core/RefCounted.h"
 #include "bridge/QueueBridge.h"
 #include "core/interfaces/IJavaScriptRuntime.h"
@@ -12,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace xgu::dom {
 class Document;
@@ -19,7 +22,8 @@ class Document;
 
 namespace xgu::css {
 class StyleEngine;
-}
+struct AnimationEvent;
+} // namespace xgu::css
 
 namespace xgu::layout {
 class LayoutEngine;
@@ -49,6 +53,14 @@ enum class ViewState : int {
     Interactive = 4,
     Paused = 5,
     Destroyed = 6,
+};
+
+// What became of the newest load the host asked for (xgu_view_load_status).
+enum class LoadStatus : int {
+    None = 0,    // nothing was asked for yet
+    Queued = 1,  // the runtime thread has not started on it
+    Current = 2, // being loaded, or loaded: the view's state is about it
+    Failed = 3,  // could not be read; the previous document is still there
 };
 
 struct ViewDesc {
@@ -127,6 +139,25 @@ public:
 
     uint64_t nextFrameId() { return ++frameCounter_; }
 
+    // --- answers for the host's main thread, published by the runtime thread ---
+    bool textInputFocused() const { return textInputFocused_.load(std::memory_order_acquire); }
+    bool wantsPointerAt(float x, float y) const { return hitMap_.contains(x, y); }
+    // False once creating the JavaScript runtime has failed; the page then
+    // renders without its scripts.
+    bool javaScriptAvailable() const { return jsAvailable_.load(std::memory_order_acquire); }
+
+    // Main thread, before the load is handed to the runtime thread.
+    void noteLoadQueued() { queuedLoads_.fetch_add(1, std::memory_order_acq_rel); }
+    LoadStatus loadStatus() const {
+        return queuedLoads_.load(std::memory_order_acquire) > 0
+                   ? LoadStatus::Queued
+                   : static_cast<LoadStatus>(loadStatus_.load(std::memory_order_acquire));
+    }
+
+    // Any thread. Ends whatever script is running and lets no other one start;
+    // the view is about to be destroyed and must not wait for an endless loop.
+    void terminateScripts();
+
     // --- runtime thread only -------------------------------------------------
     // The document, created on first use. Never null after this call.
     dom::Document& ensureDocument();
@@ -173,30 +204,41 @@ public:
     void recordRasterMs(double milliseconds) { stats_.rasterMs = milliseconds; }
 
     // Recomputes styles and lays the document out for the current size.
-    // Returns false when there is nothing to lay out.
+    // Returns false when there is nothing to lay out. The DOM calls it too, when
+    // a script or an event needs geometry before the next frame, so it does
+    // nothing else.
     bool updateStyleAndLayout();
 
     // Styles, lays out and records a frame into the mailbox. Returns false when
-    // there is nothing to show, which includes the case where nothing has
-    // changed since the last frame.
+    // there is nothing new to show.
     bool updateAndPaint();
 
     // Forces the next updateAndPaint to produce a frame even when the document
-    // looks unchanged; a resize or a new surface needs one.
-    void invalidateFrame() { frameInvalid_ = true; }
+    // looks unchanged; a resize or a new surface needs one. Any thread.
+    void invalidateFrame() { frameInvalid_.store(true, std::memory_order_release); }
 
-    // The host's clock for this frame; transitions and animations measure from
-    // it, so it is the same time the JavaScript timers see.
-    void setFrameTime(double seconds) { frameTime_ = seconds; }
+    // The view's own clock, in seconds: transitions, animations, timers and
+    // performance.now all read it. It only moves with the host's ticks, and
+    // stands still while the view is paused.
     double frameTime() const { return frameTime_; }
+    void advanceClock(double hostSeconds);
+    // The next tick only sets the point to measure from. A document starts this
+    // way, so the time its loading took does not eat its first animation.
+    void restartClock() { clockRunning_ = false; }
 
     // Loads an HTML document relative to the UI root ("UI/Menu/index.html"):
     // reads it, parses it, exposes it to JavaScript and runs its <script> tags.
+    // False when it cannot be read; whatever was loaded before stays.
     bool loadDocument(std::string_view relativePath);
     // Same, for HTML that is already in memory; `baseRelative` anchors relative
     // references (may be empty).
     bool loadHtml(std::string_view html, std::string_view baseRelative);
+    // Loads the last document again, from its file or from the same HTML.
     bool reload();
+
+    // Refreshes textInputFocused(). Runtime thread, after anything that may have
+    // moved the focus.
+    void publishFocus();
 
     // Factory used to create the JavaScript runtime lazily (installed by Runtime).
     static void setJavaScriptRuntimeFactory(JavaScriptRuntimeFactory factory);
@@ -205,11 +247,22 @@ public:
     IJavaScriptRuntime* javaScript() const { return js_.get(); }
     void disposeJavaScript();
 
-    // Any thread. Ends whatever script is running and lets no other one start;
-    // the view is about to be destroyed and must not wait for an endless loop.
-    void terminateScripts();
-
 private:
+    struct Viewport {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        float devicePixelRatio = 1.0f;
+        bool operator==(const Viewport&) const = default;
+    };
+
+    bool openDocument(std::string_view html, std::string_view baseRelative);
+    void runDocumentScripts();
+    void fireDocumentEvent(const Atom& type, bool bubbles);
+    // Tells the page which transitions and animations ended.
+    void fireAnimationEvents();
+    // Ends the Queued phase of one load.
+    void settleLoad(LoadStatus status);
+
     ViewDesc desc_;
     ProviderKind provider_;
     std::atomic<uint32_t> width_;
@@ -236,12 +289,27 @@ private:
     bridge::QueueBridge bridge_;
     uint64_t id_ = 0;
     double frameTime_ = 0.0;
+    double lastHostTime_ = 0.0;
+    bool clockRunning_ = false;
+    // Ended since the last frame, and not told to the page yet.
+    std::vector<css::AnimationEvent> animationEvents_;
     FrameStats stats_;
-    bool frameInvalid_ = true;
+    // Style and layout can run several times for one frame; their cost adds up.
+    double pendingStyleMs_ = 0.0;
+    double pendingLayoutMs_ = 0.0;
+    std::atomic<bool> frameInvalid_{true};
+    Viewport laidOut_; // what the last layout was for
+    Viewport painted_; // what the last painted frame was for
+    HitMap hitMap_;
+    std::atomic<bool> textInputFocused_{false};
+    std::atomic<int> queuedLoads_{0};
+    std::atomic<int> loadStatus_{static_cast<int>(LoadStatus::None)};
     std::unique_ptr<IAssetLoader> assetLoader_;
+    // What reload() loads: a file, or HTML the host handed over.
     std::string loadedPath_;
-
-    void runDocumentScripts();
+    std::string loadedHtml_;
+    std::string loadedBase_;
+    bool hasLoadedHtml_ = false;
 };
 
 } // namespace xgu

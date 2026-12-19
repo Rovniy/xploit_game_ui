@@ -312,6 +312,20 @@ TEST_F(ThreadedRuntimeTest, AViewStoppedAtABreakpointCanBeDestroyed) {
     load("<p>the runtime thread goes on</p>");
 }
 
+TEST_F(ThreadedRuntimeTest, LoadStatusIsAboutTheNewestRequest) {
+    const xgu_view_id view = load("<p>first</p>");
+    EXPECT_EQ(xgu_view_load_status(view), 2);
+
+    std::promise<void> gate = holdRuntimeThread();
+    ASSERT_EQ(xgu_view_load(view, "missing.html"), XGU_OK);
+    ASSERT_EQ(xgu_view_load_html(view, "<script>console.log('second page');</script>", nullptr), XGU_OK);
+    EXPECT_EQ(xgu_view_load_status(view), 1);
+    EXPECT_EQ(xgu_view_get_state(view), XGU_STATE_INTERACTIVE) << "still the page before";
+    gate.set_value();
+    EXPECT_TRUE(waitUntil([&] { return xgu_view_load_status(view) != 1; }));
+    EXPECT_EQ(xgu_view_load_status(view), 2) << "the failure before it does not count";
+}
+
 TEST_F(ThreadedRuntimeTest, WaitingMouseMovesBecomeOne) {
     const xgu_view_id view = load(R"html(<style>html,body{margin:0;height:100%}</style><script>
       let moves = 0;
@@ -361,3 +375,30 @@ TEST_F(ThreadedRuntimeTest, ADeeplyNestedPageFitsOnTheStack) {
     load(html + "deep");
 }
 
+TEST_F(ThreadedRuntimeTest, TheLastResizeWins) {
+    // The size may change while a frame for the old one is being made. The frame
+    // after that has to pick it up although nothing in the document changed.
+    const xgu_view_id view = load("<style>html{background:#ff0000}</style>");
+    for (int round = 0; round < 100; ++round) {
+        const uint32_t size = 32 + static_cast<uint32_t>(round % 7) * 16;
+        ASSERT_EQ(xgu_view_resize(view, size, size, 1.0f), XGU_OK);
+        xgu_tick(round / 60.0);
+        std::this_thread::sleep_for(std::chrono::microseconds(50 * (round % 13)));
+    }
+    ASSERT_EQ(xgu_view_resize(view, 50, 50, 1.0f), XGU_OK);
+    double time = 10.0;
+    uint32_t width = 0;
+    bool red = false;
+    EXPECT_TRUE(waitUntil([&] {
+        xgu_tick(time += 1.0 / 60.0);
+        const void* pixels = nullptr;
+        uint32_t size = 0;
+        if (!xgu_view_acquire_pixels(view, &pixels, &size, &width, nullptr, nullptr)) {
+            return false;
+        }
+        const auto* bytes = static_cast<const uint8_t*>(pixels);
+        red = bytes[0] == 255 && bytes[size - 4] == 255;
+        xgu_view_release_pixels(view);
+        return width == 50 && red;
+    })) << "last frame: " << width << " pixels wide";
+}

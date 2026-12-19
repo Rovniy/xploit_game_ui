@@ -332,6 +332,24 @@ TEST_F(ScrollTest, GetBoundingClientRectReportsThePaintedPosition) {
     EXPECT_TRUE(logged("b at 0,0 size 100x100 bottom 100")) << transcript();
 }
 
+TEST_F(ScrollTest, ScrollIntoViewAlignsAsItIsTold) {
+    load(std::string(kScrollPage) + R"html(<script>
+      const list = document.getElementById('list');
+      const b = document.getElementById('b');
+      const topAfter = function (options) { list.scrollTop = 0; b.scrollIntoView(options); return list.scrollTop; };
+      b.style.height = '40px';
+      console.log('start=' + topAfter() + ' center=' + topAfter({ block: 'center' }) +
+                  ' end=' + topAfter(false) + ' nearest=' + topAfter({ block: 'nearest' }));
+      list.scrollTop = 80;
+      b.scrollIntoView({ block: 'nearest' });
+      console.log('visible stays=' + list.scrollTop);
+    </script>)html");
+
+    // b lies from 100 to 140 in a list that shows 100.
+    EXPECT_TRUE(logged("start=100 center=70 end=40 nearest=40")) << transcript();
+    EXPECT_TRUE(logged("visible stays=80")) << transcript();
+}
+
 TEST_F(ScrollTest, FocusBringsAnElementIntoViewUnlessToldNotTo) {
     load(std::string(kScrollPage) + R"html(<script>
       const list = document.getElementById('list');

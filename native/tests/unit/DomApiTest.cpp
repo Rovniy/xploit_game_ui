@@ -109,6 +109,24 @@ protected:
 
 // --- properties ---------------------------------------------------------------------
 
+TEST_F(DomApiTest, PropertiesMirrorTheirAttributes) {
+    load(R"html(<input id="i" placeholder="name"><img id="p"><button id="b">x</button><label id="l" for="i">L</label>
+      <script>
+        const i = document.getElementById('i'), p = document.getElementById('p');
+        const b = document.getElementById('b'), l = document.getElementById('l');
+      </script>)html");
+    EXPECT_EQ(eval("[i.type, i.placeholder, i.disabled, b.type, l.htmlFor, l.control === i].join()"),
+              "text,name,false,submit,i,true");
+    run("i.disabled = true; i.placeholder = 'other'; i.type = 'password'; i.title = 'tip'; b.hidden = true;"
+        "p.src = 'a.png'; p.alt = 'A';");
+    EXPECT_EQ(eval("[i.getAttribute('placeholder'), i.hasAttribute('disabled'), i.getAttribute('type'), i.title].join()"),
+              "other,true,password,tip");
+    EXPECT_EQ(eval("p.outerHTML"), R"(<img id="p" src="a.png" alt="A">)");
+    EXPECT_EQ(eval("b.hidden + ' ' + b.offsetWidth"), "true 0") << "hidden elements have no box";
+    run("i.disabled = false; b.hidden = false;");
+    EXPECT_EQ(eval("i.hasAttribute('disabled') + ' ' + (b.offsetWidth > 0)"), "false true");
+}
+
 TEST_F(DomApiTest, CheckedIsAPropertyOfCheckboxesAndRadioButtons) {
     load(R"html(<input id="a" type="radio" name="n" checked><input id="b" type="radio" name="n"><input id="c" type="checkbox">
       <script>const el = id => document.getElementById(id);</script>)html");
@@ -239,6 +257,18 @@ TEST_F(DomApiTest, SettingWhatIsAlreadyThereDoesNotRedraw) {
     EXPECT_EQ(framesPublished(), before);
 }
 
+TEST_F(DomApiTest, CustomPropertiesLiveSideBySide) {
+    load(R"html(<style>#d { width: var(--w); height: var(--myHeight) }</style><div id="d"></div>
+      <script>const d = document.getElementById('d');</script>)html");
+    run("d.style.setProperty('--w', '30px'); d.style.setProperty('--myHeight', '40px'); d.style.color = 'red';");
+    EXPECT_EQ(eval("d.offsetWidth + 'x' + d.offsetHeight"), "30x40");
+    EXPECT_EQ(eval("d.style.getPropertyValue('--w').trim()"), "30px");
+    run("d.style.setProperty('--w', '60px');");
+    EXPECT_EQ(eval("d.offsetWidth + 'x' + d.offsetHeight"), "60x40");
+    run("d.style.removeProperty('--myHeight');");
+    EXPECT_EQ(eval("d.offsetWidth + 'x' + d.offsetHeight"), "60x0");
+}
+
 TEST_F(DomApiTest, StyleCanBeReplacedAndCleared) {
     load(R"html(<div id="d" style="width: 10px"></div><script>const d = document.getElementById('d');</script>)html");
     run("d.style.cssText = 'height: 4px; margin: 1px 2px';");
@@ -260,7 +290,27 @@ TEST_F(DomApiTest, AValueThatDoesNotParseIsReportedOnceAndIgnored) {
     EXPECT_EQ(count("element.style: "), 1) << transcript();
 }
 
+TEST_F(DomApiTest, ComputedStyleIsResolved) {
+    load(R"html(<style>#d { width: 50%; color: #ff0000; display: flex; font-size: 20px; padding-left: 2em; --gap: 3px }</style>
+      <div id="d"></div><script>const s = getComputedStyle(document.getElementById('d'));</script>)html");
+    EXPECT_EQ(eval("[s.color, s.display, s.fontSize, s.paddingLeft].join('|')"), "rgb(255, 0, 0)|flex|20px|40px");
+    EXPECT_EQ(eval("s.getPropertyValue('width')"), eval("s.width"));
+    EXPECT_EQ(eval("s.getPropertyValue('--gap').trim()"), "3px");
+    run("document.getElementById('d').style.color = '#0000ff';");
+    EXPECT_EQ(eval("s.color"), "rgb(0, 0, 255)") << "it is a view, not a copy";
+}
+
 // --- geometry -----------------------------------------------------------------------------------
+
+TEST_F(DomApiTest, GeometryIsMeasuredAfterPendingChanges) {
+    load(R"html(<div id="p" style="position:absolute;left:20px;top:30px;width:100px;height:80px;border:5px solid red">
+        <div id="c" style="position:absolute;left:10px;top:12px;width:40px;height:20px"></div></div>
+      <script>const p = document.getElementById('p'), c = document.getElementById('c');</script>)html");
+    EXPECT_EQ(eval("[p.offsetLeft, p.offsetTop, p.clientLeft, c.offsetLeft, c.offsetTop, c.offsetParent.id].join()"),
+              "20,30,5,10,12,p");
+    EXPECT_EQ(eval("(c.style.left = '50px', c.getBoundingClientRect().left)"), "75");
+    EXPECT_EQ(eval("document.elementFromPoint(80, 50).id + ' ' + document.elementFromPoint(-5, 5)"), "c null");
+}
 
 TEST_F(DomApiTest, TransformsShowInTheBoundingRect) {
     load(R"html(<div id="d" style="position:absolute;left:0;top:0;width:100px;height:40px;transform:translate(10px, 20px) scale(0.5)"></div>
@@ -285,6 +335,22 @@ TEST_F(DomApiTest, EventsAreCreatedWithWhatTheyCarry) {
                    "(new TransitionEvent('transitionend', { propertyName: 'width', elapsedTime: 0.5 }))"),
               "width,0.5,true");
     EXPECT_EQ(eval("new AnimationEvent('animationend', { animationName: 'spin' }).animationName"), "spin");
+}
+
+TEST_F(DomApiTest, ATransitionReportsItsEnd) {
+    load(R"html(<style>#d { width: 10px; transition: width 100ms linear }</style><div id="d"></div>
+      <script>
+        const d = document.getElementById('d');
+        d.addEventListener('transitionend', e => console.log('ended ' + e.propertyName + ' ' + e.elapsedTime.toFixed(1)));
+        d.ontransitionend = e => console.log('handler ' + (e instanceof TransitionEvent));
+      </script>)html");
+    xgu_tick(0.1);
+    run("d.style.width = '90px';");
+    for (int i = 2; i < 10; ++i) {
+        xgu_tick(0.1 * i);
+    }
+    EXPECT_TRUE(logged("ended width 0.1")) << transcript();
+    EXPECT_TRUE(logged("handler true"));
 }
 
 TEST_F(DomApiTest, DispatchEventSaysWhetherTheDefaultIsPrevented) {
@@ -337,6 +403,15 @@ TEST_F(DomApiTest, AHandlerThatDoesNotCompileIsReported) {
     load(R"html(<button id="b" onclick="this is wrong">x</button>)html");
     run("document.getElementById('b').click();");
     EXPECT_TRUE(logged("SyntaxError")) << transcript();
+}
+
+TEST_F(DomApiTest, TheWindowHearsThatThePageIsLoaded) {
+    load(R"html(<body onload="order.push('body')"><script>
+        var order = [document.readyState];
+        document.addEventListener('DOMContentLoaded', () => order.push('content'));
+        window.addEventListener('load', function () { order.push(this === window ? 'window' : 'something else'); });
+      </script></body>)html");
+    EXPECT_EQ(eval("order.join() + ' ' + document.readyState"), "loading,content,body,window complete");
 }
 
 TEST_F(DomApiTest, TheWindowHearsOfItsSize) {
@@ -466,6 +541,25 @@ TEST_F(DomApiTest, APreventedClickLeavesACheckboxAsItWas) {
     run("const c = document.getElementById('c');"
         "c.addEventListener('click', event => { event.preventDefault(); c.checked = false; }); c.click();");
     EXPECT_EQ(eval("c.checked"), "false");
+}
+
+TEST_F(DomApiTest, OnlyWhatIsShownAndFocusableTakesTheFocus) {
+    load(R"html(<input id="a"><div id="plain"></div><div id="tab" tabindex="-1"></div>
+      <div style="display:none"><input id="inside"></div><input id="hidden" style="visibility:hidden">)html");
+    run("const focusOn = id => { document.getElementById(id).focus(); return document.activeElement.id; };");
+    EXPECT_EQ(eval("['a', 'plain', 'inside', 'hidden', 'tab'].map(focusOn).join()"), "a,a,a,a,tab");
+    EXPECT_EQ(eval("(document.getElementById('inside').parentNode.style.display = 'block', focusOn('inside'))"),
+              "inside")
+        << "shown a moment ago";
+}
+
+TEST_F(DomApiTest, WhatIsHiddenLosesTheFocus) {
+    load("<div id=\"menu\"><input id=\"a\"></div>");
+    run("const a = document.getElementById('a'); a.addEventListener('blur', () => console.log('blurred'));"
+        "a.focus(); document.getElementById('menu').style.display = 'none';");
+    xgu_tick(0.1);
+    EXPECT_EQ(count("blurred"), 1) << transcript();
+    EXPECT_EQ(eval("document.activeElement === document.body"), "true");
 }
 
 TEST_F(DomApiTest, ABlurListenerHasTheLastWord) {

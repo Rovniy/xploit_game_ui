@@ -2,6 +2,7 @@
 // and driving the DOM from JavaScript.
 
 #include "core/Runtime.h"
+#include "js/v8/V8Runtime.h"
 #include "render/RenderSystem.h"
 
 #include <xploit_game_ui/xgu.h>
@@ -10,6 +11,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -72,15 +74,18 @@ protected:
         return xgu_view_create(&desc);
     }
 
-    static bool logContains(const std::string& needle) {
+    static int countLogged(const std::string& needle) {
         std::lock_guard lock(g_logMutex);
+        int count = 0;
         for (const auto& [level, text] : g_logs) {
             if (text.find(needle) != std::string::npos) {
-                return true;
+                ++count;
             }
         }
-        return false;
+        return count;
     }
+
+    static bool logContains(const std::string& needle) { return countLogged(needle) > 0; }
 
     static bool errorContains(const std::string& needle) {
         std::lock_guard lock(g_logMutex);
@@ -181,6 +186,64 @@ TEST_F(DocumentLoadTest, MissingDocumentIsReported) {
     EXPECT_NE(xgu_view_get_state(view), XGU_STATE_JS_READY);
 }
 
+TEST_F(DocumentLoadTest, LoadStatusTellsWhatBecameOfTheLastRequest) {
+    write("UI/Menu/index.html", "<script>var page = 'first'; function ask() { console.log('still ' + page); }</script>");
+    const xgu_view_id view = createView();
+    EXPECT_EQ(xgu_view_load_status(view), 0);
+    ASSERT_EQ(xgu_view_reload(view), XGU_OK);
+    EXPECT_EQ(xgu_view_load_status(view), 3) << "there is nothing to reload";
+
+    ASSERT_EQ(xgu_view_load(view, "UI/Menu/index.html"), XGU_OK);
+    EXPECT_EQ(xgu_view_load_status(view), 2);
+
+    ASSERT_EQ(xgu_view_load(view, "UI/Menu/missing.html"), XGU_OK);
+    EXPECT_EQ(xgu_view_load_status(view), 3);
+    EXPECT_EQ(xgu_view_get_state(view), XGU_STATE_INTERACTIVE) << "the page before is still there";
+    ASSERT_EQ(xgu_view_execute_js(view, "ask();", nullptr), XGU_OK);
+    EXPECT_TRUE(logContains("still first"));
+
+    ASSERT_EQ(xgu_view_load(view, "../outside.html"), XGU_OK);
+    EXPECT_EQ(xgu_view_load_status(view), 3) << "rejected";
+    ASSERT_EQ(xgu_view_load_html(view, "<p>hi</p>", nullptr), XGU_OK);
+    EXPECT_EQ(xgu_view_load_status(view), 2);
+}
+
+TEST_F(DocumentLoadTest, FiresDomContentLoadedAfterTheScriptsAndLoadAfterTheLayout) {
+    write("UI/Menu/index.html", R"(<style>#box { width: 10px; height: 5px }</style>
+<script>
+  document.addEventListener('DOMContentLoaded', function () { console.log('1 content ' + typeof late); });
+  document.addEventListener('load', function () {
+    console.log('2 load ' + document.getElementById('box').getBoundingClientRect().width);
+  });
+</script>
+<div id="box"></div>
+<script>var late = 1; console.log('0 scripts');</script>)");
+    const xgu_view_id view = createView();
+    ASSERT_EQ(xgu_view_load(view, "UI/Menu/index.html"), XGU_OK);
+
+    std::vector<std::string> seen;
+    {
+        std::lock_guard lock(g_logMutex);
+        for (const auto& [level, text] : g_logs) {
+            for (const char* line : {"0 scripts", "1 content number", "2 load 10"}) {
+                if (text.find(line) != std::string::npos) {
+                    seen.emplace_back(line);
+                }
+            }
+        }
+    }
+    EXPECT_EQ(seen, (std::vector<std::string>{"0 scripts", "1 content number", "2 load 10"}));
+}
+
+TEST_F(DocumentLoadTest, AScriptThatThrowsDoesNotStopTheNext) {
+    write("UI/Menu/index.html", "<script>throw new Error('first');</script><script>console.log('second ran');</script>");
+    const xgu_view_id view = createView();
+    ASSERT_EQ(xgu_view_load(view, "UI/Menu/index.html"), XGU_OK);
+    EXPECT_TRUE(errorContains("Uncaught Error: first"));
+    EXPECT_TRUE(logContains("second ran"));
+    EXPECT_EQ(xgu_view_get_state(view), XGU_STATE_INTERACTIVE);
+}
+
 TEST_F(DocumentLoadTest, FilesMayStartWithAByteOrderMark) {
     const std::string bom = "\xEF\xBB\xBF";
     write("UI/Menu/index.html", bom + "<link rel=\"stylesheet\" href=\"menu.css\"><div id=\"box\"></div>"
@@ -206,6 +269,36 @@ TEST_F(DocumentLoadTest, ADocumentPathMayContainUrlCharacters) {
     const xgu_view_id view = createView();
     ASSERT_EQ(xgu_view_load(view, "UI/C#/50%/index.html"), XGU_OK);
     EXPECT_TRUE(logContains("odd path"));
+}
+
+TEST_F(DocumentLoadTest, ReloadAfterLoadHtmlRunsThatHtmlAgain) {
+    write("UI/Menu/index.html", "<script>console.log('from the file');</script>");
+    const xgu_view_id view = createView();
+    ASSERT_EQ(xgu_view_load(view, "UI/Menu/index.html"), XGU_OK);
+    ASSERT_EQ(xgu_view_load_html(view, "<script>console.log('from memory ' + document.URL);</script>", "UI/a.html"),
+              XGU_OK);
+    ASSERT_EQ(xgu_view_reload(view), XGU_OK);
+    EXPECT_EQ(countLogged("from the file"), 1);
+    EXPECT_EQ(countLogged("from memory UI/a.html"), 2);
+}
+
+TEST_F(DocumentLoadTest, APageWithoutAJavaScriptRuntimeIsStillDrawn) {
+    xgu::View::setJavaScriptRuntimeFactory([](xgu::View&) { return std::unique_ptr<xgu::IJavaScriptRuntime>(); });
+    const xgu_view_id view = createView();
+    EXPECT_EQ(xgu_view_js_available(view), 1) << "nothing has failed yet";
+    ASSERT_EQ(xgu_view_load_html(view, "<style>html { background: #ff0000 }</style><script>1</script>", nullptr), XGU_OK);
+    xgu::View::setJavaScriptRuntimeFactory(&xgu::js::V8Runtime::create);
+
+    EXPECT_EQ(xgu_view_js_available(view), 0);
+    EXPECT_EQ(xgu_view_get_state(view), XGU_STATE_DOM_READY);
+    const void* pixels = nullptr;
+    ASSERT_TRUE(xgu_view_acquire_pixels(view, &pixels, nullptr, nullptr, nullptr, nullptr));
+    EXPECT_EQ(static_cast<const uint8_t*>(pixels)[0], 255);
+    xgu_view_release_pixels(view);
+
+    ASSERT_EQ(xgu_view_reload(view), XGU_OK);
+    EXPECT_EQ(xgu_view_js_available(view), 1) << "the next document tries again";
+    EXPECT_EQ(xgu_view_get_state(view), XGU_STATE_INTERACTIVE);
 }
 
 TEST_F(DocumentLoadTest, DomMutationFromJavaScript) {

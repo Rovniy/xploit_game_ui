@@ -952,6 +952,32 @@ TEST_F(InputTest, ADoubleClickSelectsTheWord) {
     EXPECT_TRUE(logged("selected 0-12")) << transcript();
 }
 
+TEST_F(InputTest, TheTextScrollsAlongWithTheCaret) {
+    const xgu_view_id view = load(R"html(
+      <input id="line" style="position:absolute;left:0;top:0;width:80px;height:30px">
+      <textarea id="area" style="position:absolute;left:0;top:50px;width:100px;height:40px;font-size:16px"></textarea>
+      <script>
+        function show(id) {
+          const e = document.getElementById(id);
+          console.log(id + ' x=' + (e.scrollLeft > 0) + ' y=' + (e.scrollTop > 0));
+        }
+      </script>)html");
+    click(view, 40.0f, 15.0f);
+    text(view, "a name much longer than the field is wide");
+    run(view, "show('line');");
+    EXPECT_TRUE(logged("line x=true y=false")) << transcript();
+    press(view, "Home", "Home");
+    run(view, "show('line');");
+    EXPECT_TRUE(logged("line x=false y=false")) << transcript();
+
+    click(view, 50.0f, 70.0f, 5.0);
+    for (int i = 0; i < 6; ++i) {
+        press(view, "Enter", "Enter");
+    }
+    run(view, "show('area');");
+    EXPECT_TRUE(logged("area x=false y=true")) << transcript();
+}
+
 // --- clicks on inline elements and controls -----------------------------------------
 
 TEST_F(InputTest, AnInlineElementIsTheTargetOfItsText) {
@@ -1120,7 +1146,40 @@ TEST_F(InputTest, HoverFollowsWhatTheWheelScrollsUnderThePointer) {
     EXPECT_TRUE(logged("over b")) << transcript();
 }
 
+TEST_F(InputTest, HoverFollowsWhatMovesUnderARestingPointer) {
+    const xgu_view_id view = load(R"html(
+      <div id="box" style="position:absolute;left:100px;top:0;width:50px;height:50px"></div>
+      <script>
+        document.getElementById('box').addEventListener('mouseenter', function () { console.log('entered'); });
+      </script>)html");
+    mouseMove(view, 20.0f, 20.0f);
+    EXPECT_FALSE(logged("entered"));
+    run(view, "document.getElementById('box').style.left = '0px';");
+    xgu_tick(0.1);
+    EXPECT_TRUE(logged("entered")) << transcript();
+}
+
 // --- fields that can not be edited, and groups ------------------------------------------
+
+TEST_F(InputTest, AReadOnlyFieldCanBeSelectedButNotChanged) {
+    const xgu_view_id view = load(R"html(
+      <input id="field" readonly value="abc" style="position:absolute;left:0;top:0;width:100px;height:20px">
+      <script>const field = document.getElementById('field');
+        const say = () => console.log('[' + field.value + ' ' + field.selectionStart + '-' + field.selectionEnd + ']');
+      </script>)html");
+    click(view, 50.0f, 10.0f);
+    press(view, "Home", "Home");
+    press(view, "ArrowRight", "ArrowRight", XGU_MOD_SHIFT);
+    press(view, "Delete", "Delete");
+    text(view, "x");
+    run(view, "say()");
+    EXPECT_TRUE(logged("[abc 0-1]")) << transcript();
+    press(view, "a", "KeyA", XGU_MOD_CTRL);
+    press(view, "Backspace", "Backspace");
+    run(view, "say()");
+    EXPECT_TRUE(logged("[abc 0-3]")) << transcript();
+    EXPECT_FALSE(xgu_view_is_text_input_focused(view)) << "the game need not open a keyboard for it";
+}
 
 TEST_F(InputTest, ArrowsMoveWithinAGroupOfRadioButtons) {
     const xgu_view_id view = load(R"html(
