@@ -157,7 +157,8 @@ public:
     // Size of the content, at least the size of the padding box.
     float scrollWidth() const { return scrollWidth_; }
     float scrollHeight() const { return scrollHeight_; }
-    void setScrollSize(float width, float height);
+    // Returns true when the size has changed.
+    bool setScrollSize(float width, float height);
 
     float maxScrollLeft() const;
     float maxScrollTop() const;

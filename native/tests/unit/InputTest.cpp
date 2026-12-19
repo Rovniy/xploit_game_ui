@@ -959,7 +959,9 @@ TEST_F(InputTest, TheTextScrollsAlongWithTheCaret) {
       <script>
         function show(id) {
           const e = document.getElementById(id);
-          console.log(id + ' x=' + (e.scrollLeft > 0) + ' y=' + (e.scrollTop > 0));
+          // All of it can be reached, and the caret at the end is in sight.
+          const end = e.scrollLeft + e.clientWidth >= e.scrollWidth - 1;
+          console.log(id + ' x=' + (e.scrollLeft > 100 && end) + ' y=' + (e.scrollTop > 10));
         }
       </script>)html");
     click(view, 40.0f, 15.0f);

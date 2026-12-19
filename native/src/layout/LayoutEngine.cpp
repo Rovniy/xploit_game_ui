@@ -816,18 +816,18 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
                  {YGNodeLayoutGetPadding(node, YGEdgeTop), YGNodeLayoutGetPadding(node, YGEdgeRight),
                   YGNodeLayoutGetPadding(node, YGEdgeBottom), YGNodeLayoutGetPadding(node, YGEdgeLeft)});
 
-    Rect overflow = box.borderBox();
-    if (text::InlineContent* content = box.inlineContent(); content && !content->empty()) {
+    Rect content{}; // what is inside, wherever it reaches
+    if (text::InlineContent* inlineContent = box.inlineContent(); inlineContent && !inlineContent->empty()) {
         const Rect frame = box.borderBox();
         const text::InlineContent::Size size = settleText(box);
-        if (content->takeReshaped()) {
+        if (inlineContent->takeReshaped()) {
             box.requestRepaint(); // the box may be where it was, the glyphs are not
         }
-        overflow = unite(overflow, Rect{frame.x, frame.y, content->lineExtent(), size.height});
-        for (const text::InlinePlaceholder& placeholder : content->placeholders()) {
+        content = unite(content, Rect{frame.x, frame.y, inlineContent->lineExtent(), size.height});
+        for (const text::InlinePlaceholder& placeholder : inlineContent->placeholders()) {
             if (placeholder.box) {
                 transferFrames(*placeholder.box, frame.x + placeholder.x, frame.y + placeholder.y);
-                overflow = unite(overflow, placeholder.box->overflowRect());
+                content = unite(content, placeholder.box->overflowRect());
             }
         }
     }
@@ -836,18 +836,27 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
             continue; // fixed: laid out on its own, and not part of the content
         }
         transferFrames(*child, x, y);
-        overflow = unite(overflow, child->overflowRect());
+        content = unite(content, child->overflowRect());
     }
 
     // How far the content reaches past the padding box is what can be scrolled.
-    const ComputedStyle* style = box.style();
+    // The anonymous box of a line has the style of its owner, which does the clipping.
+    const ComputedStyle* style = box.isAnonymous() ? nullptr : box.style();
     if (style && style->clipsOverflow()) {
         const Rect padding = box.paddingBox();
-        box.setScrollSize(overflow.right() - padding.x, overflow.bottom() - padding.y);
+        float right = content.right() - padding.x;
+        float bottom = content.bottom() - padding.y;
+        if (box.element()->isTextControl() && !content.isEmpty()) {
+            right += box.paddingEdge(css::kRight) + 1.0f; // room for the caret after the last letter
+            bottom += box.paddingEdge(css::kBottom);
+        }
+        if (box.setScrollSize(right, bottom)) {
+            box.requestRepaint(); // the thumb has another size, or has come or gone
+        }
         box.setOverflowRect(box.borderBox());
     } else {
         box.setScrollSize(0.0f, 0.0f);
-        box.setOverflowRect(overflow);
+        box.setOverflowRect(unite(box.borderBox(), content));
     }
 }
 

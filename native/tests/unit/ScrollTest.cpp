@@ -364,3 +364,19 @@ TEST_F(ScrollTest, FocusBringsAnElementIntoViewUnlessToldNotTo) {
     EXPECT_TRUE(logged("kept=0")) << transcript();
     EXPECT_TRUE(logged("shown=200")) << transcript();
 }
+
+TEST_F(ScrollTest, ALongLineScrollsAndABorderDoesNot) {
+    const xgu_view_id view = load(R"html(
+      <div id="line" style="width:100px;height:40px;overflow:auto;white-space:nowrap">wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww</div>
+      <div id="framed" style="width:100px;height:40px;overflow:auto;border:5px solid"><div style="height:40px"></div></div>
+      <script>
+        const line = document.getElementById('line'), framed = document.getElementById('framed');
+        line.scrollLeft = 1000;
+        framed.scrollLeft = framed.scrollTop = 1000;
+        console.log('line=' + (line.scrollWidth > 250 && line.scrollLeft === line.scrollWidth - 100));
+        console.log('framed=' + framed.scrollWidth + ' ' + framed.scrollHeight + ' ' + framed.scrollLeft + ' ' + framed.scrollTop);
+      </script>)html");
+    (void)view;
+    EXPECT_TRUE(logged("line=true")) << transcript();
+    EXPECT_TRUE(logged("framed=100 40 0 0")) << transcript();
+}

@@ -1,6 +1,7 @@
 #include "layout/LayoutBox.h"
 
 #include <algorithm>
+#include <utility>
 
 #include <yoga/YGNode.h>
 
@@ -99,12 +100,13 @@ LayoutBox& LayoutBox::addAtomicInline(std::unique_ptr<LayoutBox> box) {
     return reference;
 }
 
-void LayoutBox::setScrollSize(float width, float height) {
+bool LayoutBox::setScrollSize(float width, float height) {
     const Rect padding = paddingBox();
-    scrollWidth_ = std::max(width, padding.width);
-    scrollHeight_ = std::max(height, padding.height);
+    const float oldWidth = std::exchange(scrollWidth_, std::max(width, padding.width));
+    const float oldHeight = std::exchange(scrollHeight_, std::max(height, padding.height));
     // The content may have shrunk under the current offset.
     setScroll(scrollLeft_, scrollTop_);
+    return scrollWidth_ != oldWidth || scrollHeight_ != oldHeight;
 }
 
 float LayoutBox::maxScrollLeft() const { return std::max(0.0f, scrollWidth_ - paddingBox().width); }
