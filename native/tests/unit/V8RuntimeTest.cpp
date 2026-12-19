@@ -1,10 +1,14 @@
 #include "core/Runtime.h"
+#include "js/v8/V8Platform.h"
 #include "render/RenderSystem.h"
 
 #include <xploit_game_ui/xgu.h>
 
 #include <gtest/gtest.h>
 
+#include <locale.h>
+
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -92,6 +96,24 @@ protected:
 };
 
 } // namespace
+
+TEST(V8PlatformTest, TheIcuDataMayBeInAFolderWithANonAsciiName) {
+    // V8 starts once per process. ctest gives every test its own.
+    xgu::js::V8Platform& platform = xgu::js::V8Platform::instance();
+    const std::filesystem::path source =
+        std::filesystem::path(xgu::js::V8Platform::executableDirectory()) / "icudtl.dat";
+    if (platform.initialized() || !std::filesystem::exists(source)) {
+        GTEST_SKIP() << "V8 is running already, or its data is elsewhere";
+    }
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / L"xgu-icu-Игры 游戏";
+    std::filesystem::create_directories(directory);
+    std::filesystem::copy_file(source, directory / "icudtl.dat", std::filesystem::copy_options::overwrite_existing);
+    const std::string locale = setlocale(LC_CTYPE, nullptr);
+    const std::u8string hint = directory.u8string();
+    EXPECT_TRUE(platform.ensureInitialized(std::string(hint.begin(), hint.end())));
+    EXPECT_EQ(locale, setlocale(LC_CTYPE, nullptr)) << "the host keeps its own locale";
+    std::filesystem::remove_all(directory);
+}
 
 TEST_F(V8Test, ConsoleLogFormatsArguments) {
     run("console.log('hi', 1, 2.5, true, null, undefined, {a: 1, b: 'x'}, [1, 2], 'end')");

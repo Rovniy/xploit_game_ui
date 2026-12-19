@@ -7,6 +7,8 @@
 
 #include <windows.h>
 
+#include <locale.h>
+
 #include <filesystem>
 #include <vector>
 
@@ -33,6 +35,28 @@ std::wstring toWide(const std::string& utf8) {
     MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), out.data(), size);
     return out;
 }
+
+// While it lives, the C runtime takes the paths this thread opens for UTF-8
+// instead of the system's code page.
+class Utf8Paths {
+public:
+    Utf8Paths() : perThread_(_configthreadlocale(_ENABLE_PER_THREAD_LOCALE)) {
+        if (const char* current = setlocale(LC_CTYPE, nullptr)) {
+            previous_ = current;
+        }
+        setlocale(LC_CTYPE, ".UTF-8");
+    }
+    ~Utf8Paths() {
+        setlocale(LC_CTYPE, previous_.c_str());
+        _configthreadlocale(perThread_);
+    }
+    Utf8Paths(const Utf8Paths&) = delete;
+    Utf8Paths& operator=(const Utf8Paths&) = delete;
+
+private:
+    int perThread_;
+    std::string previous_ = "C";
+};
 
 std::string directoryOfModule(HMODULE module) {
     wchar_t path[MAX_PATH * 2];
@@ -142,7 +166,12 @@ bool V8Platform::ensureInitialized(const std::string& dataDirHint) {
     // nor running out of memory could stop them.
     v8::V8::SetFlagsFromString("--no-turboshaft-loop-unrolling");
 
-    if (!v8::V8::InitializeICU(icuData.c_str())) {
+    bool icuReady = false;
+    {
+        const Utf8Paths utf8; // V8 opens the file with fopen
+        icuReady = v8::V8::InitializeICU(icuData.c_str());
+    }
+    if (!icuReady) {
         XGU_LOG_ERROR("V8: InitializeICU(%s) failed; JavaScript disabled", icuData.c_str());
         failed_ = true;
         return false;
