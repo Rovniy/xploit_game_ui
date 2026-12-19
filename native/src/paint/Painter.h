@@ -31,12 +31,16 @@ class InlineContent;
 
 namespace xgu::paint {
 
+struct StackedBox;
+
 // Turns the laid-out box tree into a display list.
 //
 // Paint order follows a simplified CSS 2.1 Appendix E: a stacking context draws
 // its own decorations, then negative z-index contexts, in-flow descendants,
 // inline content, positioned descendants with z-index auto/0, and finally
-// positive z-index contexts. What is left out is listed in docs/css-support.md.
+// positive z-index contexts. "Descendants" are those at any depth, down to the
+// next context; see stackedBoxes(). What is left out is listed in
+// docs/css-support.md.
 class Painter {
 public:
     Painter(dom::Document& document, layout::LayoutEngine& layout);
@@ -53,7 +57,13 @@ public:
 
 private:
     void paintStackingContext(SkCanvas& canvas, layout::LayoutBox& box);
-    void paintBoxAndDescendants(SkCanvas& canvas, layout::LayoutBox& box, bool repaint = false);
+    // Without the descendants that leave the tree order, unless the box is the
+    // stacking context that has to paint them.
+    void paintBoxAndDescendants(SkCanvas& canvas, layout::LayoutBox& box, bool repaint = false,
+                                bool isContext = false);
+    // One of those, which may be deep inside `context`: what is between them still
+    // clips and scrolls it.
+    void paintStacked(SkCanvas& canvas, const layout::LayoutBox& context, const StackedBox& stacked);
     void paintDecorations(SkCanvas& canvas, layout::LayoutBox& box);
     // The background of the root element (or of <body>) covers the whole view.
     void paintCanvasBackground(SkCanvas& canvas);

@@ -440,3 +440,25 @@ TEST_F(PaintTest, ASpaceBetweenInlineElementsIsKept) {
     EXPECT_EQ(redEnd(paint(open + " " + box + " </div>")), 20u) << "the line does not start with a space";
     EXPECT_EQ(redEnd(paint(open + box + " <b> </b> " + box + "</div>")), apart) << "several spaces are one";
 }
+
+TEST_F(PaintTest, ZIndexReachesOutOfAPositionedParent) {
+    const std::string page = R"html(<style>
+        .card { position: relative; width: 100px; height: 40px; background: #0000ff }
+        .tip { position: absolute; left: 10px; top: 20px; width: 40px; height: 40px; background: #ff0000; z-index: 5 }
+      </style><div class="card"><div><div class="tip" id="tip"></div></div></div>
+      <div class="card"><p style="position:relative;margin:0;width:100px;height:40px;background:#008000"></p></div>)html";
+    const Frame frame = paint(page);
+    EXPECT_EQ(frame.at(20, 30), kRed);
+    EXPECT_EQ(frame.at(20, 50), kRed) << "over the next card and what is in it";
+    EXPECT_EQ(frame.at(80, 50), kGreen);
+}
+
+TEST_F(PaintTest, WhatIsBetweenStillClipsAndScrolls) {
+    const Frame frame = paint(R"html(<div id="list" style="width:100px;height:40px;overflow:auto">
+        <div style="position:relative;height:200px"><i style="display:block;position:absolute;z-index:3;left:0;top:30px;
+             width:50px;height:60px;background:#ff0000"></i></div></div>
+        <script>document.getElementById('list').scrollTop = 20;</script>)html");
+    EXPECT_EQ(frame.at(20, 5), kTransparent);
+    EXPECT_EQ(frame.at(20, 15), kRed) << "scrolled up by 20 pixels";
+    EXPECT_EQ(frame.at(20, 45), kTransparent) << "clipped by the list";
+}

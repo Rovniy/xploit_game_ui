@@ -1224,3 +1224,19 @@ TEST_F(InputTest, ClicksOfTwoButtonsAreNoDoubleClick) {
     click(view, 20.0f, 20.0f, 1.2);
     EXPECT_TRUE(logged("double")) << transcript();
 }
+
+TEST_F(InputTest, ThePointerFindsWhatZIndexPutsOnTop) {
+    load(R"html(<style>
+        .card { position: relative; width: 100px; height: 40px }
+        .tip { position: absolute; left: 10px; top: 20px; width: 40px; height: 40px; z-index: 5 }
+      </style><div class="card"><div class="tip" id="tip"></div></div><div class="card" id="next"></div>
+      <div id="list" style="width:100px;height:40px;overflow:auto"><div style="position:relative;height:200px">
+        <div id="deep" style="position:absolute;z-index:3;top:30px;width:50px;height:60px"></div></div></div>
+      <script>
+        document.getElementById('list').scrollTop = 20;
+        const at = (x, y) => document.elementFromPoint(x, y).id || document.elementFromPoint(x, y).tagName;
+        console.log('tip:', at(20, 50), 'next:', at(80, 50), 'deep:', at(20, 95), 'above:', at(20, 85) !== 'deep',
+                    'below:', at(20, 125));
+      </script>)html");
+    EXPECT_TRUE(logged("tip: tip next: next deep: deep above: true below: BODY")) << transcript();
+}

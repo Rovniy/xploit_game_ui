@@ -26,18 +26,34 @@ bool takesPointer(const ComputedStyle* style) {
            style->visibility == css::Visibility::Visible;
 }
 
-// Same rules as paint::Painter::paintChildren.
-bool isOutOfOrder(const LayoutBox& box) {
-    return !box.isAnonymous() && (paint::createsStackingContext(box) || paint::isPositioned(box));
+// Takes a point from the content of `context` into that of `box`, which is somewhere
+// in it. False when something between the two clips the point away.
+bool enterContent(const LayoutBox& context, const LayoutBox* box, float& x, float& y) {
+    if (!box || box == &context) {
+        return true;
+    }
+    if (!enterContent(context, box->parent(), x, y)) {
+        return false;
+    }
+    if (!box->isAnonymous() && box->style()->clipsOverflow()) {
+        if (!paint::contains(paint::paddingBoxRRect(*box), x, y)) {
+            return false;
+        }
+        x += box->scrollLeft();
+        y += box->scrollTop();
+    }
+    return true;
 }
 
 struct Tester {
+    const LayoutBox* root = nullptr;
     HitResult result;
 
     // Runs the box subtree with the point already in the box's parent space.
     bool testBox(LayoutBox& box, float px, float py);
     bool testText(LayoutBox& box, float px, float py);
     bool testChildren(LayoutBox& box, float px, float py);
+    bool testStacked(const LayoutBox& context, LayoutBox& box, float px, float py);
     bool record(LayoutBox& box, dom::Element& element, float px, float py);
 };
 
@@ -49,40 +65,31 @@ bool Tester::record(LayoutBox& box, dom::Element& element, float px, float py) {
     return true;
 }
 
-bool Tester::testChildren(LayoutBox& box, float px, float py) {
-    const std::vector<std::unique_ptr<LayoutBox>>& children = box.children();
-    // Reverse paint order: what was painted last is tested first. Most boxes
-    // paint their children in tree order, and sorting those would only cost time.
-    if (std::none_of(children.begin(), children.end(),
-                     [](const std::unique_ptr<LayoutBox>& child) { return isOutOfOrder(*child); })) {
-        for (auto it = children.rbegin(); it != children.rend(); ++it) {
-            if (testBox(**it, px, py)) {
-                return true;
-            }
-        }
-        return false;
-    }
+bool Tester::testStacked(const LayoutBox& context, LayoutBox& box, float px, float py) {
+    return enterContent(context, box.parent(), px, py) && testBox(box, px, py);
+}
 
-    struct Ordered {
-        int layer; // negative z-index, in flow, positioned, positive z-index
-        int order;
-        LayoutBox* box;
-    };
-    std::vector<Ordered> ordered;
-    ordered.reserve(children.size());
-    for (const std::unique_ptr<LayoutBox>& child : children) {
-        if (!isOutOfOrder(*child)) {
-            ordered.push_back({1, 0, child.get()});
-            continue;
-        }
-        const int order = paint::createsStackingContext(*child) ? paint::stackingOrder(*child) : 0;
-        ordered.push_back({order < 0 ? 0 : order > 0 ? 3 : 2, order, child.get()});
+// Reverse paint order: what was painted last is tested first. Same rules as
+// paint::Painter.
+bool Tester::testChildren(LayoutBox& box, float px, float py) {
+    std::vector<paint::StackedBox> stacked;
+    if (&box == root || paint::createsStackingContext(box)) {
+        stacked = paint::stackedBoxes(box);
     }
-    std::stable_sort(ordered.begin(), ordered.end(), [](const Ordered& a, const Ordered& b) {
-        return a.layer != b.layer ? a.layer < b.layer : a.order < b.order;
-    });
-    for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
-        if (testBox(*it->box, px, py)) {
+    auto next = stacked.rbegin();
+    for (; next != stacked.rend() && next->order >= 0; ++next) {
+        if (testStacked(box, *next->box, px, py)) {
+            return true;
+        }
+    }
+    const std::vector<std::unique_ptr<LayoutBox>>& children = box.children();
+    for (auto it = children.rbegin(); it != children.rend(); ++it) {
+        if (!paint::leavesTreeOrder(**it) && testBox(**it, px, py)) {
+            return true;
+        }
+    }
+    for (; next != stacked.rend(); ++next) {
+        if (testStacked(box, *next->box, px, py)) {
             return true;
         }
     }
@@ -94,7 +101,7 @@ bool Tester::testChildren(LayoutBox& box, float px, float py) {
 bool Tester::testText(LayoutBox& box, float px, float py) {
     const std::vector<std::unique_ptr<LayoutBox>>& atomics = box.atomicInlines();
     for (auto it = atomics.rbegin(); it != atomics.rend(); ++it) {
-        if (testBox(**it, px, py)) {
+        if (!paint::leavesTreeOrder(**it) && testBox(**it, px, py)) {
             return true;
         }
     }
@@ -159,6 +166,7 @@ bool Tester::testBox(LayoutBox& box, float px, float py) {
 
 HitResult hitTest(LayoutBox& root, float x, float y) {
     Tester tester;
+    tester.root = &root;
     tester.testBox(root, x, y);
     return tester.result;
 }

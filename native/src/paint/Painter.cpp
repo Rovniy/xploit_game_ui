@@ -152,15 +152,46 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
         const SkRect bounds = subtreeBounds(box);
         canvas.saveLayerAlphaf(&bounds, style->opacity);
     }
-    paintBoxAndDescendants(canvas, box);
+    paintBoxAndDescendants(canvas, box, false, true);
     invisible_ = wasInvisible;
 }
 
-void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repaint) {
+namespace {
+
+// Puts the canvas into the content of `box`, which is somewhere in `context`.
+void enterContent(SkCanvas& canvas, const LayoutBox& context, const LayoutBox* box) {
+    if (!box || box == &context) {
+        return;
+    }
+    enterContent(canvas, context, box->parent());
+    if (!box->isAnonymous() && box->style()->clipsOverflow()) {
+        canvas.clipRRect(paddingBoxRRect(*box), true);
+        canvas.translate(-box->scrollLeft(), -box->scrollTop());
+    }
+}
+
+} // namespace
+
+void Painter::paintStacked(SkCanvas& canvas, const LayoutBox& context, const StackedBox& stacked) {
+    SkAutoCanvasRestore restore(&canvas, true);
+    enterContent(canvas, context, stacked.box->parent());
+    const bool wasDamagingSubtree = damageSubtree_;
+    damageSubtree_ = damageSubtree_ || stacked.damaged;
+    if (createsStackingContext(*stacked.box)) {
+        paintStackingContext(canvas, *stacked.box);
+    } else {
+        paintBoxAndDescendants(canvas, *stacked.box);
+    }
+    damageSubtree_ = wasDamagingSubtree;
+}
+
+void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repaint, bool isContext) {
     const ComputedStyle* style = box.style();
     if (!style || style->display == css::Display::None) {
         return;
     }
+    // Before anything in here is painted, which answers the dirty bits it reads.
+    const std::vector<StackedBox> stacked = isContext ? stackedBoxes(box) : std::vector<StackedBox>();
 
     const bool wasDamagingSubtree = damageSubtree_;
     if (dom::Element* element = box.element()) {
@@ -203,7 +234,14 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
             // nothing below has to know the box scrolls.
             canvas.translate(-box.scrollLeft(), -box.scrollTop());
         }
+        auto next = stacked.begin();
+        for (; next != stacked.end() && next->order < 0; ++next) {
+            paintStacked(canvas, box, *next);
+        }
         paintChildren(canvas, box, repaint);
+        for (; next != stacked.end(); ++next) {
+            paintStacked(canvas, box, *next);
+        }
     }
     if (clips && !invisible_ && isVisible(box)) {
         // The bars sit on top of the content and do not scroll with it.
@@ -824,49 +862,15 @@ void Painter::paintChildren(SkCanvas& canvas, LayoutBox& box, bool repaintText) 
         if (child.isAnonymous()) {
             // Its style is the container's, and so is what makes it dirty.
             paintBoxAndDescendants(canvas, child, repaintText);
-        } else if (createsStackingContext(child)) {
-            paintStackingContext(canvas, child);
-        } else {
+        } else if (!leavesTreeOrder(child)) {
             paintBoxAndDescendants(canvas, child);
         }
     };
-
     for (const std::unique_ptr<LayoutBox>& atomic : box.atomicInlines()) {
         paintChild(*atomic);
     }
-
-    const auto outOfOrder = [](const LayoutBox& child) {
-        return !child.isAnonymous() && (createsStackingContext(child) || isPositioned(child));
-    };
-    if (std::none_of(box.children().begin(), box.children().end(),
-                     [&](const std::unique_ptr<LayoutBox>& child) { return outOfOrder(*child); })) {
-        for (const std::unique_ptr<LayoutBox>& child : box.children()) {
-            paintChild(*child);
-        }
-        return;
-    }
-
-    // CSS 2.1 Appendix E: negative z-index, in flow, positioned, positive.
-    struct Ordered {
-        int layer;
-        int order;
-        LayoutBox* box;
-    };
-    std::vector<Ordered> ordered;
-    ordered.reserve(box.children().size());
     for (const std::unique_ptr<LayoutBox>& child : box.children()) {
-        if (!outOfOrder(*child)) {
-            ordered.push_back({1, 0, child.get()});
-            continue;
-        }
-        const int order = createsStackingContext(*child) ? stackingOrder(*child) : 0;
-        ordered.push_back({order < 0 ? 0 : order > 0 ? 3 : 2, order, child.get()});
-    }
-    std::stable_sort(ordered.begin(), ordered.end(), [](const Ordered& a, const Ordered& b) {
-        return a.layer != b.layer ? a.layer < b.layer : a.order < b.order;
-    });
-    for (const Ordered& entry : ordered) {
-        paintChild(*entry.box);
+        paintChild(*child);
     }
 }
 

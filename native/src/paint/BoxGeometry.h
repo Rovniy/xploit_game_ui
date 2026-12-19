@@ -7,6 +7,8 @@
 #include <include/core/SkRRect.h>
 #include <include/core/SkRect.h>
 
+#include <vector>
+
 // Geometry shared by painting and hit testing. Both have to agree on where a box
 // is, which corners are rounded, what a transform does and in which order boxes
 // stack, so the rules live in one place and neither can drift from the other.
@@ -33,5 +35,21 @@ bool isVisible(const layout::LayoutBox& box);
 int stackingOrder(const layout::LayoutBox& box);
 bool createsStackingContext(const layout::LayoutBox& box);
 bool isPositioned(const layout::LayoutBox& box);
+
+// Whether a box is painted apart from its siblings, at its place in the stacking
+// context: it is positioned, or is a stacking context itself.
+bool leavesTreeOrder(const layout::LayoutBox& box);
+
+struct StackedBox {
+    layout::LayoutBox* box = nullptr;
+    int order = 0;
+    // Something between the context and the box asks for all it holds to be
+    // painted again.
+    bool damaged = false;
+};
+// The boxes in `context` that leave the tree order, however deep, from the lowest to
+// the highest. Those with a negative order go below what stays in it, the others
+// above. A box in here that is a context itself keeps its own to itself.
+std::vector<StackedBox> stackedBoxes(const layout::LayoutBox& context);
 
 } // namespace xgu::paint

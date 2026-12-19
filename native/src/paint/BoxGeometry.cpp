@@ -1,5 +1,7 @@
 #include "paint/BoxGeometry.h"
 
+#include "dom/Element.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -155,6 +157,46 @@ bool createsStackingContext(const layout::LayoutBox& box) {
 bool isPositioned(const layout::LayoutBox& box) {
     const css::ComputedStyle* style = box.style();
     return style && style->isPositioned();
+}
+
+bool leavesTreeOrder(const layout::LayoutBox& box) {
+    return !box.isAnonymous() && (createsStackingContext(box) || isPositioned(box));
+}
+
+namespace {
+
+void collectStacked(const layout::LayoutBox& parent, bool damaged, std::vector<StackedBox>& out) {
+    const auto visit = [&](layout::LayoutBox& child) {
+        const css::ComputedStyle* style = child.style();
+        if (!style || style->display == css::Display::None) {
+            return;
+        }
+        if (leavesTreeOrder(child)) {
+            const bool context = createsStackingContext(child);
+            out.push_back({&child, context ? stackingOrder(child) : 0, damaged});
+            if (context) {
+                return;
+            }
+        }
+        const dom::Element* element = child.element();
+        collectStacked(child, damaged || (element && (element->dirtyBits() & dom::kDirtyPaintChildren) != 0), out);
+    };
+    for (const std::unique_ptr<layout::LayoutBox>& child : parent.atomicInlines()) {
+        visit(*child);
+    }
+    for (const std::unique_ptr<layout::LayoutBox>& child : parent.children()) {
+        visit(*child);
+    }
+}
+
+} // namespace
+
+std::vector<StackedBox> stackedBoxes(const layout::LayoutBox& context) {
+    std::vector<StackedBox> boxes;
+    collectStacked(context, false, boxes);
+    std::stable_sort(boxes.begin(), boxes.end(),
+                     [](const StackedBox& a, const StackedBox& b) { return a.order < b.order; });
+    return boxes;
 }
 
 } // namespace xgu::paint
