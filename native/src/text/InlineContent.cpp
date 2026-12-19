@@ -410,19 +410,22 @@ void InlineContent::setPlaceholder(const layout::LayoutBox& box, float width, fl
 
 InlineContent::Outsets InlineContent::paintOutsets(float boxWidth, float boxHeight) const {
     Outsets outsets;
-    const auto grow = [&](const css::StyleValues& style) {
+    const auto grow = [&](const css::ComputedStyle& style) {
         // Italics, swashes, underlines and tight line heights all put ink
         // outside the line; a third of an em covers them.
         const float ink = style.fontSize * 0.35f;
+        // With a line-height below the natural one the letters overflow it.
+        const float tight = std::max(0.0f, (style.fontSize * 1.2f - style.usedLineHeight()) * 0.5f) + ink;
         outsets.left = std::max(outsets.left, ink);
         outsets.right = std::max(outsets.right, ink);
-        outsets.top = std::max(outsets.top, ink);
-        outsets.bottom = std::max(outsets.bottom, ink);
+        outsets.top = std::max(outsets.top, tight);
+        outsets.bottom = std::max(outsets.bottom, tight);
         for (const css::TextShadow& shadow : style.textShadow) {
-            outsets.left = std::max(outsets.left, shadow.blur - shadow.offsetX + ink);
-            outsets.right = std::max(outsets.right, shadow.blur + shadow.offsetX + ink);
-            outsets.top = std::max(outsets.top, shadow.blur - shadow.offsetY + ink);
-            outsets.bottom = std::max(outsets.bottom, shadow.blur + shadow.offsetY + ink);
+            const float reach = shadow.blur * 1.5f; // as for box-shadow, see Painter
+            outsets.left = std::max(outsets.left, reach - shadow.offsetX + ink);
+            outsets.right = std::max(outsets.right, reach + shadow.offsetX + ink);
+            outsets.top = std::max(outsets.top, reach - shadow.offsetY + tight);
+            outsets.bottom = std::max(outsets.bottom, reach + shadow.offsetY + tight);
         }
     };
     for (const Item& item : items_) {

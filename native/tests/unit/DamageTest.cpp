@@ -367,3 +367,16 @@ TEST_F(DamageTest, TheBackgroundOfABodyThatIsMovedOrFadedFillsTheView) {
         ASSERT_EQ(xgu_view_destroy(view_), XGU_OK);
     }
 }
+
+TEST_F(DamageTest, TextLeavesNothingBehindWhereverItsInkReaches) {
+    for (const char* style : {"line-height:0", "line-height:0.3", "text-shadow:0 0 16px #f00", "text-shadow:12px 14px 10px #f00",
+                              "font-style:italic"}) {
+        load("<p id=\"p\" style=\"position:absolute;margin:0;left:60px;top:70px;font-size:40px;" + std::string(style) +
+             "\">Wgj</p>");
+        stats();
+        pixels();
+        run("document.getElementById('p').textContent = '-'");
+        EXPECT_EQ(stalePixels(), 0u) << style;
+        xgu_view_destroy(view_);
+    }
+}
