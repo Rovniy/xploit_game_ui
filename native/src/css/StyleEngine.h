@@ -175,6 +175,11 @@ private:
     // Some element takes a property that does not normally inherit from its
     // parent with an explicit `inherit`.
     bool explicitInherit_ = false;
+    // Style, layout and paint call themselves for every level, and a script can
+    // nest without end. Deeper elements count as hidden, so all three stop there.
+    static constexpr unsigned kMaxDepth = 1024;
+    unsigned depth_ = 0; // of the element recalcSubtree() is at
+    bool reportedDepth_ = false;
 };
 
 // The built-in user-agent stylesheet (game-UI flavoured defaults).

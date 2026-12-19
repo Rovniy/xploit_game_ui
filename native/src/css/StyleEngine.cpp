@@ -1802,6 +1802,14 @@ void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& pare
     Recalc forChildren = subtree ? Recalc::Subtree : Recalc::IfDirty;
     if (self) {
         RefPtr<ComputedStyle> computed = computeStyle(element, parentStyle);
+        if (depth_ > kMaxDepth && !computed->isDisplayNone()) {
+            computed->display = Display::None;
+            if (!reportedDepth_) {
+                reportedDepth_ = true;
+                XGU_LOG_WARNING("css: <%s> is nested more than %u deep; elements from there on are not shown",
+                                element.tagName().string().c_str(), kMaxDepth);
+            }
+        }
         if (computed->isDisplayNone()) {
             // Nothing that is not shown animates; showing it again starts over.
             animator_.forget(element);
@@ -1854,11 +1862,13 @@ void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& pare
         return;
     }
     const ComputedStyle& style = *element.computedStyle();
+    ++depth_;
     for (dom::Node* child = element.firstChild(); child; child = child->nextSibling()) {
         if (child->isElement()) {
             recalcSubtree(static_cast<dom::Element&>(*child), style, forChildren);
         }
     }
+    --depth_;
 }
 
 void StyleEngine::recalcStyles(float viewportWidth, float viewportHeight, double timeSeconds) {

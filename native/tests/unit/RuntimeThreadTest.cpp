@@ -392,6 +392,29 @@ TEST_F(ThreadedRuntimeTest, ADeeplyNestedPageFitsOnTheStack) {
     load(html + "deep");
 }
 
+TEST_F(ThreadedRuntimeTest, NestingWithoutEndDoesNotOverflowTheStack) {
+    std::string html;
+    for (int i = 0; i < 20000; ++i) {
+        html += "<div>";
+    }
+    const xgu_view_id view = load(html + "deep<script>console.log('loaded', document.body.textContent);</script>");
+    EXPECT_TRUE(waitUntil([] { return logged("loaded deep"); }));
+    EXPECT_TRUE(logged("became siblings"));
+
+    // A script is not stopped by the parser.
+    ASSERT_EQ(xgu_view_execute_js(view, "let inner = document.body;"
+                                        "for (let i = 0; i < 5000; ++i) {"
+                                        "  inner = inner.appendChild(document.createElement('div')); }"
+                                        "inner.textContent = 'deeper';"
+                                        "requestAnimationFrame(() => console.log('height', inner.offsetHeight));"
+                                        "const copy = document.body.cloneNode(true);"
+                                        "console.log('copied', copy.innerHTML.length > 50000);", nullptr), XGU_OK);
+    double time = 0.0;
+    EXPECT_TRUE(waitUntil([&] { xgu_tick(time += 0.016); return logged("height 0"); }));
+    EXPECT_TRUE(logged("copied true"));
+    EXPECT_TRUE(logged("are not shown"));
+}
+
 TEST_F(ThreadedRuntimeTest, TheLastResizeWins) {
     // The size may change while a frame for the old one is being made. The frame
     // after that has to pick it up although nothing in the document changed.
