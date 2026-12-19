@@ -2,6 +2,8 @@
 
 #include "core/Log.h"
 
+#include <windows.h>
+
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -22,10 +24,46 @@ std::string toForwardSlashes(std::string_view path) {
 
 bool isAsciiAlpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 
-// std::filesystem::path from a UTF-8 string (a plain std::string would be read
-// in the native narrow encoding on Windows).
-std::filesystem::path toPath(std::string_view utf8) {
-    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
+// std::filesystem::path from a UTF-8 string. Nullopt for bytes that are not
+// UTF-8 (a stylesheet saved as Latin-1, say), where the path constructor would
+// throw on the runtime thread.
+std::optional<std::filesystem::path> toPath(std::string_view utf8) {
+    const int length = static_cast<int>(utf8.size());
+    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), length, nullptr, 0);
+    if (size <= 0) {
+        return std::nullopt;
+    }
+    std::wstring wide(static_cast<size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), length, wide.data(), size);
+    return std::filesystem::path(std::move(wide));
+}
+
+int hexValue(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+// The path of a URL reference: without the query and the fragment, and with the
+// percent escapes decoded.
+std::string decodeReference(std::string_view reference) {
+    reference = reference.substr(0, reference.find_first_of("?#"));
+    std::string out;
+    out.reserve(reference.size());
+    for (size_t i = 0; i < reference.size(); ++i) {
+        if (reference[i] == '%' && i + 2 < reference.size()) {
+            const int high = hexValue(reference[i + 1]);
+            const int low = hexValue(reference[i + 2]);
+            if (high >= 0 && low >= 0) {
+                out.push_back(static_cast<char>(high * 16 + low));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(reference[i]);
+    }
+    return out;
 }
 
 } // namespace
@@ -34,6 +72,27 @@ FileAssetLoader::FileAssetLoader(std::string root) : root_(toForwardSlashes(root
     while (root_.size() > 1 && root_.back() == '/') {
         root_.pop_back();
     }
+}
+
+std::string FileAssetLoader::toReference(std::string_view path) {
+    std::string out;
+    out.reserve(path.size());
+    for (const char c : path) {
+        switch (c) {
+        case '%':
+            out += "%25";
+            break;
+        case '?':
+            out += "%3F";
+            break;
+        case '#':
+            out += "%23";
+            break;
+        default:
+            out.push_back(c);
+        }
+    }
+    return out;
 }
 
 bool FileAssetLoader::isNonRelative(std::string_view reference) {
@@ -91,10 +150,12 @@ std::optional<std::string> FileAssetLoader::normalize(std::string_view path) {
 }
 
 std::optional<std::string> FileAssetLoader::resolve(std::string_view baseRelative, std::string_view reference) const {
-    if (reference.empty()) {
+    // Decoded first, so an escaped "%2e%2e/" or "C%3A/" meets the same checks.
+    const std::string path = decodeReference(reference);
+    if (path.empty()) {
         return std::nullopt;
     }
-    if (isNonRelative(reference)) {
+    if (isNonRelative(path) || path.find('\0') != std::string::npos) {
         XGU_LOG_WARNING("asset loader: rejected non-relative reference \"%.*s\"", static_cast<int>(reference.size()),
                         reference.data());
         return std::nullopt;
@@ -104,7 +165,7 @@ std::optional<std::string> FileAssetLoader::resolve(std::string_view baseRelativ
     const size_t lastSlash = base.rfind('/');
     base = lastSlash == std::string::npos ? std::string() : base.substr(0, lastSlash);
 
-    std::string combined = base.empty() ? std::string(reference) : base + "/" + std::string(reference);
+    const std::string combined = base.empty() ? path : base + "/" + path;
     std::optional<std::string> normalized = normalize(combined);
     if (!normalized) {
         XGU_LOG_WARNING("asset loader: reference \"%.*s\" escapes the UI root", static_cast<int>(reference.size()),
@@ -131,8 +192,9 @@ bool FileAssetLoader::exists(std::string_view relativePath) const {
     if (!normalized || normalized->empty()) {
         return false;
     }
+    const std::optional<std::filesystem::path> full = toPath(absolutePath(*normalized));
     std::error_code ec;
-    return std::filesystem::is_regular_file(toPath(absolutePath(*normalized)), ec);
+    return full && std::filesystem::is_regular_file(*full, ec);
 }
 
 std::optional<std::string> FileAssetLoader::read(std::string_view relativePath) const {
@@ -140,14 +202,23 @@ std::optional<std::string> FileAssetLoader::read(std::string_view relativePath) 
     if (!normalized || normalized->empty()) {
         return std::nullopt;
     }
-    const std::string full = absolutePath(*normalized);
-    std::ifstream file(toPath(full), std::ios::binary);
+    const std::optional<std::filesystem::path> full = toPath(absolutePath(*normalized));
+    if (!full) {
+        XGU_LOG_ERROR("asset loader: \"%s\" is not valid UTF-8; save the file that names it as UTF-8",
+                      normalized->c_str());
+        return std::nullopt;
+    }
+    std::ifstream file(*full, std::ios::binary);
     if (!file) {
         return std::nullopt;
     }
     std::ostringstream buffer;
     buffer << file.rdbuf();
-    return buffer.str();
+    std::string contents = buffer.str();
+    if (contents.starts_with("\xEF\xBB\xBF")) {
+        contents.erase(0, 3);
+    }
+    return contents;
 }
 
 } // namespace xgu

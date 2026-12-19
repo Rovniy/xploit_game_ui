@@ -18,9 +18,11 @@ public:
     // document's path relative to the root, e.g. "UI/Menu/index.html").
     // Returns the resolved root-relative path with forward slashes, or nullopt
     // when the reference escapes the root or is not a plain relative path.
+    // A reference is a URL, so "my%20icon.png?v=2" names the file "my icon.png".
     virtual std::optional<std::string> resolve(std::string_view baseRelative, std::string_view reference) const = 0;
 
     // Reads a root-relative path. Returns nullopt when missing or unreadable.
+    // A UTF-8 byte order mark is dropped: none of the parsers expects one.
     virtual std::optional<std::string> read(std::string_view relativePath) const = 0;
 
     virtual bool exists(std::string_view relativePath) const = 0;
@@ -45,6 +47,9 @@ public:
     static std::optional<std::string> normalize(std::string_view path);
     // True for absolute paths, drive letters, UNC paths and "scheme:" references.
     static bool isNonRelative(std::string_view reference);
+    // Turns a file path into a reference resolve() gives back unchanged, for the
+    // host's own paths: "UI/C#/menu.html" is a directory, not a fragment.
+    static std::string toReference(std::string_view path);
 
 private:
     std::string root_;

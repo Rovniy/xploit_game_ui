@@ -148,7 +148,8 @@ bool View::loadDocument(std::string_view relativePath) {
         return false;
     }
     // The path is relative to the UI root, so resolve it against the root itself.
-    const std::optional<std::string> resolved = assetLoader_->resolve({}, relativePath);
+    const std::optional<std::string> resolved =
+        assetLoader_->resolve({}, FileAssetLoader::toReference(relativePath));
     if (!resolved) {
         XGU_LOG_ERROR("view \"%s\": load of \"%.*s\" was rejected (outside the UI root)", desc_.name.c_str(),
                       static_cast<int>(relativePath.size()), relativePath.data());

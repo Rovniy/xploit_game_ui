@@ -60,6 +60,37 @@ TEST_F(AssetLoaderTest, RejectsEscapesAndAbsolutePaths) {
     EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "").has_value());
 }
 
+TEST_F(AssetLoaderTest, ReferencesAreUrls) {
+    EXPECT_EQ(loader_->resolve("UI/Menu/index.html", "app.js?v=1"), "UI/Menu/app.js");
+    EXPECT_EQ(loader_->resolve("UI/Menu/index.html", "app.js#start"), "UI/Menu/app.js");
+    EXPECT_EQ(loader_->resolve("UI/Menu/index.html", "my%20icon.png"), "UI/Menu/my icon.png");
+    EXPECT_EQ(loader_->resolve("UI/Menu/index.html", "100%.png"), "UI/Menu/100%.png") << "not an escape, so literal";
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "?v=1").has_value());
+}
+
+TEST_F(AssetLoaderTest, EscapesDoNotGetAroundTheRoot) {
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "%2e%2e/%2e%2e/%2e%2e/secret.txt").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "..%2f..%5c..%2fsecret.txt").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "C%3A/Windows/system.ini").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "%2Fetc/passwd").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "app.js%00.png").has_value());
+}
+
+TEST_F(AssetLoaderTest, AHostPathIsNotAUrl) {
+    const std::string path = "UI/C#/100%25?/index.html";
+    EXPECT_EQ(loader_->resolve({}, FileAssetLoader::toReference(path)), path);
+}
+
+TEST_F(AssetLoaderTest, APathThatIsNotUtf8IsMissingRatherThanACrash) {
+    EXPECT_FALSE(loader_->exists("UI/Menu/\xFC" "ber.css"));
+    EXPECT_FALSE(loader_->read("UI/Menu/\xFC" "ber.css").has_value());
+}
+
+TEST_F(AssetLoaderTest, AByteOrderMarkIsNotPartOfTheFile) {
+    write("UI/Menu/bom.css", "\xEF\xBB\xBF#box { color: red }");
+    EXPECT_EQ(loader_->read("UI/Menu/bom.css"), "#box { color: red }");
+}
+
 TEST_F(AssetLoaderTest, NormalizeHandlesDotSegments) {
     EXPECT_EQ(FileAssetLoader::normalize("a/./b/../c"), "a/c");
     EXPECT_EQ(FileAssetLoader::normalize("a//b"), "a/b");

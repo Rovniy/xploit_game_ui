@@ -181,6 +181,33 @@ TEST_F(DocumentLoadTest, MissingDocumentIsReported) {
     EXPECT_NE(xgu_view_get_state(view), XGU_STATE_JS_READY);
 }
 
+TEST_F(DocumentLoadTest, FilesMayStartWithAByteOrderMark) {
+    const std::string bom = "\xEF\xBB\xBF";
+    write("UI/Menu/index.html", bom + "<link rel=\"stylesheet\" href=\"menu.css\"><div id=\"box\"></div>"
+                                      "<script src=\"menu.js\"></script>");
+    write("UI/Menu/menu.css", bom + "#box { width: 12px }");
+    write("UI/Menu/menu.js", bom + "console.log('text=' + document.body.textContent.length + ' width=' + "
+                                   "document.getElementById('box').getBoundingClientRect().width);");
+    const xgu_view_id view = createView();
+    ASSERT_EQ(xgu_view_load(view, "UI/Menu/index.html"), XGU_OK);
+    EXPECT_TRUE(logContains("text=0 width=12")) << "the mark is neither text nor part of the first selector";
+}
+
+TEST_F(DocumentLoadTest, ReferencesMayHaveEscapesAndAQuery) {
+    write("UI/Menu/index.html", "<script src=\"my%20script.js?v=3\"></script>");
+    write("UI/Menu/my script.js", "console.log('escaped ran');");
+    const xgu_view_id view = createView();
+    ASSERT_EQ(xgu_view_load(view, "UI/Menu/index.html"), XGU_OK);
+    EXPECT_TRUE(logContains("escaped ran"));
+}
+
+TEST_F(DocumentLoadTest, ADocumentPathMayContainUrlCharacters) {
+    write("UI/C#/50%/index.html", "<script>console.log('odd path');</script>");
+    const xgu_view_id view = createView();
+    ASSERT_EQ(xgu_view_load(view, "UI/C#/50%/index.html"), XGU_OK);
+    EXPECT_TRUE(logContains("odd path"));
+}
+
 TEST_F(DocumentLoadTest, DomMutationFromJavaScript) {
     write("UI/Menu/index.html", R"(<div id="root"><span class="item">a</span></div>
 <script>
