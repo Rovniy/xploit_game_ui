@@ -101,6 +101,12 @@ protected:
         }
         xgu_views_destroy_all();
         event(XGU_EVT_GC, XGU_INVALID_VIEW);
+        // The host may still draw the texture in the frame after the next.
+        for (int i = 0; i < 2; ++i) {
+            signalAndWait();
+            event(XGU_EVT_GC, XGU_INVALID_VIEW);
+            EXPECT_TRUE(render().hasGarbage()) << i;
+        }
         signalAndWait();
         event(XGU_EVT_GC, XGU_INVALID_VIEW);
         EXPECT_FALSE(render().hasGarbage());

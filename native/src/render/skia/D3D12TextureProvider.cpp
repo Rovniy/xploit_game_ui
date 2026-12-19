@@ -295,7 +295,10 @@ void D3D12TextureProvider::retire(std::unique_ptr<ViewSurface> surface) {
         return;
     }
     if (fence_ && nextFenceValue_) {
-        retired_.push_back(Retired{std::move(surface), nextFenceValue_()});
+        // The host's main thread may be a frame ahead and have handed the old
+        // texture to its renderer once more before it could hear of the new one.
+        constexpr uint64_t kFramesAhead = 2;
+        retired_.push_back(Retired{std::move(surface), nextFenceValue_() + kFramesAhead});
         return;
     }
     // No fence available: make sure the GPU is idle before freeing.
