@@ -1221,6 +1221,8 @@ namespace Xploit.GameUI
         /// Unity.on(eventName, ...) runs with these arguments. Values are
         /// serialised as JSON, so primitives, strings, arrays, dictionaries and
         /// [Serializable] types all cross. One call carries up to 4 MB of JSON.
+        /// An array is one argument, except for an object[], which is the whole
+        /// list of arguments.
         /// </summary>
         public void Send(string eventName, params object[] args)
         {
@@ -1233,6 +1235,10 @@ namespace Xploit.GameUI
             {
                 Debug.LogError("[xploit_game_ui] Send: the event name is empty");
                 return;
+            }
+            if (args != null && args.GetType() != typeof(object[]))
+            {
+                args = new object[] { args }; // a string[] is a value, not the argument list
             }
             var json = WebJson.SerializeArguments(args);
             if (IsTooLarge(json))

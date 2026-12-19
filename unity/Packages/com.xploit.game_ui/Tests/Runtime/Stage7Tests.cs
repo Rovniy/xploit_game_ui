@@ -299,5 +299,21 @@ namespace Xploit.GameUI.Tests
             Assert.IsNotNull(value);
             Assert.AreEqual("line\nbreak Ж 🎮", value.AsString);
         }
+
+        [UnityTest]
+        public IEnumerator Send_PassesAnArrayAsOneArgument()
+        {
+            var view = CreateView();
+            var received = new List<string>();
+            view.On("got", webEvent => received.Add(webEvent.Args.GetString(0)));
+            view.LoadHtml("<script>Unity.on('x', (...args) => Unity.emit('got', JSON.stringify(args)))</script>");
+            yield return Settle();
+            view.Send("x", new[] { "a", "b" });
+            view.Send("x", new[] { 1, 2 });
+            view.Send("x", new object[] { "a", 2 });
+            view.Send("x", "a", new List<string> { "b" });
+            yield return Settle();
+            CollectionAssert.AreEqual(new[] { "[[\"a\",\"b\"]]", "[[1,2]]", "[\"a\",2]", "[\"a\",[\"b\"]]" }, received);
+        }
     }
 }
