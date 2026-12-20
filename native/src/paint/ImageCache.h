@@ -5,13 +5,19 @@
 
 #include <cstddef>
 #include <list>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 
 namespace xgu {
+class HostTexture;
 class IAssetLoader;
+} // namespace xgu
+
+namespace xgu::dom {
+class Document;
 }
 
 namespace xgu::paint {
@@ -71,5 +77,17 @@ private:
     size_t bytes_ = 0;
     size_t budget_ = kDefaultBudgetBytes;
 };
+
+// What a src attribute or a url() shows.
+struct ImageSource {
+    sk_sp<SkImage> image; // null when there is nothing to show
+    // Set when the image only stands for a texture of the host.
+    std::shared_ptr<HostTexture> texture;
+
+    explicit operator bool() const { return image != nullptr; }
+};
+
+// A file under the UI root, or for "unity:name" a texture of the host.
+ImageSource findImage(const dom::Document& document, const std::string& reference);
 
 } // namespace xgu::paint

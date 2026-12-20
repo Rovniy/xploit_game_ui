@@ -12,8 +12,9 @@
 #include <vector>
 
 namespace xgu {
+class HostTextureNames;
 class IAssetLoader;
-}
+} // namespace xgu
 
 namespace xgu::css {
 struct ElementStateProvider;
@@ -83,6 +84,10 @@ public:
 
     IAssetLoader* assetLoader() const { return assetLoader_; }
     void setAssetLoader(IAssetLoader* loader) { assetLoader_ = loader; }
+
+    // What "unity:" references mean, or null where there is no host.
+    HostTextureNames* hostTextures() const { return hostTextures_; }
+    void setHostTextures(HostTextureNames* textures) { hostTextures_ = textures; }
 
     MutationSink* mutationSink() const { return sink_; }
     void setMutationSink(MutationSink* sink) { sink_ = sink; }
@@ -155,6 +160,7 @@ private:
     Element* body_ = nullptr;
     std::string url_;
     IAssetLoader* assetLoader_ = nullptr;
+    HostTextureNames* hostTextures_ = nullptr;
     MutationSink* sink_ = nullptr;
     const css::ElementStateProvider* elementState_ = nullptr;
     FocusController* focus_ = nullptr;

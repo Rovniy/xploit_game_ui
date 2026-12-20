@@ -14,6 +14,7 @@
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -67,12 +68,7 @@ protected:
         init.struct_size = sizeof(init);
         init.flags = XGU_INIT_SINGLE_THREADED;
         ASSERT_EQ(xgu_initialize(&init), XGU_OK);
-        xgu::render::D3D12Handles handles;
-        handles.device = device_.Get();
-        handles.queue = queue_.Get();
-        handles.frameFence = fence_.Get();
-        handles.nextFenceValue = [this] { return fenceValue_ + 1; };
-        render().setD3D12Device(handles);
+        setDevice();
 
         xgu_view_desc desc{};
         desc.struct_size = sizeof(desc);
@@ -112,6 +108,15 @@ protected:
         EXPECT_FALSE(render().hasGarbage());
         render().shutdownDevice(true);
         EXPECT_EQ(debugErrors(), "");
+    }
+
+    void setDevice() {
+        xgu::render::D3D12Handles handles;
+        handles.device = device_.Get();
+        handles.queue = queue_.Get();
+        handles.frameFence = fence_.Get();
+        handles.nextFenceValue = [this] { return fenceValue_ + 1; };
+        render().setD3D12Device(handles);
     }
 
     static xgu::render::RenderSystem& render() { return xgu::Runtime::instance().render(); }
@@ -200,6 +205,76 @@ protected:
         }
         buffer->Unmap(0, nullptr);
         return pixels;
+    }
+
+    // Draws into a texture as the host does, and tells the plugin so. `rows` are
+    // the colours of level 0 from the top; the smaller levels are `reduced`.
+    void draw(xgu_texture_id id, const std::vector<std::array<uint8_t, 4>>& rows,
+              const std::array<uint8_t, 4>& reduced) {
+        auto* target = static_cast<ID3D12Resource*>(xgu_texture_get_native(id));
+        ASSERT_NE(target, nullptr);
+        const D3D12_RESOURCE_DESC desc = target->GetDesc();
+        ASSERT_EQ(desc.Format, DXGI_FORMAT_R8G8B8A8_UNORM);
+        ASSERT_EQ(desc.Height, rows.size());
+        std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> levels(desc.MipLevels);
+        UINT64 size = 0;
+        device_->GetCopyableFootprints(&desc, 0, desc.MipLevels, 0, levels.data(), nullptr, nullptr, &size);
+
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC bufferDesc{};
+        bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        bufferDesc.Width = size;
+        bufferDesc.Height = 1;
+        bufferDesc.DepthOrArraySize = 1;
+        bufferDesc.MipLevels = 1;
+        bufferDesc.SampleDesc.Count = 1;
+        bufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ComPtr<ID3D12Resource> buffer;
+        ComPtr<ID3D12CommandAllocator> allocator;
+        ComPtr<ID3D12GraphicsCommandList> list;
+        ASSERT_HRESULT_SUCCEEDED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
+                                                                  D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                                  IID_PPV_ARGS(&buffer)));
+        ASSERT_HRESULT_SUCCEEDED(
+            device_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+        ASSERT_HRESULT_SUCCEEDED(device_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(),
+                                                            nullptr, IID_PPV_ARGS(&list)));
+        uint8_t* data = nullptr;
+        ASSERT_HRESULT_SUCCEEDED(buffer->Map(0, nullptr, reinterpret_cast<void**>(&data)));
+        for (UINT level = 0; level < desc.MipLevels; ++level) {
+            const D3D12_SUBRESOURCE_FOOTPRINT& footprint = levels[level].Footprint;
+            for (UINT y = 0; y < footprint.Height; ++y) {
+                const std::array<uint8_t, 4>& colour = level == 0 ? rows[footprint.Height - 1 - y] : reduced;
+                for (UINT x = 0; x < footprint.Width; ++x) {
+                    std::memcpy(data + levels[level].Offset + size_t{y} * footprint.RowPitch + size_t{x} * 4,
+                                colour.data(), 4);
+                }
+            }
+            D3D12_TEXTURE_COPY_LOCATION from{};
+            from.pResource = buffer.Get();
+            from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            from.PlacedFootprint = levels[level];
+            D3D12_TEXTURE_COPY_LOCATION to{};
+            to.pResource = target;
+            to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            to.SubresourceIndex = level;
+            list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+        }
+        buffer->Unmap(0, nullptr);
+        list->Close();
+        ID3D12CommandList* lists[] = {list.Get()};
+        queue_->ExecuteCommandLists(1, lists);
+        event(XGU_EVT_TEXTURE, id);
+        signalAndWait(); // the buffer has to outlive the copy
+    }
+
+    // One pixel of the view, from the top left corner, as {b, g, r, a}.
+    std::array<uint8_t, 4> pixel(uint32_t x, uint32_t y) {
+        const std::vector<uint8_t> pixels = read();
+        std::array<uint8_t, 4> out{};
+        std::memcpy(out.data(), &pixels[(size_t{y} * kWidth + x) * 4], 4);
+        return out;
     }
 
     int wrongPixels() {
@@ -305,6 +380,94 @@ TEST_P(D3D12ProviderTest, CopiedTextureCanBeReadAsSrgb) {
     device_->CreateShaderResourceView(texture(), &srv, heap->GetCPUDescriptorHandleForHeapStart());
     EXPECT_EQ(debugErrors(), "");
     EXPECT_HRESULT_SUCCEEDED(device_->GetDeviceRemovedReason());
+}
+
+constexpr std::array<uint8_t, 4> kRed{255, 0, 0, 255}; // as {r, g, b, a}
+constexpr std::array<uint8_t, 4> kGreen{0, 255, 0, 255};
+constexpr std::array<uint8_t, 4> kBlue{0, 0, 255, 255};
+
+constexpr const char* kMapPage = "<style>body{margin:0} img{display:block}</style><img src='unity:map'>";
+
+constexpr std::array<uint8_t, 4> swapped(const std::array<uint8_t, 4>& c) { return {c[2], c[1], c[0], c[3]}; }
+
+TEST_P(D3D12ProviderTest, APageShowsATextureOfTheHost) {
+    const xgu_texture_id map = xgu_texture_create(16, 16);
+    ASSERT_EQ(xgu_view_set_texture(view_, "map", map), XGU_OK);
+    ASSERT_EQ(xgu_view_load_html(view_,
+                                 "<style>html,body{margin:0} img{display:block}</style>"
+                                 "<img src='unity:map'><img src='unity:map' width=4 height=4>",
+                                 nullptr),
+              XGU_OK);
+    frame();
+    EXPECT_EQ(pixel(8, 4)[3], 0) << "nothing has been drawn into it yet";
+    EXPECT_EQ(xgu_view_shows_texture(view_, map), 1);
+
+    std::vector<std::array<uint8_t, 4>> rows(16, kRed);
+    std::fill(rows.begin() + 8, rows.end(), kBlue);
+    draw(map, rows, kGreen);
+    frame();
+    EXPECT_EQ(pixel(8, 4), swapped(kRed));
+    EXPECT_EQ(pixel(8, 12), swapped(kBlue));
+    EXPECT_EQ(pixel(2, 18), swapped(kGreen)) << "a small image is drawn from a small level";
+    EXPECT_EQ(pixel(30, 8)[3], 0);
+
+    // The page does nothing from here on.
+    xgu_frame_stats before{};
+    before.struct_size = sizeof(before);
+    ASSERT_TRUE(xgu_view_get_stats(view_, &before));
+    for (const std::array<uint8_t, 4>& colour : {kGreen, kRed, kBlue}) {
+        draw(map, std::vector<std::array<uint8_t, 4>>(16, colour), colour);
+        frame();
+        EXPECT_EQ(pixel(8, 4), swapped(colour));
+        EXPECT_EQ(pixel(2, 18), swapped(colour));
+    }
+    xgu_frame_stats after{};
+    after.struct_size = sizeof(after);
+    ASSERT_TRUE(xgu_view_get_stats(view_, &after));
+    EXPECT_EQ(after.frames_published, before.frames_published);
+}
+
+TEST_P(D3D12ProviderTest, ATextureOfTheHostIsFreedWhenNoPageShowsIt) {
+    const xgu_texture_id map = xgu_texture_create(8, 8);
+    ASSERT_EQ(xgu_view_set_texture(view_, "map", map), XGU_OK);
+    ASSERT_EQ(xgu_view_load_html(view_, kMapPage, nullptr), XGU_OK);
+    draw(map, std::vector<std::array<uint8_t, 4>>(8, kRed), kRed);
+    frame();
+    ComPtr<ID3D12Resource> resource = static_cast<ID3D12Resource*>(xgu_texture_get_native(map));
+    ASSERT_EQ(xgu_texture_destroy(map), XGU_OK);
+    ASSERT_EQ(xgu_view_repaint(view_), XGU_OK);
+    frame();
+    EXPECT_EQ(pixel(4, 4), swapped(kRed)) << "the page has it as long as it has the name";
+
+    ASSERT_EQ(xgu_view_set_texture(view_, "map", XGU_INVALID_TEXTURE), XGU_OK);
+    frame();
+    EXPECT_EQ(pixel(4, 4)[3], 0);
+    for (int i = 0; i < 4; ++i) {
+        signalAndWait();
+        event(XGU_EVT_GC, XGU_INVALID_VIEW);
+    }
+    EXPECT_FALSE(render().hasGarbage());
+    EXPECT_EQ((resource->AddRef(), resource->Release()), 1u) << "only the test still holds it";
+}
+
+TEST_P(D3D12ProviderTest, ATextureOfTheHostIsEmptyAfterAReset) {
+    const xgu_texture_id map = xgu_texture_create(8, 8);
+    ASSERT_EQ(xgu_view_set_texture(view_, "map", map), XGU_OK);
+    ASSERT_EQ(xgu_view_load_html(view_, kMapPage, nullptr), XGU_OK);
+    draw(map, std::vector<std::array<uint8_t, 4>>(8, kRed), kRed);
+    frame();
+    EXPECT_EQ(pixel(4, 4), swapped(kRed));
+
+    signalAndWait();
+    render().shutdownDevice(true);
+    EXPECT_EQ(xgu_texture_get_native(map), nullptr);
+    setDevice();
+    frame();
+    ASSERT_NE(texture(), nullptr);
+    EXPECT_EQ(pixel(4, 4)[3], 0);
+    draw(map, std::vector<std::array<uint8_t, 4>>(8, kBlue), kBlue);
+    frame();
+    EXPECT_EQ(pixel(4, 4), swapped(kBlue));
 }
 
 INSTANTIATE_TEST_SUITE_P(Providers, D3D12ProviderTest,

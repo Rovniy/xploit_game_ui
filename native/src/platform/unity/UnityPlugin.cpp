@@ -77,7 +77,8 @@ void configureD3D12Events() {
     config.graphicsQueueAccess = kUnityD3D12GraphicsQueueAccess_Allow;
     config.flags = kUnityD3D12EventConfigFlag_FlushCommandBuffers | kUnityD3D12EventConfigFlag_SyncWorkerThreads;
     config.ensureActiveRenderTextureIsBound = false;
-    for (int offset : {static_cast<int>(XGU_EVT_PAINT), static_cast<int>(XGU_EVT_GC)}) {
+    for (int offset : {static_cast<int>(XGU_EVT_PAINT), static_cast<int>(XGU_EVT_TEXTURE),
+                       static_cast<int>(XGU_EVT_GC)}) {
         if (g_d3d12v8) {
             g_d3d12v8->ConfigureEvent(g_eventBase + offset, &config);
         } else if (g_d3d12v7) {

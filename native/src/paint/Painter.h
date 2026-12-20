@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 class SkCanvas;
 
@@ -31,6 +32,7 @@ class InlineContent;
 
 namespace xgu::paint {
 
+struct ImageSource;
 struct StackedBox;
 
 // Turns the laid-out box tree into a display list.
@@ -98,11 +100,15 @@ private:
     // differs from where it was, or when a repaint was asked for. False when the
     // box draws nothing on the surface.
     bool trackDamage(SkCanvas& canvas, layout::LayoutBox& box, bool repaint);
+    // Notes where a texture of the host is drawn, so that new contents can be shown
+    // without recording the page again. Nothing to do for any other image.
+    void noteHostImage(const SkCanvas& canvas, const ImageSource& source, const SkRect& area);
 
     dom::Document& document_;
     layout::LayoutEngine& layout_;
     // Union of what changed this frame, in device pixels.
     SkIRect damage_ = SkIRect::MakeEmpty();
+    std::vector<render::HostImage> hostImages_; // of this frame
     bool damageEverything_ = true;
     // Inside a subtree that has to be redrawn as a whole.
     bool damageSubtree_ = false;

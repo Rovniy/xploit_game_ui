@@ -67,7 +67,7 @@ typedef enum xgu_provider {
 /* Offsets from xgu_render_event_base() for GL.IssuePluginEvent / CommandBuffer.IssuePluginEventAndData. */
 typedef enum xgu_render_event {
     XGU_EVT_PAINT = 0,
-    XGU_EVT_BLIT = 1, /* reserved, does nothing */
+    XGU_EVT_TEXTURE = 1, /* data: a texture id. The commands before it drew new contents into the texture */
     XGU_EVT_GC = 2,
     XGU_EVT_COUNT = 3
 } xgu_render_event;
@@ -193,6 +193,52 @@ XGU_API uint32_t xgu_view_status(xgu_view_id view);
 XGU_API bool xgu_view_acquire_pixels(xgu_view_id view, const void** out_data, uint32_t* out_size,
                                      uint32_t* out_width, uint32_t* out_height, uint64_t* out_frame_id);
 XGU_API void xgu_view_release_pixels(xgu_view_id view);
+
+/* -------------------------------------------------------------------------- */
+/* Textures of the host in a page                                              */
+/* -------------------------------------------------------------------------- */
+
+/* A picture of the host that pages show under a name of its choice:
+   <img src="unity:minimap">, background-image: url(unity:minimap). The host
+   copies its picture into the texture as often as it likes. New contents redraw
+   the place where a page shows the texture, and cost no style, layout or script.
+
+   Contents are RGBA8, encoded as sRGB, multiplied by alpha, bottom row first. */
+typedef uint64_t xgu_texture_id;
+#define XGU_INVALID_TEXTURE ((xgu_texture_id)0)
+
+/* Transparent until it gets contents. The size is fixed: for a picture of another
+   size create another texture and give it the name. */
+XGU_API xgu_texture_id xgu_texture_create(uint32_t width, uint32_t height);
+
+/* Pages that show the texture keep it until it loses its name there. */
+XGU_API xgu_status xgu_texture_destroy(xgu_texture_id texture);
+
+/* D3D12 providers: the ID3D12Resource* (R8G8B8A8_UNORM, every mip level down to
+   1x1) to copy the picture into, all levels of it. Ask before every copy: after a
+   reset of the device it is another one, and empty. Issue XGU_EVT_TEXTURE with
+   the id after the copy, and XGU_EVT_PAINT for every view that shows the texture
+   (xgu_view_shows_texture). NULL for the CPU provider. */
+XGU_API void* xgu_texture_get_native(xgu_texture_id texture);
+
+/* CPU provider: the new contents, width * height * 4 bytes without gaps between
+   the rows. Copied before the call returns; pages that show the texture are drawn
+   again on their own. */
+XGU_API xgu_status xgu_texture_set_pixels(xgu_texture_id texture, const void* pixels, uint32_t size);
+
+/* Gives the texture a name in the view's pages, also in those loaded later; the
+   texture that had the name loses it. XGU_INVALID_TEXTURE takes the name away.
+   One texture may have names in several views. */
+XGU_API xgu_status xgu_view_set_texture(xgu_view_id view, const char* name, xgu_texture_id texture);
+
+/* 1 when the view's newest frame shows the texture. While it is 0 there is no need
+   to copy anything. */
+XGU_API int32_t xgu_view_shows_texture(xgu_view_id view, xgu_texture_id texture);
+
+/* Takes a name the page wants to show and no texture has; each one comes once per
+   document. Returns false when there is none. `*out_name` stays valid until the
+   next call on this thread. */
+XGU_API bool xgu_view_poll_texture_request(xgu_view_id view, const char** out_name);
 
 /* -------------------------------------------------------------------------- */
 /* Documents                                                                   */
@@ -391,7 +437,7 @@ XGU_API xgu_status xgu_view_devtools_send(xgu_view_id view, const char* message)
 XGU_API bool xgu_devtools_poll(xgu_view_id* out_view, const char** out_message);
 XGU_API xgu_view_state xgu_view_get_state(xgu_view_id view);
 
-/* Destroys every view; call from AssemblyReloadEvents.beforeAssemblyReload. */
+/* Destroys every view and texture; call from AssemblyReloadEvents.beforeAssemblyReload. */
 XGU_API void xgu_views_destroy_all(void);
 
 /* Stage 1 spike only: records a built-in test picture (rounded rect, image, text) as the next frame.

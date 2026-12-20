@@ -1,6 +1,7 @@
 #include "core/View.h"
 
 #include "core/Log.h"
+#include "css/ComputedStyle.h"
 #include "css/StyleEngine.h"
 #include "dom/Document.h"
 #include "dom/Element.h"
@@ -156,6 +157,7 @@ dom::Document& View::ensureDocument() {
     if (!document_) {
         document_ = makeRef<dom::Document>();
         document_->setAssetLoader(assetLoader_.get());
+        document_->setHostTextures(&hostTextures_);
         styleEngine_ = std::make_unique<css::StyleEngine>(*document_);
         layoutEngine_ = std::make_unique<layout::LayoutEngine>(*document_);
         painter_ = std::make_unique<paint::Painter>(*document_, *layoutEngine_);
@@ -176,6 +178,9 @@ bool View::updateStyleAndLayout() {
     // painted for the size it was laid out for.
     const float dpr = devicePixelRatio() > 0.0f ? devicePixelRatio() : 1.0f;
     laidOut_ = Viewport{width(), height(), dpr};
+    if (hostTextures_.changed()) {
+        applyHostTextures();
+    }
     // Layout works in CSS pixels; the painter scales to device pixels.
     const float cssWidth = static_cast<float>(laidOut_.width) / dpr;
     const float cssHeight = static_cast<float>(laidOut_.height) / dpr;
@@ -251,6 +256,7 @@ bool View::openDocument(std::string_view html, std::string_view baseRelative) {
         // An image that was missing may have been added since.
         paint::ImageCache::instance().forgetFailures(assetLoader_->root());
     }
+    hostTextures_.forgetRequests();
     dom::Document& document = ensureDocument();
     document.setUrl(std::string(baseRelative));
 
@@ -316,6 +322,25 @@ void View::fireAnimationEvents() {
     }
 }
 
+void View::applyHostTextures() {
+    static const Atom srcAttribute("src");
+    const std::unordered_set<std::string> names = hostTextures_.takeChanged();
+    const auto shows = [&names](const std::string& reference) {
+        const std::optional<std::string> name = HostTextureNames::nameIn(reference);
+        return name && names.contains(*name);
+    };
+    dom::forEachElement(*document_, [&](dom::Element& element) {
+        if (const std::string* source = element.getAttribute(srcAttribute); source && shows(*source)) {
+            element.markDirty(dom::kDirtyLayout | dom::kDirtyPaintSelf);
+        }
+        // A style that is out of date is looked at again when it is recalculated.
+        if (const css::ComputedStyle* style = element.computedStyle();
+            style && !style->backgroundImage.empty() && shows(style->backgroundImage)) {
+            element.markDirty(dom::kDirtyPaintSelf);
+        }
+    });
+}
+
 void View::pumpBridge() {
     IJavaScriptRuntime* js = javaScript();
     if (!js || !js->ready()) {
@@ -362,7 +387,7 @@ bool View::updateAndPaint() {
     // Taken before the size is read: a resize that lands after this sets the flag
     // again, and the next frame picks the new size up.
     const bool invalid = frameInvalid_.exchange(false, std::memory_order_acq_rel);
-    if (!invalid && !document_->dirty() && !animating) {
+    if (!invalid && !document_->dirty() && !animating && !hostTextures_.changed()) {
         ++stats_.skipped;
         return false;
     }

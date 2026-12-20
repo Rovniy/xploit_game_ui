@@ -3,6 +3,7 @@
 #include "core/interfaces/ITextureProvider.h"
 #include "render/skia/D3D12GrContext.h"
 
+#include <include/core/SkImage.h>
 #include <include/core/SkSurface.h>
 #include <include/gpu/ganesh/GrBackendSurface.h>
 
@@ -25,6 +26,15 @@ struct D3D12ViewSurface final : ViewSurface {
     bool wrapped = false;
 
     void* hostTexture() const override { return shared ? shared.Get() : resource.Get(); }
+};
+
+// A texture of the host on the GPU: the host copies its picture into it, and Skia
+// only reads it. With mipmaps, because pages show icons smaller than they are.
+struct D3D12HostSurface final : ViewSurface {
+    Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+    sk_sp<SkImage> image; // created on the submission thread on first paint
+
+    void* hostTexture() const override { return resource.Get(); }
 };
 
 // Both D3D12 providers. XGU_PROVIDER_D3D12_EXTERNAL gives the host the texture
@@ -68,6 +78,9 @@ public:
     std::unique_ptr<D3D12ViewSurface> createSurface(uint32_t width, uint32_t height, TextureFormat format,
                                                     bool copied);
 
+    // Null without a device. Like createSurface, no Skia objects.
+    std::unique_ptr<ViewSurface> createHostSurface(uint32_t width, uint32_t height);
+
     // True when the surface can be (re)created right now without a fence (no old surface).
     bool canCreateOnMainThread(const View& view) const;
 
@@ -84,8 +97,11 @@ private:
     };
 
     bool wrapSurface(D3D12ViewSurface& surface);
+    // What a page shows of the host's texture; null when there is nothing yet.
+    sk_sp<SkImage> hostImage(HostTexture& texture);
     Microsoft::WRL::ComPtr<ID3D12Resource> createTexture(uint32_t width, uint32_t height, DXGI_FORMAT format,
-                                                         D3D12_RESOURCE_FLAGS flags, const wchar_t* name) const;
+                                                         D3D12_RESOURCE_FLAGS flags, const wchar_t* name,
+                                                         uint16_t mipLevels = 1) const;
     // Copies `area`, in the rows of the texture, to the texture of the host.
     bool copyToShared(const D3D12ViewSurface& surface, const D3D12_BOX& area);
     void waitForCopies();

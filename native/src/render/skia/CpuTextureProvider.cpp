@@ -1,6 +1,7 @@
 #include "render/skia/CpuTextureProvider.h"
 
 #include "core/Log.h"
+#include "render/skia/HostImageCanvas.h"
 
 #include <include/core/SkCanvas.h>
 #include <include/core/SkImageInfo.h>
@@ -79,7 +80,7 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
             canvas->scale(static_cast<float>(surface->width) / static_cast<float>(frame.sizePx.width()),
                           static_cast<float>(surface->height) / static_cast<float>(frame.sizePx.height()));
         }
-        canvas->drawPicture(frame.picture);
+        drawFrame(*canvas, frame, [](HostTexture& texture) { return texture.pixels(); });
     }
     canvas->restore();
 

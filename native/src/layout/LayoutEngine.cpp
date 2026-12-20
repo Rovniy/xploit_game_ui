@@ -536,10 +536,8 @@ void LayoutEngine::updateIntrinsicSize(LayoutBox& box) {
         width = css::resolveLength(style.width, context);
         height = css::resolveLength(style.height, context);
     } else {
-        const IAssetLoader* loader = document_.assetLoader();
         const std::string* source = element.getAttribute(srcAttribute);
-        if (const sk_sp<SkImage> image =
-                loader && source ? paint::ImageCache::instance().get(*loader, document_.url(), *source) : nullptr) {
+        if (const sk_sp<SkImage> image = source ? paint::findImage(document_, *source).image : nullptr) {
             width = static_cast<float>(image->width());
             height = static_cast<float>(image->height());
         } else {

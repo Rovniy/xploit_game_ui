@@ -7,7 +7,12 @@
 #include "js/v8/V8Runtime.h"
 #include "render/skia/TestFrame.h"
 
+#include <include/core/SkData.h>
+#include <include/core/SkImage.h>
+#include <include/core/SkImageInfo.h>
+
 #include <algorithm>
+#include <cstring>
 #include <utility>
 #include <vector>
 
@@ -69,6 +74,7 @@ void Runtime::shutdown() {
     // First, so a script stopped at a breakpoint lets the runtime thread go.
     devtools::DevToolsHub::instance().shutdown();
     destroyAllViews();
+    render_->textures().removeAll();
     thread_.stop(); // drains the posted view disposals
     initialized_ = false;
     XGU_LOG_INFO("xploit_game_ui shut down");
@@ -312,6 +318,41 @@ bool Runtime::setFocus(ViewId id, std::string elementId) {
         dom::Element* element = elementId.empty() ? nullptr : view->documentOrNull()->getElementById(elementId);
         if (view->inputRouter()->setFocus(element)) {
             requestPaint(id);
+        }
+    });
+    return true;
+}
+
+bool Runtime::setTexturePixels(const std::shared_ptr<HostTexture>& texture, const void* rgba, size_t size) {
+    const SkImageInfo info = SkImageInfo::Make(static_cast<int>(texture->width()), static_cast<int>(texture->height()),
+                                               kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+    const size_t rowBytes = info.minRowBytes();
+    if (size != rowBytes * texture->height()) {
+        return false;
+    }
+    sk_sp<SkData> data = SkData::MakeUninitialized(size);
+    const auto* source = static_cast<const uint8_t*>(rgba);
+    auto* target = static_cast<uint8_t*>(data->writable_data());
+    for (size_t row = 0; row < texture->height(); ++row) {
+        std::memcpy(target + row * rowBytes, source + size - (row + 1) * rowBytes, rowBytes);
+    }
+    thread_.post([this, texture, info, rowBytes, data = std::move(data)] {
+        sk_sp<SkImage> image = SkImages::RasterFromData(info, data, rowBytes);
+        // As for images from files: pages mostly show icons smaller than they are.
+        if (sk_sp<SkImage> withMipmaps = image ? image->withDefaultMipmaps() : nullptr) {
+            image = std::move(withMipmaps);
+        }
+        texture->setPixels(std::move(image));
+        std::vector<ViewId> ids;
+        views_.forEach([&](ViewId id, View& view) {
+            if (view.mailbox().refresh(*texture)) {
+                ids.push_back(id);
+            }
+        });
+        for (const ViewId id : ids) {
+            if (View* view = views_.resolve(id)) {
+                render_->paintIfCpu(*view);
+            }
         }
     });
     return true;

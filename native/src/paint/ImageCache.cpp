@@ -1,7 +1,9 @@
 #include "paint/ImageCache.h"
 
 #include "core/AssetLoader.h"
+#include "core/HostTexture.h"
 #include "core/Log.h"
+#include "dom/Document.h"
 
 #include <include/codec/SkCodec.h>
 #include <include/core/SkData.h>
@@ -137,6 +139,17 @@ size_t ImageCache::size() const {
 size_t ImageCache::bytes() const {
     std::lock_guard lock(mutex_);
     return bytes_;
+}
+
+ImageSource findImage(const dom::Document& document, const std::string& reference) {
+    if (const std::optional<std::string> name = HostTextureNames::nameIn(reference)) {
+        std::shared_ptr<HostTexture> texture =
+            document.hostTextures() ? document.hostTextures()->find(*name) : nullptr;
+        sk_sp<SkImage> placeholder = texture ? texture->placeholder() : nullptr;
+        return {std::move(placeholder), std::move(texture)};
+    }
+    const IAssetLoader* loader = document.assetLoader();
+    return {loader ? ImageCache::instance().get(*loader, document.url(), reference) : nullptr, nullptr};
 }
 
 } // namespace xgu::paint

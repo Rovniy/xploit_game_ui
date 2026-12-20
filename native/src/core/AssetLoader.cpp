@@ -45,27 +45,6 @@ int hexValue(char c) {
     return -1;
 }
 
-// The path of a URL reference: without the query and the fragment, and with the
-// percent escapes decoded.
-std::string decodeReference(std::string_view reference) {
-    reference = reference.substr(0, reference.find_first_of("?#"));
-    std::string out;
-    out.reserve(reference.size());
-    for (size_t i = 0; i < reference.size(); ++i) {
-        if (reference[i] == '%' && i + 2 < reference.size()) {
-            const int high = hexValue(reference[i + 1]);
-            const int low = hexValue(reference[i + 2]);
-            if (high >= 0 && low >= 0) {
-                out.push_back(static_cast<char>(high * 16 + low));
-                i += 2;
-                continue;
-            }
-        }
-        out.push_back(reference[i]);
-    }
-    return out;
-}
-
 } // namespace
 
 FileAssetLoader::FileAssetLoader(std::string root) : root_(toForwardSlashes(root)) {
@@ -91,6 +70,24 @@ std::string FileAssetLoader::toReference(std::string_view path) {
         default:
             out.push_back(c);
         }
+    }
+    return out;
+}
+
+std::string FileAssetLoader::decodePercent(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '%' && i + 2 < text.size()) {
+            const int high = hexValue(text[i + 1]);
+            const int low = hexValue(text[i + 2]);
+            if (high >= 0 && low >= 0) {
+                out.push_back(static_cast<char>(high * 16 + low));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(text[i]);
     }
     return out;
 }
@@ -150,8 +147,9 @@ std::optional<std::string> FileAssetLoader::normalize(std::string_view path) {
 }
 
 std::optional<std::string> FileAssetLoader::resolve(std::string_view baseRelative, std::string_view reference) const {
-    // Decoded first, so an escaped "%2e%2e/" or "C%3A/" meets the same checks.
-    const std::string path = decodeReference(reference);
+    // Without the query and the fragment, and decoded first, so that an escaped
+    // "%2e%2e/" or "C%3A/" meets the same checks.
+    const std::string path = decodePercent(reference.substr(0, reference.find_first_of("?#")));
     if (path.empty()) {
         return std::nullopt;
     }

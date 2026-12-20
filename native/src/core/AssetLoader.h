@@ -50,6 +50,8 @@ public:
     // Turns a file path into a reference resolve() gives back unchanged, for the
     // host's own paths: "UI/C#/menu.html" is a directory, not a fragment.
     static std::string toReference(std::string_view path);
+    // "my%20icon" -> "my icon". A % that starts no escape stays as it is.
+    static std::string decodePercent(std::string_view text);
 
 private:
     std::string root_;

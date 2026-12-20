@@ -1,17 +1,20 @@
 #include "render/skia/D3D12TextureProvider.h"
 
 #include "core/Log.h"
+#include "render/skia/HostImageCanvas.h"
 
 #include <include/core/SkCanvas.h>
 #include <include/core/SkColorSpace.h>
 #include <include/core/SkSurfaceProps.h>
 #include <include/gpu/ganesh/GrDirectContext.h>
 #include <include/gpu/ganesh/GrTypes.h>
+#include <include/gpu/ganesh/SkImageGanesh.h>
 #include <include/gpu/ganesh/SkSurfaceGanesh.h>
 #include <include/gpu/ganesh/d3d/GrD3DBackendSurface.h>
 #include <include/gpu/ganesh/d3d/GrD3DTypes.h>
 
 #include <algorithm>
+#include <bit>
 #include <iterator>
 
 namespace xgu::render {
@@ -55,7 +58,8 @@ void D3D12TextureProvider::setFrameFence(ID3D12Fence* fence, FenceValueFn nextVa
 Microsoft::WRL::ComPtr<ID3D12Resource> D3D12TextureProvider::createTexture(uint32_t width, uint32_t height,
                                                                            DXGI_FORMAT format,
                                                                            D3D12_RESOURCE_FLAGS flags,
-                                                                           const wchar_t* name) const {
+                                                                           const wchar_t* name,
+                                                                           uint16_t mipLevels) const {
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
 
@@ -64,7 +68,7 @@ Microsoft::WRL::ComPtr<ID3D12Resource> D3D12TextureProvider::createTexture(uint3
     desc.Width = width;
     desc.Height = height;
     desc.DepthOrArraySize = 1;
-    desc.MipLevels = 1;
+    desc.MipLevels = mipLevels;
     desc.Format = format;
     desc.SampleDesc.Count = 1;
     desc.SampleDesc.Quality = 0;
@@ -109,6 +113,54 @@ std::unique_ptr<D3D12ViewSurface> D3D12TextureProvider::createSurface(uint32_t w
     surface->height = height;
     surface->format = format;
     return surface;
+}
+
+std::unique_ptr<ViewSurface> D3D12TextureProvider::createHostSurface(uint32_t width, uint32_t height) {
+    if (!context_.device() || width == 0 || height == 0) {
+        return nullptr;
+    }
+    auto surface = std::make_unique<D3D12HostSurface>();
+    // All the levels down to 1x1. A new resource is cleared, so it is transparent
+    // until the host has drawn something.
+    surface->resource = createTexture(width, height, toDxgiFormat(TextureFormat::RGBA8),
+                                      D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS, L"xploit_game_ui host texture",
+                                      static_cast<uint16_t>(std::bit_width(std::max(width, height))));
+    if (!surface->resource) {
+        return nullptr;
+    }
+    surface->width = width;
+    surface->height = height;
+    surface->format = TextureFormat::RGBA8;
+    return surface;
+}
+
+sk_sp<SkImage> D3D12TextureProvider::hostImage(HostTexture& texture) {
+    auto* surface = static_cast<D3D12HostSurface*>(texture.surface());
+    if (!surface) {
+        return texture.pixels(); // a host that has its picture in main memory only
+    }
+    if (!surface->image) {
+        GrD3DTextureResourceInfo info;
+        surface->resource->AddRef();
+        info.fResource.reset(surface->resource.Get());
+        info.fResourceState = D3D12_RESOURCE_STATE_COMMON;
+        info.fFormat = toDxgiFormat(surface->format);
+        info.fSampleCount = 1;
+        info.fLevelCount = surface->resource->GetDesc().MipLevels;
+        info.fSampleQualityPattern = 0;
+        const GrBackendTexture backend = GrBackendTextures::MakeD3D(
+            static_cast<int>(surface->width), static_cast<int>(surface->height), info, "xgu-host");
+        // kBottomLeft: the host's textures start with the bottom row. The image stays
+        // the same when the host draws into the texture again: Skia keeps nothing of
+        // its contents, since it has mipmaps of its own.
+        surface->image = SkImages::BorrowTextureFrom(context_.context(), backend, kBottomLeft_GrSurfaceOrigin,
+                                                     toSkColorType(surface->format), kPremul_SkAlphaType, nullptr);
+        if (!surface->image) {
+            XGU_LOG_ERROR("D3D12TextureProvider: SkImages::BorrowTextureFrom failed (%ux%u)", surface->width,
+                          surface->height);
+        }
+    }
+    return surface->image;
 }
 
 bool D3D12TextureProvider::canCreateOnMainThread(const View& view) const {
@@ -212,7 +264,7 @@ bool D3D12TextureProvider::paint(View& view, const DisplayList& frame) {
             const float sy = static_cast<float>(surface->height) / static_cast<float>(frame.sizePx.height());
             canvas->scale(sx, sy);
         }
-        canvas->drawPicture(frame.picture);
+        drawFrame(*canvas, frame, [this](HostTexture& texture) { return hostImage(texture); });
     }
     canvas->restore();
 

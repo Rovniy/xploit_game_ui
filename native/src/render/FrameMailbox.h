@@ -24,8 +24,37 @@ public:
                 frame.dirtyPx.join(slot_->dirtyPx);
             }
         }
+        // Kept only when it may have to be painted again without the runtime thread.
+        last_ = frame.hostImages.empty() ? DisplayList{} : frame;
         slot_ = std::move(frame);
         pending_.store(true, std::memory_order_release);
+    }
+
+    // The texture has new contents: paints the newest frame again, only where it
+    // shows the texture. False when it does not.
+    bool refresh(const HostTexture& texture) {
+        std::lock_guard lock(mutex_);
+        const HostImage* shown = last_.find(texture);
+        if (!shown) {
+            return false;
+        }
+        if (slot_) {
+            // Not painted yet, so it is the same frame; an empty rectangle is all of it.
+            if (!slot_->dirtyPx.isEmpty()) {
+                slot_->dirtyPx.join(shown->boundsPx);
+            }
+            return true;
+        }
+        slot_ = last_;
+        slot_->dirtyPx = shown->boundsPx;
+        pending_.store(true, std::memory_order_release);
+        return true;
+    }
+
+    // Whether the newest frame shows the texture.
+    bool shows(const HostTexture& texture) const {
+        std::lock_guard lock(mutex_);
+        return last_.find(texture) != nullptr;
     }
 
     std::optional<DisplayList> take() {
@@ -41,12 +70,14 @@ public:
     void clear() {
         std::lock_guard lock(mutex_);
         slot_.reset();
+        last_ = {};
         pending_.store(false, std::memory_order_release);
     }
 
 private:
     mutable std::mutex mutex_;
     std::optional<DisplayList> slot_;
+    DisplayList last_; // invalid when the newest frame shows no texture of the host
     std::atomic<bool> pending_{false};
 };
 

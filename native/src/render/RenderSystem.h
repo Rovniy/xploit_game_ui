@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/HostTexture.h"
 #include "core/View.h"
 #include "core/ViewRegistry.h"
 #include "core/interfaces/ITextureProvider.h"
@@ -63,6 +64,14 @@ public:
                        uint64_t* outFrameId);
     void releasePixels(View& view);
 
+    // --- textures of the host, main thread ---
+    // Null for an empty size.
+    std::shared_ptr<HostTexture> createTexture(uint32_t width, uint32_t height);
+    HostTextures& textures() { return textures_; }
+    // The texture the host draws into, created on the first call; null without a
+    // D3D12 device. Another one after the device was reset, and that one is empty.
+    void* nativeTexture(HostTexture& texture);
+
     // Paints immediately on the calling thread (CPU provider only). Returns false
     // for GPU providers, whose frames wait for XGU_EVT_PAINT.
     bool paintIfCpu(View& view);
@@ -80,12 +89,18 @@ public:
 private:
     void flushPendingRetires();
     void updateGarbageFlag(); // mutex_ held by the caller
+    // Any thread, whatever locks it holds: see HostTexture::Retire.
+    void retireLater(std::unique_ptr<ViewSurface> surface);
+    // The GPU objects of every texture; the host draws its pictures again.
+    void dropTextures(); // mutex_ held by the caller
 
     ViewRegistry& views_;
     mutable std::recursive_mutex mutex_;
     std::unique_ptr<D3D12GrContext> context_;
     std::unique_ptr<D3D12TextureProvider> d3d12_;
     std::unique_ptr<CpuTextureProvider> cpu_;
+    HostTextures textures_;
+    std::mutex retireMutex_; // the innermost lock; guards the two below
     std::vector<std::unique_ptr<ViewSurface>> pendingRetire_;
     std::atomic<bool> hasGarbage_{false};
     ProviderKind active_ = ProviderKind::None;

@@ -1,6 +1,7 @@
 #include "render/RenderSystem.h"
 
 #include <chrono>
+#include <utility>
 
 #include "core/Log.h"
 #include "render/skia/CpuTextureProvider.h"
@@ -37,7 +38,7 @@ void RenderSystem::onDeviceLost() {
     deviceLost_ = true;
     context_->abandonContext();
     d3d12_->releaseAll(false);
-    pendingRetire_.clear();
+    dropTextures();
     updateGarbageFlag();
     views_.forEach([](ViewId, View& view) {
         if (view.provider() == ProviderKind::Cpu) {
@@ -57,7 +58,7 @@ void RenderSystem::shutdownDevice(bool waitIdle) {
             view.invalidateFrame(); // the texture that comes after the reset is empty
         }
     });
-    pendingRetire_.clear();
+    dropTextures();
     updateGarbageFlag();
     context_->reset();
     if (active_ == ProviderKind::D3D12External || active_ == ProviderKind::D3D12Copy) {
@@ -119,10 +120,42 @@ void RenderSystem::destroyView(std::unique_ptr<View> view) {
         cpu_->retire(std::move(surface));
         return;
     }
+    retireLater(std::move(surface));
+}
+
+void RenderSystem::retireLater(std::unique_ptr<ViewSurface> surface) {
     // GPU surfaces need a fence value that is only obtainable on the submission
     // thread; hand them over via the next PAINT/GC event.
+    std::lock_guard lock(retireMutex_);
     pendingRetire_.push_back(std::move(surface));
-    updateGarbageFlag();
+    hasGarbage_.store(true, std::memory_order_release);
+}
+
+std::shared_ptr<HostTexture> RenderSystem::createTexture(uint32_t width, uint32_t height) {
+    if (width == 0 || height == 0) {
+        return nullptr;
+    }
+    return textures_.create(width, height,
+                            [this](std::unique_ptr<ViewSurface> surface) { retireLater(std::move(surface)); });
+}
+
+void* RenderSystem::nativeTexture(HostTexture& texture) {
+    if (void* native = texture.nativeTexture()) {
+        return native;
+    }
+    std::lock_guard lock(mutex_);
+    if (!deviceLost_ && context_->hasDevice()) {
+        texture.setSurface(d3d12_->createHostSurface(texture.width(), texture.height()));
+    }
+    return texture.nativeTexture();
+}
+
+void RenderSystem::dropTextures() {
+    for (const std::shared_ptr<HostTexture>& texture : textures_.alive()) {
+        texture->setSurface(nullptr);
+    }
+    std::lock_guard lock(retireMutex_);
+    pendingRetire_.clear();
 }
 
 void* RenderSystem::nativeTexture(View& view, uint32_t* outWidth, uint32_t* outHeight) {
@@ -194,8 +227,16 @@ void RenderSystem::handleRenderEvent(int eventId, void* data) {
         flushPendingRetires();
         collectGarbage();
         break;
-    case XGU_EVT_BLIT:
-        break; // reserved: the copy provider copies as a part of XGU_EVT_PAINT
+    case XGU_EVT_TEXTURE: {
+        // Here and not in the call that asks for it: a frame painted from now on is
+        // submitted after the commands that drew the new contents.
+        const HostTextureId id = static_cast<HostTextureId>(reinterpret_cast<uintptr_t>(data));
+        std::lock_guard lock(mutex_);
+        if (const std::shared_ptr<HostTexture> texture = textures_.find(id)) {
+            views_.forEach([&texture](ViewId, View& view) { view.mailbox().refresh(*texture); });
+        }
+        break;
+    }
     default:
         XGU_LOG_WARNING("RenderSystem: unknown render event %d (base %d)", eventId, eventBase_);
         break;
@@ -233,10 +274,14 @@ bool RenderSystem::paintView(View& view) {
 
 void RenderSystem::flushPendingRetires() {
     std::lock_guard lock(mutex_);
-    for (auto& surface : pendingRetire_) {
+    std::vector<std::unique_ptr<ViewSurface>> surfaces;
+    {
+        std::lock_guard retireLock(retireMutex_);
+        surfaces = std::exchange(pendingRetire_, {});
+    }
+    for (auto& surface : surfaces) {
         d3d12_->retire(std::move(surface));
     }
-    pendingRetire_.clear();
 }
 
 void RenderSystem::collectGarbage() {
@@ -250,6 +295,7 @@ void RenderSystem::collectGarbage() {
 }
 
 void RenderSystem::updateGarbageFlag() {
+    std::lock_guard lock(retireMutex_);
     hasGarbage_.store(!pendingRetire_.empty() || d3d12_->hasRetired(), std::memory_order_release);
 }
 

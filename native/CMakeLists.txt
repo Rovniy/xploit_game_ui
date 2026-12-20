@@ -100,6 +100,7 @@ add_library(xgu_core STATIC
     src/bridge/QueueBridge.cpp
     src/core/Atom.cpp
     src/core/AssetLoader.cpp
+    src/core/HostTexture.cpp
     src/core/Log.cpp
     src/core/ViewRegistry.cpp
     src/core/RuntimeThread.cpp)
@@ -160,6 +161,7 @@ add_library(xgu_render STATIC
     src/render/skia/D3D12GrContext.cpp
     src/render/skia/D3D12TextureProvider.cpp
     src/render/skia/CpuTextureProvider.cpp
+    src/render/skia/HostImageCanvas.cpp
     src/render/skia/TestFrame.cpp)
 target_link_libraries(xgu_render PUBLIC xgu_core xgu_skia)
 
@@ -289,6 +291,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/RuntimeThreadTest.cpp
         tests/unit/CpuProviderTest.cpp
         tests/unit/D3D12ProviderTest.cpp
+        tests/unit/HostTextureTest.cpp
         tests/unit/ImageCacheTest.cpp
         tests/unit/FontManagerTest.cpp
         tests/unit/DevToolsTest.cpp

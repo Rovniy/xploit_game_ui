@@ -56,4 +56,52 @@ TEST(FrameMailboxTest, ATakenFrameIsNotMergedIntoTheNext) {
     EXPECT_EQ(frame->dirtyPx, SkIRect::MakeXYWH(100, 60, 10, 10));
 }
 
+// A frame with a texture of the host is painted again when the texture changes.
+class FrameMailboxRefreshTest : public ::testing::Test {
+protected:
+    xgu::render::DisplayList frameWithTexture(SkIRect dirty) const {
+        xgu::render::DisplayList frame = makeFrame(dirty);
+        frame.hostImages.push_back({shown_, SkIRect::MakeXYWH(20, 30, 40, 50)});
+        return frame;
+    }
+
+    const std::shared_ptr<xgu::HostTexture> shown_ = std::make_shared<xgu::HostTexture>(1, 4u, 4u, nullptr);
+    const xgu::HostTexture other_{2, 4, 4, nullptr};
+    xgu::render::FrameMailbox mailbox_;
+};
+
+TEST_F(FrameMailboxRefreshTest, APaintedFrameComesBackForTheTextureAlone) {
+    mailbox_.publish(frameWithTexture(SkIRect::MakeEmpty()));
+    const SkPicture* picture = mailbox_.take()->picture.get();
+    EXPECT_TRUE(mailbox_.shows(*shown_));
+    EXPECT_FALSE(mailbox_.shows(other_));
+    EXPECT_FALSE(mailbox_.refresh(other_));
+    EXPECT_FALSE(mailbox_.hasPending());
+    ASSERT_TRUE(mailbox_.refresh(*shown_));
+    ASSERT_TRUE(mailbox_.hasPending());
+    std::optional<xgu::render::DisplayList> frame = mailbox_.take();
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->picture.get(), picture);
+    EXPECT_EQ(frame->dirtyPx, SkIRect::MakeXYWH(20, 30, 40, 50));
+    EXPECT_TRUE(mailbox_.refresh(*shown_)) << "and as often as it changes";
+}
+
+TEST_F(FrameMailboxRefreshTest, AWaitingFrameGrowsByTheTexture) {
+    mailbox_.publish(frameWithTexture(SkIRect::MakeXYWH(0, 0, 10, 10)));
+    ASSERT_TRUE(mailbox_.refresh(*shown_));
+    EXPECT_EQ(mailbox_.take()->dirtyPx, SkIRect::MakeLTRB(0, 0, 60, 80));
+    mailbox_.publish(frameWithTexture(SkIRect::MakeEmpty()));
+    ASSERT_TRUE(mailbox_.refresh(*shown_));
+    EXPECT_TRUE(mailbox_.take()->dirtyPx.isEmpty()) << "the whole frame stays the whole frame";
+}
+
+TEST_F(FrameMailboxRefreshTest, AFrameWithoutTheTextureEndsIt) {
+    mailbox_.publish(frameWithTexture(SkIRect::MakeEmpty()));
+    mailbox_.publish(makeFrame(SkIRect::MakeXYWH(0, 0, 5, 5)));
+    ASSERT_TRUE(mailbox_.take());
+    EXPECT_FALSE(mailbox_.shows(*shown_));
+    EXPECT_FALSE(mailbox_.refresh(*shown_));
+    EXPECT_FALSE(mailbox_.hasPending());
+}
+
 } // namespace

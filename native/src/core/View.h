@@ -3,7 +3,9 @@
 #include "core/AssetLoader.h"
 #include "core/Atom.h"
 #include "core/HitMap.h"
+#include "core/HostTexture.h"
 #include "core/RefCounted.h"
+#include "core/ViewSurface.h"
 #include "bridge/QueueBridge.h"
 #include "core/interfaces/IJavaScriptRuntime.h"
 #include "render/DisplayList.h"
@@ -39,8 +41,6 @@ struct InputEvent;
 } // namespace xgu::input
 
 namespace xgu {
-
-enum class TextureFormat : uint8_t { BGRA8 = 0, RGBA8 = 1 };
 
 enum class ProviderKind : uint8_t { Auto = 0, D3D12External = 1, D3D12Copy = 2, Cpu = 3, None = 4 };
 
@@ -81,18 +81,6 @@ enum ViewStatusFlags : uint32_t {
     kStatusPixelsReady = 1u << 3,
 };
 
-// Provider-owned per-view GPU/CPU surface state. Concrete types live in render/.
-struct ViewSurface {
-    virtual ~ViewSurface() = default;
-    uint32_t width = 0;
-    uint32_t height = 0;
-    TextureFormat format = TextureFormat::BGRA8;
-    // A new texture holds no content yet: the first paint must cover the whole viewport.
-    bool needsFullPaint = true;
-    // What the host gets to draw; null for pixels in main memory.
-    virtual void* hostTexture() const { return nullptr; }
-};
-
 // A view is one HTML document rendered to one texture. Rendering state is
 // touched from the main and submission threads through thread-safe members;
 // the JavaScript runtime (and later DOM/CSS/layout) belongs to the runtime thread.
@@ -119,6 +107,8 @@ public:
     float devicePixelRatio() const { return dpr_.load(std::memory_order_acquire); }
 
     render::FrameMailbox& mailbox() { return mailbox_; }
+    // Textures of the host this view's page can name. They outlive the document.
+    HostTextureNames& hostTextures() { return hostTextures_; }
 
     // Surface is owned by the view but created/destroyed by the active provider.
     ViewSurface* surface() const { return surface_.get(); }
@@ -269,6 +259,8 @@ private:
     void fireDocumentEvent(const Atom& type, bool bubbles);
     // Tells the page which transitions and animations ended.
     void fireAnimationEvents();
+    // Lays out again what shows a name that got another texture, or lost it.
+    void applyHostTextures();
     // Ends the Queued phase of one load.
     void settleLoad(LoadStatus status);
 
@@ -288,6 +280,7 @@ private:
     uint32_t hostTextureWidth_ = 0;
     uint32_t hostTextureHeight_ = 0;
     std::mutex pixelsMutex_;
+    HostTextureNames hostTextures_;
     // Only the runtime thread changes js_; the mutex is for terminateScripts.
     std::mutex jsMutex_;
     std::unique_ptr<IJavaScriptRuntime> js_;

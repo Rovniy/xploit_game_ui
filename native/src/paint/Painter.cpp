@@ -1,6 +1,6 @@
 #include "paint/Painter.h"
 
-#include "core/AssetLoader.h"
+#include "core/HostTexture.h"
 #include "core/Log.h"
 #include "css/ComputedStyle.h"
 #include "dom/Document.h"
@@ -79,6 +79,7 @@ render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_
     // replaced nothing per box can be trusted, so that frame redraws everything.
     damage_ = toDevice(layout_.takeRemovedBounds());
     damageEverything_ = layout_.takeRebuiltTree() || fullDamage || rootCameOrWent;
+    hostImages_.clear();
 
     SkPictureRecorder recorder;
     SkCanvas* canvas = recorder.beginRecording(SkRect::MakeIWH(widthPx, heightPx));
@@ -101,6 +102,13 @@ render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_
     list.sizePx = SkISize::Make(widthPx, heightPx);
     list.devicePixelRatio = dpr;
     list.frameId = frameId;
+    for (render::HostImage& image : hostImages_) {
+        image.boundsPx.outset(1, 1);
+        if (image.boundsPx.intersect(whole)) {
+            list.hostImages.push_back(std::move(image));
+        }
+    }
+    hostImages_.clear();
     return list;
 }
 
@@ -377,6 +385,24 @@ bool Painter::trackDamage(SkCanvas& canvas, LayoutBox& box, bool repaint) {
     return !device.isEmpty();
 }
 
+void Painter::noteHostImage(const SkCanvas& canvas, const ImageSource& source, const SkRect& area) {
+    if (!source.texture) {
+        return;
+    }
+    SkIRect device = canvas.getTotalMatrix().mapRect(area).roundOut();
+    if (!device.intersect(canvas.getDeviceClipBounds())) {
+        return;
+    }
+    const auto known = std::find_if(hostImages_.begin(), hostImages_.end(), [&source](const render::HostImage& image) {
+        return image.texture == source.texture;
+    });
+    if (known != hostImages_.end()) {
+        known->boundsPx.join(device);
+    } else {
+        hostImages_.push_back({source.texture, device});
+    }
+}
+
 void Painter::paintCanvasBackground(SkCanvas& canvas) {
     if (!canvasBackground_ || !isVisible(*canvasBackground_)) {
         return;
@@ -626,11 +652,8 @@ void Painter::paintBackgroundGradient(SkCanvas& canvas, const ComputedStyle& sty
 
 void Painter::paintBackgroundImage(SkCanvas& canvas, const LayoutBox& box, const Rect& area, const SkRRect& clip) {
     const ComputedStyle& style = *box.style();
-    IAssetLoader* loader = document_.assetLoader();
-    if (!loader) {
-        return;
-    }
-    const sk_sp<SkImage> image = ImageCache::instance().get(*loader, document_.url(), style.backgroundImage);
+    const ImageSource source = findImage(document_, style.backgroundImage);
+    const sk_sp<SkImage>& image = source.image;
     if (!image) {
         return;
     }
@@ -689,6 +712,7 @@ void Painter::paintBackgroundImage(SkCanvas& canvas, const LayoutBox& box, const
 
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.clipRRect(clip, true);
+    noteHostImage(canvas, source, clip.rect());
 
         if (style.backgroundRepeat == css::BackgroundRepeat::NoRepeat) {
         canvas.drawImageRect(image, SkRect::MakeXYWH(x, y, drawWidth, drawHeight), kImageSampling);
@@ -817,16 +841,17 @@ void Painter::paintBorders(SkCanvas& canvas, const ComputedStyle& style, const s
 
 void Painter::paintReplaced(SkCanvas& canvas, const LayoutBox& box) {
     static const Atom srcAttribute("src");
-    IAssetLoader* loader = document_.assetLoader();
-    const std::string* source = box.owner().getAttribute(srcAttribute);
+    const std::string* reference = box.owner().getAttribute(srcAttribute);
     const Rect content = box.contentBox();
-    if (!loader || !source || source->empty() || content.isEmpty()) {
+    if (!reference || content.isEmpty()) {
         return;
     }
-    const sk_sp<SkImage> image = ImageCache::instance().get(*loader, document_.url(), *source);
+    const ImageSource source = findImage(document_, *reference);
+    const sk_sp<SkImage>& image = source.image;
     if (!image) {
         return;
     }
+    noteHostImage(canvas, source, toSkRect(content));
     const css::ObjectFit fit = box.style()->objectFit;
     float width = content.width;
     float height = content.height;

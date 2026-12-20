@@ -58,6 +58,10 @@ public:
     bool pollMessage(ViewId id, BridgeMessage& out);
     // Focuses the element with `elementId`, or clears focus when it is empty.
     bool setFocus(ViewId id, std::string elementId);
+    // New contents of a texture that has them in main memory: `rgba` is premultiplied,
+    // bottom row first, and covers the whole texture. False for another size.
+    bool setTexturePixels(const std::shared_ptr<HostTexture>& texture, const void* rgba, size_t size);
+
     // Advances all views by one frame (JS message loop, later timers/rAF/layout).
     void tick(double timeSeconds);
 

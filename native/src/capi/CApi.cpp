@@ -220,6 +220,71 @@ XGU_API void xgu_view_release_pixels(xgu_view_id view) {
     withView(view, [&](View& v) { Runtime::instance().render().releasePixels(v); });
 }
 
+XGU_API xgu_texture_id xgu_texture_create(uint32_t width, uint32_t height) {
+    constexpr uint32_t kMaxSize = 16384; // D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION
+    if (width == 0 || height == 0 || width > kMaxSize || height > kMaxSize) {
+        XGU_LOG_ERROR("xgu_texture_create: %ux%u is not a size a texture can have", width, height);
+        return XGU_INVALID_TEXTURE;
+    }
+    return Runtime::instance().render().createTexture(width, height)->id();
+}
+
+XGU_API xgu_status xgu_texture_destroy(xgu_texture_id texture) {
+    return Runtime::instance().render().textures().remove(texture) ? XGU_OK : XGU_ERR_INVALID_ARGUMENT;
+}
+
+XGU_API void* xgu_texture_get_native(xgu_texture_id texture) {
+    render::RenderSystem& render = Runtime::instance().render();
+    const std::shared_ptr<HostTexture> found = render.textures().find(texture);
+    return found ? render.nativeTexture(*found) : nullptr;
+}
+
+XGU_API xgu_status xgu_texture_set_pixels(xgu_texture_id texture, const void* pixels, uint32_t size) {
+    if (!Runtime::instance().initialized()) {
+        return XGU_ERR_NOT_INITIALIZED;
+    }
+    const std::shared_ptr<HostTexture> found = Runtime::instance().render().textures().find(texture);
+    if (!found || !pixels) {
+        return XGU_ERR_INVALID_ARGUMENT;
+    }
+    return Runtime::instance().setTexturePixels(found, pixels, size) ? XGU_OK : XGU_ERR_INVALID_ARGUMENT;
+}
+
+XGU_API xgu_status xgu_view_set_texture(xgu_view_id view, const char* name, xgu_texture_id texture) {
+    if (!name || name[0] == 0) {
+        return XGU_ERR_INVALID_ARGUMENT;
+    }
+    std::shared_ptr<HostTexture> found;
+    if (texture != XGU_INVALID_TEXTURE) {
+        found = Runtime::instance().render().textures().find(texture);
+        if (!found) {
+            return XGU_ERR_INVALID_ARGUMENT;
+        }
+    }
+    // The runtime thread notices before the next frame.
+    const bool ok = withView(view, [&](View& v) { v.hostTextures().set(name, std::move(found)); });
+    return ok ? XGU_OK : XGU_ERR_INVALID_VIEW;
+}
+
+XGU_API int32_t xgu_view_shows_texture(xgu_view_id view, xgu_texture_id texture) {
+    const std::shared_ptr<HostTexture> found = Runtime::instance().render().textures().find(texture);
+    bool shows = false;
+    if (found) {
+        withView(view, [&](View& v) { shows = v.mailbox().shows(*found); });
+    }
+    return shows ? 1 : 0;
+}
+
+XGU_API bool xgu_view_poll_texture_request(xgu_view_id view, const char** out_name) {
+    static thread_local std::string buffer;
+    bool taken = false;
+    withView(view, [&](View& v) { taken = v.hostTextures().takeRequest(buffer); });
+    if (taken && out_name) {
+        *out_name = buffer.c_str();
+    }
+    return taken;
+}
+
 XGU_API xgu_status xgu_view_load(xgu_view_id view, const char* path) {
     if (!path || path[0] == 0) {
         return XGU_ERR_INVALID_ARGUMENT;
@@ -452,6 +517,7 @@ XGU_API xgu_view_state xgu_view_get_state(xgu_view_id view) {
 
 XGU_API void xgu_views_destroy_all(void) {
     Runtime::instance().destroyAllViews();
+    Runtime::instance().render().textures().removeAll();
     std::lock_guard lock(g_polledMutex);
     g_polled.clear();
 }

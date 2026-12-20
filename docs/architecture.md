@@ -34,6 +34,8 @@ HTML ──lexbor──▶ DOM ──StyleEngine──▶ ComputedStyle ──La
    ──FrameMailbox──▶ submission thread ──SkSurface(D3D12)──▶ ID3D12Resource ──CreateExternalTexture──▶ RawImage / MeshRenderer
 ```
 
+A texture of the host, `unity:name` in a page, is a placeholder of the same size in the `SkPicture`. `HostImageCanvas` puts the present contents in its place when the picture is replayed, so new contents never reach style, layout or paint: `FrameMailbox::refresh` hands out the last frame again with the texture's rectangle as the damage. `HostTextureNames` (one per view) maps names to `HostTexture` objects, which views may share.
+
 Invalidation runs on per-node dirty bits: `StyleSelf`, `StyleChildren`, `LayoutTree`, `Layout`, `PaintSelf`, `PaintChildren`. A frame is only produced when something is dirty, an animation is running or a timer fired; the painter records where every box landed in device pixels and publishes the union of the boxes that moved or asked for a repaint, so the provider rasterises that rectangle instead of the whole surface.
 
 ## Replaceable components
@@ -62,7 +64,7 @@ DOM listeners do not depend on the JavaScript engine: `dom::EventListener` is vi
 
 ## Assets and security
 
-- The UI root is a directory (`StreamingAssets/UI`). References are URLs: `%20` and the like are decoded, and `?v=2` or `#id` at the end is ignored. File names and text files are UTF-8; a byte order mark is skipped. Every path — `<img src>`, `<script src>`, `<link href>`, `url()` in CSS, `@font-face` — is resolved relative to the document and canonicalised; anything that escapes the root is rejected, including absolute paths, drive letters, UNC paths and URL schemes.
+- The UI root is a directory (`StreamingAssets/UI`). References are URLs: `%20` and the like are decoded, and `?v=2` or `#id` at the end is ignored. File names and text files are UTF-8; a byte order mark is skipped. Every path — `<img src>`, `<script src>`, `<link href>`, `url()` in CSS, `@font-face` — is resolved relative to the document and canonicalised; anything that escapes the root is rejected, including absolute paths, drive letters, UNC paths and URL schemes. The one scheme there is, `unity:`, names a texture the game has given to this view, and nothing else.
 - Decoded images are cached per UI root, 256 MB of pixels at most; a reload reads them anew. Fonts from the `fonts` directory of every UI root, and from `@font-face` rules, are shared by all views of the process.
 - A page gets 512 MB of JavaScript heap and 4 MB of stack. Running out of the first stops its scripts until it is loaded again, with an error in the log; running out of the second is the usual `RangeError`.
 - There is no network. `fetch`, `XMLHttpRequest`, `WebSocket` and dynamic `import()` do not exist, and WebAssembly is off.
