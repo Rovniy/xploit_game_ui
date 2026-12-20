@@ -10,8 +10,12 @@ Full documentation: <https://github.com/Rovniy/xploit_game_ui>
 ## Requirements
 
 - Unity 6000.2 or newer, Windows x64.
-- **Direct3D 12** for the hardware path. On D3D11 and under `-nographics` the
-  package falls back to a software provider automatically.
+- **Direct3D 12**, first in *Project Settings ▸ Player ▸ Other Settings ▸ Graphics
+  APIs for Windows*. There the GPU draws the pages. On Direct3D 11 the package runs
+  in a compatibility mode: everything works, but the CPU draws the pages and uploads
+  them, so large animations are slow. The Console says so once when a game starts in
+  this mode. Keep Direct3D 11 second if the game should also start on old and on many
+  integrated GPUs, where Unity does not use Direct3D 12.
 - Input works with the Input Manager and with the Input System package
   (*Project Settings ▸ Player ▸ Active Input Handling*), and with either UI input
   module on the `EventSystem`.

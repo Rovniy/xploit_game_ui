@@ -135,6 +135,11 @@ namespace Xploit.GameUI
             // thread) are queued and reported from DrainLogs on the main thread.
             Native.xgu_log_queue_enable(true);
             m_nativeReady = true;
+            // Once per run of the game, and not for every reload of the scripts.
+            if (Application.isPlaying && SlowRendererWarning(SystemInfo.graphicsDeviceType) is string warning)
+            {
+                Debug.LogWarning(warning);
+            }
             // Not in batch mode: a build machine or a test run has no one to use it.
             if (WebDevTools.AutoStart && !Application.isBatchMode && !WebDevTools.IsRunning)
             {
@@ -145,6 +150,17 @@ namespace Xploit.GameUI
                 Debug.Log($"[xploit_game_ui] native {NativeVersion}, provider {Provider}, device {SystemInfo.graphicsDeviceType}");
             }
         }
+
+        /// <summary>
+        /// What to tell a developer whose game does not run on Direct3D 12; null when
+        /// there is nothing to say. Without a device nobody looks at the pages.
+        /// </summary>
+        internal static string SlowRendererWarning(GraphicsDeviceType device) =>
+            device == GraphicsDeviceType.Direct3D12 || device == GraphicsDeviceType.Null
+                ? null
+                : $"[xploit_game_ui] Unity runs on {device}, so the CPU draws the pages and uploads them. This is a " +
+                  "compatibility mode: everything works, but large animations are slow. To draw on the GPU, put " +
+                  "Direct3D12 first in Project Settings > Player > Other Settings > Graphics APIs for Windows.";
 
         /// <summary>
         /// Every message from the runtime, including the ones a view also raises

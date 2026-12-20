@@ -188,13 +188,18 @@ Being explicit about this is more useful than a longer feature list.
 - **World-space UI on a mesh** maps the pointer through the mesh UVs, so it
   follows the texture on any mesh with a non-convex `MeshCollider`; with any
   other collider the object is treated as a flat quad.
-- **Windows x64 with Direct3D 12 only** at present. On any other renderer the
-  package falls back to a CPU rasteriser that uploads pixels, which works but
-  costs more.
+- **Made for Direct3D 12 on Windows x64.** There the GPU draws the pages. On
+  Direct3D 11 the package runs in a compatibility mode: everything works, but the
+  CPU draws the pages and uploads them. A large animation can take longer than a
+  whole frame of the game there, and no speed is promised. The Unity Console says
+  so once when a game starts in this mode.
 
 ## Requirements
 
-- Unity 6000.2 or newer, with the Windows graphics API set to Direct3D 12
+- Unity 6000.2 or newer, with Direct3D 12 first in *Project Settings ▸ Player ▸
+  Other Settings ▸ Graphics APIs for Windows*. Keep Direct3D 11 second if the
+  game should also start on old and on many integrated GPUs, where Unity does not
+  use Direct3D 12
 - Windows 11 x64
 - The Input Manager or the Input System package, whichever the project uses
 
@@ -246,7 +251,7 @@ ctest --preset x64-windows-release --output-on-failure
 to regenerate the reference images; on a mismatch a test writes
 `<name>.actual.png` and `<name>.diff.png` beside the reference.
 
-The Unity PlayMode suite (117 tests) runs against a real D3D12 device:
+The Unity PlayMode suite (119 tests) runs against a real D3D12 device:
 
 ```powershell
 & "<Unity>\Editor\Unity.exe" -batchmode -force-d3d12 -projectPath .\unity\Sandbox `

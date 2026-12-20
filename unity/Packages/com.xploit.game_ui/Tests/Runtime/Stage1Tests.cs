@@ -51,6 +51,14 @@ namespace Xploit.GameUI.Tests
             }
         }
 
+        [Test]
+        public void SlowRendererWarning_IsForOtherDevicesThanDirect3D12()
+        {
+            Assert.IsNull(HtmlViewManager.SlowRendererWarning(GraphicsDeviceType.Direct3D12));
+            Assert.IsNull(HtmlViewManager.SlowRendererWarning(GraphicsDeviceType.Null), "nobody sees the pages");
+            StringAssert.Contains("Direct3D11", HtmlViewManager.SlowRendererWarning(GraphicsDeviceType.Direct3D11));
+        }
+
         [UnityTest]
         public IEnumerator TestFrame_PaintsIntoReadableTexture()
         {

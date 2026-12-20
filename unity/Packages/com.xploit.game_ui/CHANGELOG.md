@@ -33,6 +33,8 @@ Filters, masks and clip paths, and less to redraw when several places change at 
 - The rectangle that `TryGetFrameStats` and `xgu_view_get_stats` report is the one around
   everything that was redrawn. How many pixels that were is in the inspector and in the new
   `damage_pixels` of `xgu_frame_stats`.
+- The package is made for Direct3D 12. Direct3D 11 stays as a compatibility mode in which the
+  CPU draws the pages, and the Console says so once when a game starts in it.
 
 ### Fixed
 
