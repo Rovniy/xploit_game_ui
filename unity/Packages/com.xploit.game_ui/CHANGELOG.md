@@ -7,6 +7,10 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-20
+
+Textures of the game in a page without code, and a minimap in the HUD sample.
+
 ### Added
 
 - **Page Textures** in the Inspector of an `HtmlView`: textures and sprites that the page
@@ -408,7 +412,8 @@ The first public release.
 - The first slice: creating a view, a Skia texture on D3D12 plus the software
   provider, and `HtmlViewManager`.
 
-[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.13.0
 [0.12.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.12.0
 [0.11.1]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.11.1
 [0.11.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.11.0
