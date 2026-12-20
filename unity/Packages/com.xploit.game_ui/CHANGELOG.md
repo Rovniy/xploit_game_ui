@@ -7,16 +7,9 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
-### Added
+## [0.12.0] — 2026-12-20
 
-- Textures of the game in a page. `HtmlView.SetTexture(name, texture)` takes a Texture2D, a
-  RenderTexture or a sprite, and the page shows it with `<img src="unity:name">` or
-  `background-image: url(unity:name)`. A RenderTexture is live, at the price of one copy on
-  the GPU and a redraw of its place. `TextureRequested` asks for names that nobody has set,
-  which loads icons on demand.
-- In the C API: `xgu_texture_*`, `xgu_view_set_texture`, `xgu_view_shows_texture`,
-  `xgu_view_poll_texture_request`, and the render event `XGU_EVT_TEXTURE` in place of
-  `XGU_EVT_BLIT`, which did nothing.
+Textures of the game in a page, and text and images where a browser puts them.
 
 ### Upgrade notes
 
@@ -29,6 +22,17 @@ minor release may contain a breaking change; those are called out explicitly.
   `line-height` on the block, removes them.
 - An `<img>` with `display: block` has the size of its picture and no longer fills its
   block. Give it `width: 100%` where it should.
+
+### Added
+
+- Textures of the game in a page. `HtmlView.SetTexture(name, texture)` takes a Texture2D, a
+  RenderTexture or a sprite, and the page shows it with `<img src="unity:name">` or
+  `background-image: url(unity:name)`. A RenderTexture is live, at the price of one copy on
+  the GPU and a redraw of its place. `TextureRequested` asks for names that nobody has set,
+  which loads icons on demand.
+- In the C API: `xgu_texture_*`, `xgu_view_set_texture`, `xgu_view_shows_texture`,
+  `xgu_view_poll_texture_request`, and the render event `XGU_EVT_TEXTURE` in place of
+  `XGU_EVT_BLIT`, which did nothing.
 
 ### Fixed
 
@@ -391,7 +395,9 @@ The first public release.
 - The first slice: creating a view, a Skia texture on D3D12 plus the software
   provider, and `HtmlViewManager`.
 
-[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.12.0
+[0.11.1]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.11.1
 [0.11.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.11.0
 [0.10.1]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.10.1
 [0.10.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.10.0
