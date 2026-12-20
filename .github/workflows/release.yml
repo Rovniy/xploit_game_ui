@@ -85,8 +85,8 @@ jobs:
           ``xploit_game_ui-native-win-x64.zip`` is the native runtime on its own, for projects that do
           not install through the Package Manager.
 
-          Requires Unity 6000.2 or newer on Windows x64. Direct3D 12 uses the GPU path; any other
-          graphics API falls back to the software provider.
+          Requires Unity 6000.2 or newer on Windows x64 and is made for Direct3D 12. On Direct3D 11 it
+          runs in a compatibility mode in which the CPU draws the pages.
 
           See the [changelog](https://github.com/${{ github.repository }}/blob/$tag/unity/Packages/com.xploit.game_ui/CHANGELOG.md)
           for what changed, and the [support matrix](https://github.com/${{ github.repository }}/blob/$tag/docs/css-support.md)
