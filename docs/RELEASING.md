@@ -26,7 +26,8 @@ publish.
 1. **Bump the version** in
    `unity/Packages/com.xploit.game_ui/package.json` and add the section to
    `unity/Packages/com.xploit.game_ui/CHANGELOG.md`. The tag and the version have
-   to agree — the workflow fails if they do not.
+   to agree — the workflow fails if they do not. Commit it before the next step: a
+   signed tarball names the commit it was packed from.
 
 2. **Build, test and package locally.**
 
@@ -41,6 +42,8 @@ publish.
    dist\com.xploit.game_ui-<version>.tgz
    dist\xploit_game_ui-native-win-x64.zip
    ```
+
+   It has to say "Signed for the organization …", see [Signing](#signing).
 
 3. **Run the Unity PlayMode tests.** CI cannot, and they are the only coverage of
    the real GPU path.
@@ -76,6 +79,27 @@ publish.
    gh release upload v<version> dist\com.xploit.game_ui-<version>.tgz dist\xploit_game_ui-native-win-x64.zip
    gh release edit v<version> --draft=false
    ```
+
+## Signing
+
+Unity checks the signature of every tarball since 6.3, and since 6.7 a project
+refuses an unsigned one under its default settings. `tools/package.ps1` signs with
+Unity's UPM CLI when it knows the organization to sign for. Set it up once:
+
+1. Install the [UPM CLI](https://docs.unity3d.com/Manual/upm-cli-install.html).
+2. In the Unity Cloud Dashboard create a service account for the organization, with
+   the role **Package Manager Package Signer**, and a key for it.
+3. Set these as environment variables of your Windows user. The key stays out of the
+   repository, of scripts and of command lines:
+
+   | Variable | Value |
+   |---|---|
+   | `UPM_ORGANIZATION_ID` | the ID of the organization, or pass `-OrganizationId` |
+   | `UPM_SERVICE_ACCOUNT_KEY_ID` | the ID of the key |
+   | `UPM_SERVICE_ACCOUNT_KEY_SECRET` | its secret |
+
+The signature is the file `.attestation.p7m` in the tarball. It covers the contents, so
+a signed tarball must not be repacked.
 
 ## What goes into the tarball
 

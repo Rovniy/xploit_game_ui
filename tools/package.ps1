@@ -13,16 +13,24 @@
     The plugin DLL must already be built and copied into the package, which
     tools/build.ps1 does. Run that first, or pass -Build to have this script do it.
 
+    With an organization ID the tarball is signed for that organization by Unity's
+    UPM CLI, see docs/RELEASING.md. Without one it is not signed, and Unity 6.7
+    refuses to install it under its default settings.
+
 .EXAMPLE
     .\tools\build.ps1
     .\tools\package.ps1
 
     .\tools\package.ps1 -Build      # build, test and package in one go
+
+.PARAMETER OrganizationId
+    The Unity organization to sign for. UPM_ORGANIZATION_ID when it is left out.
 #>
 [CmdletBinding()]
 param(
     [switch]$Build,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [string]$OrganizationId
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +51,26 @@ $manifest = Get-Content (Join-Path $package 'package.json') -Raw | ConvertFrom-J
 $version = $manifest.version
 if (-not $version) { throw "package.json has no version" }
 Write-Host "Packaging com.xploit.game_ui $version"
+
+# --- What signing takes, checked before anything slow ---------------------------
+# Variables set for the user also count when this shell is older than they are.
+function Get-Setting([string]$name) {
+    $value = [Environment]::GetEnvironmentVariable($name)
+    if (-not $value) { $value = [Environment]::GetEnvironmentVariable($name, 'User') }
+    return $value
+}
+if (-not $OrganizationId) { $OrganizationId = Get-Setting 'UPM_ORGANIZATION_ID' }
+if ($OrganizationId) {
+    $upm = Join-Path $env:USERPROFILE '.upm\bin\UnityPackageManager.exe'
+    if (-not (Test-Path $upm)) {
+        throw "Signing needs Unity's UPM CLI: https://docs.unity3d.com/Manual/upm-cli-install.html"
+    }
+    foreach ($name in 'UPM_SERVICE_ACCOUNT_KEY_ID', 'UPM_SERVICE_ACCOUNT_KEY_SECRET') {
+        $value = Get-Setting $name
+        if (-not $value) { throw "Signing needs $name, see docs/RELEASING.md" }
+        [Environment]::SetEnvironmentVariable($name, $value) # of this process, for the CLI
+    }
+}
 
 # --- The native runtime has to be in place ------------------------------------
 $plugins = Join-Path $package 'Plugins\x86_64'
@@ -111,15 +139,35 @@ New-Item -ItemType Directory -Force $dist | Out-Null
 $tgz = Join-Path $dist "com.xploit.game_ui-$version.tgz"
 if (Test-Path $tgz) { Remove-Item $tgz -Force }
 
-Push-Location $staging
-try {
-    # bsdtar ships with Windows 10 1803 and later. By its path: in a Git Bash the
-    # first tar is GNU's, which takes "D:\..." for the name of a remote host.
-    & (Join-Path $env:SystemRoot 'System32\tar.exe') --format=ustar -czf $tgz package
-    if ($LASTEXITCODE -ne 0) { throw "tar failed ($LASTEXITCODE)" }
-}
-finally {
-    Pop-Location
+# bsdtar ships with Windows 10 1803 and later. By its path: in a Git Bash the
+# first tar is GNU's, which takes "D:\..." for the name of a remote host.
+$tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+if ($OrganizationId) {
+    $signed = Join-Path $staging 'signed'
+    & $upm pack $stagedPackage --organization-id $OrganizationId --destination $signed
+    if ($LASTEXITCODE -ne 0) { throw "upm pack failed ($LASTEXITCODE)" }
+    $packed = @(Get-ChildItem -Path $signed -Filter '*.tgz')
+    if ($packed.Count -ne 1) { throw "upm pack left $($packed.Count) tarballs in $signed" }
+    Move-Item $packed[0].FullName $tgz
+
+    # The signature, and everything that was staged, has to be in there.
+    $entries = & $tar -tzf $tgz
+    if (-not ($entries -match '\.attestation\.p7m$')) { throw "The tarball has no signature" }
+    $lost = Get-ChildItem -Path $stagedPackage -Recurse -File -Force |
+        ForEach-Object { 'package' + $_.FullName.Substring($stagedPackage.Length).Replace('\', '/') } |
+        Where-Object { $entries -notcontains $_ }
+    if ($lost) { throw "upm pack left out: $($lost -join ', ')" }
+    Write-Host "Signed for the organization $OrganizationId"
+} else {
+    Push-Location $staging
+    try {
+        & $tar --format=ustar -czf $tgz package
+        if ($LASTEXITCODE -ne 0) { throw "tar failed ($LASTEXITCODE)" }
+    }
+    finally {
+        Pop-Location
+    }
+    Write-Warning 'The tarball is not signed: pass -OrganizationId or set UPM_ORGANIZATION_ID.'
 }
 
 # --- The native runtime on its own, for anyone not using UPM -------------------

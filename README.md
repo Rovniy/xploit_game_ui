@@ -102,7 +102,9 @@ rasterising together, the median of 300 frames:
    *Window → Package Manager → + → Install package from tarball…*
 
    The tarball already contains the prebuilt native runtime, so there is nothing
-   to compile.
+   to compile. Unity 6.7 and newer only take packages of Unity, the Asset Store and
+   your own organization by default: choose *Accept all signed packages* in *Project
+   Settings ▸ Package Manager* first, and *Install Anyway* when it asks.
 
 2. **Put your page under StreamingAssets.** Everything the page can read lives
    under one root, and nothing outside it is reachable:
