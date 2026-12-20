@@ -287,6 +287,80 @@ TEST_F(LayoutTest, ImageUsesItsAttributeSize) {
     EXPECT_FLOAT_EQ(frame("i").height, 32.0f);
 }
 
+// Without a picture the attributes say how large it would be, and "auto" takes that.
+constexpr const char* kPicture = "#d { width: 200px; height: 80px; position: relative }"
+                                 "img { display: block; width: auto; height: auto }";
+
+TEST_F(LayoutTest, AnImageIsNotStretchedInABlock) {
+    const std::string css = std::string(kPicture) + "#b { margin: 0 auto } #c { height: 60px }";
+    load("<div id='d'><img id='a' width='60' height='30'><img id='b' width='60' height='30'>"
+         "<img id='c' width='60' height='30'></div>",
+         css.c_str());
+    EXPECT_FLOAT_EQ(frame("a").width, 60.0f);
+    EXPECT_FLOAT_EQ(frame("a").height, 30.0f);
+    EXPECT_FLOAT_EQ(frame("b").x, 70.0f);
+    EXPECT_FLOAT_EQ(frame("b").width, 60.0f);
+    EXPECT_FLOAT_EQ(frame("c").width, 120.0f);
+}
+
+TEST_F(LayoutTest, LimitsKeepTheProportionsOfAnImage) {
+    struct Case {
+        const char* rule;
+        float width;
+        float height;
+    };
+    for (const Case& expected : {
+             Case{"", 400.0f, 200.0f}, // larger than the block, which does not matter
+             Case{"max-width: 100%", 200.0f, 100.0f},
+             Case{"max-height: 50%", 80.0f, 40.0f},
+             Case{"max-width: 150px; max-height: 50px", 100.0f, 50.0f},
+             Case{"max-width: 100px; padding: 10px; box-sizing: border-box", 100.0f, 60.0f},
+             Case{"min-width: 600px", 600.0f, 300.0f},
+             Case{"min-width: 600px; max-height: 100px", 600.0f, 100.0f},
+             Case{"width: 30px; min-width: 90px", 90.0f, 45.0f},
+             Case{"height: 100px; max-height: 20px", 40.0f, 20.0f},
+         }) {
+        const std::string css = std::string(kPicture) + "#i {" + expected.rule + "}";
+        load("<div id='d'><img id='i' width='400' height='200'></div>", css.c_str());
+        EXPECT_FLOAT_EQ(frame("i").width, expected.width) << expected.rule;
+        EXPECT_FLOAT_EQ(frame("i").height, expected.height) << expected.rule;
+    }
+}
+
+TEST_F(LayoutTest, InsetsDoNotStretchAnImage) {
+    const std::string css = std::string(kPicture) + "img { position: absolute; inset: 10px } #b { margin: auto }"
+                                                    "#c { width: 50px } #e { width: 100%; height: 100%; inset: 0 }";
+    load("<div id='d'><img id='a' width='60' height='30'><img id='b' width='60' height='30'>"
+         "<img id='c' width='60' height='30'><img id='e' width='60' height='30'></div>",
+         css.c_str());
+    EXPECT_FLOAT_EQ(frame("a").x, 10.0f);
+    EXPECT_FLOAT_EQ(frame("a").width, 60.0f);
+    EXPECT_FLOAT_EQ(frame("a").height, 30.0f);
+    EXPECT_FLOAT_EQ(frame("b").x, 70.0f);
+    EXPECT_FLOAT_EQ(frame("b").y, 25.0f);
+    EXPECT_FLOAT_EQ(frame("c").height, 25.0f);
+    EXPECT_FLOAT_EQ(frame("e").width, 200.0f);
+    EXPECT_FLOAT_EQ(frame("e").height, 80.0f);
+}
+
+TEST_F(LayoutTest, SizeAttributesAreTheWeakestRule) {
+    load("<div id='d'><img id='a' width='20' height=' 20px'><img id='b' width='20' height='20'>"
+         "<img id='c' width='50%' height='10'><img id='e' width='-5' height='x'></div>",
+         "* { align-self: auto } #d { display: flex; width: 200px; height: 80px } #b { width: 40px }");
+    EXPECT_FLOAT_EQ(frame("a").width, 20.0f);
+    EXPECT_FLOAT_EQ(frame("a").height, 20.0f) << "a size that is given is not stretched";
+    EXPECT_FLOAT_EQ(frame("b").width, 40.0f);
+    EXPECT_FLOAT_EQ(frame("b").height, 20.0f);
+    EXPECT_FLOAT_EQ(frame("c").width, 100.0f);
+    EXPECT_FLOAT_EQ(frame("e").width, 0.0f);
+
+    document_->getElementById("a")->setAttribute(Atom("width"), "50");
+    document_->getElementById("b")->removeAttribute(Atom("height"));
+    relayout();
+    EXPECT_FLOAT_EQ(frame("a").width, 50.0f);
+    EXPECT_FLOAT_EQ(frame("b").height, 80.0f);
+}
+
 TEST_F(LayoutTest, BareTextInAFlexContainerIsAnItem) {
     load("<div id='a'>PLAY</div>", "#a { display: flex; justify-content: center; align-items: center;"
                                    "     width: 200px; height: 50px }");

@@ -17,7 +17,7 @@ lays out and paints.
 | `html`, `head`, `body` | done | |
 | `div`, `p`, `ul`, `li` | done | list markers are not drawn |
 | `span`, `label` | done | inline elements get events, `:hover` and a geometry of their own; a `label` passes the click and the focus on to its control, named by `for` or nested |
-| `img` | done | PNG/JPEG/WebP, intrinsic sizing; no `load` or `error` event |
+| `img` | done | PNG/JPEG/WebP; the size of the picture, or `width` and `height` as attributes or rules; no `load` or `error` event |
 | `button` | done | inline-block, user-agent styles, focusable; its content is halfway between top and bottom; Enter and Space click it; a `disabled` one gets no clicks |
 | `input` | done | `type=text`, `password` and the other text types; `type=checkbox` and `radio` are switched by a click, Space or their label, and draw nothing of their own: style them with `:checked`; `placeholder`, `value`, `disabled`, `readonly`, `maxlength`; `input` and `change` events |
 | `textarea` | done | multi-line, `pre-wrap`; scrolls along with the caret |

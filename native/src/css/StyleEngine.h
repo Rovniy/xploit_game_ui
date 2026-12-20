@@ -210,6 +210,7 @@ private:
     std::vector<const StyleRule*> candidates_;
     std::vector<Match> matches_;
     std::vector<const Declaration*> cascade_;
+    DeclarationBlock attributes_; // what the attributes of the element stand for
     bool documentSheetsDirty_ = false;
     bool indexDirty_ = true;
     bool forceFullRecalc_ = true;

@@ -16,6 +16,8 @@ minor release may contain a breaking change; those are called out explicitly.
   text in a block with a large font takes a full line, and an `<img>` in a block has a few
   pixels below it. `display: block` on the image, or a smaller `font-size` or
   `line-height` on the block, removes them.
+- An `<img>` with `display: block` has the size of its picture and no longer fills its
+  block. Give it `width: 100%` where it should.
 
 ### Fixed
 
@@ -33,6 +35,11 @@ minor release may contain a breaking change; those are called out explicitly.
 - The text of a `button` and an `input` with a `height` is in the middle, not at the top.
 - `letter-spacing` is behind each letter; half of it used to be in front of the line.
 - With a device pixel ratio other than 1, text is on the same pixels as in a browser.
+- An `<img>` is as large as in a browser. It was stretched by the block around it and by
+  `left` and `right` together, squeezed by a low container, and lost its proportions at
+  `max-width`, `max-height` and their `min-` counterparts.
+- The `width` and `height` attributes of an `<img>` work like the weakest rule of the style
+  sheet: a flex container does not stretch such an image any more, and a percentage is one.
 
 ## [0.11.1] — 2026-12-19
 

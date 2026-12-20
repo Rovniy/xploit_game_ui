@@ -15,8 +15,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <optional>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 
 namespace xgu::layout {
@@ -272,33 +272,66 @@ void measureAtomicInlines(LayoutBox& inlineBox, float available) {
     }
 }
 
-YGSize measureReplaced(const LayoutBox& box, float width, YGMeasureMode widthMode, float height,
+// The smallest and the largest extent of the content box that the style allows.
+// `offered` is what Yoga has cut a percentage down to; it knows the container.
+struct Limits {
+    float least = 0.0f;
+    float most = std::numeric_limits<float>::infinity();
+
+    float clamp(float value) const { return std::max(least, std::min(value, most)); }
+};
+
+Limits contentLimits(YGNodeConstRef node, YGValue least, YGValue most, float offered, YGMeasureMode mode,
+                     YGEdge start, YGEdge end) {
+    const float edges = YGNodeStyleGetBoxSizing(node) == YGBoxSizingBorderBox
+                            ? YGNodeLayoutGetPadding(node, start) + YGNodeLayoutGetPadding(node, end) +
+                                  YGNodeLayoutGetBorder(node, start) + YGNodeLayoutGetBorder(node, end)
+                            : 0.0f;
+    Limits limits;
+    if (least.unit == YGUnitPoint) {
+        limits.least = std::max(0.0f, least.value - edges);
+    }
+    if (most.unit == YGUnitPoint) {
+        limits.most = std::max(0.0f, most.value - edges);
+    } else if (most.unit == YGUnitPercent && mode != YGMeasureModeUndefined) {
+        limits.most = offered;
+    }
+    return limits;
+}
+
+// An image has the size of its picture, however much room there is: only the style
+// makes it larger or smaller. One given side decides the other, so it is never
+// distorted unless the page sets both.
+YGSize measureReplaced(const LayoutBox& box, YGNodeConstRef node, float width, YGMeasureMode widthMode, float height,
                        YGMeasureMode heightMode) {
+    const Limits across = contentLimits(node, YGNodeStyleGetMinWidth(node), YGNodeStyleGetMaxWidth(node), width,
+                                        widthMode, YGEdgeLeft, YGEdgeRight);
+    const Limits down = contentLimits(node, YGNodeStyleGetMinHeight(node), YGNodeStyleGetMaxHeight(node), height,
+                                      heightMode, YGEdgeTop, YGEdgeBottom);
     float resultWidth = box.intrinsicWidth();
     float resultHeight = box.intrinsicHeight();
-    const float aspect = resultHeight > 0.0f ? resultWidth / resultHeight : 0.0f;
-    // One given side decides the other, so an image is never distorted unless
-    // the page sets both.
-    if (widthMode == YGMeasureModeExactly) {
-        resultWidth = width;
-        if (heightMode != YGMeasureModeExactly && aspect > 0.0f) {
-            resultHeight = width / aspect;
+    const bool hasRatio = resultWidth > 0.0f && resultHeight > 0.0f;
+    const float ratio = hasRatio ? resultWidth / resultHeight : 0.0f;
+    const bool givenWidth = widthMode == YGMeasureModeExactly;
+    const bool givenHeight = heightMode == YGMeasureModeExactly;
+    if (givenWidth) {
+        resultWidth = across.clamp(width);
+    }
+    if (givenHeight) {
+        resultHeight = down.clamp(height);
+    }
+    if (hasRatio && givenWidth != givenHeight) {
+        (givenWidth ? resultHeight : resultWidth) = givenWidth ? resultWidth / ratio : resultHeight * ratio;
+    } else if (hasRatio && !givenWidth) {
+        // Both sides are free: they shrink, or else grow, together.
+        float scale = std::min(across.most / resultWidth, down.most / resultHeight);
+        if (scale >= 1.0f) {
+            scale = std::max(1.0f, std::max(across.least / resultWidth, down.least / resultHeight));
         }
-    } else if (heightMode == YGMeasureModeExactly && aspect > 0.0f) {
-        resultWidth = height * aspect;
+        resultWidth *= scale;
+        resultHeight *= scale;
     }
-    if (widthMode == YGMeasureModeAtMost && resultWidth > width) {
-        resultWidth = width;
-        if (heightMode != YGMeasureModeExactly && aspect > 0.0f) {
-            resultHeight = width / aspect;
-        }
-    }
-    if (heightMode == YGMeasureModeExactly) {
-        resultHeight = height;
-    } else if (heightMode == YGMeasureModeAtMost) {
-        resultHeight = std::min(resultHeight, height);
-    }
-    return YGSize{resultWidth, resultHeight};
+    return YGSize{across.clamp(resultWidth), down.clamp(resultHeight)};
 }
 
 // Measure callback for inline formatting contexts and replaced boxes.
@@ -309,7 +342,7 @@ YGSize measureBox(YGNodeConstRef node, float width, YGMeasureMode widthMode, flo
         return YGSize{0.0f, 0.0f};
     }
     if (box->kind() == BoxKind::Replaced) {
-        return measureReplaced(*box, width, widthMode, height, heightMode);
+        return measureReplaced(*box, node, width, widthMode, height, heightMode);
     }
 
     text::InlineContent* content = box->inlineContent();
@@ -489,31 +522,34 @@ void LayoutEngine::updateIntrinsicSize(LayoutBox& box) {
     static const Atom heightAttribute("height");
     static const Atom srcAttribute("src");
 
-    // The width/height attributes win; otherwise the decoded image decides.
     const dom::Element& element = box.owner();
-    const auto number = [&element](const Atom& name) {
-        const std::string* value = element.getAttribute(name);
-        return value ? static_cast<float>(std::atof(value->c_str())) : 0.0f;
-    };
-    float width = number(widthAttribute);
-    float height = number(heightAttribute);
-    if ((width <= 0.0f || height <= 0.0f) && document_.assetLoader()) {
+    const ComputedStyle& style = *box.style();
+    float width = 0.0f;
+    float height = 0.0f;
+    const auto isGiven = [](const Length& length) { return !length.isAuto() && !length.isPercent(); };
+    const dom::Element* parent = element.parentElement();
+    const bool mayShrink = parent && parent->computedStyle() && parent->computedStyle()->isFlexContainer();
+    if (isGiven(style.width) && isGiven(style.height) && !mayShrink) {
+        // Nobody will ask for the size of the picture, so it is not decoded before
+        // it is painted. An item of a flex container shrinks down to that size.
+        const css::LengthContext context = box.lengthContext();
+        width = css::resolveLength(style.width, context);
+        height = css::resolveLength(style.height, context);
+    } else {
+        const IAssetLoader* loader = document_.assetLoader();
         const std::string* source = element.getAttribute(srcAttribute);
-        sk_sp<SkImage> image;
-        if (source && !source->empty()) {
-            image = paint::ImageCache::instance().get(*document_.assetLoader(), document_.url(), *source);
-        }
-        if (image) {
-            const float intrinsicWidth = static_cast<float>(image->width());
-            const float intrinsicHeight = static_cast<float>(image->height());
-            if (width > 0.0f) {
-                height = width * intrinsicHeight / std::max(1.0f, intrinsicWidth);
-            } else if (height > 0.0f) {
-                width = height * intrinsicWidth / std::max(1.0f, intrinsicHeight);
-            } else {
-                width = intrinsicWidth;
-                height = intrinsicHeight;
-            }
+        if (const sk_sp<SkImage> image =
+                loader && source ? paint::ImageCache::instance().get(*loader, document_.url(), *source) : nullptr) {
+            width = static_cast<float>(image->width());
+            height = static_cast<float>(image->height());
+        } else {
+            // The proportions the page expects, until there is a picture.
+            const auto number = [&element](const Atom& name) {
+                const std::string* value = element.getAttribute(name);
+                return value ? std::max(0.0f, static_cast<float>(std::atof(value->c_str()))) : 0.0f;
+            };
+            width = number(widthAttribute);
+            height = number(heightAttribute);
         }
     }
     if (width != box.intrinsicWidth() || height != box.intrinsicHeight()) {
@@ -852,9 +888,11 @@ float LayoutEngine::minContentWidth(LayoutBox& box) {
     } else {
         if (box.kind() == BoxKind::Replaced) {
             width = box.intrinsicWidth();
-            if (const std::optional<float> height = fixedLength(style.height, context);
-                height && box.intrinsicHeight() > 0.0f) {
-                width = *height * box.intrinsicWidth() / box.intrinsicHeight();
+            if (box.intrinsicHeight() > 0.0f) {
+                float height = fixedLength(style.height, context).value_or(box.intrinsicHeight());
+                height = std::min(height, fixedLength(style.maxHeight, context).value_or(height));
+                height = std::max(height, fixedLength(style.minHeight, context).value_or(height));
+                width *= height / box.intrinsicHeight();
             }
         } else if (!style.clipsOverflow()) {
             const bool inOneLine =
@@ -1036,11 +1074,13 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
         YGNodeStyleSetJustifyContent(node, centresContent(box) ? YGJustifyCenter : YGJustifyFlexStart);
         YGNodeStyleSetFlexWrap(node, YGWrapNoWrap);
     }
-    YGNodeStyleSetAlignSelf(node, toYogaAlign(style->alignSelf, YGAlignAuto));
 
-    // A block-level child of a block container does not grow or shrink.
+    // A block-level child of a block container does not grow or shrink, and an
+    // image does not stretch there either.
     const LayoutBox* parent = box.parent();
     const bool inFlexParent = parent && parent->kind() == BoxKind::Flex;
+    const bool keepsItsWidth = box.kind() == BoxKind::Replaced && !inFlexParent;
+    YGNodeStyleSetAlignSelf(node, keepsItsWidth ? YGAlignFlexStart : toYogaAlign(style->alignSelf, YGAlignAuto));
     YGNodeStyleSetFlexGrow(node, inFlexParent ? style->flexGrow : 0.0f);
     YGNodeStyleSetFlexShrink(node, inFlexParent ? style->flexShrink : 0.0f);
     if (inFlexParent) {
@@ -1086,8 +1126,15 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
             [&] { YGNodeStyleSetPadding(node, edge, 0.0f); });
         YGNodeStyleSetBorder(node, edge, style->borderWidth[index]);
         if (style->isPositioned()) {
+            // Both insets together would stretch the box, which an image resists: it
+            // stays at the first one.
+            const bool isEnd = edge == YGEdgeRight || edge == YGEdgeBottom;
+            const bool overridden = isEnd && box.kind() == BoxKind::Replaced && isOutOfFlow(*style) &&
+                                    (edge == YGEdgeRight ? style->width : style->height).isAuto() &&
+                                    !style->inset[edge == YGEdgeRight ? css::kLeft : css::kTop].isAuto();
             length(
-                style->inset[index], [&](float v) { YGNodeStyleSetPosition(node, edge, v); },
+                overridden ? Length::automatic() : style->inset[index],
+                [&](float v) { YGNodeStyleSetPosition(node, edge, v); },
                 [&](float v) { YGNodeStyleSetPositionPercent(node, edge, v); },
                 [&] { YGNodeStyleSetPositionAuto(node, edge); });
         }

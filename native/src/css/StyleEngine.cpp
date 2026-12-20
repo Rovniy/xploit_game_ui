@@ -6,8 +6,11 @@
 #include "text/FontManager.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <utility>
 
 namespace xgu::css {
 namespace {
@@ -1420,8 +1423,11 @@ void StyleEngine::onAttributeChanged(dom::Element& element, const dom::Attribute
          (isLink && (change.name == hrefAttribute || change.name == relAttribute)))) {
         documentSheetsChanged();
     }
-    // Attributes that change what the element shows rather than its style.
+    // Attributes that change what the element shows, and not only through a rule.
     if (element.knownTag() == html::HtmlTag::Img) {
+        if (change.name == widthAttribute || change.name == heightAttribute) {
+            element.markDirty(dom::kDirtyStyleSelf);
+        }
         if (change.name == srcAttribute || change.name == widthAttribute || change.name == heightAttribute) {
             element.markDirty(dom::kDirtyLayout | dom::kDirtyPaintSelf);
         }
@@ -1448,10 +1454,41 @@ void StyleEngine::onStateChanged(dom::Element& element, uint8_t changed) {
     }
 }
 
+namespace {
+
+// "64", "64px" and "50%" as HTML reads a width or height attribute.
+std::optional<Length> parseDimension(std::string_view text) {
+    while (!text.empty() && (text.front() == ' ' || (text.front() >= '\t' && text.front() <= '\r'))) {
+        text.remove_prefix(1);
+    }
+    float value = 0.0f;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, std::chars_format::fixed);
+    if (error != std::errc() || !std::isfinite(value) || value < 0.0f) {
+        return std::nullopt;
+    }
+    const bool isPercent = end != text.data() + text.size() && *end == '%';
+    return isPercent ? Length::percent(value) : Length::px(value);
+}
+
+// The size an <img> has been given in the markup, as declarations.
+void addDimensions(const dom::Element& element, DeclarationBlock& out) {
+    static const std::pair<PropertyId, Atom> attributes[] = {{PropertyId::Width, Atom("width")},
+                                                             {PropertyId::Height, Atom("height")}};
+    for (const auto& [property, name] : attributes) {
+        const std::string* text = element.getAttribute(name);
+        if (const std::optional<Length> length = text ? parseDimension(*text) : std::nullopt) {
+            out.push_back(Declaration{property, CssValue::makeLength(*length), false, Atom()});
+        }
+    }
+}
+
+} // namespace
+
 StyleEngine::CascadeContents StyleEngine::collectCascade(const dom::Element& element, const DeclarationBlock* extra) {
     candidates_.clear();
     matches_.clear();
     cascade_.clear();
+    attributes_.clear();
 
     index_.collect(element, candidates_);
     for (const StyleRule* rule : candidates_) {
@@ -1464,8 +1501,8 @@ StyleEngine::CascadeContents StyleEngine::collectCascade(const dom::Element& ele
     }
     std::sort(matches_.begin(), matches_.end(), [](const Match& a, const Match& b) { return a.key < b.key; });
 
-    // From the weakest to the strongest: the user agent's and the author's rules,
-    // the style attribute, the keyframes of an animation, and then everything
+    // From the weakest to the strongest: the user agent's rules, the attributes that
+    // stand for style, the author's rules, the style attribute, the keyframes of an animation, and then everything
     // !important, where the user agent has the last word.
     CascadeContents contents;
     bool important = false;
@@ -1493,9 +1530,15 @@ StyleEngine::CascadeContents StyleEngine::collectCascade(const dom::Element& ele
     };
     const DeclarationBlock* inlineStyle = element.inlineStyle();
 
-    for (const Match& match : matches_) {
-        addNormal(*match.rule->declarations);
+    if (element.knownTag() == html::HtmlTag::Img) {
+        addDimensions(element, attributes_);
     }
+    const auto author = std::find_if(matches_.begin(), matches_.end(), [](const Match& match) {
+        return match.rule->origin != Origin::UserAgent;
+    });
+    std::for_each(matches_.begin(), author, [&](const Match& match) { addNormal(*match.rule->declarations); });
+    addNormal(attributes_);
+    std::for_each(author, matches_.end(), [&](const Match& match) { addNormal(*match.rule->declarations); });
     if (inlineStyle) {
         addNormal(*inlineStyle);
     }
