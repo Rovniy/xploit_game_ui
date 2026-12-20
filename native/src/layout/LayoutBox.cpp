@@ -137,9 +137,9 @@ bool LayoutBox::scrollsVertically() const {
            maxScrollTop() > 0.0f;
 }
 
-text::InlineContent& LayoutBox::ensureInlineContent() {
+text::InlineContent& LayoutBox::ensureInlineContent(float pixelRatio) {
     if (!inlineContent_) {
-        inlineContent_ = std::make_unique<text::InlineContent>();
+        inlineContent_ = std::make_unique<text::InlineContent>(pixelRatio);
     }
     return *inlineContent_;
 }

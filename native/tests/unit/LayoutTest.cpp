@@ -588,6 +588,17 @@ TEST_F(LayoutTest, TopAndBottomAreThoseOfTheLine) {
     EXPECT_FLOAT_EQ(frame("bottom").bottom(), 60.0f);
 }
 
+TEST_F(LayoutTest, FontsAreMeasuredInDevicePixels) {
+    load("<div><i id='t'>Text</i></div>", "div { font-size: 13px; line-height: 2 }");
+    for (const float ratio : {1.0f, 1.25f, 1.5f, 2.0f}) {
+        layoutEngine_->layout(800.0f, 600.0f, ratio);
+        const float top = textFrame("t").y * ratio;
+        const float height = textFrame("t").height * ratio;
+        EXPECT_NEAR(top, std::round(top), 1.0e-3f) << ratio;
+        EXPECT_NEAR(height, std::round(height), 1.0e-3f) << ratio;
+    }
+}
+
 TEST_F(LayoutTest, WidthsOfTextInARowAddUp) {
     // Digits are all as wide, and nothing moves them closer to each other.
     std::string row = "<div id='row'>";

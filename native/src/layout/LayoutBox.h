@@ -81,7 +81,7 @@ public:
 
     // --- inline formatting context -------------------------------------------
     text::InlineContent* inlineContent() const { return inlineContent_.get(); }
-    text::InlineContent& ensureInlineContent();
+    text::InlineContent& ensureInlineContent(float pixelRatio);
     // The children of owner() an anonymous box shows: [begin, end).
     size_t inlineBegin() const { return inlineBegin_; }
     size_t inlineEnd() const { return inlineEnd_; }

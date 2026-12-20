@@ -57,7 +57,9 @@ struct InlinePlaceholder {
 // skparagraph does not (see placeLines).
 class InlineContent {
 public:
-    InlineContent();
+    // `pixelRatio` is the number of device pixels in a CSS px: fonts are measured
+    // in whole device pixels.
+    explicit InlineContent(float pixelRatio = 1.0f);
     ~InlineContent();
 
     // What the collected children need from the layout engine.
@@ -231,8 +233,8 @@ private:
     bool wraps() const;
     std::vector<layout::Rect> rectsForItems(const InlineElement& element);
 
-    static FontBox measureFont(const SkFont& font);
-    static Extent extentOf(const FontBox& font, float lineHeight);
+    FontBox measureFont(const SkFont& font) const;
+    Extent extentOf(const FontBox& font, float lineHeight) const;
     const FontBox& fontBox(const RefPtr<css::ComputedStyle>& style);
     Extent extentOf(const RefPtr<css::ComputedStyle>& style);
     void findFallbacks();
@@ -257,6 +259,7 @@ private:
     float baselineWidth_ = -1.0f;
     Baselines baselines_;
     float lineExtent_ = 0.0f;
+    const float pixelRatio_;
     float paragraphHeight_ = 0.0f;
     bool literal_ = false;
     bool dirty_ = true;

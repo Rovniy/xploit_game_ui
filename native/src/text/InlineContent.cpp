@@ -234,7 +234,7 @@ std::string processWhiteSpace(std::string_view text, css::WhiteSpace mode, bool 
     return result;
 }
 
-InlineContent::InlineContent() = default;
+InlineContent::InlineContent(float pixelRatio) : pixelRatio_(pixelRatio) {}
 InlineContent::~InlineContent() = default;
 
 bool InlineContent::wraps() const {
@@ -531,14 +531,16 @@ void InlineContent::ensureParagraph() {
 
 // --- lines --------------------------------------------------------------------
 
-InlineContent::FontBox InlineContent::measureFont(const SkFont& font) {
+InlineContent::FontBox InlineContent::measureFont(const SkFont& font) const {
+    SkFont deviceFont = font;
+    deviceFont.setSize(font.getSize() * pixelRatio_);
     SkFontMetrics metrics;
-    font.getMetrics(&metrics);
+    deviceFont.getMetrics(&metrics);
     FontBox box;
-    box.ascent = std::round(-metrics.fAscent);
-    box.descent = std::round(metrics.fDescent);
-    box.lineGap = std::round(std::max(0.0f, metrics.fLeading));
-    box.xHeight = metrics.fXHeight;
+    box.ascent = std::round(-metrics.fAscent) / pixelRatio_;
+    box.descent = std::round(metrics.fDescent) / pixelRatio_;
+    box.lineGap = std::round(std::max(0.0f, metrics.fLeading)) / pixelRatio_;
+    box.xHeight = metrics.fXHeight / pixelRatio_;
     box.face = font.getTypeface() ? font.getTypeface()->uniqueID() : 0;
     return box;
 }
@@ -557,9 +559,11 @@ const InlineContent::FontBox& InlineContent::fontBox(const RefPtr<css::ComputedS
 
 // Half of the room a line height leaves goes above the text and half below, and
 // when it is less than the text needs, half of that is taken from either side.
-InlineContent::Extent InlineContent::extentOf(const FontBox& font, float lineHeight) {
+InlineContent::Extent InlineContent::extentOf(const FontBox& font, float lineHeight) const {
     const float height = lineHeight >= 0.0f ? lineHeight : font.ascent + font.descent + font.lineGap;
-    const float above = font.ascent + std::floor((height - font.ascent - font.descent) / 2.0f);
+    constexpr float kSlack = 1.0e-3f; // a whole number may come out just below it
+    const float halfLeading = (height - font.ascent - font.descent) / 2.0f;
+    const float above = font.ascent + std::floor(halfLeading * pixelRatio_ + kSlack) / pixelRatio_;
     return Extent{above, height - above};
 }
 

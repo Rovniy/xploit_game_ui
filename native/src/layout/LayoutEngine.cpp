@@ -616,7 +616,8 @@ void LayoutEngine::buildInlineRun(dom::Element& container, size_t begin, size_t 
         return &inlineBox->addAtomicInline(std::move(box));
     };
     delegate.outOfFlow = [&](dom::Element& element) { addChildBox(element, parent); };
-    inlineBox->ensureInlineContent().build(container, begin, end, inlineBox->lengthContext(), delegate);
+    inlineBox->ensureInlineContent(devicePixelRatio_)
+        .build(container, begin, end, inlineBox->lengthContext(), delegate);
 
     // White space between blocks is not worth a box.
     if (!inlineBox->inlineContent()->empty()) {
@@ -766,8 +767,9 @@ void LayoutEngine::collectDirty(dom::Node& node) {
 void LayoutEngine::rebuildText(LayoutBox& box) {
     YGNodeMarkDirty(box.yogaNode());
     dom::Element& owner = box.owner();
+    text::InlineContent& content = box.ensureInlineContent(devicePixelRatio_);
     if (owner.isTextControl()) {
-        box.ensureInlineContent().buildLiteral(owner, dom::utf16ToUtf8(owner.ensureTextControl().displayText()));
+        content.buildLiteral(owner, dom::utf16ToUtf8(owner.ensureTextControl().displayText()));
         return;
     }
     // The boxes inside the text are still the right ones, or the tree would
@@ -777,7 +779,7 @@ void LayoutEngine::rebuildText(LayoutBox& box) {
         LayoutBox* existing = element.layoutBox();
         return existing && existing->parent() == &box ? existing : nullptr;
     };
-    box.ensureInlineContent().build(owner, box.inlineBegin(), box.inlineEnd(), box.lengthContext(), delegate);
+    content.build(owner, box.inlineBegin(), box.inlineEnd(), box.lengthContext(), delegate);
 }
 
 void LayoutEngine::refresh(LayoutBox& box, bool restyleAll) {
