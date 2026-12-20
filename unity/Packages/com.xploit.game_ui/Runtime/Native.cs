@@ -37,7 +37,7 @@ namespace Xploit.GameUI
 
 
         public const int EventPaint = 0;
-        public const int EventBlit = 1;
+        public const int EventTexture = 1;
         public const int EventGc = 2;
         public const int EventCount = 3;
 
@@ -400,6 +400,56 @@ namespace Xploit.GameUI
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         static extern int xgu_has_pending_garbage();
+
+        // ---- textures in a page: all or none of these are there ----
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern ulong xgu_texture_create(uint width, uint height);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern Status xgu_texture_destroy(ulong texture);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr xgu_texture_get_native(ulong texture);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern Status xgu_texture_set_pixels(ulong texture, IntPtr pixels, uint size);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern Status xgu_view_set_texture(ulong view,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string name, ulong texture);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int xgu_view_shows_texture(ulong view, ulong texture);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool xgu_view_poll_texture_request(ulong view, out IntPtr name);
+
+        public const ulong InvalidTexture = 0;
+
+        static bool? s_hasTextures;
+
+        /// <summary>Whether the DLL has the functions above; ask before calling them.</summary>
+        public static bool HasTextures
+        {
+            get
+            {
+                if (s_hasTextures == null)
+                {
+                    try
+                    {
+                        xgu_view_shows_texture(InvalidView, InvalidTexture);
+                        s_hasTextures = true;
+                    }
+                    catch (EntryPointNotFoundException)
+                    {
+                        s_hasTextures = false;
+                    }
+                }
+                return s_hasTextures.Value;
+            }
+        }
 
         static bool s_noPendingGarbage;
         static bool s_noLoadStatus;

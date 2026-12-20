@@ -7,6 +7,17 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Added
+
+- Textures of the game in a page. `HtmlView.SetTexture(name, texture)` takes a Texture2D, a
+  RenderTexture or a sprite, and the page shows it with `<img src="unity:name">` or
+  `background-image: url(unity:name)`. A RenderTexture is live, at the price of one copy on
+  the GPU and a redraw of its place. `TextureRequested` asks for names that nobody has set,
+  which loads icons on demand.
+- In the C API: `xgu_texture_*`, `xgu_view_set_texture`, `xgu_view_shows_texture`,
+  `xgu_view_poll_texture_request`, and the render event `XGU_EVT_TEXTURE` in place of
+  `XGU_EVT_BLIT`, which did nothing.
+
 ### Upgrade notes
 
 - **Text moves.** It is now where a browser puts it, usually 1–5 px from where it was,

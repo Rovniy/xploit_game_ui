@@ -16,8 +16,10 @@ namespace Xploit.GameUI.EditorTests
             // Resources folder brings them along.
             Assert.IsNotNull(Resources.Load<Shader>("RawImagePremultiplied"));
             Assert.IsNotNull(Resources.Load<Shader>("WorldPremultiplied"));
+            Assert.IsNotNull(Resources.Load<Shader>("PageTexture"));
             Assert.IsNotNull(Shader.Find("XploitGameUI/RawImagePremultiplied"));
             Assert.IsNotNull(Shader.Find("XploitGameUI/WorldPremultiplied"));
+            Assert.IsNotNull(Shader.Find("Hidden/XploitGameUI/PageTexture"));
         }
 
         [Test]

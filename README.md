@@ -138,7 +138,8 @@ honest list and names every gap.
 relative / absolute / fixed, `z-index` with real CSS 2.1 stacking contexts,
 `box-sizing`, percentages, `em`/`rem`/`vw`/`vh`.
 
-**Painting** — backgrounds, images (PNG/JPEG/WebP), linear and radial gradients,
+**Painting** — backgrounds, images (PNG/JPEG/WebP), live Unity textures and sprites
+([`<img src="unity:minimap">`](unity/Packages/com.xploit.game_ui/README.md#textures-of-the-game-in-a-page)), linear and radial gradients,
 borders, `border-radius`, `box-shadow`, `opacity`, `transform`, `overflow` with
 clipping and wheel scrolling.
 
@@ -239,11 +240,11 @@ $bin = ".\native\out\x64-windows-release\bin"
 ctest --preset x64-windows-release --output-on-failure
 ```
 
-789 native tests, including golden image comparisons. Set `XGU_UPDATE_GOLDEN=1`
+816 native tests, including golden image comparisons. Set `XGU_UPDATE_GOLDEN=1`
 to regenerate the reference images; on a mismatch a test writes
 `<name>.actual.png` and `<name>.diff.png` beside the reference.
 
-The Unity PlayMode suite (101 tests) runs against a real D3D12 device:
+The Unity PlayMode suite (114 tests) runs against a real D3D12 device:
 
 ```powershell
 & "<Unity>\Editor\Unity.exe" -batchmode -force-d3d12 -projectPath .\unity\Sandbox `

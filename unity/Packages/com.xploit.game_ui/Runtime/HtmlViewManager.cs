@@ -24,6 +24,7 @@ namespace Xploit.GameUI
         // used to throw from IssueGc.
         [NonSerialized] readonly List<HtmlView> m_views = new List<HtmlView>();
         [NonSerialized] CommandBuffer m_commandBuffer;
+        [NonSerialized] PageTextures m_textures;
         [NonSerialized] IntPtr m_renderEventFunc;
         [NonSerialized] int m_eventBase;
         [NonSerialized] bool m_nativeReady;
@@ -72,6 +73,9 @@ namespace Xploit.GameUI
 
         /// <summary>Native runtime version string.</summary>
         public static string NativeVersion => Native.Version();
+
+        /// <summary>The textures pages show; null without the native runtime.</summary>
+        internal PageTextures Textures => m_textures;
 
         public bool IsNativeReady => m_nativeReady;
         public int ViewCount => m_views.Count;
@@ -126,6 +130,7 @@ namespace Xploit.GameUI
             m_renderEventFunc = Native.xgu_get_render_event_func();
             m_eventBase = Native.xgu_render_event_base();
             m_commandBuffer = new CommandBuffer { name = "xploit_game_ui" };
+            m_textures = new PageTextures(m_renderEventFunc, m_eventBase);
             // From here on native log messages (including console.* from the runtime
             // thread) are queued and reported from DrainLogs on the main thread.
             Native.xgu_log_queue_enable(true);
@@ -415,6 +420,8 @@ namespace Xploit.GameUI
                 DrainLogs();
                 Native.xgu_log_queue_enable(false); // back to the direct IUnityLog sink
             }
+            m_textures?.Dispose();
+            m_textures = null;
             m_commandBuffer?.Release();
             m_commandBuffer = null;
             m_nativeReady = false;

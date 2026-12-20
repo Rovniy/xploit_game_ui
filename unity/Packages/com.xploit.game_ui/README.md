@@ -74,6 +74,54 @@ GameObject is disabled and enabled again, and after the graphics device was lost
 
 A complete worked example ships as **Samples → HUD** in the Package Manager.
 
+## Textures of the game in a page
+
+A minimap, an item icon or the portrait of a character is already a texture in
+Unity. Give it a name and the page shows it:
+
+```csharp
+view.SetTexture("minimap", minimapCamera.targetTexture, PageTextureAlpha.Opaque);
+view.SetTexture("items/sword", swordSprite);   // also from an atlas
+view.SetTexture("portrait", portraitTexture);
+```
+
+```html
+<img src="unity:minimap" width="200" height="200" style="border-radius: 50%">
+<div style="background: url(unity:items/sword) center / contain no-repeat"></div>
+```
+
+It is an image like any other: `object-fit`, `border-radius`, `opacity` and
+`transform` apply, its size is the size of the texture, and a script may set
+`img.src = 'unity:items/' + id`. In a name, what has a meaning in a URL is escaped:
+`unity:Health%20Bar`.
+
+**A RenderTexture is live.** The page shows what is in it now, at the price of one copy
+on the GPU and a redraw of that place; style, layout and scripts do not run for it.
+Nothing is copied while no page shows the texture or the view is paused. For one that
+is drawn once or now and then, pass `PageTextureUpdate.Manual` and call
+`RefreshTexture(name)` after drawing. A Texture2D is copied again after `Apply`; after
+a change on the GPU alone (`Graphics.CopyTexture`, a native plugin) call
+`RefreshTexture`.
+
+**Alpha.** Sprites and imported textures have straight alpha, the default. What a camera
+leaves in the alpha of its target is often not coverage, and makes holes in the picture:
+use `PageTextureAlpha.Opaque`. A RenderTexture that was blended into from a clear one is
+`PageTextureAlpha.Premultiplied`.
+
+**Icons on demand.** A page with a thousand items need not have a thousand textures set.
+`TextureRequested` is raised for a name that the page wants to show and nobody has set,
+once per document:
+
+```csharp
+view.TextureRequested += async (v, name) => v.SetTexture(name, await LoadIcon(name));
+```
+
+The names belong to the view and stay when it loads another document or is disabled.
+`RemoveTexture(name)` takes one away. The texture itself stays yours: destroy it when you
+like, and the page keeps the last picture. Two views with the same texture share one
+copy. Without Direct3D 12 the pixels take the way through main memory, and a live
+texture is a few frames behind.
+
 ## Input
 
 `WebInput` hands the pointer, the wheel and the keyboard to the page.
@@ -170,6 +218,10 @@ view.On("play", e => Play(e.Args.GetString(0)));      // ← Unity.emit
 view.RegisterFunction("getAmmo", _ => ammo);          // ← await Unity.call
 view.RegisterFunctionAsync("loadSave", async _ => await LoadAsync());
 
+view.SetTexture("minimap", renderTexture);             // <img src="unity:minimap">
+view.RefreshTexture("minimap");         // after drawing into one that is set to Manual
+view.RemoveTexture("minimap");
+
 view.SendInput(WebInputEvent.Mouse(WebInputType.MouseDown, point));
 view.SetFocus("search");                // also gives the view the keyboard
 view.Resize(1280, 720);
@@ -180,6 +232,7 @@ view.DomReady    += v => { };   // the DOM is built, no script has run yet
 view.JsReady     += v => { };   // scripts have run
 view.Interactive += v => { };   // the first frame has been painted
 view.LoadFailed  += (v, why) => { };   // not loaded; the document before is still there
+view.TextureRequested += (v, name) => { };   // the page shows unity:name, which nobody has set
 view.Log         += m => { };   // console.* and errors from this page
 ```
 

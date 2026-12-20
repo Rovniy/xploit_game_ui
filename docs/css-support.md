@@ -17,7 +17,7 @@ lays out and paints.
 | `html`, `head`, `body` | done | |
 | `div`, `p`, `ul`, `li` | done | list markers are not drawn |
 | `span`, `label` | done | inline elements get events, `:hover` and a geometry of their own; a `label` passes the click and the focus on to its control, named by `for` or nested |
-| `img` | done | PNG/JPEG/WebP; the size of the picture, or `width` and `height` as attributes or rules; no `load` or `error` event |
+| `img` | done | PNG/JPEG/WebP, and textures of the game with `unity:name`; the size of the picture, or `width` and `height` as attributes or rules; no `load` or `error` event |
 | `button` | done | inline-block, user-agent styles, focusable; its content is halfway between top and bottom; Enter and Space click it; a `disabled` one gets no clicks |
 | `input` | done | `type=text`, `password` and the other text types; `type=checkbox` and `radio` are switched by a click, Space or their label, and draw nothing of their own: style them with `:checked`; `placeholder`, `value`, `disabled`, `readonly`, `maxlength`; `input` and `change` events |
 | `textarea` | done | multi-line, `pre-wrap`; scrolls along with the caret |
@@ -41,7 +41,7 @@ lays out and paints.
 | `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-self`, `align-content` | done | |
 | `flex`, `flex-grow`, `flex-shrink`, `flex-basis` | done | |
 | `gap`, `row-gap`, `column-gap` | done | |
-| `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` | done | one layer; PNG/JPEG/WebP; `cover`, `contain` or an explicit size; repeats through a shader; a `background` with several layers uses the first and logs a warning |
+| `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` | done | one layer; PNG/JPEG/WebP, and textures of the game with `url(unity:name)`; `cover`, `contain` or an explicit size; repeats through a shader; a `background` with several layers uses the first and logs a warning |
 | `linear-gradient`, `radial-gradient` in `background-image` and `background` | done | an angle in degrees or `to <side>`; colour stops positioned in per cent; `currentColor` |
 | `color`, `opacity` | done | |
 | `box-shadow` | done | outer and `inset` shadows (offset, blur, spread), several separated by commas, the first on top; outer ones are clipped out of the border box |
