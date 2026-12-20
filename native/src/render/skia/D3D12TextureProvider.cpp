@@ -243,52 +243,23 @@ bool D3D12TextureProvider::paint(View& view, const DisplayList& frame) {
 
     GrDirectContext* ctx = context_.context();
     SkCanvas* canvas = surface->surface->getCanvas();
-    canvas->save();
-    // Damage of a frame made for another size says nothing about this surface.
-    const bool sameSize = frame.sizePx.width() == static_cast<int>(surface->width) &&
-                          frame.sizePx.height() == static_cast<int>(surface->height);
-    SkIRect painted = SkIRect::MakeWH(static_cast<int>(surface->width), static_cast<int>(surface->height));
-    if (sameSize && !frame.dirtyPx.isEmpty() && !surface->needsFullPaint) {
-        canvas->clipIRect(frame.dirtyPx);
-        if (!painted.intersect(frame.dirtyPx)) {
-            painted.setEmpty();
-        }
-    }
+    const DamageRegion painted =
+        drawFrame(*canvas, frame, SkISize::Make(static_cast<int>(surface->width), static_cast<int>(surface->height)),
+                  surface->needsFullPaint, [this](HostTexture& texture) { return hostImage(texture); });
     surface->needsFullPaint = false;
-    canvas->clear(SK_ColorTRANSPARENT);
-    if (frame.picture) {
-        // The picture is recorded in device pixels for the frame's size; scale if the
-        // surface was resized between recording and painting.
-        if (!sameSize) {
-            const float sx = static_cast<float>(surface->width) / static_cast<float>(frame.sizePx.width());
-            const float sy = static_cast<float>(surface->height) / static_cast<float>(frame.sizePx.height());
-            canvas->scale(sx, sy);
-        }
-        drawFrame(*canvas, frame, [this](HostTexture& texture) { return hostImage(texture); });
-    }
-    canvas->restore();
 
     GrFlushInfo flushInfo{};
     ctx->flush(surface->surface.get(), SkSurfaces::BackendSurfaceAccess::kPresent, flushInfo);
     ctx->submit(GrSyncCpu::kNo);
     ctx->checkAsyncWorkCompletion();
 
-    if (surface->shared && !painted.isEmpty()) {
-        // The texture is stored bottom-up.
-        const D3D12_BOX area{static_cast<UINT>(painted.left()),
-                             surface->height - static_cast<UINT>(painted.bottom()),
-                             0,
-                             static_cast<UINT>(painted.right()),
-                             surface->height - static_cast<UINT>(painted.top()),
-                             1};
-        if (!copyToShared(*surface, area)) {
-            return false;
-        }
+    if (surface->shared && !painted.isEmpty() && !copyToShared(*surface, painted)) {
+        return false;
     }
     return !context_.isDeviceLost();
 }
 
-bool D3D12TextureProvider::copyToShared(const D3D12ViewSurface& surface, const D3D12_BOX& area) {
+bool D3D12TextureProvider::copyToShared(const D3D12ViewSurface& surface, const DamageRegion& painted) {
     ID3D12Device* device = context_.device();
     if (!copyFence_ && FAILED(device->CreateFence(copyFenceValue_, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&copyFence_)))) {
         XGU_LOG_ERROR("D3D12TextureProvider: CreateFence failed");
@@ -324,7 +295,16 @@ bool D3D12TextureProvider::copyToShared(const D3D12ViewSurface& surface, const D
     to.pResource = surface.shared.Get();
     // No barriers: both textures are in COMMON between command lists, and one with
     // simultaneous access is promoted from there to what a list does with it.
-    copyList_->CopyTextureRegion(&to, area.left, area.top, 0, &from, &area);
+    for (const SkIRect& rect : painted.rects()) {
+        // The textures are stored bottom-up.
+        const D3D12_BOX box{static_cast<UINT>(rect.left()),
+                            surface.height - static_cast<UINT>(rect.bottom()),
+                            0,
+                            static_cast<UINT>(rect.right()),
+                            surface.height - static_cast<UINT>(rect.top()),
+                            1};
+        copyList_->CopyTextureRegion(&to, box.left, box.top, 0, &from, &box);
+    }
     if (FAILED(copyList_->Close())) {
         copyList_.Reset();
         return false;

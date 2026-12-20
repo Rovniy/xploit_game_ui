@@ -441,8 +441,8 @@ int commandBench(int argc, char** argv) {
     std::printf("%s  %ux%u  %d frames\n", fileName.c_str(), width, height, frames);
     std::printf("  published %llu, skipped %llu\n", static_cast<unsigned long long>(stats.frames_published),
                 static_cast<unsigned long long>(stats.frames_skipped));
-    std::printf("  last damage %dx%d at %d,%d\n", stats.damage_width, stats.damage_height, stats.damage_x,
-                stats.damage_y);
+    std::printf("  last damage %dx%d at %d,%d, %llu pixels of it\n", stats.damage_width, stats.damage_height,
+                stats.damage_x, stats.damage_y, static_cast<unsigned long long>(stats.damage_pixels));
     const auto report = [](const char* name, const std::vector<double>& values) {
         std::printf("  %-8s median %6.3f ms   p95 %6.3f ms   max %6.3f ms\n", name, percentile(values, 0.5),
                     percentile(values, 0.95), percentile(values, 1.0));

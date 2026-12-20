@@ -63,32 +63,19 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
     // Flip vertically: Unity's LoadRawTextureData expects the bottom row first.
     canvas->translate(0, static_cast<SkScalar>(surface->height));
     canvas->scale(1, -1);
-    // Damage of a frame made for another size says nothing about this surface.
-    const bool sameSize = frame.sizePx.width() == static_cast<int>(surface->width) &&
-                          frame.sizePx.height() == static_cast<int>(surface->height);
-    SkIRect dirty = SkIRect::MakeWH(static_cast<int>(surface->width), static_cast<int>(surface->height));
-    if (sameSize && !frame.dirtyPx.isEmpty() && !surface->needsFullPaint) {
-        if (!dirty.intersect(frame.dirtyPx)) {
-            dirty.setEmpty();
-        }
-        canvas->clipIRect(dirty);
-    }
+    const int height = static_cast<int>(surface->height);
+    const DamageRegion painted =
+        drawFrame(*canvas, frame, SkISize::Make(static_cast<int>(surface->width), height), surface->needsFullPaint,
+                  [](HostTexture& texture) { return texture.pixels(); });
     surface->needsFullPaint = false;
-    canvas->clear(SK_ColorTRANSPARENT);
-    if (frame.picture) {
-        if (!sameSize) {
-            canvas->scale(static_cast<float>(surface->width) / static_cast<float>(frame.sizePx.width()),
-                          static_cast<float>(surface->height) / static_cast<float>(frame.sizePx.height()));
-        }
-        drawFrame(*canvas, frame, [](HostTexture& texture) { return texture.pixels(); });
-    }
     canvas->restore();
 
-    const int height = static_cast<int>(surface->height);
-    const SkIRect flipped =
-        SkIRect::MakeLTRB(dirty.left(), height - dirty.bottom(), dirty.right(), height - dirty.top());
-    surface->stale[0].join(flipped);
-    surface->stale[1].join(flipped);
+    for (const SkIRect& rect : painted.rects()) {
+        const SkIRect flipped =
+            SkIRect::MakeLTRB(rect.left(), height - rect.bottom(), rect.right(), height - rect.top());
+        surface->stale[0].add(flipped);
+        surface->stale[1].add(flipped);
+    }
 
     int back = 0;
     {
@@ -98,8 +85,8 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
         back = surface->front < 0 ? 0 : 1 - surface->front;
         surface->pendingSwap = false;
     }
-    if (SkIRect& area = surface->stale[back]; !area.isEmpty()) {
-        const size_t rowBytes = static_cast<size_t>(surface->width) * 4u;
+    const size_t rowBytes = static_cast<size_t>(surface->width) * 4u;
+    for (const SkIRect& area : surface->stale[back].rects()) {
         uint8_t* target = surface->buffers[back]->data() + static_cast<size_t>(area.top()) * rowBytes +
                           static_cast<size_t>(area.left()) * 4u;
         if (!surface->raster->readPixels(surface->raster->imageInfo().makeDimensions(area.size()), target, rowBytes,
@@ -107,8 +94,8 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
             XGU_LOG_ERROR("CpuTextureProvider: readPixels failed");
             return false;
         }
-        area.setEmpty();
     }
+    surface->stale[back] = {};
 
     std::lock_guard lock(view.pixelsMutex());
     surface->frameId = frame.frameId;

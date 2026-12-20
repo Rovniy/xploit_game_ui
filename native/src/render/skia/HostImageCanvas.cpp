@@ -83,19 +83,46 @@ private:
 
 } // namespace
 
-void drawFrame(SkCanvas& canvas, const DisplayList& frame,
-               const std::function<sk_sp<SkImage>(HostTexture&)>& contents) {
-    if (frame.hostImages.empty()) {
-        canvas.drawPicture(frame.picture);
-        return;
+DamageRegion drawFrame(SkCanvas& canvas, const DisplayList& frame, SkISize size, bool everything,
+                       const std::function<sk_sp<SkImage>(HostTexture&)>& contents) {
+    const SkIRect whole = SkIRect::MakeSize(size);
+    // Damage of a frame made for another size says nothing about this surface.
+    const bool sameSize = frame.sizePx == size;
+    DamageRegion painted;
+    if (everything || !sameSize || frame.damage.isEmpty()) {
+        painted = whole;
+    } else {
+        for (SkIRect rect : frame.damage.rects()) {
+            if (rect.intersect(whole)) {
+                painted.add(rect);
+            }
+        }
     }
     std::vector<Replacement> replacements;
     replacements.reserve(frame.hostImages.size());
     for (const HostImage& image : frame.hostImages) {
         replacements.push_back({image.texture->placeholder()->uniqueID(), contents(*image.texture)});
     }
-    HostImageCanvas filter(&canvas, std::move(replacements));
-    frame.picture->playback(&filter); // drawPicture would pass the picture on as a whole
+    for (const SkIRect& rect : painted.rects()) {
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.clipIRect(rect);
+        canvas.clear(SK_ColorTRANSPARENT);
+        if (!frame.picture) {
+            continue;
+        }
+        if (!sameSize) {
+            // Recorded in the device pixels of a surface that was resized since.
+            canvas.scale(static_cast<float>(size.width()) / static_cast<float>(frame.sizePx.width()),
+                         static_cast<float>(size.height()) / static_cast<float>(frame.sizePx.height()));
+        }
+        if (replacements.empty()) {
+            canvas.drawPicture(frame.picture);
+        } else {
+            HostImageCanvas filter(&canvas, replacements);
+            frame.picture->playback(&filter); // drawPicture would pass the picture on as a whole
+        }
+    }
+    return painted;
 }
 
 } // namespace xgu::render

@@ -292,13 +292,13 @@ namespace Xploit.GameUI.Editor
                 {
                     EditorGUILayout.TextField("Bridge Dropped", view.BridgeDroppedCount.ToString());
                 }
-                if (view.TryGetFrameStats(out var style, out var layout, out var paint, out var raster,
-                        out var published, out var skipped, out var damage))
+                if (view.TryGetFrameStats(out Native.FrameStats stats))
                 {
-                    EditorGUILayout.TextField("Frames", $"{published} drawn, {skipped} skipped");
+                    EditorGUILayout.TextField("Frames", $"{stats.FramesPublished} drawn, {stats.FramesSkipped} skipped");
                     EditorGUILayout.TextField("Last frame",
-                        $"style {style:0.00} ms, layout {layout:0.00} ms, record {paint:0.00} ms");
-                    EditorGUILayout.TextField("Redrawn", $"{damage.width}x{damage.height} at {damage.x},{damage.y}");
+                        $"style {stats.StyleMs:0.00} ms, layout {stats.LayoutMs:0.00} ms, record {stats.PaintMs:0.00} ms");
+                    EditorGUILayout.TextField("Redrawn",
+                        $"{stats.DamagePixels} pixels within {stats.DamageWidth}x{stats.DamageHeight} at {stats.DamageX},{stats.DamageY}");
                 }
             }
             PageTexturesGui.DrawStates(view);

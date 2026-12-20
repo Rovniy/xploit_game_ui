@@ -269,11 +269,13 @@ typedef struct xgu_frame_stats {
     double layout_ms;
     double paint_ms;  /* recording the display list */
     double raster_ms; /* software provider only; the GPU path is asynchronous */
-    /* The region the last frame actually redrew, in device pixels. */
+    /* The rectangle around all that the last frame redrew, in device pixels, and how
+       many pixels that were: changes that are far apart are redrawn on their own. */
     int32_t damage_x;
     int32_t damage_y;
     int32_t damage_width;
     int32_t damage_height;
+    uint64_t damage_pixels;
 } xgu_frame_stats;
 
 XGU_API bool xgu_view_get_stats(xgu_view_id view, xgu_frame_stats* out_stats);

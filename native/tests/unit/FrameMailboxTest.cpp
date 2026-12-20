@@ -1,4 +1,4 @@
-// The texture is only redrawn inside a frame's dirty rect, so a frame that is
+// The texture is only redrawn inside a frame's damage, so a frame that is
 // replaced before the submission thread takes it must not lose its damage.
 
 #include "render/FrameMailbox.h"
@@ -15,7 +15,7 @@ xgu::render::DisplayList makeFrame(SkIRect dirty, SkISize size = SkISize::Make(2
     xgu::render::DisplayList frame;
     frame.picture = recorder.finishRecordingAsPicture();
     frame.sizePx = size;
-    frame.dirtyPx = dirty;
+    frame.damage = dirty;
     return frame;
 }
 
@@ -25,7 +25,17 @@ TEST(FrameMailboxTest, AReplacedFrameKeepsItsDamage) {
     mailbox.publish(makeFrame(SkIRect::MakeXYWH(100, 60, 10, 10)));
     std::optional<xgu::render::DisplayList> frame = mailbox.take();
     ASSERT_TRUE(frame);
-    EXPECT_EQ(frame->dirtyPx, SkIRect::MakeLTRB(0, 0, 110, 70));
+    EXPECT_EQ(frame->damage.bounds(), SkIRect::MakeLTRB(0, 0, 110, 70));
+}
+
+TEST(FrameMailboxTest, DamageThatIsFarApartStaysApart) {
+    xgu::render::FrameMailbox mailbox;
+    const SkISize size = SkISize::Make(1000, 1000);
+    mailbox.publish(makeFrame(SkIRect::MakeXYWH(0, 0, 50, 50), size));
+    mailbox.publish(makeFrame(SkIRect::MakeXYWH(900, 900, 10, 10), size));
+    std::optional<xgu::render::DisplayList> frame = mailbox.take();
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->damage.area(), 50 * 50 + 10 * 10);
 }
 
 TEST(FrameMailboxTest, AReplacedFullFrameStaysFull) {
@@ -34,7 +44,7 @@ TEST(FrameMailboxTest, AReplacedFullFrameStaysFull) {
     mailbox.publish(makeFrame(SkIRect::MakeXYWH(10, 10, 5, 5)));
     std::optional<xgu::render::DisplayList> frame = mailbox.take();
     ASSERT_TRUE(frame);
-    EXPECT_TRUE(frame->dirtyPx.isEmpty());
+    EXPECT_TRUE(frame->damage.isEmpty());
 }
 
 TEST(FrameMailboxTest, AResizeBetweenFramesRedrawsEverything) {
@@ -43,7 +53,7 @@ TEST(FrameMailboxTest, AResizeBetweenFramesRedrawsEverything) {
     mailbox.publish(makeFrame(SkIRect::MakeXYWH(10, 10, 5, 5), SkISize::Make(200, 100)));
     std::optional<xgu::render::DisplayList> frame = mailbox.take();
     ASSERT_TRUE(frame);
-    EXPECT_TRUE(frame->dirtyPx.isEmpty());
+    EXPECT_TRUE(frame->damage.isEmpty());
 }
 
 TEST(FrameMailboxTest, ATakenFrameIsNotMergedIntoTheNext) {
@@ -53,7 +63,7 @@ TEST(FrameMailboxTest, ATakenFrameIsNotMergedIntoTheNext) {
     mailbox.publish(makeFrame(SkIRect::MakeXYWH(100, 60, 10, 10)));
     std::optional<xgu::render::DisplayList> frame = mailbox.take();
     ASSERT_TRUE(frame);
-    EXPECT_EQ(frame->dirtyPx, SkIRect::MakeXYWH(100, 60, 10, 10));
+    EXPECT_EQ(frame->damage.bounds(), SkIRect::MakeXYWH(100, 60, 10, 10));
 }
 
 TEST(FrameMailboxTest, ABackdropIsPaintedAsAWhole) {
@@ -64,7 +74,7 @@ TEST(FrameMailboxTest, ABackdropIsPaintedAsAWhole) {
     frame.backdrops = {SkIRect::MakeXYWH(30, 25, 10, 20), SkIRect::MakeXYWH(20, 5, 10, 25),
                        SkIRect::MakeXYWH(100, 0, 10, 10)};
     mailbox.publish(frame);
-    EXPECT_EQ(mailbox.take()->dirtyPx, SkIRect::MakeLTRB(0, 0, 50, 45));
+    EXPECT_EQ(mailbox.take()->damage.bounds(), SkIRect::MakeLTRB(0, 0, 50, 45));
 }
 
 // A frame with a texture of the host is painted again when the texture changes.
@@ -93,17 +103,17 @@ TEST_F(FrameMailboxRefreshTest, APaintedFrameComesBackForTheTextureAlone) {
     std::optional<xgu::render::DisplayList> frame = mailbox_.take();
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->picture.get(), picture);
-    EXPECT_EQ(frame->dirtyPx, SkIRect::MakeXYWH(20, 30, 40, 50));
+    EXPECT_EQ(frame->damage.bounds(), SkIRect::MakeXYWH(20, 30, 40, 50));
     EXPECT_TRUE(mailbox_.refresh(*shown_)) << "and as often as it changes";
 }
 
 TEST_F(FrameMailboxRefreshTest, AWaitingFrameGrowsByTheTexture) {
     mailbox_.publish(frameWithTexture(SkIRect::MakeXYWH(0, 0, 10, 10)));
     ASSERT_TRUE(mailbox_.refresh(*shown_));
-    EXPECT_EQ(mailbox_.take()->dirtyPx, SkIRect::MakeLTRB(0, 0, 60, 80));
+    EXPECT_EQ(mailbox_.take()->damage.bounds(), SkIRect::MakeLTRB(0, 0, 60, 80));
     mailbox_.publish(frameWithTexture(SkIRect::MakeEmpty()));
     ASSERT_TRUE(mailbox_.refresh(*shown_));
-    EXPECT_TRUE(mailbox_.take()->dirtyPx.isEmpty()) << "the whole frame stays the whole frame";
+    EXPECT_TRUE(mailbox_.take()->damage.isEmpty()) << "the whole frame stays the whole frame";
 }
 
 TEST_F(FrameMailboxRefreshTest, AFrameWithoutTheTextureEndsIt) {

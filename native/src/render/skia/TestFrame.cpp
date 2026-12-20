@@ -214,7 +214,7 @@ DisplayList recordTestFrame(int widthPx, int heightPx, float dpr, uint64_t frame
     }
 
     out.picture = recorder.finishRecordingAsPicture();
-    out.dirtyPx = SkIRect::MakeWH(widthPx, heightPx);
+    out.damage = SkIRect::MakeWH(widthPx, heightPx);
     out.sizePx = SkISize::Make(widthPx, heightPx);
     out.devicePixelRatio = dpr;
     out.frameId = frameId;

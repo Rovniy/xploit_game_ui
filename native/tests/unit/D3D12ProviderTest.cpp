@@ -339,6 +339,32 @@ TEST_P(D3D12ProviderTest, EveryFrameLeavesTheWholePageInTheTexture) {
     }
 }
 
+TEST_P(D3D12ProviderTest, ChangesFarApartArePaintedAndCopiedOnTheirOwn) {
+    ASSERT_EQ(xgu_view_resize(view_, 600, 400, 1.0f), XGU_OK);
+    ASSERT_EQ(xgu_view_load_html(view_,
+                                 "<style>html,body{margin:0;height:100%;background:#00ff00}"
+                                 "div{position:absolute;width:20px;height:20px;background:#ff0000}</style>"
+                                 "<div></div><div style='right:0;top:30px'></div><div style='left:200px;bottom:0'></div>",
+                                 nullptr),
+              XGU_OK);
+    frame();
+    for (const char* colour : {"#0000ff", "#ffffff", "#ff0000"}) {
+        const std::string script = std::string("document.querySelectorAll('div').forEach(box => "
+                                               "{ box.style.backgroundColor = '") + colour + "'; })";
+        ASSERT_EQ(xgu_view_execute_js(view_, script.c_str(), nullptr), XGU_OK);
+        frame();
+        xgu_frame_stats stats{};
+        stats.struct_size = sizeof(stats);
+        ASSERT_TRUE(xgu_view_get_stats(view_, &stats));
+        EXPECT_EQ(stats.damage_width, 600);
+        EXPECT_LE(stats.damage_pixels, 3u * 22 * 22);
+        const std::vector<uint8_t> parts = read();
+        ASSERT_EQ(xgu_view_repaint(view_), XGU_OK);
+        frame();
+        EXPECT_EQ(parts, read()) << colour;
+    }
+}
+
 TEST_P(D3D12ProviderTest, ResizeGivesANewTexture) {
     const std::vector<uint8_t> before = read();
     ASSERT_EQ(xgu_view_resize(view_, kWidth * 2, kHeight + 10, 1.0f), XGU_OK);

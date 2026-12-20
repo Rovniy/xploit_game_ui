@@ -102,8 +102,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Resource> createTexture(uint32_t width, uint32_t height, DXGI_FORMAT format,
                                                          D3D12_RESOURCE_FLAGS flags, const wchar_t* name,
                                                          uint16_t mipLevels = 1) const;
-    // Copies `area`, in the rows of the texture, to the texture of the host.
-    bool copyToShared(const D3D12ViewSurface& surface, const D3D12_BOX& area);
+    // Copies what was painted to the texture of the host.
+    bool copyToShared(const D3D12ViewSurface& surface, const DamageRegion& painted);
     void waitForCopies();
 
     D3D12GrContext& context_;

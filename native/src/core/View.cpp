@@ -432,18 +432,20 @@ bool View::updateAndPaint() {
         return false;
     }
     painted_ = laidOut_;
-    if (frame.dirtyPx.isEmpty()) {
-        // What changed does not show. An empty rectangle in the mailbox would
-        // mean the opposite, the whole surface.
+    if (frame.damage.isEmpty()) {
+        // What changed does not show. In the mailbox no damage would mean the
+        // opposite, the whole surface.
         document_->clearDirtyFlag();
         ++stats_.skipped;
         return false;
     }
     ++stats_.published;
-    stats_.damageX = frame.dirtyPx.left();
-    stats_.damageY = frame.dirtyPx.top();
-    stats_.damageWidth = frame.dirtyPx.width();
-    stats_.damageHeight = frame.dirtyPx.height();
+    const SkIRect damage = frame.damage.bounds();
+    stats_.damageX = damage.left();
+    stats_.damageY = damage.top();
+    stats_.damageWidth = damage.width();
+    stats_.damageHeight = damage.height();
+    stats_.damagePixels = static_cast<uint64_t>(frame.damage.area());
     document_->clearDirtyFlag();
     mailbox_.publish(std::move(frame));
     if (state() == ViewState::JsReady) {

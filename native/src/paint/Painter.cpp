@@ -11,6 +11,7 @@
 #include "paint/BoxGeometry.h"
 #include "paint/ImageCache.h"
 
+#include <include/core/SkBBHFactory.h>
 #include <include/core/SkBlurTypes.h>
 #include <include/core/SkCanvas.h>
 #include <include/core/SkColor.h>
@@ -322,8 +323,11 @@ render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_
     hostImages_.clear();
     backdrops_.clear();
 
+    // The picture is replayed for each part of the damage, and the index lets a replay
+    // skip what is outside of it.
+    SkRTreeFactory index;
     SkPictureRecorder recorder;
-    SkCanvas* canvas = recorder.beginRecording(SkRect::MakeIWH(widthPx, heightPx));
+    SkCanvas* canvas = recorder.beginRecording(SkRect::MakeIWH(widthPx, heightPx), &index);
     canvas->clear(SK_ColorTRANSPARENT);
     canvas->scale(dpr, dpr); // the tree below is in CSS pixels
     paintInto(*canvas);
@@ -333,14 +337,16 @@ render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_
     backdrops_.clear();
     const SkIRect whole = SkIRect::MakeWH(widthPx, heightPx);
     if (damageEverything_) {
-        list.dirtyPx = whole;
-    } else if (!damage_.isEmpty()) {
-        // One pixel of slack absorbs the rounding of anti-aliased edges.
-        damage_.outset(1, 1);
-        if (!damage_.intersect(whole)) {
-            damage_ = SkIRect::MakeEmpty();
+        list.damage = whole;
+    } else {
+        render::DamageRegion visible;
+        for (SkIRect rect : damage_.rects()) {
+            rect.outset(1, 1); // absorbs the rounding of anti-aliased edges
+            if (rect.intersect(whole)) {
+                visible.add(rect);
+            }
         }
-        list.dirtyPx = list.withBackdrops(damage_);
+        list.damage = list.withBackdrops(std::move(visible));
     }
     list.sizePx = SkISize::Make(widthPx, heightPx);
     list.devicePixelRatio = dpr;
@@ -733,9 +739,9 @@ bool Painter::trackDamage(SkCanvas& canvas, LayoutBox& box, bool repaint) {
     if (!damageEverything_ && (repaint || moved)) {
         if (box.hasPaintedBefore()) {
             // Both where it was and where it is now have to be redrawn.
-            damage_.join(toDevice(box.lastPaintedBounds()));
+            damage_.add(toDevice(box.lastPaintedBounds()));
         }
-        damage_.join(device);
+        damage_.add(device);
     }
     box.markPainted(position, fromDevice(device));
     return !device.isEmpty();

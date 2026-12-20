@@ -52,7 +52,7 @@ TEST(TestFrame, RecordsValidPicture) {
     EXPECT_EQ(frame.sizePx.width(), 320);
     EXPECT_EQ(frame.sizePx.height(), 200);
     EXPECT_EQ(frame.frameId, 7u);
-    EXPECT_EQ(frame.dirtyPx, SkIRect::MakeWH(320, 200));
+    EXPECT_EQ(frame.damage.bounds(), SkIRect::MakeWH(320, 200));
 }
 
 TEST(TestFrame, RejectsEmptySize) {

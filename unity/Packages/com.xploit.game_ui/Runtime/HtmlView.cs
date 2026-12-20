@@ -1651,7 +1651,9 @@ namespace Xploit.GameUI
 
         /// <summary>
         /// What the view's last frame cost, and how many frames it has produced.
-        /// An idle document produces none at all.
+        /// An idle document produces none at all. <paramref name="damage"/> is the
+        /// rectangle around everything that frame redrew. Changes that are far apart
+        /// are redrawn on their own, without what lies between them.
         /// </summary>
         public bool TryGetFrameStats(out double styleMs, out double layoutMs, out double paintMs, out double rasterMs,
             out ulong published, out ulong skipped, out RectInt damage)
@@ -1659,15 +1661,7 @@ namespace Xploit.GameUI
             styleMs = layoutMs = paintMs = rasterMs = 0;
             published = skipped = 0;
             damage = default;
-            if (!IsCreated)
-            {
-                return false;
-            }
-            var stats = new Native.FrameStats
-            {
-                StructSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Native.FrameStats>(),
-            };
-            if (!Native.xgu_view_get_stats(m_handle, ref stats))
+            if (!TryGetFrameStats(out var stats))
             {
                 return false;
             }
@@ -1679,6 +1673,15 @@ namespace Xploit.GameUI
             skipped = stats.FramesSkipped;
             damage = new RectInt(stats.DamageX, stats.DamageY, stats.DamageWidth, stats.DamageHeight);
             return true;
+        }
+
+        internal bool TryGetFrameStats(out Native.FrameStats stats)
+        {
+            stats = new Native.FrameStats
+            {
+                StructSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Native.FrameStats>(),
+            };
+            return IsCreated && Native.xgu_view_get_stats(m_handle, ref stats);
         }
 
         /// <summary>Messages dropped because a bridge queue filled up.</summary>

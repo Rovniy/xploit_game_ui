@@ -359,6 +359,7 @@ namespace Xploit.GameUI
             public int DamageY;
             public int DamageWidth;
             public int DamageHeight;
+            public ulong DamagePixels; // stays 0 with an older DLL
         }
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

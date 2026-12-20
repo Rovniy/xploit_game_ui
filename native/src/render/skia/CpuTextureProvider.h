@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/interfaces/ITextureProvider.h"
+#include "render/DamageRegion.h"
 
 #include <include/core/SkRect.h>
 #include <include/core/SkSurface.h>
@@ -16,7 +17,7 @@ struct CpuViewSurface final : ViewSurface {
     sk_sp<SkSurface> raster;
     // Where each buffer is behind `raster`, in its (bottom-up) coordinates. The
     // two take turns, so either one has missed more than the latest frame.
-    SkIRect stale[2] = {SkIRect::MakeEmpty(), SkIRect::MakeEmpty()};
+    DamageRegion stale[2];
 
     // --- both sides, under View::pixelsMutex() ---
     using Pixels = std::shared_ptr<std::vector<uint8_t>>;

@@ -68,7 +68,7 @@ The DOM, the CSS cascade and the paint order are ours, about 30k lines of C++20,
 so that every piece stays replaceable and every millisecond stays accountable.
 It runs in-process, on Unity's own D3D12 device, with no copy between Skia and
 the texture your `RawImage` samples (in a project with the Linear colour space,
-one GPU copy of the rectangle that changed).
+one GPU copy of what changed).
 
 No Gameface, no Ultralight, no Vuplex, no commercial WebView SDK. Apache-2.0,
 and every dependency is permissively licensed — see
@@ -78,7 +78,8 @@ and every dependency is permissively licensed — see
 
 A UI that is just sitting there should not burn a frame budget. The runtime
 produces a frame only when something actually changed, and redraws only the
-rectangle that changed — computed from where each box landed last frame.
+places that changed — computed from where each box landed last frame. Two small
+changes in opposite corners cost two small redraws, not the whole screen.
 
 Measured with `xgu_cli bench` on a 1280×720 view and the software rasteriser, so
 the numbers are a floor rather than a best case. Style, layout, painting and
@@ -241,7 +242,7 @@ $bin = ".\native\out\x64-windows-release\bin"
 ctest --preset x64-windows-release --output-on-failure
 ```
 
-817 native tests, including golden image comparisons. Set `XGU_UPDATE_GOLDEN=1`
+907 native tests, including golden image comparisons. Set `XGU_UPDATE_GOLDEN=1`
 to regenerate the reference images; on a mismatch a test writes
 `<name>.actual.png` and `<name>.diff.png` beside the reference.
 

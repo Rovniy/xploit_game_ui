@@ -262,8 +262,18 @@ bool apart(SkPMColor a, SkPMColor b, int tolerance) {
     return false;
 }
 
+std::string describe(const render::DamageRegion& damage) {
+    std::ostringstream out;
+    out << "damage ";
+    for (const SkIRect& rect : damage.rects()) {
+        out << rect.x() << ',' << rect.y() << ' ' << rect.width() << 'x' << rect.height() << "; ";
+    }
+    return out.str();
+}
+
 // The first pixel outside `damage` that is not what it was, or an empty string.
-std::string firstMissed(const SkBitmap& before, const SkBitmap& after, const SkIRect& damage, int tolerance = 2) {
+std::string firstMissed(const SkBitmap& before, const SkBitmap& after, const render::DamageRegion& damage,
+                        int tolerance = 2) {
     for (int y = 0; y < kHeight; ++y) {
         for (int x = 0; x < kWidth; ++x) {
             if (apart(*before.getAddr32(x, y), *after.getAddr32(x, y), tolerance) && !damage.contains(x, y)) {
@@ -330,9 +340,8 @@ TEST_P(IncrementalRenderTest, TheDamageCoversEveryPixelThatChanged) {
         SkBitmap after = makeBitmap();
         SkCanvas canvas(after);
         canvas.drawPicture(list.picture);
-        ASSERT_EQ(firstMissed(before, after, list.dirtyPx), "")
-            << "damage " << list.dirtyPx.x() << ',' << list.dirtyPx.y() << ' ' << list.dirtyPx.width() << 'x'
-            << list.dirtyPx.height() << " after\n"
+        ASSERT_EQ(firstMissed(before, after, list.damage), "")
+            << describe(list.damage) << "after\n"
             << history << "from\n"
             << treeBefore << "to\n"
             << describe(page);
@@ -360,18 +369,17 @@ TEST_P(IncrementalRenderTest, TheDamageAloneBringsTheSurfaceUpToDate) {
         const render::DisplayList list =
             painter.paint(kWidth, kHeight, 1.0f, static_cast<uint64_t>(step) + 1, step == 0);
         ASSERT_TRUE(list.picture);
-        if (!list.dirtyPx.isEmpty()) {
+        for (const SkIRect& rect : list.damage.rects()) {
             SkCanvas canvas(surface);
-            canvas.clipIRect(list.dirtyPx);
+            canvas.clipIRect(rect);
             canvas.drawPicture(list.picture);
         }
         SkBitmap whole = makeBitmap();
         SkCanvas canvas(whole);
         canvas.drawPicture(list.picture);
         // A layer of another size rounds a blur differently.
-        ASSERT_EQ(firstMissed(surface, whole, SkIRect::MakeEmpty(), 6), "")
-            << "damage " << list.dirtyPx.x() << ',' << list.dirtyPx.y() << ' ' << list.dirtyPx.width() << 'x'
-            << list.dirtyPx.height() << " after\n"
+        ASSERT_EQ(firstMissed(surface, whole, {}, 6), "")
+            << describe(list.damage) << "after\n"
             << history << describe(page);
         history += std::to_string(step) + ": " + mutate(*page.document, random) + "\n";
     }

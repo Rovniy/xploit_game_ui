@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/HostTexture.h"
+#include "render/DamageRegion.h"
 
 #include <include/core/SkPicture.h>
 #include <include/core/SkRect.h>
@@ -9,6 +10,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace xgu::render {
@@ -23,13 +25,13 @@ struct HostImage {
 // hand across threads because SkPicture is immutable and ref-counted.
 struct DisplayList {
     sk_sp<SkPicture> picture;
-    SkIRect dirtyPx = SkIRect::MakeEmpty(); // device pixels; full viewport in the MVP
+    DamageRegion damage; // what differs from the frame before; empty means everything
     SkISize sizePx = SkISize::MakeEmpty(); // viewport in device pixels
     float devicePixelRatio = 1.0f;
     uint64_t frameId = 0;
     std::vector<HostImage> hostImages;
     // Where an element filters what is behind it, in device pixels. The filter reads
-    // the whole area, so it is either painted as a whole or not at all.
+    // the whole area, so one rectangle of the damage holds all of it or none.
     std::vector<SkIRect> backdrops;
 
     bool valid() const { return picture != nullptr && !sizePx.isEmpty(); }
@@ -42,16 +44,21 @@ struct DisplayList {
         }
         return nullptr;
     }
-    // The region with every backdrop that it touches.
-    SkIRect withBackdrops(SkIRect region) const {
-        for (bool grown = !region.isEmpty(); grown;) {
+    // The region with all of every backdrop that it touches.
+    DamageRegion withBackdrops(DamageRegion region) const {
+        for (bool grown = !backdrops.empty(); grown;) {
             grown = false;
-            for (const SkIRect& area : backdrops) {
-                if (SkIRect::Intersects(region, area) && !region.contains(area)) {
-                    region.join(area);
-                    grown = true;
+            DamageRegion next;
+            for (SkIRect rect : region.rects()) {
+                for (const SkIRect& area : backdrops) {
+                    if (SkIRect::Intersects(rect, area) && !rect.contains(area)) {
+                        rect.join(area);
+                        grown = true;
+                    }
                 }
+                next.add(rect); // which may join two, and cut through another backdrop
             }
+            region = std::move(next);
         }
         return region;
     }

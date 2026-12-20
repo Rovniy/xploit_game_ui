@@ -5,6 +5,7 @@
 #include <atomic>
 #include <mutex>
 #include <optional>
+#include <utility>
 
 namespace xgu::render {
 
@@ -15,14 +16,14 @@ class FrameMailbox {
 public:
     void publish(DisplayList frame) {
         std::lock_guard lock(mutex_);
-        // The texture is updated only inside dirtyPx, so a replaced frame must hand its
-        // damage on; otherwise its region (e.g. a window that just opened) is never drawn.
+        // The texture is updated only inside the damage, so a replaced frame must hand its
+        // own on; otherwise its region (e.g. a window that just opened) is never drawn.
         if (slot_ && slot_->valid() && frame.valid()) {
-            if (slot_->sizePx != frame.sizePx || slot_->dirtyPx.isEmpty() || frame.dirtyPx.isEmpty()) {
-                frame.dirtyPx = SkIRect::MakeEmpty(); // empty == full viewport
+            if (slot_->sizePx != frame.sizePx || slot_->damage.isEmpty() || frame.damage.isEmpty()) {
+                frame.damage = {}; // everything
             } else {
-                frame.dirtyPx.join(slot_->dirtyPx);
-                frame.dirtyPx = frame.withBackdrops(frame.dirtyPx);
+                frame.damage.add(slot_->damage);
+                frame.damage = frame.withBackdrops(std::move(frame.damage));
             }
         }
         // Kept only when it may have to be painted again without the runtime thread.
@@ -40,15 +41,15 @@ public:
             return false;
         }
         if (slot_) {
-            // Not painted yet, so it is the same frame; an empty rectangle is all of it.
-            if (!slot_->dirtyPx.isEmpty()) {
-                slot_->dirtyPx.join(shown->boundsPx);
-                slot_->dirtyPx = slot_->withBackdrops(slot_->dirtyPx);
+            // Not painted yet, so it is the same frame; no damage is all of it.
+            if (!slot_->damage.isEmpty()) {
+                slot_->damage.add(shown->boundsPx);
+                slot_->damage = slot_->withBackdrops(std::move(slot_->damage));
             }
             return true;
         }
         slot_ = last_;
-        slot_->dirtyPx = slot_->withBackdrops(shown->boundsPx);
+        slot_->damage = slot_->withBackdrops(shown->boundsPx);
         pending_.store(true, std::memory_order_release);
         return true;
     }

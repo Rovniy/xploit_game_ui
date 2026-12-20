@@ -285,6 +285,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/ScrollTest.cpp
         tests/unit/GradientTest.cpp
         tests/unit/EffectsTest.cpp
+        tests/unit/DamageRegionTest.cpp
         tests/unit/AnimationTest.cpp
         tests/unit/DamageTest.cpp
         tests/unit/IncrementalRenderTest.cpp

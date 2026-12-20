@@ -190,11 +190,13 @@ public:
         double layoutMs = 0.0;
         double paintMs = 0.0;
         double rasterMs = 0.0;
-        // The region the last published frame redrew, in device pixels.
+        // The rectangle around everything that the last published frame redrew, in
+        // device pixels, and how many pixels that were.
         int32_t damageX = 0;
         int32_t damageY = 0;
         int32_t damageWidth = 0;
         int32_t damageHeight = 0;
+        uint64_t damagePixels = 0;
     };
     const FrameStats& frameStats() const { return stats_; }
     void recordRasterMs(double milliseconds) { stats_.rasterMs = milliseconds; }

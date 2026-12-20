@@ -112,8 +112,7 @@ private:
 
     dom::Document& document_;
     layout::LayoutEngine& layout_;
-    // Union of what changed this frame, in device pixels.
-    SkIRect damage_ = SkIRect::MakeEmpty();
+    render::DamageRegion damage_; // what changed this frame
     std::vector<render::HostImage> hostImages_; // of this frame
     std::vector<SkIRect> backdrops_;            // of this frame, see DisplayList
     // The filters around what is being painted, the outermost first.

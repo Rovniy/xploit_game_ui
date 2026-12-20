@@ -7,7 +7,7 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
-Filters, masks and clip paths.
+Filters, masks and clip paths, and less to redraw when several places change at once.
 
 ### Added
 
@@ -27,6 +27,12 @@ Filters, masks and clip paths.
 
 - A transition between zero and a length in another unit (`0` to `50%`) moves. It switched
   half way.
+- Places that change in the same frame and are far apart are redrawn on their own. It was the
+  rectangle around them all, so a cooldown in one corner and a counter in the other redrew
+  the whole screen.
+- The rectangle that `TryGetFrameStats` and `xgu_view_get_stats` report is the one around
+  everything that was redrawn. How many pixels that were is in the inspector and in the new
+  `damage_pixels` of `xgu_frame_stats`.
 
 ### Fixed
 

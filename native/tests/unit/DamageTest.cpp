@@ -9,6 +9,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -139,6 +141,58 @@ TEST_F(DamageTest, OnlyTheChangedBoxIsRedrawn) {
     EXPECT_GE(after.damage_y, 140);
     EXPECT_LE(after.damage_width, 40);
     EXPECT_LE(after.damage_height, 40);
+}
+
+TEST_F(DamageTest, WhatLiesBetweenTwoChangesIsLeftAlone) {
+    load(R"html(
+      <div id="a" style="position:absolute;left:0;top:0;width:10px;height:10px;background:#ff0000"></div>
+      <div style="position:absolute;left:20px;top:20px;width:160px;height:160px;background:#00ff00"></div>
+      <div id="b" style="position:absolute;left:190px;top:190px;width:10px;height:10px;background:#ff0000"></div>)html");
+
+    xgu_tick(0.0);
+    pixels();
+    const auto at = [](const std::vector<uint8_t>& image, size_t x, size_t y) {
+        const uint8_t* pixel = &image[((199 - y) * 200 + x) * 4];
+        return std::array<int, 3>{pixel[0], pixel[1], pixel[2]};
+    };
+    // No full repaint in between: the software provider fills two buffers in turn, and
+    // each has to catch up on what the other one got.
+    std::array<int, 3> a{255, 0, 0};
+    std::array<int, 3> b = a;
+    const auto recolour = [this](const char* id, const std::array<int, 3>& colour) {
+        run(std::string("document.getElementById('") + id + "').style.backgroundColor = 'rgb(" +
+            std::to_string(colour[0]) + "," + std::to_string(colour[1]) + "," + std::to_string(colour[2]) + ")'");
+    };
+    for (int i = 0; i < 9; ++i) {
+        if (i % 3 != 1) {
+            recolour("a", a = {0, 20 * i, 255});
+        }
+        if (i % 3 != 2) {
+            recolour("b", b = {20 * i, 255, 255});
+        }
+        xgu_tick(1.0 + i);
+        const xgu_frame_stats after = stats();
+        EXPECT_EQ(after.damage_width, i % 3 == 0 ? 200 : 11) << i;
+        EXPECT_LE(after.damage_pixels, 2u * 11 * 11) << i;
+        const std::vector<uint8_t> shown = pixels();
+        ASSERT_EQ(shown.size(), size_t{200 * 200 * 4});
+        EXPECT_EQ(at(shown, 5, 5), a) << i;
+        EXPECT_EQ(at(shown, 195, 195), b) << i;
+        EXPECT_EQ(at(shown, 100, 100), (std::array<int, 3>{0, 255, 0})) << i;
+    }
+}
+
+TEST_F(DamageTest, AHostThatDoesNotKnowTheNewestNumbersStillGetsItsOwn) {
+    load("<div style='width:50px;height:50px;background:#ff0000'></div>");
+    xgu_tick(0.0);
+    xgu_frame_stats old{};
+    old.struct_size = offsetof(xgu_frame_stats, damage_pixels);
+    old.damage_pixels = 12345;
+    ASSERT_TRUE(xgu_view_get_stats(view_, &old));
+    EXPECT_EQ(old.damage_width, 200);
+    EXPECT_EQ(old.damage_pixels, 12345u) << "beyond the end of its struct";
+    old.struct_size = offsetof(xgu_frame_stats, damage_height);
+    EXPECT_FALSE(xgu_view_get_stats(view_, &old));
 }
 
 TEST_F(DamageTest, AMovedBoxDamagesBothPlaces) {

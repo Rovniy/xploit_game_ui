@@ -415,7 +415,7 @@ XGU_API uint64_t xgu_view_bridge_dropped(xgu_view_id view) {
 }
 
 XGU_API bool xgu_view_get_stats(xgu_view_id view, xgu_frame_stats* out_stats) {
-    if (!Runtime::instance().initialized() || !out_stats || out_stats->struct_size < sizeof(xgu_frame_stats)) {
+    if (!Runtime::instance().initialized() || !out_stats || !hasField(out_stats, &xgu_frame_stats::damage_height)) {
         return false;
     }
     View* resolved = Runtime::instance().views().resolve(static_cast<ViewId>(view));
@@ -433,6 +433,9 @@ XGU_API bool xgu_view_get_stats(xgu_view_id view, xgu_frame_stats* out_stats) {
     out_stats->damage_y = stats.damageY;
     out_stats->damage_width = stats.damageWidth;
     out_stats->damage_height = stats.damageHeight;
+    if (hasField(out_stats, &xgu_frame_stats::damage_pixels)) {
+        out_stats->damage_pixels = stats.damagePixels;
+    }
     return true;
 }
 
