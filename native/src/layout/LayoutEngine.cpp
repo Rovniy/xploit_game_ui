@@ -150,12 +150,12 @@ LayoutEngine& engineOf(const LayoutBox& box) {
 // another height is on that line.
 float baselineAt(LayoutBox& box, float width) {
     text::InlineContent& content = *box.inlineContent();
-    if (const std::optional<float> known = content.knownBaseline(width)) {
-        return *known;
+    if (const std::optional<text::InlineContent::Baselines> known = content.knownBaselines(width)) {
+        return known->first;
     }
     engineOf(box).noteMeasured(box);
     measureAtomicInlines(box, width);
-    return content.baselineAt(width);
+    return content.baselinesAt(width).first;
 }
 
 // Where the text of a box sits, from the top of its border box: the first line
@@ -963,17 +963,19 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
 Rect LayoutEngine::snap(float x, float y, float width, float height, bool isText) const {
     // Both edges are rounded, not the size, so neighbours that touch keep
     // touching. Text is only ever given more room: losing a fraction of a pixel
-    // would wrap its last word.
+    // would wrap its last word. From top to bottom it stays where it is: the
+    // lines add up from there, and Skia puts each baseline on a whole pixel.
     const float scale = devicePixelRatio_;
     constexpr float kSlack = 1.0e-3f;
     const auto nearest = [scale](float value) { return std::floor(value * scale + 0.5f + kSlack) / scale; };
     const auto down = [scale](float value) { return std::floor(value * scale + kSlack) / scale; };
     const auto up = [scale](float value) { return std::ceil(value * scale - kSlack) / scale; };
-    const float left = isText ? down(x) : nearest(x);
-    const float top = isText ? down(y) : nearest(y);
-    const float right = isText ? up(x + width) : nearest(x + width);
-    const float bottom = isText ? up(y + height) : nearest(y + height);
-    return Rect{left, top, right - left, bottom - top};
+    if (isText) {
+        return Rect{down(x), y, up(x + width) - down(x), height};
+    }
+    const float left = nearest(x);
+    const float top = nearest(y);
+    return Rect{left, top, nearest(x + width) - left, nearest(y + height) - top};
 }
 
 LayoutEngine::Offset LayoutEngine::automaticMargins(const LayoutBox& box) const {
@@ -1064,8 +1066,10 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
     const ComputedStyle* style = box.isAnonymous() ? nullptr : box.style();
     if (style && style->clipsOverflow()) {
         const Rect padding = box.paddingBox();
-        float right = content.right() - padding.x;
-        float bottom = content.bottom() - padding.y;
+        // Text that ends between two pixels does not make the box scroll.
+        const Rect reach = snapToPixels(content);
+        float right = reach.right() - padding.x;
+        float bottom = reach.bottom() - padding.y;
         if (box.element()->isTextControl() && !content.isEmpty()) {
             right += box.paddingEdge(css::kRight) + 1.0f; // room for the caret after the last letter
             bottom += box.paddingEdge(css::kBottom);

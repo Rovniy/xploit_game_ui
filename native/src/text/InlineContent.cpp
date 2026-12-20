@@ -8,9 +8,14 @@
 #include <include/core/SkCanvas.h>
 #include <include/core/SkFontStyle.h>
 #include <include/core/SkPaint.h>
+#include <include/core/SkFontMetrics.h>
+#include <include/core/SkTypeface.h>
 #include <modules/skparagraph/include/ParagraphBuilder.h>
 #include <modules/skparagraph/include/ParagraphStyle.h>
 #include <modules/skparagraph/include/TextStyle.h>
+// Not part of the public interface: the only way to move a line.
+#include <modules/skparagraph/src/ParagraphImpl.h>
+#include <modules/skparagraph/src/TextLine.h>
 
 #include <algorithm>
 #include <cmath>
@@ -36,13 +41,7 @@ SkFontStyle toSkFontStyle(const css::StyleValues& style) {
     return SkFontStyle(style.fontWeight, SkFontStyle::kNormal_Width, slant);
 }
 
-TextStyle toTextStyle(const css::StyleValues& style) {
-    TextStyle textStyle;
-    textStyle.setColor(toSkColor(style.color));
-    textStyle.setFontSize(style.fontSize);
-    textStyle.setFontStyle(toSkFontStyle(style));
-    textStyle.setLetterSpacing(style.letterSpacing);
-
+std::vector<SkString> toFontFamilies(const css::StyleValues& style) {
     std::vector<SkString> families;
     for (const std::string& family : style.fontFamily) {
         families.emplace_back(family.c_str());
@@ -50,13 +49,17 @@ TextStyle toTextStyle(const css::StyleValues& style) {
     if (families.empty()) {
         families.emplace_back(FontManager::instance().defaultFamily().c_str());
     }
-    textStyle.setFontFamilies(families);
+    return families;
+}
 
-    if (style.lineHeight >= 0.0f && style.fontSize > 0.0f) {
-        // Zero would mean the font's own height to skparagraph.
-        textStyle.setHeight(std::max(style.lineHeight / style.fontSize, 0.001f));
-        textStyle.setHeightOverride(true);
-    }
+// Without the line height, which placeLines() takes care of.
+TextStyle toTextStyle(const css::StyleValues& style) {
+    TextStyle textStyle;
+    textStyle.setColor(toSkColor(style.color));
+    textStyle.setFontSize(style.fontSize);
+    textStyle.setFontStyle(toSkFontStyle(style));
+    textStyle.setLetterSpacing(style.letterSpacing);
+    textStyle.setFontFamilies(toFontFamilies(style));
     if (style.textDecorationLine != css::kDecorationNone) {
         int decoration = TextDecoration::kNoDecoration;
         if (style.textDecorationLine & css::kDecorationUnderline) decoration |= TextDecoration::kUnderline;
@@ -124,6 +127,11 @@ PlaceholderAlignment toPlaceholderAlignment(css::VerticalAlign align) {
     }
     return PlaceholderAlignment::kBaseline;
 }
+
+// What stands in the text of a paragraph for a placeholder: U+FFFC in UTF-8.
+constexpr size_t kPlaceholderBytes = 3;
+
+ParagraphImpl& implementationOf(Paragraph& paragraph) { return static_cast<ParagraphImpl&>(paragraph); }
 
 size_t utf16Units(std::string_view utf8) {
     size_t units = 0;
@@ -448,6 +456,7 @@ void InlineContent::invalidate() {
     naturalWidth_ = -1.0f;
     minContentWidth_ = -1.0f;
     baselineWidth_ = -1.0f;
+    lines_.clear();
     dirty_ = true;
 }
 
@@ -478,8 +487,10 @@ void InlineContent::ensureParagraph() {
     }
 
     size_t position = 0;
+    size_t byte = 0;
     for (Item& item : items_) {
         item.paragraphStart = position;
+        item.byteStart = byte;
         if (item.placeholder >= 0) {
             const InlinePlaceholder& placeholder = placeholders_[static_cast<size_t>(item.placeholder)];
             builder->addPlaceholder(PlaceholderStyle(placeholder.width, placeholder.height,
@@ -494,6 +505,8 @@ void InlineContent::ensureParagraph() {
             item.paragraphLength = utf16Units(piece);
         }
         position += item.paragraphLength;
+        byte += item.placeholder >= 0 ? kPlaceholderBytes : item.length;
+        item.byteEnd = byte;
     }
 
     paragraph_ = builder->Build();
@@ -502,6 +515,194 @@ void InlineContent::ensureParagraph() {
     laidOutWidth_ = -1.0f;
     naturalWidth_ = -1.0f;
     baselineWidth_ = -1.0f;
+    lines_.clear();
+    fontBoxes_.clear();
+    reshapedLines_ = true;
+}
+
+// --- lines --------------------------------------------------------------------
+
+InlineContent::FontBox InlineContent::measureFont(const SkFont& font) {
+    SkFontMetrics metrics;
+    font.getMetrics(&metrics);
+    FontBox box;
+    box.ascent = std::round(-metrics.fAscent);
+    box.descent = std::round(metrics.fDescent);
+    box.lineGap = std::round(std::max(0.0f, metrics.fLeading));
+    box.xHeight = metrics.fXHeight;
+    box.face = font.getTypeface() ? font.getTypeface()->uniqueID() : 0;
+    return box;
+}
+
+const InlineContent::FontBox& InlineContent::fontBox(const RefPtr<css::ComputedStyle>& style) {
+    for (const auto& known : fontBoxes_) {
+        if (known.first == style) {
+            return known.second;
+        }
+    }
+    const std::vector<sk_sp<SkTypeface>> faces =
+        FontManager::instance().fontCollection()->findTypefaces(toFontFamilies(*style), toSkFontStyle(*style));
+    fontBoxes_.emplace_back(style, measureFont(SkFont(faces.empty() ? nullptr : faces.front(), style->fontSize)));
+    return fontBoxes_.back().second;
+}
+
+// Half of the room a line height leaves goes above the text and half below, and
+// when it is less than the text needs, half of that is taken from either side.
+InlineContent::Extent InlineContent::extentOf(const FontBox& font, float lineHeight) {
+    const float height = lineHeight >= 0.0f ? lineHeight : font.ascent + font.descent + font.lineGap;
+    const float above = font.ascent + std::floor((height - font.ascent - font.descent) / 2.0f);
+    return Extent{above, height - above};
+}
+
+InlineContent::Extent InlineContent::extentOf(const RefPtr<css::ComputedStyle>& style) {
+    return extentOf(fontBox(style), style->lineHeight);
+}
+
+// With `line-height: normal` a line also makes room for the fonts that had to
+// help out. A given line height is the same whatever the font.
+void InlineContent::findFallbacks() {
+    fallbacks_.clear();
+    for (const Run& run : implementationOf(*paragraph_).runs()) {
+        const TextRange range = run.textRange();
+        if (run.isPlaceholder() || !run.font().getTypeface()) {
+            continue;
+        }
+        const uint32_t face = run.font().getTypeface()->uniqueID();
+        auto item = std::partition_point(items_.begin(), items_.end(),
+                                         [&range](const Item& candidate) { return candidate.byteEnd <= range.start; });
+        for (; item != items_.end() && item->byteStart < range.end; ++item) {
+            if (item->placeholder < 0 && item->style->lineHeight < 0.0f && fontBox(item->style).face != face) {
+                fallbacks_.push_back(Fallback{std::max(item->byteStart, range.start),
+                                              std::min(item->byteEnd, range.end),
+                                              extentOf(measureFont(run.font()), -1.0f)});
+            }
+        }
+    }
+}
+
+// Puts the lines where CSS has them. skparagraph sizes a line by what is on it,
+// in whole pixels; in CSS it is at least as high as a line of the block would be
+// without any content, every inline element on it takes part with its own line
+// height, and fractions add up from line to line.
+void InlineContent::placeLines() {
+    ParagraphImpl& paragraph = implementationOf(*paragraph_);
+    const Extent strut = extentOf(containerStyle_);
+    lines_.clear();
+    paragraphHeight_ = 0.0f;
+    for (InlinePlaceholder& placeholder : placeholders_) {
+        placeholder.line = -1;
+    }
+    if (paragraph.lines().empty()) {
+        lines_.push_back(LineBox{0.0f, strut.above + strut.below, strut.above, 0, 0});
+        paragraphHeight_ = lines_.back().height;
+        return;
+    }
+
+    size_t first = 0; // the first item that reaches into the line
+    for (TextLine& line : paragraph.lines()) {
+        const TextRange range = line.textWithNewlines();
+        while (first < items_.size() && items_[first].byteEnd <= range.start) {
+            ++first;
+        }
+        Extent extent = strut;
+        float tallestAtTop = 0.0f;
+        float tallestAtBottom = 0.0f;
+        size_t last = first;
+        for (; last < items_.size() && items_[last].byteStart < range.end; ++last) {
+            const Item& item = items_[last];
+            if (item.placeholder < 0) {
+                if (item.length > 0) {
+                    extent.unite(extentOf(item.style));
+                }
+                continue;
+            }
+            InlinePlaceholder& placeholder = placeholders_[static_cast<size_t>(item.placeholder)];
+            placeholder.line = static_cast<int>(lines_.size());
+            if (!placeholder.box) {
+                continue; // the edge of an inline element, which is counted below
+            }
+            switch (placeholder.align) {
+            case css::VerticalAlign::Baseline:
+                break;
+            case css::VerticalAlign::Middle: {
+                // The middle of the box is half an x above the baseline.
+                const dom::Element* parent = item.source->parentElement();
+                const RefPtr<css::ComputedStyle> style = parent ? parent->computedStyleRef() : nullptr;
+                placeholder.baseline = (placeholder.height + fontBox(style ? style : containerStyle_).xHeight) / 2.0f;
+                break;
+            }
+            case css::VerticalAlign::Top:
+                tallestAtTop = std::max(tallestAtTop, placeholder.height);
+                continue;
+            case css::VerticalAlign::Bottom:
+                tallestAtBottom = std::max(tallestAtBottom, placeholder.height);
+                continue;
+            }
+            extent.unite(Extent{placeholder.baseline, placeholder.height - placeholder.baseline});
+        }
+        for (const InlineElement& inlineElement : elements_) {
+            if (inlineElement.first >= last) {
+                break; // in document order, so the rest is further on
+            }
+            if (inlineElement.last > first && inlineElement.last > inlineElement.first) {
+                extent.unite(extentOf(inlineElement.element->computedStyleRef()));
+            }
+        }
+        for (const Fallback& fallback : fallbacks_) {
+            if (fallback.byteStart < range.end && fallback.byteEnd > range.start) {
+                extent.unite(fallback.extent);
+            }
+        }
+        // These hang from an edge of the line, which grows at the other one.
+        extent.below = std::max(extent.below, tallestAtTop - extent.above);
+        extent.above = std::max(extent.above, tallestAtBottom - extent.below);
+
+        LineBox box;
+        box.top = paragraphHeight_;
+        box.height = extent.above + extent.below;
+        box.baseline = box.top + extent.above;
+        box.byteStart = range.start;
+        box.byteEnd = range.end;
+        // skparagraph rounds the baseline within the line before it paints.
+        line.shiftVertically(box.baseline - std::floor(line.baseline() + 0.5f) - line.offset().fY);
+        paragraphHeight_ += box.height;
+        lines_.push_back(box);
+
+        for (size_t i = first; i < last; ++i) {
+            if (items_[i].placeholder < 0) {
+                continue;
+            }
+            InlinePlaceholder& placeholder = placeholders_[static_cast<size_t>(items_[i].placeholder)];
+            if (placeholder.box && placeholder.align == css::VerticalAlign::Top) {
+                placeholder.y = box.top;
+            } else if (placeholder.box && placeholder.align == css::VerticalAlign::Bottom) {
+                placeholder.y = box.top + box.height - placeholder.height;
+            } else {
+                placeholder.y = box.baseline - placeholder.baseline;
+            }
+        }
+    }
+}
+
+template <typename Visitor>
+void InlineContent::forEachTextRect(size_t start, size_t end, Visitor visitor) {
+    if (lines_.empty() || text_.empty()) {
+        return;
+    }
+    ParagraphImpl& paragraph = implementationOf(*paragraph_);
+    paragraph.ensureUTF16Mapping();
+    for (size_t i = 0; i < lines_.size(); ++i) {
+        const size_t from = std::max(start, paragraph.getUTF16Index(lines_[i].byteStart));
+        const size_t to = std::min(end, paragraph.getUTF16Index(lines_[i].byteEnd));
+        if (from >= to) {
+            continue;
+        }
+        for (const TextBox& box :
+             paragraph.getRectsForRange(static_cast<unsigned>(from), static_cast<unsigned>(to), RectHeightStyle::kTight,
+                                        RectWidthStyle::kTight)) {
+            visitor(i, box.rect);
+        }
+    }
 }
 
 std::vector<layout::Rect> InlineContent::rectsForRange(size_t start, size_t end) {
@@ -510,12 +711,10 @@ std::vector<layout::Rect> InlineContent::rectsForRange(size_t start, size_t end)
     if (!paragraph_ || end <= start) {
         return result;
     }
-    const std::vector<TextBox> boxes = paragraph_->getRectsForRange(
-        static_cast<unsigned>(start), static_cast<unsigned>(end), RectHeightStyle::kMax, RectWidthStyle::kTight);
-    result.reserve(boxes.size());
-    for (const TextBox& box : boxes) {
-        result.push_back(layout::Rect{box.rect.left(), box.rect.top(), box.rect.width(), box.rect.height()});
-    }
+    // As high as the line, so the lines of a selection touch.
+    forEachTextRect(start, end, [&](size_t line, const SkRect& rect) {
+        result.push_back(layout::Rect{rect.left(), lines_[line].top, rect.width(), lines_[line].height});
+    });
     return result;
 }
 
@@ -524,7 +723,7 @@ layout::Rect InlineContent::caretRect(size_t offset) {
     if (!paragraph_) {
         return layout::Rect{};
     }
-    const float height = paragraph_->getHeight();
+    const float height = lines_.empty() ? 0.0f : lines_.front().height;
     // Empty paragraph: the caret sits at the start of the (still measured) line.
     const size_t length = utf16Length();
     if (length == 0) {
@@ -546,11 +745,16 @@ layout::Rect InlineContent::caretRect(size_t offset) {
 
 size_t InlineContent::offsetAtPoint(float x, float y) {
     ensureParagraph();
-    if (!paragraph_) {
+    if (!paragraph_ || text_.empty() || lines_.empty()) {
         return 0;
     }
-    const PositionWithAffinity position = paragraph_->getGlyphPositionAtCoordinate(x, y);
-    return static_cast<size_t>(std::max(0, position.position));
+    size_t index = 0;
+    while (index + 1 < lines_.size() && y >= lines_[index + 1].top) {
+        ++index;
+    }
+    ParagraphImpl& paragraph = implementationOf(*paragraph_);
+    paragraph.ensureUTF16Mapping();
+    return static_cast<size_t>(std::max(0, paragraph.lines()[index].getGlyphPositionAtCoordinate(x).position));
 }
 
 dom::Element* InlineContent::elementAtPoint(float x, float y) {
@@ -587,13 +791,14 @@ std::vector<layout::Rect> InlineContent::rectsForItems(const InlineElement& elem
     // so a line only counts once it has text or a box in it.
     struct Line {
         layout::Rect rect;
+        size_t index = 0;
         bool solid = false;
     };
     std::vector<Line> lines;
-    const auto add = [&lines](const layout::Rect& rect, bool solid) {
+    const auto add = [&lines](size_t index, const layout::Rect& rect, bool solid) {
         if (!lines.empty()) {
             Line& line = lines.back();
-            if (rect.y <= line.rect.bottom() && rect.bottom() >= line.rect.y && rect.right() >= line.rect.x) {
+            if (line.index == index) {
                 const float left = std::min(line.rect.x, rect.x);
                 const float right = std::max(line.rect.right(), rect.right());
                 const float top = !line.solid ? rect.y : solid ? std::min(line.rect.y, rect.y) : line.rect.y;
@@ -605,7 +810,7 @@ std::vector<layout::Rect> InlineContent::rectsForItems(const InlineElement& elem
                 return;
             }
         }
-        lines.push_back(Line{rect, solid});
+        lines.push_back(Line{rect, index, solid});
     };
 
     ensureParagraph();
@@ -616,6 +821,9 @@ std::vector<layout::Rect> InlineContent::rectsForItems(const InlineElement& elem
         const Item& item = items_[i];
         if (item.placeholder >= 0) {
             const InlinePlaceholder& placeholder = placeholders_[static_cast<size_t>(item.placeholder)];
+            if (placeholder.line < 0) {
+                continue; // cut off
+            }
             layout::Rect rect{placeholder.x, placeholder.y, placeholder.width, placeholder.height};
             if (i == element.first && element.hasEdgeBefore) {
                 rect.x += element.marginBefore;
@@ -623,19 +831,21 @@ std::vector<layout::Rect> InlineContent::rectsForItems(const InlineElement& elem
             } else if (i + 1 == element.last && element.hasEdgeAfter) {
                 rect.width -= element.marginAfter;
             }
-            add(rect, placeholder.box != nullptr);
+            add(static_cast<size_t>(placeholder.line), rect, placeholder.box != nullptr);
             continue;
         }
         if (item.paragraphLength == 0) {
             continue;
         }
-        const std::vector<TextBox> boxes = paragraph_->getRectsForRange(
-            static_cast<unsigned>(item.paragraphStart),
-            static_cast<unsigned>(item.paragraphStart + item.paragraphLength), RectHeightStyle::kTight,
-            RectWidthStyle::kTight);
-        for (const TextBox& box : boxes) {
-            add(layout::Rect{box.rect.left(), box.rect.top(), box.rect.width(), box.rect.height()}, true);
-        }
+        // As high as the font, whatever the height of the line.
+        const FontBox font = fontBox(item.style);
+        forEachTextRect(item.paragraphStart, item.paragraphStart + item.paragraphLength,
+                        [&](size_t line, const SkRect& rect) {
+                            add(line,
+                                layout::Rect{rect.left(), lines_[line].baseline - font.ascent, rect.width(),
+                                             font.ascent + font.descent},
+                                true);
+                        });
     }
 
     std::vector<layout::Rect> result;
@@ -687,16 +897,22 @@ InlineContent::Size InlineContent::layout(float width) {
     if (laidOutWidth_ != target) {
         paragraph_->layout(target);
         laidOutWidth_ = target;
+        lines_.clear();
+    }
+    if (lines_.empty()) {
+        if (reshapedLines_) {
+            findFallbacks();
+            reshapedLines_ = false;
+        }
+        placeLines();
     }
     // A paragraph of nothing but line breaks has a longest line of -FLT_MAX.
     lineExtent_ = std::max(std::ceil(paragraph_->getLongestLine()), 0.0f);
-    paragraphHeight_ = paragraph_->getHeight();
 
     // Record where the placeholders ended up so the boxes can be positioned.
     const std::vector<TextBox> boxes = paragraph_->getRectsForPlaceholders();
     for (size_t i = 0; i < placeholders_.size() && i < boxes.size(); ++i) {
         placeholders_[i].x = boxes[i].rect.left();
-        placeholders_[i].y = boxes[i].rect.top();
     }
     for (size_t i = boxes.size(); i < placeholders_.size(); ++i) {
         // Behind the ellipsis. The box that cuts the text off cuts these off too.
@@ -706,21 +922,24 @@ InlineContent::Size InlineContent::layout(float width) {
     return Size{std::min(std::max(width, 0.0f), lineExtent_), paragraphHeight_};
 }
 
-float InlineContent::baselineAt(float width) {
+InlineContent::Baselines InlineContent::baselinesAt(float width) {
     layout(width);
     if (!paragraph_) {
-        return 0.0f;
+        return {};
     }
-    baseline_ = paragraph_->getAlphabeticBaseline();
+    baselines_ = Baselines{lines_.front().baseline, lines_.back().baseline};
     baselineWidth_ = width;
-    return baseline_;
+    return baselines_;
 }
 
 void InlineContent::paint(SkCanvas* canvas, float x, float y) {
     if (!paragraph_ || !canvas || laidOutWidth_ < 0.0f) {
         return;
     }
-    paragraph_->paint(canvas, x, y);
+    // Skia puts a baseline halfway between two pixels on the upper one, a browser
+    // on the lower one.
+    constexpr float kHalfGoesDown = 1.0f / 256.0f;
+    paragraph_->paint(canvas, x, y + kHalfGoesDown);
 }
 
 } // namespace xgu::text

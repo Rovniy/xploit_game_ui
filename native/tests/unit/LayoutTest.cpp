@@ -49,6 +49,13 @@ protected:
         return found ? found->borderBox() : Rect{};
     }
 
+    // Where the text of an inline element is; as high as its font.
+    Rect textFrame(std::string_view id) {
+        dom::Element* element = document_->getElementById(id);
+        const std::vector<Rect> rects = element ? layoutEngine_->inlineRectsFor(*element) : std::vector<Rect>{};
+        return rects.empty() ? Rect{} : rects.front();
+    }
+
     RefPtr<dom::Document> document_;
     std::unique_ptr<css::StyleEngine> styleEngine_;
     std::unique_ptr<LayoutEngine> layoutEngine_;
@@ -539,4 +546,44 @@ TEST_F(LayoutTest, AWordIsNotBrokenToFitABox) {
     load("<div id=\"anchor\"><div id=\"tip\" style=\"white-space: nowrap\">of Ammunition</div></div>"
          "<div id=\"free\">of Ammunition</div>", css);
     EXPECT_NEAR(frame("tip").width, frame("free").width, 1.0f);
+}
+
+// --- where text is ------------------------------------------------------------
+// The fonts differ from machine to machine, so these compare one text to another
+// or to the box it is in.
+
+TEST_F(LayoutTest, TextIsInTheMiddleOfItsLine) {
+    for (const char* height : {"20px", "60px", "90px", "4"}) {
+        load("<div id='d'><i id='t'>Text</i></div>",
+             std::string("#d { font-size: 20px; line-height: ") + height + " }");
+        const Rect text = textFrame("t");
+        EXPECT_NEAR(text.y + text.height / 2.0f, frame("d").height / 2.0f, 1.0f) << height;
+    }
+}
+
+TEST_F(LayoutTest, ALineIsAtLeastAsHighAsTheLineHeightOfItsBlock) {
+    const std::string css = "div { font-size: 40px; line-height: 70px } i { font-size: 10px; line-height: 12px }";
+    load("<div id='alone'><i id='a'>x</i></div><div id='mixed'>X<i id='b'>x</i></div>", css);
+    EXPECT_FLOAT_EQ(frame("alone").height, 70.0f);
+    EXPECT_FLOAT_EQ(frame("mixed").height, 70.0f);
+    EXPECT_FLOAT_EQ(textFrame("a").y - frame("alone").y, textFrame("b").y - frame("mixed").y);
+    // A taller element makes room on either side of its own text.
+    load("<div id='d'>X<i id='t'>x</i></div>", "div { font-size: 10px; line-height: 12px } i { line-height: 50px }");
+    EXPECT_FLOAT_EQ(frame("d").height, 50.0f);
+}
+
+TEST_F(LayoutTest, FractionsOfALineAddUp) {
+    load("<div id='d'>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br><i id='last'>10</i></div>"
+         "<div><i id='first'>1</i></div>",
+         "div { font-size: 15px; line-height: 1.5 }");
+    EXPECT_FLOAT_EQ(frame("d").height, 225.0f);
+    EXPECT_FLOAT_EQ(textFrame("last").y - 9.0f * 22.5f, textFrame("first").y - 225.0f);
+}
+
+TEST_F(LayoutTest, TopAndBottomAreThoseOfTheLine) {
+    load("<div>X<b id='top'></b><b id='bottom'></b></div>",
+         "div { font-size: 20px; line-height: 60px } b { display: inline-block; width: 10px; height: 10px }"
+         "#top { vertical-align: top } #bottom { vertical-align: bottom }");
+    EXPECT_FLOAT_EQ(frame("top").y, 0.0f);
+    EXPECT_FLOAT_EQ(frame("bottom").bottom(), 60.0f);
 }

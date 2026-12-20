@@ -462,3 +462,11 @@ TEST_F(PaintTest, WhatIsBetweenStillClipsAndScrolls) {
     EXPECT_EQ(frame.at(20, 15), kRed) << "scrolled up by 20 pixels";
     EXPECT_EQ(frame.at(20, 45), kTransparent) << "clipped by the list";
 }
+
+TEST_F(PaintTest, TextIsPaintedWhereTheLayoutPutsIt) {
+    const std::string open = "<div style='position:absolute;left:0;top:0;width:200px;font-size:20px;";
+    const Frame high = paint(open + "line-height:100px'>H</div>");
+    EXPECT_EQ(high.inkIn(0, 0, 200, 38, kTransparent), 0u);
+    EXPECT_GT(high.inkIn(0, 40, 200, 20, kTransparent), 0u) << "in the middle of the line";
+    EXPECT_EQ(high.inkIn(0, 62, 200, 38, kTransparent), 0u);
+}

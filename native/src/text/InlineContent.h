@@ -7,7 +7,9 @@
 
 #include <modules/skparagraph/include/Paragraph.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -16,6 +18,7 @@
 #include <vector>
 
 class SkCanvas;
+class SkFont;
 
 namespace xgu::layout {
 class LayoutBox;
@@ -41,13 +44,17 @@ struct InlinePlaceholder {
     // From the top of the hole to the baseline it sits on.
     float baseline = 0.0f;
     css::VerticalAlign align = css::VerticalAlign::Baseline;
-    // Filled after layout: position relative to the paragraph origin.
+    // Filled after layout: position relative to the paragraph origin, and the
+    // line it is on, or -1 when the ellipsis cut it off.
     float x = 0.0f;
     float y = 0.0f;
+    int line = -1;
 };
 
 // The text of one inline formatting context: the runs collected from a block's
-// inline children, shaped and measured through skparagraph.
+// inline children. skparagraph shapes the text, breaks it into lines and paints
+// it; how high the lines are and where their baselines sit follows CSS, which
+// skparagraph does not (see placeLines).
 class InlineContent {
 public:
     InlineContent();
@@ -86,12 +93,16 @@ public:
     // or the longest line when it does not wrap.
     float minContentWidth();
 
-    // Baseline of the first line, measured from the top.
-    float baselineAt(float width);
-    // What baselineAt() returned for this width, unless the content or a box in
+    // Baselines of the first and the last line, measured from the top.
+    struct Baselines {
+        float first = 0.0f;
+        float last = 0.0f;
+    };
+    Baselines baselinesAt(float width);
+    // What baselinesAt() returned for this width, unless the content or a box in
     // it has changed since.
-    std::optional<float> knownBaseline(float width) const {
-        return baselineWidth_ == width ? std::optional<float>(baseline_) : std::nullopt;
+    std::optional<Baselines> knownBaselines(float width) const {
+        return baselineWidth_ == width ? std::optional<Baselines>(baselines_) : std::nullopt;
     }
 
     // Paints the last laid-out paragraph.
@@ -161,6 +172,9 @@ private:
         // takes one unit there, so this is not the offset in text_.
         size_t paragraphStart = 0;
         size_t paragraphLength = 0;
+        // The same in UTF-8, which is what the lines count in.
+        size_t byteStart = 0;
+        size_t byteEnd = 0;
     };
     // An inline element covers the items [first, last).
     struct InlineElement {
@@ -174,6 +188,38 @@ private:
         bool hasEdgeBefore = false; // the first item is the element's own edge
         bool hasEdgeAfter = false;
     };
+    // The measures of a font that decide the height of a line, in whole pixels
+    // like in a browser.
+    struct FontBox {
+        float ascent = 0.0f;
+        float descent = 0.0f;
+        float lineGap = 0.0f;
+        float xHeight = 0.0f;
+        uint32_t face = 0;
+    };
+    // How far something reaches above and below the baseline of its line.
+    struct Extent {
+        float above = 0.0f;
+        float below = 0.0f;
+        void unite(const Extent& other) {
+            above = std::max(above, other.above);
+            below = std::max(below, other.below);
+        }
+    };
+    // Text that came from a font other than the one its style asks for.
+    struct Fallback {
+        size_t byteStart = 0;
+        size_t byteEnd = 0;
+        Extent extent;
+    };
+    // A line, relative to the top of the paragraph.
+    struct LineBox {
+        float top = 0.0f;
+        float height = 0.0f;
+        float baseline = 0.0f;
+        size_t byteStart = 0; // what is on it, the line break included
+        size_t byteEnd = 0;
+    };
 
     void collect(dom::Element& parent, size_t begin, size_t end, const css::LengthContext& context,
                  const Delegate& delegate, bool& lastWasSpace);
@@ -184,22 +230,37 @@ private:
     bool wraps() const;
     std::vector<layout::Rect> rectsForItems(const InlineElement& element);
 
+    static FontBox measureFont(const SkFont& font);
+    static Extent extentOf(const FontBox& font, float lineHeight);
+    const FontBox& fontBox(const RefPtr<css::ComputedStyle>& style);
+    Extent extentOf(const RefPtr<css::ComputedStyle>& style);
+    void findFallbacks();
+    void placeLines();
+    // Calls visitor(line index, rectangle) for the text in [start, end), UTF-16
+    // units of the paragraph.
+    template <typename Visitor>
+    void forEachTextRect(size_t start, size_t end, Visitor visitor);
+
     std::string text_; // UTF-8, after white-space processing
     std::vector<Item> items_;
     std::vector<InlineElement> elements_;
     std::vector<InlinePlaceholder> placeholders_;
+    std::vector<LineBox> lines_;
+    std::vector<Fallback> fallbacks_;
+    std::vector<std::pair<RefPtr<css::ComputedStyle>, FontBox>> fontBoxes_;
     RefPtr<css::ComputedStyle> containerStyle_;
     std::unique_ptr<skia::textlayout::Paragraph> paragraph_;
     float laidOutWidth_ = -1.0f;
     float naturalWidth_ = -1.0f;
     float minContentWidth_ = -1.0f;
     float baselineWidth_ = -1.0f;
-    float baseline_ = 0.0f;
+    Baselines baselines_;
     float lineExtent_ = 0.0f;
     float paragraphHeight_ = 0.0f;
     bool literal_ = false;
     bool dirty_ = true;
     bool reshaped_ = false;
+    bool reshapedLines_ = true; // no fallbacks known for this paragraph yet
 };
 
 // White-space processing per CSS `white-space`. Returns the text that should be

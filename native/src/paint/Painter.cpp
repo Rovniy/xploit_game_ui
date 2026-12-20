@@ -498,7 +498,9 @@ void Painter::paintTextControl(SkCanvas& canvas, LayoutBox& box, text::InlineCon
         paint.setAntiAlias(true);
         paint.setColor(SkColorSetARGB(0x66, 0x5A, 0xC8, 0xFA));
         for (const Rect& rect : content.rectsForRange(control->selectionStart(), control->selectionEnd())) {
-            canvas.drawRect(SkRect::MakeXYWH(frame.x + rect.x, frame.y + rect.y, rect.width, rect.height), paint);
+            canvas.drawRect(toSkRect(layout_.snapToPixels(
+                                Rect{frame.x + rect.x, frame.y + rect.y, rect.width, rect.height})),
+                            paint);
         }
         return;
     }
@@ -511,8 +513,8 @@ void Painter::paintTextControl(SkCanvas& canvas, LayoutBox& box, text::InlineCon
     const Rect caret = control->showingPlaceholder() ? content.caretRect(0) : content.caretRect(control->caret());
     SkPaint paint;
     paint.setColor(toSkColor(box.style()->color));
-    canvas.drawRect(SkRect::MakeXYWH(frame.x + caret.x, frame.y + caret.y, std::max(1.0f, caret.width), caret.height),
-                    paint);
+    const Rect row = layout_.snapToPixels(Rect{frame.x + caret.x, frame.y + caret.y, caret.width, caret.height});
+    canvas.drawRect(SkRect::MakeXYWH(frame.x + caret.x, row.y, std::max(1.0f, caret.width), row.height), paint);
 }
 
 void Painter::paintOuterShadows(SkCanvas& canvas, const LayoutBox& box) {
