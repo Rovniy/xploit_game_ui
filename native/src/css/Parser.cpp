@@ -334,11 +334,11 @@ bool ValueParser::parseFunction(Tokenizer& tokenizer, const std::string& name, C
     std::vector<CssValue> arguments;
     Token token = tokenizer.nextSkippingSpace();
     while (token.type != TokenType::RightParen && token.type != TokenType::EndOfFile) {
-        if (token.type == TokenType::Comma || token.isDelim('/')) {
+        if (token.type == TokenType::Comma || (token.isDelim('/') && lowerName != "inset")) {
             token = tokenizer.nextSkippingSpace();
             continue;
         }
-        if (token.type == TokenType::Delim) {
+        if (token.type == TokenType::Delim && !token.isDelim('/')) {
             return fail("arithmetic needs calc()");
         }
         CssValue argument;
@@ -771,6 +771,186 @@ bool normalizePosition(const Group& components, CssValue& out) {
     return true;
 }
 
+bool isGradientColor(const CssValue& value) { return value.isColor() || value.isKeyword("currentcolor"); }
+
+// "at <position>" in the head of a radial or conic gradient becomes two lengths.
+// False when there is something else after the `at`.
+bool normalizeGradientCenter(std::vector<CssValue>& items) {
+    const auto at = std::find_if(items.begin(), items.end(), [](const CssValue& item) { return item.isKeyword("at"); });
+    if (at == items.end()) {
+        return true;
+    }
+    const auto end = std::find_if(at, items.end(), isGradientColor);
+    CssValue center;
+    if (!normalizePosition(Group(at + 1, end), center)) {
+        return false;
+    }
+    const auto rest = items.erase(at + 1, end);
+    items.insert(rest, center.items.begin(), center.items.end());
+    return true;
+}
+
+// conic-gradient([from <angle>] [at <position>], <color> [<position> [<position>]], ...)
+bool normalizeConicGradient(CssValue function, CssValue& out) {
+    std::vector<CssValue>& items = function.items;
+    if (!normalizeGradientCenter(items)) {
+        return false;
+    }
+    size_t i = 0;
+    if (items.size() > 1 && items[0].isKeyword("from")) {
+        if (!isNumber(items[1])) {
+            return false;
+        }
+        i = 2;
+    }
+    if (i < items.size() && items[i].isKeyword("at")) {
+        i += 3;
+    }
+    size_t stops = 0;
+    size_t positions = 0;
+    for (; i < items.size(); ++i) {
+        if (isGradientColor(items[i])) {
+            ++stops;
+            positions = 0;
+        } else if (stops == 0 || ++positions > 2 ||
+                   !(isNumber(items[i]) || (items[i].isLength() && items[i].length.isPercent()))) {
+            return false;
+        }
+    }
+    if (stops < 2) {
+        return false;
+    }
+    out = std::move(function);
+    return true;
+}
+
+// background-image and mask-image.
+bool normalizeImage(const CssValue& value, CssValue& out) {
+    if (value.isKeyword("none") || value.type == ValueType::Url) {
+        out = value;
+        return true;
+    }
+    if (value.type != ValueType::Function) {
+        return false;
+    }
+    const std::string_view name = value.keyword.view();
+    if (name == "conic-gradient") {
+        return normalizeConicGradient(value, out);
+    }
+    if (name != "linear-gradient" && name != "radial-gradient") {
+        return false;
+    }
+    out = value;
+    if (name == "radial-gradient" && !normalizeGradientCenter(out.items)) {
+        out = value; // an unusual position is ignored, like the size keywords
+    }
+    return true;
+}
+
+// filter and backdrop-filter: functions that apply one after the other.
+bool normalizeFilter(const Group& components, CssValue& out) {
+    std::vector<CssValue> functions;
+    for (const CssValue& component : components) {
+        if (component.type != ValueType::Function) {
+            return false;
+        }
+        CssValue function = component;
+        const std::string_view name = function.keyword.view();
+        if (name == "drop-shadow") {
+            CssValue shadow;
+            if (!normalizeShadow({function.items}, 3, false, shadow) || shadow.isKeyword()) {
+                return false;
+            }
+            function.items = shadow.items.front().items;
+        } else if (function.items.size() > 1) {
+            return false;
+        } else if (!function.items.empty()) {
+            const CssValue& argument = function.items.front();
+            const bool percent = argument.isLength() && argument.length.isPercent();
+            if (name == "blur") {
+                if (percent || !acceptsLength(argument, false, false)) {
+                    return false;
+                }
+            } else if (!isNumber(argument) && (!percent || name == "hue-rotate")) {
+                return false;
+            } else if (name != "hue-rotate" && argument.length.value < 0.0f) {
+                return false;
+            }
+        }
+        static constexpr std::string_view kNames[] = {"blur",   "brightness", "contrast", "drop-shadow", "grayscale",
+                                                      "invert", "hue-rotate", "opacity",  "saturate",    "sepia"};
+        if (std::find(std::begin(kNames), std::end(kNames), name) == std::end(kNames)) {
+            return false;
+        }
+        functions.push_back(std::move(function));
+    }
+    out = CssValue::makeList(std::move(functions));
+    return true;
+}
+
+// clip-path: one basic shape, which is measured by the border box.
+bool normalizeClipPath(const Group& components, CssValue& out) {
+    if (components.size() > 2 || (components.size() == 2 && !components[1].isKeyword("border-box")) ||
+        components.front().type != ValueType::Function) {
+        return false;
+    }
+    CssValue shape = components.front();
+    const std::string_view name = shape.keyword.view();
+    std::vector<CssValue>& items = shape.items;
+    const auto areLengths = [](auto first, auto last, bool allowNegative) {
+        return std::all_of(first, last, [allowNegative](const CssValue& item) {
+            return acceptsLength(item, false, allowNegative);
+        });
+    };
+    const auto find = [&items](std::string_view word) {
+        return std::find_if(items.begin(), items.end(), [word](const CssValue& item) { return item.isKeyword(word); });
+    };
+    if (name == "polygon") {
+        const auto points = items.begin() + (!items.empty() && isKeywordIn(items.front(), {"nonzero", "evenodd"}));
+        const auto count = items.end() - points;
+        if (count == 0 || count % 2 != 0 || !areLengths(points, items.end(), true)) {
+            return false;
+        }
+    } else if (name == "inset") {
+        const auto upToFour = [](auto first, auto last) { return last - first >= 1 && last - first <= 4; };
+        const auto round = find("round");
+        if (!upToFour(items.begin(), round) || !areLengths(items.begin(), round, true)) {
+            return false;
+        }
+        if (round != items.end()) {
+            const auto slash = find("/");
+            if (!upToFour(round + 1, slash) || !areLengths(round + 1, slash, false) ||
+                (slash != items.end() &&
+                 (!upToFour(slash + 1, items.end()) || !areLengths(slash + 1, items.end(), false)))) {
+                return false;
+            }
+        }
+    } else if (name == "circle" || name == "ellipse") {
+        const auto at = find("at");
+        const auto radii = at - items.begin();
+        if (radii != 0 && radii != (name == "circle" ? 1 : 2)) {
+            return false;
+        }
+        if (!std::all_of(items.begin(), at, [](const CssValue& item) {
+                return isKeywordIn(item, {"closest-side", "farthest-side"}) || acceptsLength(item, false, false);
+            })) {
+            return false;
+        }
+        if (at != items.end()) {
+            CssValue center;
+            if (!normalizePosition(Group(at + 1, items.end()), center)) {
+                return false;
+            }
+            items.erase(at + 1, items.end());
+            items.insert(items.end(), center.items.begin(), center.items.end());
+        }
+    } else {
+        return false;
+    }
+    out = std::move(shape);
+    return true;
+}
+
 // The 3D forms authors write out of habit become their 2D part; what has no 2D
 // meaning is refused, because half of a transform is worse than none.
 bool normalizeTransform(const Group& components, CssValue& out) {
@@ -946,18 +1126,12 @@ bool normalizeValue(PropertyId property, const Group& components, CssValue& out)
                (out = CssValue::makeNumber(std::clamp(first.length.value, 0.0f, 1.0f)), true);
 
     case PropertyId::BackgroundImage:
-        if (single && isKeywordIn(first, {"none"})) {
-            out = first;
-            return true;
-        }
-        if (single && first.type == ValueType::Function &&
-            (first.keyword.equalsIgnoringCase("linear-gradient") ||
-             first.keyword.equalsIgnoringCase("radial-gradient"))) {
-            out = first;
-            return true;
-        }
-        return single && first.type == ValueType::Url && (out = first, true);
+        return single && normalizeImage(first, out);
+    case PropertyId::MaskImage:
+        // "#name" is a <mask> of SVG.
+        return single && !(first.type == ValueType::Url && first.text.starts_with('#')) && normalizeImage(first, out);
     case PropertyId::BackgroundRepeat:
+    case PropertyId::MaskRepeat:
         if (components.size() == 2 && first.isKeyword("repeat") && components[1].isKeyword("no-repeat")) {
             out = CssValue::makeKeyword(Atom("repeat-x"));
             return true;
@@ -969,6 +1143,7 @@ bool normalizeValue(PropertyId property, const Group& components, CssValue& out)
         return single && isKeywordIn(first, {"repeat", "no-repeat", "repeat-x", "repeat-y", "space", "round"}) &&
                (out = first, true);
     case PropertyId::BackgroundSize:
+    case PropertyId::MaskSize:
         if (single && isKeywordIn(first, {"auto", "cover", "contain"})) {
             out = first;
             return true;
@@ -981,7 +1156,17 @@ bool normalizeValue(PropertyId property, const Group& components, CssValue& out)
         out = CssValue::makeList(components);
         return true;
     case PropertyId::BackgroundPosition:
+    case PropertyId::MaskPosition:
         return normalizePosition(components, out);
+
+    case PropertyId::Filter:
+    case PropertyId::BackdropFilter:
+    case PropertyId::ClipPath:
+        if (single && first.isKeyword("none")) {
+            out = first;
+            return true;
+        }
+        return property == PropertyId::ClipPath ? normalizeClipPath(components, out) : normalizeFilter(components, out);
     case PropertyId::TransformOrigin:
         // A third value moves the origin along z, which a 2D transform has no use for.
         return components.size() == 3 && acceptsLength(components[2], false, true)
@@ -1138,6 +1323,21 @@ bool normalizeGroups(PropertyId property, const std::vector<Group>& groups, CssV
             note = "only the first background layer is used";
         }
         return normalizeValue(property, groups.front(), out);
+    case PropertyId::MaskImage:
+    case PropertyId::MaskSize:
+    case PropertyId::MaskPosition:
+    case PropertyId::MaskRepeat:
+        if (groups.size() > 1) {
+            note = "only the first mask layer is used";
+        }
+        return normalizeValue(property, groups.front(), out);
+    case PropertyId::ClipPath: {
+        const std::vector<CssValue>& items = groups.front().front().items;
+        if (std::any_of(items.begin(), items.end(), [](const CssValue& item) { return item.isKeyword("/"); })) {
+            note = "elliptical corners are not supported, the radii before the '/' are used";
+        }
+        return groups.size() == 1 && normalizeValue(property, groups.front(), out);
+    }
     case PropertyId::Cursor:
         // The keyword at the end is the fallback for the url() images before it.
         return normalizeValue(property, groups.back(), out);
@@ -1270,9 +1470,11 @@ bool expandFlex(DeclarationBlock& out, const std::vector<CssValue>& components, 
 }
 
 // background: <color> || <image> || <repeat> || <position> [/ <size>]
+// mask: the same without a colour
 //
 // Whatever is left out goes back to its initial value, as in any shorthand.
-bool expandBackground(DeclarationBlock& out, const Group& components, bool important) {
+bool expandImageLayer(DeclarationBlock& out, const Group& components, bool important, bool mask) {
+    const PropertyId imageId = mask ? PropertyId::MaskImage : PropertyId::BackgroundImage;
     CssValue color = CssValue::makeColor(Color::transparent());
     CssValue image = CssValue::makeKeyword(Atom("none"));
     CssValue repeat = CssValue::makeKeyword(Atom("repeat"));
@@ -1287,11 +1489,11 @@ bool expandBackground(DeclarationBlock& out, const Group& components, bool impor
             afterSlash = true;
             continue;
         }
-        if (normalizeValue(PropertyId::BackgroundColor, {component}, normalized)) {
+        if (!mask && normalizeValue(PropertyId::BackgroundColor, {component}, normalized)) {
             color = std::move(normalized);
             continue;
         }
-        if (normalizeValue(PropertyId::BackgroundImage, {component}, normalized)) {
+        if (normalizeValue(imageId, {component}, normalized)) {
             image = std::move(normalized);
             continue;
         }
@@ -1309,8 +1511,9 @@ bool expandBackground(DeclarationBlock& out, const Group& components, bool impor
             position.push_back(component);
             continue;
         }
-        // The initial attachment, origin and clip change nothing.
-        if (!isKeywordIn(component, {"scroll", "padding-box", "border-box"})) {
+        // The initial attachment, origin, clip and mode change nothing.
+        if (mask ? !isKeywordIn(component, {"border-box", "alpha", "match-source", "add"})
+                 : !isKeywordIn(component, {"scroll", "padding-box", "border-box"})) {
             return false;
         }
     }
@@ -1329,11 +1532,15 @@ bool expandBackground(DeclarationBlock& out, const Group& components, bool impor
     if (!size.empty() && !normalizeValue(PropertyId::BackgroundSize, size, normalizedSize)) {
         return false;
     }
-    addDeclaration(out, PropertyId::BackgroundColor, std::move(color), important);
-    addDeclaration(out, PropertyId::BackgroundImage, std::move(image), important);
-    addDeclaration(out, PropertyId::BackgroundRepeat, std::move(repeat), important);
-    addDeclaration(out, PropertyId::BackgroundPosition, std::move(normalizedPosition), important);
-    addDeclaration(out, PropertyId::BackgroundSize, std::move(normalizedSize), important);
+    if (!mask) {
+        addDeclaration(out, PropertyId::BackgroundColor, std::move(color), important);
+    }
+    addDeclaration(out, imageId, std::move(image), important);
+    addDeclaration(out, mask ? PropertyId::MaskRepeat : PropertyId::BackgroundRepeat, std::move(repeat), important);
+    addDeclaration(out, mask ? PropertyId::MaskPosition : PropertyId::BackgroundPosition,
+                   std::move(normalizedPosition), important);
+    addDeclaration(out, mask ? PropertyId::MaskSize : PropertyId::BackgroundSize, std::move(normalizedSize),
+                   important);
     return true;
 }
 
@@ -1428,6 +1635,7 @@ enum class Shorthand : uint8_t {
     Inset,
     Overflow,
     Background,
+    Mask,
     TextDecoration,
     Font,
 };
@@ -1450,6 +1658,7 @@ Shorthand shorthandFromName(std::string_view name) {
     if (name == "inset") return Shorthand::Inset;
     if (name == "overflow") return Shorthand::Overflow;
     if (name == "background") return Shorthand::Background;
+    if (name == "mask" || name == "-webkit-mask") return Shorthand::Mask;
     if (name == "text-decoration") return Shorthand::TextDecoration;
     if (name == "font") return Shorthand::Font;
     return Shorthand::None;
@@ -1496,6 +1705,8 @@ std::vector<PropertyId> longhandsOf(Shorthand shorthand) {
         return {OverflowX, OverflowY};
     case Shorthand::Background:
         return {BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPosition, BackgroundSize};
+    case Shorthand::Mask:
+        return {MaskImage, MaskRepeat, MaskPosition, MaskSize};
     case Shorthand::TextDecoration:
         return {TextDecorationLine, TextDecorationColor};
     case Shorthand::Font:
@@ -1510,10 +1721,11 @@ bool expandShorthand(Shorthand shorthand, const std::vector<Group>& groups, bool
                      std::string& note) {
     const Group& components = groups.front();
     if (groups.size() > 1 && shorthand != Shorthand::Font) {
-        if (shorthand != Shorthand::Background) {
+        if (shorthand != Shorthand::Background && shorthand != Shorthand::Mask) {
             return false;
         }
-        note = "only the first background layer is used";
+        note = shorthand == Shorthand::Mask ? "only the first mask layer is used"
+                                            : "only the first background layer is used";
     }
     switch (shorthand) {
     case Shorthand::Margin:
@@ -1616,7 +1828,9 @@ bool expandShorthand(Shorthand shorthand, const std::vector<Group>& groups, bool
         return true;
     }
     case Shorthand::Background:
-        return expandBackground(out, components, important);
+        return expandImageLayer(out, components, important, false);
+    case Shorthand::Mask:
+        return expandImageLayer(out, components, important, true);
     case Shorthand::TextDecoration:
         return expandTextDecoration(out, components, important);
     case Shorthand::Font:
@@ -2342,15 +2556,25 @@ std::string serializeValue(const CssValue& value) {
         break;
     case ValueType::Function: {
         // An angle is kept as its number of degrees, and the places between the
-        // arguments of a gradient where a comma goes are not kept at all.
+        // arguments where a comma goes are not kept at all.
         const std::string& name = value.keyword.string();
         const bool gradient = name.ends_with("-gradient");
-        const bool angles = name == "rotate" || name.starts_with("skew");
+        const bool angles =
+            name == "rotate" || name == "hue-rotate" || name == "conic-gradient" || name.starts_with("skew");
+        const bool spaces = name == "drop-shadow" || name == "inset" || name == "circle" || name == "ellipse";
+        const bool polygon = name == "polygon";
+        const size_t points = polygon && !value.items.empty() && value.items.front().isKeyword() ? 1 : 0;
+        const auto startsArgument = [&](size_t i) {
+            if (polygon) {
+                return i >= points && (i - points) % 2 == 0;
+            }
+            return gradient ? isGradientColor(value.items[i]) : !spaces;
+        };
         out = name + "(";
         for (size_t i = 0; i < value.items.size(); ++i) {
             const CssValue& item = value.items[i];
             if (i > 0) {
-                out += !gradient || item.isColor() || item.isKeyword("currentcolor") ? ", " : " ";
+                out += startsArgument(i) ? ", " : " ";
             }
             out += serializeValue(item);
             if ((angles || (gradient && i == 0)) && item.isLength() && item.length.unit == LengthUnit::Number) {

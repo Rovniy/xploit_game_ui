@@ -22,6 +22,7 @@ public:
                 frame.dirtyPx = SkIRect::MakeEmpty(); // empty == full viewport
             } else {
                 frame.dirtyPx.join(slot_->dirtyPx);
+                frame.dirtyPx = frame.withBackdrops(frame.dirtyPx);
             }
         }
         // Kept only when it may have to be painted again without the runtime thread.
@@ -42,11 +43,12 @@ public:
             // Not painted yet, so it is the same frame; an empty rectangle is all of it.
             if (!slot_->dirtyPx.isEmpty()) {
                 slot_->dirtyPx.join(shown->boundsPx);
+                slot_->dirtyPx = slot_->withBackdrops(slot_->dirtyPx);
             }
             return true;
         }
         slot_ = last_;
-        slot_->dirtyPx = shown->boundsPx;
+        slot_->dirtyPx = slot_->withBackdrops(shown->boundsPx);
         pending_.store(true, std::memory_order_release);
         return true;
     }

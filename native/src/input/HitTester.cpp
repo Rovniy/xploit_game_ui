@@ -146,6 +146,10 @@ bool Tester::testBox(LayoutBox& box, float px, float py) {
         localY = point.y();
     }
 
+    if (!style->clipPath.empty() && !paint::clipPathOutline(box).contains(localX, localY)) {
+        return false;
+    }
+
     const bool inside = box.borderBox().contains(localX, localY);
     // overflow: hidden clips descendants, including out-of-flow ones, so a point
     // outside the padding box cannot reach anything inside.

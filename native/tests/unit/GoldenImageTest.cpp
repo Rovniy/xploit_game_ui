@@ -181,4 +181,6 @@ TEST_F(GoldenImageTest, ClipAndTransform) { check("clip", 240, 160); }
 
 TEST_F(GoldenImageTest, Shadows) { check("shadows", 240, 200); }
 
+TEST_F(GoldenImageTest, Effects) { check("effects", 240, 240); }
+
 TEST_F(GoldenImageTest, FlexHud) { check("flex-hud", 320, 120); }

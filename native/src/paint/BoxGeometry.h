@@ -4,6 +4,7 @@
 #include "layout/LayoutBox.h"
 
 #include <include/core/SkMatrix.h>
+#include <include/core/SkPath.h>
 #include <include/core/SkRRect.h>
 #include <include/core/SkRect.h>
 
@@ -29,6 +30,10 @@ bool contains(const SkRRect& rrect, float x, float y);
 
 // The box's transform with transform-origin applied, ready for SkCanvas::concat.
 SkMatrix transformMatrix(const layout::LayoutBox& box);
+
+// The shape of clip-path around the border box, which is also where a pointer
+// reaches the box and what is in it. Empty when nothing is left.
+SkPath clipPathOutline(const layout::LayoutBox& box);
 
 bool isVisible(const layout::LayoutBox& box);
 // z-index used for ordering; boxes that are not stacking contexts sort as 0.

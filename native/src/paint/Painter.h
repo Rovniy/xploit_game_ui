@@ -2,6 +2,8 @@
 
 #include "render/DisplayList.h"
 
+#include <include/core/SkImageFilter.h>
+#include <include/core/SkMatrix.h>
 #include <include/core/SkRRect.h>
 #include <include/core/SkRect.h>
 
@@ -13,6 +15,7 @@ class SkCanvas;
 
 namespace xgu::css {
 class ComputedStyle;
+struct ImageLayer;
 }
 
 namespace xgu::dom {
@@ -71,10 +74,11 @@ private:
     void paintCanvasBackground(SkCanvas& canvas);
     void paintBackground(SkCanvas& canvas, const layout::LayoutBox& box, const layout::Rect& area,
                          const SkRRect& outer, const SkRRect& inner);
-    void paintBackgroundGradient(SkCanvas& canvas, const css::ComputedStyle& style, const layout::Rect& area,
-                                 const SkRRect& clip);
-    void paintBackgroundImage(SkCanvas& canvas, const layout::LayoutBox& box, const layout::Rect& area,
-                              const SkRRect& clip);
+    // The gradient or the image of a background or a mask.
+    void paintImageLayer(SkCanvas& canvas, const layout::LayoutBox& box, const css::ImageLayer& layer,
+                         const layout::Rect& area, const SkRRect& clip);
+    // backdrop-filter: filters what the page has painted under the box so far.
+    void paintBackdrop(SkCanvas& canvas, const layout::LayoutBox& box);
     void paintBorders(SkCanvas& canvas, const css::ComputedStyle& style, const std::array<float, 4>& widths,
                       const SkRRect& outer, const SkRRect& inner);
     void paintOuterShadows(SkCanvas& canvas, const layout::LayoutBox& box);
@@ -96,6 +100,8 @@ private:
     SkRect paintedBounds(const layout::LayoutBox& box) const;
     // The same for everything inside as well, in the box's own coordinates.
     SkRect subtreeBounds(const layout::LayoutBox& box) const;
+    // The device pixels that something drawn in `area` can change.
+    SkIRect deviceBounds(const SkCanvas& canvas, const SkRect& area) const;
     // Notes where a box landed this frame and adds it to the damage when that
     // differs from where it was, or when a repaint was asked for. False when the
     // box draws nothing on the surface.
@@ -109,6 +115,14 @@ private:
     // Union of what changed this frame, in device pixels.
     SkIRect damage_ = SkIRect::MakeEmpty();
     std::vector<render::HostImage> hostImages_; // of this frame
+    std::vector<SkIRect> backdrops_;            // of this frame, see DisplayList
+    // The filters around what is being painted, the outermost first.
+    struct ActiveFilter {
+        sk_sp<SkImageFilter> filter;
+        SkMatrix matrix; // that its lengths are measured in
+        SkIRect clip;    // of its result
+    };
+    std::vector<ActiveFilter> filters_;
     bool damageEverything_ = true;
     // Inside a subtree that has to be redrawn as a whole.
     bool damageSubtree_ = false;

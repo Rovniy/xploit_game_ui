@@ -68,12 +68,16 @@ Color blendColor(const Color& a, const Color& b, float t) {
     return Color::rgba(channel(a.r, b.r), channel(a.g, b.g), channel(a.b, b.b), toChannel(alpha));
 }
 
-// Two lengths only blend when they are in the same unit; otherwise the value
-// switches at the halfway point, which is what a browser does for
-// non-interpolable pairs.
+// Two lengths only blend when they are in the same unit, or when one of them is
+// zero, which is the same in every unit; otherwise the value switches at the
+// halfway point, which is what a browser does for non-interpolable pairs.
 Length blendLength(const Length& a, const Length& b, float t) {
     if (a.unit == b.unit) {
         return Length{lerp(a.value, b.value, t), a.unit};
+    }
+    const auto isLength = [](const Length& length) { return !length.isAuto() && !length.isNone(); };
+    if (isLength(a) && isLength(b) && (a.value == 0.0f || b.value == 0.0f)) {
+        return Length{lerp(a.value, b.value, t), a.value == 0.0f ? b.unit : a.unit};
     }
     return t < 0.5f ? a : b;
 }
@@ -141,6 +145,66 @@ TransformList blendTransform(const TransformList& a, const TransformList& b, flo
     return result;
 }
 
+using FilterList = std::vector<FilterOperation>;
+
+// The function that changes nothing, for the list that is shorter.
+FilterOperation neutral(FilterKind kind) {
+    FilterOperation operation;
+    operation.kind = kind;
+    const bool one = kind == FilterKind::Brightness || kind == FilterKind::Contrast || kind == FilterKind::Opacity ||
+                     kind == FilterKind::Saturate;
+    operation.amount = one ? 1.0f : 0.0f;
+    return operation;
+}
+
+FilterList blendFilter(const FilterList& a, const FilterList& b, float t) {
+    if (a == b || t == 0.0f) {
+        return a;
+    }
+    if (t == 1.0f) {
+        return b;
+    }
+    const size_t common = std::min(a.size(), b.size());
+    for (size_t i = 0; i < common; ++i) {
+        if (a[i].kind != b[i].kind) {
+            return t < 0.5f ? a : b;
+        }
+    }
+    FilterList result;
+    for (size_t i = 0; i < std::max(a.size(), b.size()); ++i) {
+        const FilterOperation from = i < a.size() ? a[i] : neutral(b[i].kind);
+        const FilterOperation to = i < b.size() ? b[i] : neutral(a[i].kind);
+        FilterOperation operation;
+        operation.kind = from.kind;
+        operation.amount = lerp(from.amount, to.amount, t);
+        if (operation.kind != FilterKind::HueRotate) {
+            operation.amount = std::max(0.0f, operation.amount); // a curve may overshoot
+        }
+        operation.offsetX = lerp(from.offsetX, to.offsetX, t);
+        operation.offsetY = lerp(from.offsetY, to.offsetY, t);
+        operation.color = blendColor(from.color, to.color, t);
+        result.push_back(operation);
+    }
+    return result;
+}
+
+ClipPath blendClipPath(const ClipPath& a, const ClipPath& b, float t) {
+    if (a == b || t == 0.0f) {
+        return a;
+    }
+    if (t == 1.0f) {
+        return b;
+    }
+    if (a.shape != b.shape || a.evenOdd != b.evenOdd || a.lengths.size() != b.lengths.size()) {
+        return t < 0.5f ? a : b;
+    }
+    ClipPath result = a;
+    for (size_t i = 0; i < a.lengths.size(); ++i) {
+        result.lengths[i] = blendLength(a.lengths[i], b.lengths[i], t);
+    }
+    return result;
+}
+
 } // namespace
 
 float TimingFunction::evaluate(float t) const {
@@ -178,6 +242,7 @@ const std::vector<PropertyId>& animatableProperties() {
         PropertyId::BorderBottomLeftRadius, PropertyId::FontSize, PropertyId::LetterSpacing,
         PropertyId::Transform,      PropertyId::FlexGrow,       PropertyId::FlexShrink,
         PropertyId::RowGap,         PropertyId::ColumnGap,      PropertyId::Visibility,
+        PropertyId::Filter,         PropertyId::BackdropFilter, PropertyId::ClipPath,
     };
     return properties;
 }
@@ -307,6 +372,15 @@ bool blendProperty(PropertyId property, const StyleValues& from, const StyleValu
         out.transformOperations = blendTransform(from.transformOperations, to.transformOperations, t);
         out.transform = composeTransform(out.transformOperations);
         return true;
+    case PropertyId::Filter:
+        out.filter = blendFilter(from.filter, to.filter, t);
+        return true;
+    case PropertyId::BackdropFilter:
+        out.backdropFilter = blendFilter(from.backdropFilter, to.backdropFilter, t);
+        return true;
+    case PropertyId::ClipPath:
+        out.clipPath = blendClipPath(from.clipPath, to.clipPath, t);
+        return true;
     case PropertyId::FlexGrow:
         out.flexGrow = lerp(from.flexGrow, to.flexGrow, t);
         return true;
@@ -394,17 +468,30 @@ void copyProperty(PropertyId property, const StyleValues& from, StyleValues& out
         out.flexBasis = from.flexBasis;
         break;
     case PropertyId::BackgroundImage:
-        out.backgroundImage = from.backgroundImage;
-        out.backgroundGradient = from.backgroundGradient;
+        out.background.image = from.background.image;
+        out.background.gradient = from.background.gradient;
         break;
     case PropertyId::BackgroundSize:
-        out.backgroundSize = from.backgroundSize;
+        out.background.size = from.background.size;
         break;
     case PropertyId::BackgroundPosition:
-        out.backgroundPosition = from.backgroundPosition;
+        out.background.position = from.background.position;
         break;
     case PropertyId::BackgroundRepeat:
-        out.backgroundRepeat = from.backgroundRepeat;
+        out.background.repeat = from.background.repeat;
+        break;
+    case PropertyId::MaskImage:
+        out.mask.image = from.mask.image;
+        out.mask.gradient = from.mask.gradient;
+        break;
+    case PropertyId::MaskSize:
+        out.mask.size = from.mask.size;
+        break;
+    case PropertyId::MaskPosition:
+        out.mask.position = from.mask.position;
+        break;
+    case PropertyId::MaskRepeat:
+        out.mask.repeat = from.mask.repeat;
         break;
     case PropertyId::ObjectFit:
         out.objectFit = from.objectFit;
@@ -552,6 +639,12 @@ bool propertyEquals(PropertyId property, const StyleValues& a, const StyleValues
     case PropertyId::Transform:
         // Not the matrices: rotate(0deg) and rotate(360deg) share one.
         return a.transformOperations == b.transformOperations;
+    case PropertyId::Filter:
+        return a.filter == b.filter;
+    case PropertyId::BackdropFilter:
+        return a.backdropFilter == b.backdropFilter;
+    case PropertyId::ClipPath:
+        return a.clipPath == b.clipPath;
     case PropertyId::FlexGrow:
         return a.flexGrow == b.flexGrow;
     case PropertyId::FlexShrink:

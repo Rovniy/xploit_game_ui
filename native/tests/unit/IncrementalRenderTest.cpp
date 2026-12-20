@@ -68,6 +68,12 @@ constexpr const char* kStyleSheet = R"css(
     .centred { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 40% }
     .inset { box-shadow: inset 0 2px 4px #800080, 0 0 0 2px #00ffff; height: 2em }
     .tint { background: linear-gradient(to right, #ff0000, #0000ff); width: 4em; border-radius: 1em }
+    .blur { filter: blur(2px) }
+    .drop { filter: drop-shadow(5px -4px 2px #00ff00) saturate(0.5) }
+    .glass { backdrop-filter: blur(3px) invert(1) }
+    .mask { mask: linear-gradient(to right, #000000, transparent 90%) }
+    .cut { clip-path: circle(40% at 30% 50%) }
+    .pie { background: conic-gradient(from 20deg, #ff0000 30%, #0000ff 0) }
     .vars { --c: #123456; --w: 60px }
     .vars .vars, .big { --c: #654321 }
     .pad span, .rel { color: var(--c, #111111) }
@@ -84,7 +90,8 @@ constexpr const char* kStyleSheet = R"css(
 
 constexpr const char* kClasses[] = {"row",  "pad",  "narrow", "half",  "big",    "theme", "sel",   "hide",   "ghost",
                                     "abs",  "fix",  "rel",    "fade",  "gone",   "spin",  "shadow", "clip",  "top",
-                                    "under", "ib",  "nowrap", "contents", "centred", "inset", "tint", "vars",  "wide"};
+                                    "under", "ib",  "nowrap", "contents", "centred", "inset", "tint", "vars",  "wide",
+                                    "blur", "drop", "glass",  "mask",  "cut",    "pie"};
 constexpr const char* kTags[] = {"div", "div", "div", "p", "span", "span", "b", "button"};
 constexpr const char* kTexts[] = {"a", "two words", "a longer piece of text that has to wrap somewhere", " ", "",
                                   "  spaced  "};
@@ -246,9 +253,9 @@ SkBitmap makeBitmap() {
 // By more than the rounding of a translucent layer, which depends on its size.
 // Takes premultiplied pixels: undoing that blows one step up to several where
 // there is little alpha.
-bool apart(SkPMColor a, SkPMColor b) {
+bool apart(SkPMColor a, SkPMColor b, int tolerance) {
     for (int shift = 0; shift < 32; shift += 8) {
-        if (std::abs(static_cast<int>((a >> shift) & 0xFF) - static_cast<int>((b >> shift) & 0xFF)) > 2) {
+        if (std::abs(static_cast<int>((a >> shift) & 0xFF) - static_cast<int>((b >> shift) & 0xFF)) > tolerance) {
             return true;
         }
     }
@@ -256,10 +263,10 @@ bool apart(SkPMColor a, SkPMColor b) {
 }
 
 // The first pixel outside `damage` that is not what it was, or an empty string.
-std::string firstMissed(const SkBitmap& before, const SkBitmap& after, const SkIRect& damage) {
+std::string firstMissed(const SkBitmap& before, const SkBitmap& after, const SkIRect& damage, int tolerance = 2) {
     for (int y = 0; y < kHeight; ++y) {
         for (int x = 0; x < kWidth; ++x) {
-            if (apart(*before.getAddr32(x, y), *after.getAddr32(x, y)) && !damage.contains(x, y)) {
+            if (apart(*before.getAddr32(x, y), *after.getAddr32(x, y), tolerance) && !damage.contains(x, y)) {
                 std::ostringstream out;
                 out << "pixel " << x << ',' << y << " went from " << std::hex << *before.getAddr32(x, y) << " to "
                     << *after.getAddr32(x, y);
@@ -332,6 +339,40 @@ TEST_P(IncrementalRenderTest, TheDamageCoversEveryPixelThatChanged) {
         before = after;
         treeBefore = describe(page);
 
+        history += std::to_string(step) + ": " + mutate(*page.document, random) + "\n";
+    }
+}
+
+// What a provider does: every frame is drawn over the one before it, and only where
+// the damage is. Blurs and backdrops read pixels around the ones they write.
+TEST_P(IncrementalRenderTest, TheDamageAloneBringsTheSurfaceUpToDate) {
+    std::mt19937 random(GetParam() + 3000);
+    Page page(parse(kStart));
+    // The rasteriser smooths curves and turned glyphs a little differently at the edge
+    // of a clip, so there are none here.
+    page.style->addStyleSheet(".spin { transform: translate(7px, 5px) } .clip, .tint, button { border-radius: 0 }"
+                              ".cut { clip-path: polygon(5px 0, 90% 0, 90% 100%, 5px 100%) }");
+    paint::Painter painter(*page.document, *page.layout);
+    SkBitmap surface = makeBitmap();
+    std::string history;
+    for (int step = 0; step < 60; ++step) {
+        page.update();
+        const render::DisplayList list =
+            painter.paint(kWidth, kHeight, 1.0f, static_cast<uint64_t>(step) + 1, step == 0);
+        ASSERT_TRUE(list.picture);
+        if (!list.dirtyPx.isEmpty()) {
+            SkCanvas canvas(surface);
+            canvas.clipIRect(list.dirtyPx);
+            canvas.drawPicture(list.picture);
+        }
+        SkBitmap whole = makeBitmap();
+        SkCanvas canvas(whole);
+        canvas.drawPicture(list.picture);
+        // A layer of another size rounds a blur differently.
+        ASSERT_EQ(firstMissed(surface, whole, SkIRect::MakeEmpty(), 6), "")
+            << "damage " << list.dirtyPx.x() << ',' << list.dirtyPx.y() << ' ' << list.dirtyPx.width() << 'x'
+            << list.dirtyPx.height() << " after\n"
+            << history << describe(page);
         history += std::to_string(step) + ": " + mutate(*page.document, random) + "\n";
     }
 }

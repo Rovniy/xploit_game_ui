@@ -201,13 +201,14 @@ void defineTokenList(const Members& members) {
 
 // --- style ------------------------------------------------------------------------------
 
-// "backgroundColor" -> "background-color". A name that is already in the CSS form
-// passes through, and so does a custom property, whose case matters.
+// "backgroundColor" -> "background-color", "webkitFilter" -> "-webkit-filter". A name
+// that is already in the CSS form passes through, and so does a custom property,
+// whose case matters.
 std::string toCssName(std::string name) {
     if (name.starts_with("--")) {
         return name;
     }
-    std::string result;
+    std::string result = name.starts_with("webkit") ? "-" : "";
     result.reserve(name.size() + 4);
     for (const char c : name) {
         if (c >= 'A' && c <= 'Z') {

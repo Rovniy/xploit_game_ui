@@ -7,8 +7,31 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+Filters, masks and clip paths.
+
+### Added
+
+- `filter` with all the functions of CSS: `blur`, `brightness`, `contrast`, `drop-shadow`,
+  `grayscale`, `hue-rotate`, `invert`, `opacity`, `saturate` and `sepia`.
+- `mask-image` with `mask-size`, `mask-position`, `mask-repeat` and `mask`: a gradient, an
+  image or a texture of the game (`mask-image: url(unity:name)`) as the shape of an element.
+- `clip-path` with `circle`, `ellipse`, `inset` and `polygon`. The pointer goes through where
+  the element is cut off.
+- `conic-gradient`, for cooldowns and round progress bars, and `at <position>` in
+  `radial-gradient`. A colour stop may have two positions.
+- `backdrop-filter` for what the page has painted behind an element. The game behind the page
+  is not filtered.
+- `filter`, `backdrop-filter` and `clip-path` can be animated.
+
+### Changed
+
+- A transition between zero and a length in another unit (`0` to `50%`) moves. It switched
+  half way.
+
 ### Fixed
 
+- An image with `background-repeat: repeat-x` or `repeat-y` that is drawn larger than it is
+  has sharp edges where it does not repeat.
 - A script that is inserted while the page runs reads the time of the present frame. It
   saw the one before, so a short timeout could hide a message before it was ever drawn.
 - An interval skips what it missed in a slow frame and keeps its beat. It ran once more

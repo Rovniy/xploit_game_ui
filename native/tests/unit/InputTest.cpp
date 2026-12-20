@@ -339,6 +339,29 @@ TEST_F(InputTest, BorderRadiusCutsTheCorners) {
         << "the corner is outside it";
 }
 
+TEST_F(InputTest, ClipPathCutsTheElementAndWhatIsInIt) {
+    const xgu_view_id view = load(R"html(
+      <style>html,body{pointer-events:none}</style>
+      <div id="cut" style="position:absolute;left:0;top:0;width:100px;height:100px;pointer-events:auto;
+                           clip-path:polygon(0 0, 100% 0, 0 100%)">
+        <div id="child" style="position:absolute;left:60px;top:0;width:100px;height:100px"></div>
+      </div>
+      <script>
+        document.addEventListener('click', function (e) { console.log('hit=' + (e.target.id || 'none')); });
+      </script>)html");
+
+    click(view, 80.0f, 80.0f);
+    EXPECT_FALSE(logged("hit=child")) << "below the diagonal";
+    click(view, 120.0f, 10.0f);
+    EXPECT_FALSE(logged("hit=child")) << "outside of the shape, which clips the child as well";
+    EXPECT_EQ(xgu_view_hit_test(view, 150.0f, 10.0f), 0);
+    click(view, 20.0f, 20.0f);
+    EXPECT_TRUE(logged("hit=cut"));
+    click(view, 70.0f, 10.0f);
+    EXPECT_TRUE(logged("hit=child"));
+    EXPECT_EQ(xgu_view_hit_test(view, 20.0f, 20.0f), 1);
+}
+
 TEST_F(InputTest, HoverMovesThroughOverOutEnterLeave) {
     const xgu_view_id view = load(R"html(
       <div id="a" style="position:absolute;left:0;top:0;width:50px;height:50px"></div>

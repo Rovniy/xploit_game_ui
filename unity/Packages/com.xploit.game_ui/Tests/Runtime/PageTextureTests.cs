@@ -150,6 +150,29 @@ namespace Xploit.GameUI.Tests
         }
 
         [UnityTest]
+        public IEnumerator ATextureIsAMaskAndFiltersRunOnTheGpu()
+        {
+            const string At = "<div style='position:absolute;width:20px;height:20px;";
+            var view = CreateView(
+                At + "left:0;top:0;background:#f00;mask-image:url(unity:shape);mask-size:100% 100%'></div>" +
+                At + "left:22px;top:0;background:#f00;filter:invert(1) blur(1px)'></div>" +
+                At + "left:44px;top:0;background:#0f0;clip-path:circle(50%)'></div>" +
+                At + "left:0;top:30px;width:60px;background:#f00'></div>" +
+                At + "left:20px;top:30px;backdrop-filter:blur(2px) invert(1)'></div>");
+            view.SetTexture("shape", CreateTexture(20, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing,
+                Nothing, Nothing, Nothing, Blue, Blue, Blue, Blue, Blue, Blue, Blue, Blue, Blue, Blue));
+            yield return Read(view);
+            var cyan = new Color32(0, 255, 255, 255);
+            AssertPixel(10, 4, Nothing, "masked out");
+            AssertPixel(10, 16, Red, "only the alpha of the mask counts");
+            AssertPixel(32, 10, cyan, "filter");
+            AssertPixel(45, 1, Nothing, "outside of the circle");
+            AssertPixel(54, 10, Green, "clip-path");
+            AssertPixel(10, 40, Red);
+            AssertPixel(30, 40, cyan, "backdrop-filter");
+        }
+
+        [UnityTest]
         public IEnumerator ARenderTextureIsLive()
         {
             var map = Keep(new RenderTexture(32, 32, 0, RenderTextureFormat.ARGB32));

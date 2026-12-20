@@ -306,23 +306,32 @@ size_t toSideAngle(const std::vector<CssValue>& items, size_t first, float& outD
     return i - first;
 }
 
-// linear-gradient([<angle> | to <side>,] <color> [<position>], ...)
-// radial-gradient([circle | ellipse,] <color> [<position>], ...)
+// Percentages are kept, the rest becomes px.
+Length toPxOrPercent(const Length& length, const LengthContext& context) {
+    return length.isPercent() ? length : Length::px(resolveLength(length, context));
+}
+
+// linear-gradient([<angle> | to <side>,] <color> [<position> [<position>]], ...)
+// radial-gradient([circle | ellipse] [at <position>,] <color> [<position> [<position>]], ...)
+// conic-gradient([from <angle>] [at <position>,] <color> [<position> [<position>]], ...)
 //
 // The parser drops the commas, which costs nothing here: in this syntax a colour
 // always starts the next stop, and only the head can be an angle or a keyword.
-// The size and position keywords of radial-gradient beyond the shape are
-// ignored; a game UI wants a glow from the middle, and the full syntax would be
-// a lot of surface for that.
-Gradient toGradient(const CssValue& value, const ComputedStyle& style) {
+// The size keywords of radial-gradient are ignored; a game UI wants a glow, and
+// the full syntax would be a lot of surface for that.
+Gradient toGradient(const CssValue& value, const ComputedStyle& style, const LengthContext& context) {
     Gradient gradient;
     if (value.keyword.equalsIgnoringCase("linear-gradient")) {
         gradient.kind = GradientKind::Linear;
     } else if (value.keyword.equalsIgnoringCase("radial-gradient")) {
         gradient.kind = GradientKind::Radial;
+    } else if (value.keyword.equalsIgnoringCase("conic-gradient")) {
+        gradient.kind = GradientKind::Conic;
+        gradient.angleDegrees = 0.0f;
     } else {
         return {};
     }
+    const bool conic = gradient.kind == GradientKind::Conic;
 
     const std::vector<CssValue>& items = value.items;
     size_t i = 0;
@@ -342,8 +351,34 @@ Gradient toGradient(const CssValue& value, const ComputedStyle& style) {
                    (items[0].keyword.equalsIgnoringCase("circle") ||
                     items[0].keyword.equalsIgnoringCase("ellipse"))) {
             i = 1;
+        } else if (conic && items.size() > 1 && keywordIs(items[0], "from")) {
+            gradient.angleDegrees = items[1].length.value;
+            i = 2;
         }
     }
+    if (gradient.kind != GradientKind::Linear) {
+        const auto at = std::find_if(items.begin(), items.end(), [](const CssValue& item) { return keywordIs(item, "at"); });
+        // Two lengths, unless the parser has given up on the position.
+        if (items.end() - at > 2 && at[1].isLength() && at[2].isLength()) {
+            gradient.center = {toPxOrPercent(at[1].length, context), toPxOrPercent(at[2].length, context)};
+            i = static_cast<size_t>(at - items.begin()) + 3;
+        }
+    }
+    // The share of the gradient line, or of the circle, at which a stop is.
+    const auto stopPosition = [&](const Length& length) -> std::optional<float> {
+        if (length.isPercent()) {
+            return std::max(0.0f, length.value / 100.0f);
+        }
+        if (length.value == 0.0f) {
+            return 0.0f;
+        }
+        if (conic && length.unit == LengthUnit::Number) { // degrees
+            return std::max(0.0f, length.value / 360.0f);
+        }
+        // A px position needs the length of the gradient line, which is not known
+        // here, so only percentages are honoured.
+        return std::nullopt;
+    };
 
     for (; i < items.size(); ++i) {
         const CssValue& item = items[i];
@@ -355,17 +390,18 @@ Gradient toGradient(const CssValue& value, const ComputedStyle& style) {
         } else {
             continue; // not a colour: skip it rather than reject the gradient
         }
-        if (i + 1 < items.size() && items[i + 1].isLength() &&
-            (items[i + 1].length.unit == LengthUnit::Percent || items[i + 1].length.unit == LengthUnit::Px)) {
-            const Length& position = items[i + 1].length;
-            // A px position needs the gradient line's length, which is not known
-            // here, so only percentages are honoured.
-            if (position.unit == LengthUnit::Percent) {
-                stop.position = position.value / 100.0f;
+        // A second position repeats the colour there.
+        bool placed = false;
+        for (; i + 1 < items.size() && items[i + 1].isLength(); ++i) {
+            if (const std::optional<float> position = stopPosition(items[i + 1].length)) {
+                stop.position = *position;
+                gradient.stops.push_back(stop);
+                placed = true;
             }
-            ++i;
         }
-        gradient.stops.push_back(stop);
+        if (!placed) {
+            gradient.stops.push_back(stop);
+        }
     }
 
     // Stops without a position spread evenly between the ones that have one.
@@ -487,6 +523,24 @@ BackgroundRepeat toBackgroundRepeat(const CssValue& value) {
     return BackgroundRepeat::Repeat;
 }
 
+BackgroundSize toBackgroundSize(const CssValue& value) {
+    BackgroundSize size;
+    if (keywordIs(value, "cover")) {
+        size.kind = BackgroundSizeKind::Cover;
+    } else if (keywordIs(value, "contain")) {
+        size.kind = BackgroundSizeKind::Contain;
+    } else if (value.type == ValueType::List && !value.items.empty()) {
+        const auto axis = [&value](size_t index) {
+            return index < value.items.size() && value.items[index].isLength() ? value.items[index].length
+                                                                               : Length::automatic();
+        };
+        size = BackgroundSize{BackgroundSizeKind::Explicit, axis(0), axis(1)};
+    } else if (value.isLength()) {
+        size = BackgroundSize{BackgroundSizeKind::Explicit, value.length, Length::automatic()};
+    }
+    return size;
+}
+
 ObjectFit toObjectFit(const CssValue& value) {
     if (keywordIs(value, "contain")) return ObjectFit::Contain;
     if (keywordIs(value, "cover")) return ObjectFit::Cover;
@@ -605,6 +659,112 @@ std::vector<TextShadow> toTextShadows(const CssValue& value, const LengthContext
         shadows.push_back(shadow);
     }
     return shadows;
+}
+
+// The parser has checked the functions, and put a shadow into the order of
+// text-shadow.
+std::vector<FilterOperation> toFilter(const CssValue& value, const LengthContext& context, const Color& currentColor) {
+    static constexpr std::pair<std::string_view, FilterKind> kKinds[] = {
+        {"blur", FilterKind::Blur},           {"brightness", FilterKind::Brightness},
+        {"contrast", FilterKind::Contrast},   {"grayscale", FilterKind::Grayscale},
+        {"hue-rotate", FilterKind::HueRotate}, {"invert", FilterKind::Invert},
+        {"opacity", FilterKind::Opacity},     {"saturate", FilterKind::Saturate},
+        {"sepia", FilterKind::Sepia},         {"drop-shadow", FilterKind::DropShadow}};
+    std::vector<FilterOperation> filter;
+    for (const CssValue& function : value.items) {
+        const std::string_view name = function.keyword.view();
+        const auto kind = std::find_if(std::begin(kKinds), std::end(kKinds),
+                                       [name](const auto& entry) { return entry.first == name; });
+        if (kind == std::end(kKinds)) {
+            continue;
+        }
+        const std::vector<CssValue>& items = function.items;
+        FilterOperation operation;
+        operation.kind = kind->second;
+        switch (operation.kind) {
+        case FilterKind::Blur:
+            operation.amount = items.empty() ? 0.0f : std::max(0.0f, resolveLength(items[0].length, context));
+            break;
+        case FilterKind::HueRotate:
+            operation.amount = items.empty() ? 0.0f : items[0].length.value;
+            break;
+        case FilterKind::DropShadow:
+            operation.offsetX = resolveLength(items[0].length, context);
+            operation.offsetY = resolveLength(items[1].length, context);
+            operation.amount = std::max(0.0f, resolveLength(items[2].length, context));
+            operation.color = items.size() > 3 ? items[3].color : currentColor;
+            break;
+        default:
+            operation.amount = items.empty()                     ? 1.0f
+                               : items[0].length.isPercent() ? items[0].length.value / 100.0f
+                                                             : items[0].length.value;
+            if (operation.kind != FilterKind::Brightness && operation.kind != FilterKind::Contrast &&
+                operation.kind != FilterKind::Saturate) {
+                operation.amount = std::min(operation.amount, 1.0f); // the rest is complete at 100%
+            }
+            break;
+        }
+        filter.push_back(operation);
+    }
+    return filter;
+}
+
+// The order of the lengths is described at ClipPath.
+ClipPath toClipPath(const CssValue& value, const LengthContext& context) {
+    ClipPath clip;
+    if (value.type != ValueType::Function) {
+        return clip;
+    }
+    const std::string_view name = value.keyword.view();
+    const std::vector<CssValue>& items = value.items;
+    const auto add = [&](const CssValue& item) {
+        clip.lengths.push_back(keywordIs(item, "closest-side")    ? Length::automatic()
+                               : keywordIs(item, "farthest-side") ? Length::none()
+                                                                  : toPxOrPercent(item.length, context));
+    };
+    // The sides of a box or its corners: what is left out repeats what is opposite.
+    const auto addFour = [&](size_t first, size_t count) {
+        for (size_t side = 0; side < 4; ++side) {
+            const size_t index = side < count ? side : side == 3 && count > 1 ? 1 : 0;
+            add(items[first + index]);
+        }
+    };
+    const auto indexOf = [&items](std::string_view word) {
+        const auto found =
+            std::find_if(items.begin(), items.end(), [word](const CssValue& item) { return keywordIs(item, word); });
+        return static_cast<size_t>(found - items.begin());
+    };
+    if (name == "polygon") {
+        clip.shape = ClipShape::Polygon;
+        clip.evenOdd = keywordIs(items.front(), "evenodd");
+        for (size_t i = items.front().isKeyword() ? 1 : 0; i < items.size(); ++i) {
+            add(items[i]);
+        }
+    } else if (name == "inset") {
+        clip.shape = ClipShape::Inset;
+        const size_t round = indexOf("round");
+        addFour(0, round);
+        if (round < items.size()) {
+            addFour(round + 1, std::min(indexOf("/"), items.size()) - round - 1);
+        } else {
+            clip.lengths.resize(8, Length::zero());
+        }
+    } else {
+        const bool circle = name == "circle";
+        clip.shape = circle ? ClipShape::Circle : ClipShape::Ellipse;
+        const size_t at = indexOf("at");
+        for (size_t i = 0; i < at; ++i) {
+            add(items[i]);
+        }
+        if (at == 0) {
+            clip.lengths.assign(circle ? 1 : 2, Length::automatic());
+        }
+        for (size_t axis = 1; axis <= 2; ++axis) {
+            clip.lengths.push_back(at < items.size() ? toPxOrPercent(items[at + axis].length, context)
+                                                     : Length::percent(50.0f));
+        }
+    }
+    return clip;
 }
 
 // Every entry is a list of one name, a string or an identifier.
@@ -1888,38 +2048,41 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
             timing.set(property, &declaration->value);
             break;
         case PropertyId::BackgroundImage:
-            style->backgroundImage = value.type == ValueType::Url ? value.text : std::string();
-            style->backgroundGradient = value.type == ValueType::Function ? toGradient(value, *style) : Gradient{};
+        case PropertyId::MaskImage: {
+            ImageLayer& layer = property == PropertyId::MaskImage ? style->mask : style->background;
+            layer.image = value.type == ValueType::Url ? value.text : std::string();
+            layer.gradient = value.type == ValueType::Function ? toGradient(value, *style, context) : Gradient{};
             break;
+        }
         case PropertyId::BackgroundRepeat:
-            style->backgroundRepeat = toBackgroundRepeat(value);
+            style->background.repeat = toBackgroundRepeat(value);
+            break;
+        case PropertyId::MaskRepeat:
+            style->mask.repeat = toBackgroundRepeat(value);
+            break;
+        case PropertyId::ClipPath:
+            style->clipPath = toClipPath(value, context);
+            break;
+        case PropertyId::Filter:
+            style->filter = toFilter(value, context, style->color); // empty for `none`
+            break;
+        case PropertyId::BackdropFilter:
+            style->backdropFilter = toFilter(value, context, style->color);
             break;
         case PropertyId::ObjectFit:
             style->objectFit = toObjectFit(value);
             break;
         case PropertyId::BackgroundSize:
-            if (keywordIs(value, "auto")) {
-                style->backgroundSize = BackgroundSize{};
-            } else if (keywordIs(value, "cover")) {
-                style->backgroundSize = BackgroundSize{BackgroundSizeKind::Cover, Length::automatic(),
-                                                       Length::automatic()};
-            } else if (keywordIs(value, "contain")) {
-                style->backgroundSize = BackgroundSize{BackgroundSizeKind::Contain, Length::automatic(),
-                                                       Length::automatic()};
-            } else if (value.type == ValueType::List && !value.items.empty()) {
-                BackgroundSize size;
-                size.kind = BackgroundSizeKind::Explicit;
-                size.width = value.items[0].isLength() ? value.items[0].length : Length::automatic();
-                size.height = value.items.size() > 1 && value.items[1].isLength() ? value.items[1].length
-                                                                                 : Length::automatic();
-                style->backgroundSize = size;
-            } else if (value.isLength()) {
-                style->backgroundSize = BackgroundSize{BackgroundSizeKind::Explicit, value.length,
-                                                       Length::automatic()};
-            }
+            style->background.size = toBackgroundSize(value);
+            break;
+        case PropertyId::MaskSize:
+            style->mask.size = toBackgroundSize(value);
             break;
         case PropertyId::BackgroundPosition:
-            style->backgroundPosition = {value.items[0].length, value.items[1].length};
+            style->background.position = {value.items[0].length, value.items[1].length};
+            break;
+        case PropertyId::MaskPosition:
+            style->mask.position = {value.items[0].length, value.items[1].length};
             break;
         case PropertyId::Opacity:
             style->opacity = std::clamp(value.length.value, 0.0f, 1.0f);

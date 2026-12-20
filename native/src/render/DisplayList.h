@@ -28,6 +28,9 @@ struct DisplayList {
     float devicePixelRatio = 1.0f;
     uint64_t frameId = 0;
     std::vector<HostImage> hostImages;
+    // Where an element filters what is behind it, in device pixels. The filter reads
+    // the whole area, so it is either painted as a whole or not at all.
+    std::vector<SkIRect> backdrops;
 
     bool valid() const { return picture != nullptr && !sizePx.isEmpty(); }
     // Null when the frame does not show the texture.
@@ -38,6 +41,19 @@ struct DisplayList {
             }
         }
         return nullptr;
+    }
+    // The region with every backdrop that it touches.
+    SkIRect withBackdrops(SkIRect region) const {
+        for (bool grown = !region.isEmpty(); grown;) {
+            grown = false;
+            for (const SkIRect& area : backdrops) {
+                if (SkIRect::Intersects(region, area) && !region.contains(area)) {
+                    region.join(area);
+                    grown = true;
+                }
+            }
+        }
+        return region;
     }
 };
 

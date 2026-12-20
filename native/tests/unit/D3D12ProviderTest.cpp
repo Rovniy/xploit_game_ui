@@ -382,6 +382,56 @@ TEST_P(D3D12ProviderTest, CopiedTextureCanBeReadAsSrgb) {
     EXPECT_HRESULT_SUCCEEDED(device_->GetDeviceRemovedReason());
 }
 
+TEST_P(D3D12ProviderTest, FiltersMasksAndBackdrops) {
+    ASSERT_EQ(xgu_view_load_html(view_,
+                                 "<style>html,body{margin:0} div{position:absolute;width:20px;height:20px}</style>"
+                                 "<div style='width:60px;background:#ff0000'></div>"
+                                 "<div id=dot style='left:8px;top:8px;width:4px;height:4px;background:#0000ff'></div>"
+                                 "<div style='backdrop-filter:blur(3px)'></div>"
+                                 "<div style='left:20px;border-radius:10px;backdrop-filter:invert(1);opacity:0.5'></div>"
+                                 "<div style='left:40px;backdrop-filter:invert(1);"
+                                 "mask-image:linear-gradient(to right,#000 50%,transparent 0)'></div>"
+                                 "<div style='top:20px;background:#00ff00;filter:invert(1) blur(1px)'></div>"
+                                 "<div style='left:20px;top:20px;background:#00ff00;"
+                                 "mask-image:conic-gradient(#000 25%,transparent 0)'></div>"
+                                 "<div style='left:40px;top:20px;background:#00ff00;clip-path:circle(50%)'></div>",
+                                 nullptr),
+              XGU_OK);
+    frame();
+    const auto expectNear = [this](uint32_t x, uint32_t y, const std::array<int, 4>& rgba) {
+        const std::array<uint8_t, 4> bgra = pixel(x, y);
+        EXPECT_NEAR(bgra[2], rgba[0], 4) << x << ',' << y;
+        EXPECT_NEAR(bgra[1], rgba[1], 4) << x << ',' << y;
+        EXPECT_NEAR(bgra[0], rgba[2], 4) << x << ',' << y;
+        EXPECT_NEAR(bgra[3], rgba[3], 4) << x << ',' << y;
+    };
+    EXPECT_GT(pixel(6, 10)[0], 10) << "the dot is blurred";
+    EXPECT_LT(pixel(10, 10)[0], 200);
+    expectNear(30, 10, {128, 128, 128, 255});
+    expectNear(21, 1, {255, 0, 0, 255});
+    expectNear(45, 10, {0, 255, 255, 255});
+    expectNear(55, 10, {255, 0, 0, 255});
+    expectNear(10, 30, {255, 0, 255, 255});
+    expectNear(35, 25, {0, 255, 0, 255});
+    expectNear(35, 35, {0, 0, 0, 0});
+    expectNear(50, 30, {0, 255, 0, 255});
+    expectNear(41, 21, {0, 0, 0, 0});
+
+    // A part of the page gives the same as all of it.
+    ASSERT_EQ(xgu_view_execute_js(view_, "document.getElementById('dot').style.left = '12px'", nullptr), XGU_OK);
+    frame();
+    const std::vector<uint8_t> part = read();
+    ASSERT_EQ(xgu_view_repaint(view_), XGU_OK);
+    frame();
+    const std::vector<uint8_t> whole = read();
+    ASSERT_EQ(part.size(), whole.size());
+    int worst = 0;
+    for (size_t i = 0; i < part.size(); ++i) {
+        worst = std::max(worst, std::abs(int{part[i]} - int{whole[i]}));
+    }
+    EXPECT_LE(worst, 3);
+}
+
 constexpr std::array<uint8_t, 4> kRed{255, 0, 0, 255}; // as {r, g, b, a}
 constexpr std::array<uint8_t, 4> kGreen{0, 255, 0, 255};
 constexpr std::array<uint8_t, 4> kBlue{0, 0, 255, 255};

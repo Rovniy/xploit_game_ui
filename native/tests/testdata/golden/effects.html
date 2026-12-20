@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<!-- filter, backdrop-filter, clip-path, mask and conic-gradient, one row for each. -->
+<html><head><style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #203040; }
+  div { position: absolute; width: 40px; height: 40px; }
+  .box { background: linear-gradient(to right, #ff5030, #30a0ff); }
+  .a { left: 10px; } .b { left: 70px; } .c { left: 130px; } .d { left: 190px; }
+  .one { top: 10px; } .two { top: 70px; } .three { top: 130px; } .four { top: 190px; }
+  .bar { left: 0; top: 80px; width: 240px; height: 20px; background: conic-gradient(#ffe080 25%, #c03060 0 50%, #ffe080 0 75%, #c03060 0) 0 0; }
+</style></head>
+<body>
+  <div class="box one a" style="filter: blur(3px)"></div>
+  <div class="box one b" style="filter: drop-shadow(6px 6px 3px #000)"></div>
+  <div class="box one c" style="filter: grayscale(1) brightness(1.4)"></div>
+  <div class="box one d" style="filter: hue-rotate(120deg); opacity: 0.5"></div>
+
+  <div class="bar"></div>
+  <div class="two a" style="backdrop-filter: blur(4px); border-radius: 10px; background: rgba(255, 255, 255, 0.15)"></div>
+  <div class="two b" style="backdrop-filter: invert(1)"></div>
+  <div class="two c" style="backdrop-filter: grayscale(1); opacity: 0.5"></div>
+  <div class="two d" style="backdrop-filter: invert(1); mask: linear-gradient(to right, #000, transparent)"></div>
+
+  <div class="box three a" style="clip-path: circle(50%)"></div>
+  <div class="box three b" style="clip-path: inset(4px 8px 2px 0 round 10px)"></div>
+  <div class="box three c" style="clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%)"></div>
+  <div class="box three d" style="clip-path: ellipse(50% 25%)"></div>
+
+  <div class="box four a" style="mask: linear-gradient(to bottom, #000, transparent)"></div>
+  <div class="box four b" style="mask: conic-gradient(#000 70%, transparent 0)"></div>
+  <div class="four c" style="border-radius: 20px; background: conic-gradient(from 45deg at 30% 60%, #fff, #30a0ff 120deg, #203040)"></div>
+  <div class="four d" style="background: radial-gradient(circle at 20% 20%, #fff, #ff5030)"></div>
+</body></html>

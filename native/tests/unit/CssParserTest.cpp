@@ -534,15 +534,26 @@ TEST(CssParser, SerializedStylesParseToTheSameStyles) {
         "font: italic 700 12px/1.5 \"Press Start\", Inter, sans-serif; width: calc(2em + 3px)",
         "--a: 2px ; --b:; margin: var(--a) 1px !important; color: var(--c, rgba(1, 2, 3, 0.5))",
         "aspect-ratio: 16 / 9; flex: 1 0 auto; border: 1px dashed; cursor: pointer; opacity: 0.333333",
+        "background: conic-gradient(from 0.5turn at left 2em, red 0 90deg, currentcolor 50%, blue 0) #102030",
+        "background-image: radial-gradient(circle at 10% 20px, red, blue)",
+        "filter: blur() brightness(150%) contrast(0.5) drop-shadow(red 1px 2px 3px) hue-rotate(1rad) saturate(2)",
+        "backdrop-filter: blur(calc(1em + 2px)) grayscale(1) invert(1) opacity(50%) sepia(0.3)",
+        "clip-path: inset(1px 20% 0 -3px round 2px 3em / 4px)",
+        "clip-path: circle(closest-side at top)",
+        "clip-path: ellipse(10px farthest-side) border-box",
+        "clip-path: polygon(evenodd, 0 0, 100% 0, 50% 2em)",
+        "mask: url(\"unity:shape\") 50% 0 / 10px auto repeat-x; mask-repeat: no-repeat",
     };
     for (const char* style : kStyles) {
         std::vector<std::string> warnings;
         const DeclarationBlock block = parseDeclarationBlock(style, &warnings);
-        EXPECT_TRUE(warnings.empty()) << style << ": " << (warnings.empty() ? "" : warnings.front());
+        // The one remark is about the elliptical corners.
+        EXPECT_EQ(warnings.size(), std::string_view(style).find(" / 4px)") != std::string_view::npos ? 1u : 0u)
+            << style << ": " << (warnings.empty() ? "" : warnings.front());
         const std::string text = serializeDeclarations(block);
         warnings.clear();
         EXPECT_EQ(serializeDeclarations(parseDeclarationBlock(text, &warnings)), text);
-        EXPECT_TRUE(warnings.empty()) << text << ": " << (warnings.empty() ? "" : warnings.front());
+        EXPECT_LE(warnings.size(), 1u) << text << ": " << (warnings.empty() ? "" : warnings.front());
     }
 }
 
@@ -615,6 +626,35 @@ TEST(CssValue, ResolvesRelativeUnits) {
     EXPECT_FLOAT_EQ(resolveLength(Length::automatic(), context, 7.0f), 7.0f);
 }
 
+TEST(CssParser, EffectsRejectWhatTheyCannotDraw) {
+    for (const char* text : {
+             "filter: blur(10%)", "filter: blur(-1px)", "filter: blur(3)", "filter: brightness(-1)",
+             "filter: brightness(1px)", "filter: url(#svg)", "filter: alpha(opacity=50)", "filter: blur(1px) none",
+             "filter: drop-shadow(1px)", "filter: drop-shadow(1px 2px 3px 4px)", "filter: drop-shadow(none)",
+             "filter: hue-rotate(50%)", "filter: blur(1px), blur(2px)", "backdrop-filter: 5px",
+             "clip-path: circle(-1px)", "clip-path: circle(1px 2px)", "clip-path: circle(at)",
+             "clip-path: ellipse(1px)", "clip-path: inset()", "clip-path: inset(1px 2px 3px 4px 5px)",
+             "clip-path: inset(1px round)", "clip-path: inset(1px round -1px)", "clip-path: polygon()",
+             "clip-path: polygon(0 0, 1px)", "clip-path: polygon(0 0 red)", "clip-path: url(#shape)",
+             "clip-path: path(\"M0 0\")", "mask-image: url(#mask)", "mask-image: red", "mask: red",
+             "mask: luminance url(a.png)", "background-image: conic-gradient(red)",
+             "background-image: conic-gradient(from red, blue)", "background-image: conic-gradient(red 1px, blue)",
+             "background-image: conic-gradient(at 1px 2px 3px, red, blue)",
+             "background-image: conic-gradient(red 1% 2% 3%, blue)", "background-image: element(red)"}) {
+        std::vector<std::string> warnings;
+        EXPECT_TRUE(parseDeclarationBlock(text, &warnings).empty()) << text;
+        EXPECT_EQ(warnings.size(), 1u) << text;
+    }
+}
+
+TEST(CssParser, EffectsHaveTheirPrefixedNames) {
+    EXPECT_EQ(textOf("-webkit-filter: blur(1px)", PropertyId::Filter), "blur(1px)");
+    EXPECT_EQ(textOf("-webkit-backdrop-filter: none", PropertyId::BackdropFilter), "none");
+    EXPECT_EQ(textOf("-webkit-clip-path: circle(1px)", PropertyId::ClipPath), "circle(1px)");
+    EXPECT_EQ(textOf("-webkit-mask: url(a.png) no-repeat", PropertyId::MaskImage), "url(\"a.png\")");
+    EXPECT_EQ(textOf("-webkit-mask-size: cover", PropertyId::MaskSize), "cover");
+}
+
 TEST(CssParser, WhatIsWrittenBackIsValidCss) {
     const auto roundTrip = [](const char* text) { return serializeDeclarations(parseDeclarationBlock(text, nullptr)); };
     EXPECT_EQ(roundTrip("transform: rotate(0.25turn) skewX(10deg) scale(1.5) translate(1px, 2%)"),
@@ -625,4 +665,11 @@ TEST(CssParser, WhatIsWrittenBackIsValidCss) {
               "background-image: linear-gradient(to right, #ff0000 10%, currentcolor);");
     EXPECT_EQ(roundTrip("background-image: radial-gradient(circle, #ffffff, #000000)"),
               "background-image: radial-gradient(circle, #ffffff, #000000);");
+    EXPECT_EQ(roundTrip("background-image: conic-gradient(from 0.25turn at center, red 90deg, blue 0 50%)"),
+              "background-image: conic-gradient(from 90deg at 50% 50%, #ff0000 90deg, #0000ff 0deg 50%);");
+    EXPECT_EQ(roundTrip("filter: hue-rotate(0.5turn) drop-shadow(red 1px 2px)"),
+              "filter: hue-rotate(180deg) drop-shadow(1px 2px 0px #ff0000);");
+    EXPECT_EQ(roundTrip("clip-path: polygon(evenodd, 0 0, 100% 0, 50% 1em)"),
+              "clip-path: polygon(evenodd, 0 0, 100% 0, 50% 1em);");
+    EXPECT_EQ(roundTrip("clip-path: inset(1px 2px round 3px / 4px)"), "clip-path: inset(1px 2px round 3px / 4px);");
 }

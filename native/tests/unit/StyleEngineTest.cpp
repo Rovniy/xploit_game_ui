@@ -471,8 +471,8 @@ TEST_F(StyleEngineTest, OriginAndPositionKeywords) {
     load("<div id=\"d\"></div>", "#d { transform-origin: top left; background-position: right }");
     EXPECT_EQ(styleOf("d")->transformOrigin[0], Length::percent(0.0f));
     EXPECT_EQ(styleOf("d")->transformOrigin[1], Length::percent(0.0f));
-    EXPECT_EQ(styleOf("d")->backgroundPosition[0], Length::percent(100.0f));
-    EXPECT_EQ(styleOf("d")->backgroundPosition[1], Length::percent(50.0f));
+    EXPECT_EQ(styleOf("d")->background.position[0], Length::percent(100.0f));
+    EXPECT_EQ(styleOf("d")->background.position[1], Length::percent(50.0f));
 }
 
 TEST_F(StyleEngineTest, CalcResolvesInTheCascade) {

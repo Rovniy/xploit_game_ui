@@ -192,11 +192,7 @@ ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const Compu
                   before.textDecorationColor != after.textDecorationColor || before.textShadow != after.textShadow;
 
     result.paint = result.layout || result.text || before.backgroundColor != after.backgroundColor ||
-                   before.backgroundImage != after.backgroundImage ||
-                   !(before.backgroundGradient == after.backgroundGradient) ||
-                   before.backgroundRepeat != after.backgroundRepeat ||
-                   !(before.backgroundSize == after.backgroundSize) ||
-                   before.backgroundPosition != after.backgroundPosition ||
+                   !(before.background == after.background) ||
                    before.boxShadow != after.boxShadow || before.visibility != after.visibility ||
                    before.borderColor != after.borderColor || before.borderStyle != after.borderStyle ||
                    before.borderRadius != after.borderRadius || before.objectFit != after.objectFit;
@@ -205,6 +201,8 @@ ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const Compu
                           before.transformOrigin != after.transformOrigin || before.zIndex != after.zIndex ||
                           before.zIndexAuto != after.zIndexAuto || before.position != after.position ||
                           before.overflowX != after.overflowX || before.overflowY != after.overflowY ||
+                          before.filter != after.filter || before.backdropFilter != after.backdropFilter ||
+                          !(before.mask == after.mask) || !(before.clipPath == after.clipPath) ||
                           (after.clipsOverflow() && before.borderRadius != after.borderRadius);
 
     result.inheritedChanged =

@@ -18,7 +18,7 @@ enum class PositionType : uint8_t { Static, Relative, Absolute, Fixed };
 enum class BoxSizing : uint8_t { ContentBox, BorderBox };
 enum class Overflow : uint8_t { Visible, Hidden, Scroll, Auto };
 
-enum class GradientKind : uint8_t { None, Linear, Radial };
+enum class GradientKind : uint8_t { None, Linear, Radial, Conic };
 
 struct GradientStop {
     Color color;
@@ -31,18 +31,22 @@ struct GradientStop {
     }
 };
 
-// A gradient in `background-image`. Angles follow CSS: 0deg points up and the
-// angle grows clockwise, so 180deg (the default) runs top to bottom.
+// A gradient in `background-image` or `mask-image`. Angles follow CSS: 0deg
+// points up and the angle grows clockwise, so 180deg (the default of a linear
+// one) runs top to bottom. A conic one starts at its angle.
 struct Gradient {
     GradientKind kind = GradientKind::None;
     float angleDegrees = 180.0f;
+    // Radial and conic: per cent of the box, or px.
+    std::array<Length, 2> center{Length::percent(50.0f), Length::percent(50.0f)};
     std::vector<GradientStop> stops;
 
     // Two stops is the least that paints anything.
     bool valid() const { return kind != GradientKind::None && stops.size() >= 2; }
 
     bool operator==(const Gradient& other) const {
-        return kind == other.kind && angleDegrees == other.angleDegrees && stops == other.stops;
+        return kind == other.kind && angleDegrees == other.angleDegrees && center == other.center &&
+               stops == other.stops;
     }
 };
 enum class Visibility : uint8_t { Visible, Hidden, Collapse };
@@ -159,6 +163,71 @@ struct BackgroundSize {
     }
 };
 
+// What `background-image` or `mask-image` shows, and where.
+struct ImageLayer {
+    std::string image; // resolved url, empty for none
+    Gradient gradient;
+    BackgroundRepeat repeat = BackgroundRepeat::Repeat;
+    BackgroundSize size;
+    std::array<Length, 2> position{Length::percent(0.0f), Length::percent(0.0f)};
+
+    bool empty() const { return image.empty() && !gradient.valid(); }
+    bool operator==(const ImageLayer& other) const {
+        return image == other.image && gradient == other.gradient && repeat == other.repeat && size == other.size &&
+               position == other.position;
+    }
+};
+
+enum class FilterKind : uint8_t {
+    Blur,
+    Brightness,
+    Contrast,
+    Grayscale,
+    HueRotate,
+    Invert,
+    Opacity,
+    Saturate,
+    Sepia,
+    DropShadow,
+};
+
+// One function of `filter` or `backdrop-filter`.
+struct FilterOperation {
+    FilterKind kind = FilterKind::Blur;
+    // Blur and DropShadow: the standard deviation in px. HueRotate: degrees. The
+    // others: a factor.
+    float amount = 0.0f;
+    // DropShadow only.
+    float offsetX = 0.0f;
+    float offsetY = 0.0f;
+    Color color = Color::transparent();
+
+    bool operator==(const FilterOperation& other) const {
+        return kind == other.kind && amount == other.amount && offsetX == other.offsetX && offsetY == other.offsetY &&
+               color == other.color;
+    }
+};
+
+enum class ClipShape : uint8_t { None, Inset, Circle, Ellipse, Polygon };
+
+// `clip-path`, as the lengths of its shape in a fixed order, so that two of the
+// same shape can be blended one by one:
+//   Inset    top, right, bottom, left, and the radii from the top left corner on
+//   Circle   the radius, x, y
+//   Ellipse  the radii along x and y, x, y
+//   Polygon  x, y of every point
+// A radius is `auto` for closest-side and `none` for farthest-side.
+struct ClipPath {
+    ClipShape shape = ClipShape::None;
+    bool evenOdd = false; // Polygon only
+    std::vector<Length> lengths;
+
+    bool empty() const { return shape == ClipShape::None; }
+    bool operator==(const ClipPath& other) const {
+        return shape == other.shape && evenOdd == other.evenOdd && lengths == other.lengths;
+    }
+};
+
 struct CustomProperty {
     Atom name;         // with the leading "--"
     std::string value; // var() already substituted
@@ -223,11 +292,11 @@ struct StyleValues {
 
     // --- painting ---
     Color backgroundColor = Color::transparent();
-    std::string backgroundImage; // resolved url, empty for none
-    Gradient backgroundGradient;
-    BackgroundRepeat backgroundRepeat = BackgroundRepeat::Repeat;
-    BackgroundSize backgroundSize;
-    std::array<Length, 2> backgroundPosition{Length::percent(0.0f), Length::percent(0.0f)};
+    ImageLayer background;
+    ImageLayer mask;
+    ClipPath clipPath;
+    std::vector<FilterOperation> filter;
+    std::vector<FilterOperation> backdropFilter;
     ObjectFit objectFit = ObjectFit::Fill;
     float opacity = 1.0f;
     std::vector<BoxShadow> boxShadow;
@@ -286,7 +355,8 @@ public:
     bool hasVisibleBorder() const;
     bool hasBorderRadius() const;
     bool createsStackingContext() const {
-        return opacity < 1.0f || !transform.identity || (isPositioned() && !zIndexAuto);
+        return opacity < 1.0f || !transform.identity || (isPositioned() && !zIndexAuto) || !filter.empty() ||
+               !backdropFilter.empty() || !mask.empty() || !clipPath.empty();
     }
     bool clipsOverflow() const { return overflowX != Overflow::Visible || overflowY != Overflow::Visible; }
     float usedLineHeight() const { return lineHeight >= 0.0f ? lineHeight : fontSize * 1.2f; }

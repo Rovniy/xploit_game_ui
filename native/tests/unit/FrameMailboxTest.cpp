@@ -56,6 +56,17 @@ TEST(FrameMailboxTest, ATakenFrameIsNotMergedIntoTheNext) {
     EXPECT_EQ(frame->dirtyPx, SkIRect::MakeXYWH(100, 60, 10, 10));
 }
 
+TEST(FrameMailboxTest, ABackdropIsPaintedAsAWhole) {
+    xgu::render::FrameMailbox mailbox;
+    mailbox.publish(makeFrame(SkIRect::MakeXYWH(0, 0, 10, 10)));
+    xgu::render::DisplayList frame = makeFrame(SkIRect::MakeXYWH(40, 0, 10, 10));
+    // Between the two, where neither of them was; the second one only touches the first.
+    frame.backdrops = {SkIRect::MakeXYWH(30, 25, 10, 20), SkIRect::MakeXYWH(20, 5, 10, 25),
+                       SkIRect::MakeXYWH(100, 0, 10, 10)};
+    mailbox.publish(frame);
+    EXPECT_EQ(mailbox.take()->dirtyPx, SkIRect::MakeLTRB(0, 0, 50, 45));
+}
+
 // A frame with a texture of the host is painted again when the texture changes.
 class FrameMailboxRefreshTest : public ::testing::Test {
 protected:

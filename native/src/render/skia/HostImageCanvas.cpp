@@ -1,6 +1,7 @@
 #include "render/skia/HostImageCanvas.h"
 
 #include <include/core/SkCanvas.h>
+#include <include/core/SkClipOp.h>
 #include <include/core/SkMatrix.h>
 #include <include/core/SkPaint.h>
 #include <include/core/SkSamplingOptions.h>
@@ -28,20 +29,17 @@ public:
 protected:
     // A repeated background comes as a rectangle with the image in its shader.
     bool onFilter(SkPaint& paint) const override {
-        const SkShader* shader = paint.getShader();
-        SkMatrix local;
-        SkTileMode tiles[2];
-        const SkImage* image = shader ? shader->isAImage(&local, tiles) : nullptr;
-        const Replacement* replacement = image ? find(*image) : nullptr;
-        if (!replacement) {
+        if (!paint.getShader()) {
             return true;
         }
-        if (!replacement->image) {
-            return false;
-        }
-        paint.setShader(replacement->image->makeShader(
-            tiles[0], tiles[1], SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear), &local));
-        return true;
+        paint.setShader(replaced(paint.refShader()));
+        return paint.getShader() != nullptr;
+    }
+
+    // The mask of an element that also filters its backdrop.
+    void onClipShader(sk_sp<SkShader> shader, SkClipOp op) override {
+        shader = replaced(std::move(shader));
+        SkPaintFilterCanvas::onClipShader(shader ? std::move(shader) : SkShaders::Color(SK_ColorTRANSPARENT), op);
     }
 
     void onDrawImageRect2(const SkImage* image, const SkRect& source, const SkRect& target,
@@ -56,6 +54,23 @@ protected:
     }
 
 private:
+    // The shader, with the contents of the texture when it shows a placeholder.
+    // Null when the texture has none.
+    sk_sp<SkShader> replaced(sk_sp<SkShader> shader) const {
+        SkMatrix local;
+        SkTileMode tiles[2];
+        const SkImage* image = shader->isAImage(&local, tiles);
+        const Replacement* replacement = image ? find(*image) : nullptr;
+        if (!replacement) {
+            return shader;
+        }
+        return replacement->image ? replacement->image->makeShader(tiles[0], tiles[1],
+                                                                   SkSamplingOptions(SkFilterMode::kLinear,
+                                                                                     SkMipmapMode::kLinear),
+                                                                   &local)
+                                  : nullptr;
+    }
+
     const Replacement* find(const SkImage& image) const {
         const auto it = std::find_if(replacements_.begin(), replacements_.end(), [&image](const Replacement& entry) {
             return entry.placeholder == image.uniqueID();

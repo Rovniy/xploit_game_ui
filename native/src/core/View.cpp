@@ -334,9 +334,13 @@ void View::applyHostTextures() {
             element.markDirty(dom::kDirtyLayout | dom::kDirtyPaintSelf);
         }
         // A style that is out of date is looked at again when it is recalculated.
-        if (const css::ComputedStyle* style = element.computedStyle();
-            style && !style->backgroundImage.empty() && shows(style->backgroundImage)) {
-            element.markDirty(dom::kDirtyPaintSelf);
+        if (const css::ComputedStyle* style = element.computedStyle()) {
+            if (!style->background.image.empty() && shows(style->background.image)) {
+                element.markDirty(dom::kDirtyPaintSelf);
+            }
+            if (!style->mask.image.empty() && shows(style->mask.image)) {
+                element.markDirty(dom::kDirtyPaintChildren);
+            }
         }
     });
 }

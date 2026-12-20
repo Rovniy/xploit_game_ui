@@ -24,8 +24,8 @@ bool wantsPointer(const dom::Element& element) {
         return false;
     }
     if (element.knownTag() == html::HtmlTag::Html || element.knownTag() == html::HtmlTag::Body) {
-        return !style->backgroundColor.isTransparent() || style->backgroundGradient.valid() ||
-               !style->backgroundImage.empty();
+        return !style->backgroundColor.isTransparent() || style->background.gradient.valid() ||
+               !style->background.image.empty();
     }
     return true;
 }
@@ -63,6 +63,10 @@ struct Collector {
         }
         if (!style->transform.identity) {
             space.toView.preConcat(paint::transformMatrix(box));
+        }
+        if (!style->clipPath.empty() &&
+            !space.clip.intersect(space.toView.mapRect(paint::clipPathOutline(box).getBounds()))) {
+            return;
         }
         if (wantsPointer(box.owner())) {
             add(box.borderBox(), space);

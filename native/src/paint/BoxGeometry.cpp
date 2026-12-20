@@ -138,6 +138,75 @@ SkMatrix transformMatrix(const layout::LayoutBox& box) {
     return result;
 }
 
+SkPath clipPathOutline(const layout::LayoutBox& box) {
+    const css::ClipPath& clip = box.style()->clipPath;
+    const layout::Rect& frame = box.borderBox();
+    // The lengths are in px or per cent, see ClipPath.
+    const auto at = [&clip](size_t index, float extent) {
+        const css::Length& length = clip.lengths[index];
+        return length.isPercent() ? length.value / 100.0f * extent : length.value;
+    };
+    // The distance from the centre to the nearer or to the farther side.
+    const auto toSide = [&clip](size_t index, float centre, float extent) {
+        const float toStart = std::fabs(centre);
+        const float toEnd = std::fabs(extent - centre);
+        return clip.lengths[index].isAuto() ? std::min(toStart, toEnd) : std::max(toStart, toEnd);
+    };
+    const auto isSide = [&clip](size_t index) { return clip.lengths[index].isAuto() || clip.lengths[index].isNone(); };
+    switch (clip.shape) {
+    case css::ClipShape::None:
+        break;
+    case css::ClipShape::Inset: {
+        const SkRect rect = SkRect::MakeLTRB(frame.x + at(3, frame.width), frame.y + at(0, frame.height),
+                                             frame.right() - at(1, frame.width), frame.bottom() - at(2, frame.height));
+        if (rect.isEmpty()) {
+            return SkPath();
+        }
+        SkVector corners[4];
+        for (size_t i = 0; i < 4; ++i) {
+            const float radius = at(4 + i, std::min(frame.width, frame.height));
+            corners[i] = {radius, radius};
+        }
+        SkRRect shape;
+        shape.setRectRadii(rect, corners);
+        return SkPath::RRect(shape);
+    }
+    case css::ClipShape::Circle:
+    case css::ClipShape::Ellipse: {
+        const bool circle = clip.shape == css::ClipShape::Circle;
+        const size_t centre = circle ? 1 : 2;
+        const float x = at(centre, frame.width);
+        const float y = at(centre + 1, frame.height);
+        float radiusX = 0.0f;
+        float radiusY = 0.0f;
+        if (!circle) {
+            radiusX = isSide(0) ? toSide(0, x, frame.width) : at(0, frame.width);
+            radiusY = isSide(1) ? toSide(1, y, frame.height) : at(1, frame.height);
+        } else if (isSide(0)) {
+            const float acrossX = toSide(0, x, frame.width);
+            const float acrossY = toSide(0, y, frame.height);
+            radiusX = radiusY = clip.lengths[0].isAuto() ? std::min(acrossX, acrossY) : std::max(acrossX, acrossY);
+        } else {
+            radiusX = radiusY = at(0, std::hypot(frame.width, frame.height) / std::sqrt(2.0f));
+        }
+        if (radiusX <= 0.0f || radiusY <= 0.0f) {
+            return SkPath();
+        }
+        return SkPath::Oval(SkRect::MakeLTRB(frame.x + x - radiusX, frame.y + y - radiusY, frame.x + x + radiusX,
+                                             frame.y + y + radiusY));
+    }
+    case css::ClipShape::Polygon: {
+        std::vector<SkPoint> points;
+        points.reserve(clip.lengths.size() / 2);
+        for (size_t i = 0; i + 1 < clip.lengths.size(); i += 2) {
+            points.push_back({frame.x + at(i, frame.width), frame.y + at(i + 1, frame.height)});
+        }
+        return SkPath::Polygon(points, true, clip.evenOdd ? SkPathFillType::kEvenOdd : SkPathFillType::kWinding);
+    }
+    }
+    return SkPath::Rect(toSkRect(frame));
+}
+
 bool isVisible(const layout::LayoutBox& box) {
     const css::ComputedStyle* style = box.style();
     return style && style->visibility == css::Visibility::Visible;

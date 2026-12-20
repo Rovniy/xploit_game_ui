@@ -291,8 +291,9 @@ The short version:
 
 - flexbox, block and inline are there, and so are custom properties and simple
   `calc()`; **CSS grid, `float` and `@media` are not**;
-- `transition`, `@keyframes` and `animation` work, as do gradients, shadows and
-  transforms;
+- `transition`, `@keyframes` and `animation` work, as do gradients, shadows,
+  transforms, `filter`, `mask` and `clip-path`;
+- `backdrop-filter` blurs what the page has painted, **not the game behind it**;
 - there is no network — `fetch`, `XMLHttpRequest` and ES modules do not exist;
 - JavaScript cannot read files, and cannot reach native code except through the
   bridge functions you register explicitly.

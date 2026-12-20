@@ -72,6 +72,13 @@ constexpr std::array<PropertyMeta, kPropertyCount> kProperties = {{
     {"background-size", false, false},
     {"background-position", false, false},
     {"background-repeat", false, false},
+    {"mask-image", false, false},
+    {"mask-size", false, false},
+    {"mask-position", false, false},
+    {"mask-repeat", false, false},
+    {"clip-path", false, false},
+    {"filter", false, false},
+    {"backdrop-filter", false, false},
     {"object-fit", false, false},
     {"color", true, false},
     {"opacity", false, false},
@@ -119,6 +126,13 @@ const std::unordered_map<std::string_view, PropertyId>& nameMap() {
         for (size_t i = 1; i < static_cast<size_t>(PropertyId::Custom); ++i) {
             result->emplace(kProperties[i].name, static_cast<PropertyId>(i));
         }
+        result->emplace("-webkit-mask-image", PropertyId::MaskImage);
+        result->emplace("-webkit-mask-size", PropertyId::MaskSize);
+        result->emplace("-webkit-mask-position", PropertyId::MaskPosition);
+        result->emplace("-webkit-mask-repeat", PropertyId::MaskRepeat);
+        result->emplace("-webkit-clip-path", PropertyId::ClipPath);
+        result->emplace("-webkit-filter", PropertyId::Filter);
+        result->emplace("-webkit-backdrop-filter", PropertyId::BackdropFilter);
         return result;
     }();
     return *map;

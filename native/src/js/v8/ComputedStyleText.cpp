@@ -106,13 +106,52 @@ std::string borderStyleText(css::BorderStyle value) {
 }
 
 std::string gradientText(const css::Gradient& gradient) {
-    std::string text = gradient.kind == css::GradientKind::Radial
-                           ? "radial-gradient("
-                           : "linear-gradient(" + number(gradient.angleDegrees) + "deg, ";
+    const auto& [x, y] = gradient.center;
+    const bool centred = x == css::Length::percent(50.0f) && y == css::Length::percent(50.0f);
+    const auto length = [](const css::Length& value) { return number(value.value) + (value.isPercent() ? "%" : "px"); };
+    const std::string at = centred ? "" : " at " + length(x) + " " + length(y);
+    std::string text;
+    switch (gradient.kind) {
+    case css::GradientKind::Radial:
+        text = centred ? "radial-gradient(" : "radial-gradient(circle" + at + ", ";
+        break;
+    case css::GradientKind::Conic:
+        text = "conic-gradient(from " + number(gradient.angleDegrees) + "deg" + at + ", ";
+        break;
+    default:
+        text = "linear-gradient(" + number(gradient.angleDegrees) + "deg, ";
+        break;
+    }
     text += listText(gradient.stops, [](const css::GradientStop& stop) {
         return colorText(stop.color) + (stop.position < 0.0f ? "" : " " + number(stop.position * 100.0f) + "%");
     });
     return text + ")";
+}
+
+std::string filterText(const std::vector<css::FilterOperation>& filter) {
+    static const char* const kNames[] = {"blur",   "brightness", "contrast", "grayscale", "hue-rotate",
+                                         "invert", "opacity",    "saturate", "sepia",     "drop-shadow"};
+    std::string text;
+    for (const css::FilterOperation& operation : filter) {
+        text += (text.empty() ? "" : " ") + nameOf(kNames, operation.kind) + "(";
+        switch (operation.kind) {
+        case css::FilterKind::Blur:
+            text += pixels(operation.amount);
+            break;
+        case css::FilterKind::HueRotate:
+            text += number(operation.amount) + "deg";
+            break;
+        case css::FilterKind::DropShadow:
+            text += colorText(operation.color) + " " + pixels(operation.offsetX) + " " + pixels(operation.offsetY) +
+                    " " + pixels(operation.amount);
+            break;
+        default:
+            text += number(operation.amount);
+            break;
+        }
+        text += ")";
+    }
+    return text.empty() ? "none" : text;
 }
 
 // Turns the typed values of one element into text.
@@ -170,18 +209,58 @@ private:
         return "matrix(" + number(t.a) + ", " + number(t.b) + ", " + number(t.c) + ", " + number(t.d) + ", " +
                number(e) + ", " + number(f) + ")";
     }
-    std::string backgroundSize() const {
-        switch (style_.backgroundSize.kind) {
+    std::string layerImage(const css::ImageLayer& layer) const {
+        if (!layer.image.empty()) {
+            return "url(\"" + layer.image + "\")";
+        }
+        return layer.gradient.valid() ? gradientText(layer.gradient) : "none";
+    }
+    std::string layerPosition(const css::ImageLayer& layer) const {
+        return length(layer.position[0]) + " " + length(layer.position[1]);
+    }
+    static std::string layerRepeat(const css::ImageLayer& layer) {
+        static const char* const kNames[] = {"repeat", "no-repeat", "repeat-x", "repeat-y"};
+        return nameOf(kNames, layer.repeat);
+    }
+    std::string layerSize(const css::ImageLayer& layer) const {
+        switch (layer.size.kind) {
         case css::BackgroundSizeKind::Cover:
             return "cover";
         case css::BackgroundSizeKind::Contain:
             return "contain";
         case css::BackgroundSizeKind::Explicit:
-            return length(style_.backgroundSize.width) + " " + length(style_.backgroundSize.height);
+            return length(layer.size.width) + " " + length(layer.size.height);
         case css::BackgroundSizeKind::Auto:
             break;
         }
         return "auto";
+    }
+    std::string clipPath() const {
+        const css::ClipPath& clip = style_.clipPath;
+        const auto at = [&](size_t index) {
+            const css::Length& value = clip.lengths[index];
+            return value.isAuto() ? "closest-side" : value.isNone() ? "farthest-side" : length(value);
+        };
+        switch (clip.shape) {
+        case css::ClipShape::None:
+            break;
+        case css::ClipShape::Inset: {
+            const std::string radii = sidesText({at(4), at(5), at(6), at(7)});
+            return "inset(" + sidesText({at(0), at(1), at(2), at(3)}) + (radii == "0px" ? "" : " round " + radii) + ")";
+        }
+        case css::ClipShape::Circle:
+            return "circle(" + at(0) + " at " + at(1) + " " + at(2) + ")";
+        case css::ClipShape::Ellipse:
+            return "ellipse(" + at(0) + " " + at(1) + " at " + at(2) + " " + at(3) + ")";
+        case css::ClipShape::Polygon: {
+            std::string text = clip.evenOdd ? "polygon(evenodd" : "polygon(";
+            for (size_t i = 0; i + 1 < clip.lengths.size(); i += 2) {
+                text += (text.back() == '(' ? "" : ", ") + at(i) + " " + at(i + 1);
+            }
+            return text + ")";
+        }
+        }
+        return "none";
     }
     std::string decoration() const {
         std::string text;
@@ -349,18 +428,27 @@ std::string Reader::property(PropertyId id) const {
     case PropertyId::BackgroundColor:
         return colorText(s.backgroundColor);
     case PropertyId::BackgroundImage:
-        if (!s.backgroundImage.empty()) {
-            return "url(\"" + s.backgroundImage + "\")";
-        }
-        return s.backgroundGradient.valid() ? gradientText(s.backgroundGradient) : "none";
+        return layerImage(s.background);
     case PropertyId::BackgroundSize:
-        return backgroundSize();
+        return layerSize(s.background);
     case PropertyId::BackgroundPosition:
-        return length(s.backgroundPosition[0]) + " " + length(s.backgroundPosition[1]);
-    case PropertyId::BackgroundRepeat: {
-        static const char* const kNames[] = {"repeat", "no-repeat", "repeat-x", "repeat-y"};
-        return nameOf(kNames, s.backgroundRepeat);
-    }
+        return layerPosition(s.background);
+    case PropertyId::BackgroundRepeat:
+        return layerRepeat(s.background);
+    case PropertyId::MaskImage:
+        return layerImage(s.mask);
+    case PropertyId::MaskSize:
+        return layerSize(s.mask);
+    case PropertyId::MaskPosition:
+        return layerPosition(s.mask);
+    case PropertyId::MaskRepeat:
+        return layerRepeat(s.mask);
+    case PropertyId::ClipPath:
+        return clipPath();
+    case PropertyId::Filter:
+        return filterText(s.filter);
+    case PropertyId::BackdropFilter:
+        return filterText(s.backdropFilter);
     case PropertyId::ObjectFit: {
         static const char* const kNames[] = {"fill", "contain", "cover", "none", "scale-down"};
         return nameOf(kNames, s.objectFit);

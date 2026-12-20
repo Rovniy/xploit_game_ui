@@ -139,9 +139,10 @@ relative / absolute / fixed, `z-index` with real CSS 2.1 stacking contexts,
 `box-sizing`, percentages, `em`/`rem`/`vw`/`vh`.
 
 **Painting** — backgrounds, images (PNG/JPEG/WebP), live Unity textures and sprites
-([`<img src="unity:minimap">`](unity/Packages/com.xploit.game_ui/README.md#textures-of-the-game-in-a-page)), linear and radial gradients,
-borders, `border-radius`, `box-shadow`, `opacity`, `transform`, `overflow` with
-clipping and wheel scrolling.
+([`<img src="unity:minimap">`](unity/Packages/com.xploit.game_ui/README.md#textures-of-the-game-in-a-page)),
+linear, radial and conic gradients, borders, `border-radius`, `box-shadow`, `opacity`,
+`transform`, `filter`, `mask`, `clip-path`, `overflow` with clipping and wheel scrolling.
+`backdrop-filter` works on what the page itself paints.
 
 **Text** — real shaping through HarfBuzz and ICU, so scripts that need it get it.
 System fonts plus your own `@font-face` files, `line-height`, `text-align`,

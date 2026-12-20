@@ -78,6 +78,13 @@ enum class PropertyId : uint8_t {
     BackgroundSize,
     BackgroundPosition,
     BackgroundRepeat,
+    MaskImage,
+    MaskSize,
+    MaskPosition,
+    MaskRepeat,
+    ClipPath,
+    Filter,
+    BackdropFilter,
     ObjectFit,
     Color,
     Opacity,
@@ -135,7 +142,8 @@ struct PropertyMeta {
 };
 
 const PropertyMeta& propertyMeta(PropertyId id);
-// Case-insensitive; returns PropertyId::Invalid for unknown names.
+// Case-insensitive; returns PropertyId::Invalid for unknown names. Knows the
+// -webkit- names of the properties that style sheets still write both ways.
 PropertyId propertyFromName(std::string_view name);
 std::string_view propertyName(PropertyId id);
 bool propertyIsInherited(PropertyId id);

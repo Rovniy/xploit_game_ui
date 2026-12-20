@@ -42,7 +42,11 @@ lays out and paints.
 | `flex`, `flex-grow`, `flex-shrink`, `flex-basis` | done | |
 | `gap`, `row-gap`, `column-gap` | done | |
 | `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` | done | one layer; PNG/JPEG/WebP, and textures of the game with `url(unity:name)`; `cover`, `contain` or an explicit size; repeats through a shader; a `background` with several layers uses the first and logs a warning |
-| `linear-gradient`, `radial-gradient` in `background-image` and `background` | done | an angle in degrees or `to <side>`; colour stops positioned in per cent; `currentColor` |
+| `linear-gradient`, `radial-gradient`, `conic-gradient` in `background-image`, `background`, `mask-image` and `mask` | done | an angle or `to <side>`; `at <position>` for radial and conic ones, `from <angle>` for conic ones; colour stops positioned in per cent, in a conic gradient also by angle, with one position or two; `currentColor`; see [deviation 33](#documented-deviations-from-browsers) |
+| `filter` | done | `blur`, `brightness`, `contrast`, `drop-shadow`, `grayscale`, `hue-rotate`, `invert`, `opacity`, `saturate`, `sepia`, in any order and number; no `url()` |
+| `backdrop-filter` | partial | the same functions, applied to what the page has painted behind the element; the game behind the page is not filtered, see [deviation 39](#documented-deviations-from-browsers) |
+| `clip-path` | done | `circle`, `ellipse`, `inset` with `round`, `polygon`; clips the pointer as well; no `path()` and no `url()` |
+| `mask-image`, `mask-size`, `mask-position`, `mask-repeat` | done | one layer, whose alpha counts: a gradient, an image, or a texture of the game with `url(unity:name)`; see [deviation 40](#documented-deviations-from-browsers) |
 | `color`, `opacity` | done | |
 | `box-shadow` | done | outer and `inset` shadows (offset, blur, spread), several separated by commas, the first on top; outer ones are clipped out of the border box |
 | `font-family`, `font-size`, `font-weight`, `font-style` | done | system fonts through DirectWrite, plus `fonts/` under the UI root and `@font-face` |
@@ -57,7 +61,7 @@ lays out and paints.
 | `box-sizing`, `visibility`, `pointer-events`, `cursor` | done | |
 | `transition`, `@keyframes` and `animation`, with their longhands | done | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier()`; direction, iteration count, `forwards`/`backwards`/`both` |
 | custom properties (`--name`) and `var(--name, fallback)` | done | inherited; in any property, in shorthands and in keyframes; a value that turns out invalid leaves the property unset and logs a warning |
-| `grid-*`, `float`, `clear`, `filter`, `backdrop-filter` | later | grid is the first candidate |
+| `grid-*`, `float`, `clear` | later | grid is the first candidate |
 
 ## Selectors
 
@@ -82,7 +86,7 @@ lays out and paints.
 | `calc()` | `+`, `-`, `*`, `/`, parentheses and nesting, over lengths, over numbers or over percentages; percentages do not mix with lengths |
 | Colours | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `currentcolor`, `transparent`, and 30+ named colours |
 | Numbers | `line-height`, `flex-grow`, `flex-shrink`, `opacity` (and `%`), `z-index`, `font-weight` |
-| Angles | `deg`, `rad`, `grad`, `turn`, inside `transform` functions |
+| Angles | `deg`, `rad`, `grad`, `turn`, in `transform` functions, gradients and `hue-rotate()` |
 | `transform` functions | `translate/translateX/translateY`, `scale/scaleX/scaleY`, `rotate`, `skew/skewX/skewY`, `matrix`; no 3D and no `perspective` |
 | Global keywords | `inherit`, `initial`, `unset`, for every property and shorthand; `revert` does what `unset` does |
 
@@ -91,7 +95,10 @@ lays out and paints.
 Shorthands expand to longhands while parsing, so declaration order behaves as it
 does in a browser: `margin`, `padding`, `inset`, `border`,
 `border-{top,right,bottom,left}`, `border-width/style/color`, `border-radius`,
-`flex`, `flex-flow`, `gap`, `overflow`, `background`, `font`, `text-decoration`.
+`flex`, `flex-flow`, `gap`, `overflow`, `background`, `mask`, `font`, `text-decoration`.
+
+`filter`, `backdrop-filter`, `clip-path`, `mask` and the longhands of `mask` also go by
+their names with `-webkit-`.
 
 ## DOM and JavaScript API
 
@@ -143,7 +150,7 @@ does in a browser: `margin`, `padding`, `inset`, `border`,
 | `transition: <property> <duration> [<easing>] [<delay>]` | done | several transitions separated by commas; `all` covers every animatable property |
 | `@keyframes` with `from`/`to` and percentages | done | a keyframe may have an `animation-timing-function` of its own; keyframes go through the cascade, so units, `var()` and `currentColor` behave as they do anywhere else; every property moves between the keyframes that name it, and starts or ends at the element's own value where `0%` or `100%` does not |
 | `animation: <name> <duration> [<easing>] [<delay>] [<count>] [<direction>] [<fill>]` | done | `infinite`, `reverse`, `alternate`, `alternate-reverse`, `forwards`, `backwards`, `both` |
-| Animatable properties | done | `opacity`, colours (`color`, `background-color`, border colours), lengths (sizes, spacing, offsets, radii, `font-size`, `letter-spacing`, `gap`), `transform`, `flex-grow`, `flex-shrink`, `visibility` (visible until the end while either end is, so it can accompany a fade) |
+| Animatable properties | done | `opacity`, colours (`color`, `background-color`, border colours), lengths (sizes, spacing, offsets, radii, `font-size`, `letter-spacing`, `gap`), `transform`, `filter`, `backdrop-filter`, `clip-path`, `flex-grow`, `flex-shrink`, `visibility` (visible until the end while either end is, so it can accompany a fade) |
 
 ## Libraries
 
@@ -194,10 +201,14 @@ works as long as it is one file and not an ES module.
 29. Of the animation events there are `transitionend` and `animationend`, fired in the frame the animation ends in; there are no `transitionstart`, `animationiteration` and the like. `animation-play-state` is not supported.
 30. One animation per element: of a comma-separated list in `animation` the first is used. A list in `transition` is supported.
 31. `transform` is interpolated function by function when both ends list the same functions, or one of them is `none`, as in a browser. Otherwise the two matrices are blended element-wise rather than decomposed into translation, rotation and scale, which shows when the ends also rotate by different angles.
-32. Lengths in different units (`10px` → `50%`) are not mixed: the value switches at the midpoint of the transition. `steps()` easing is not supported.
-33. A gradient is one layer, above `background-color` and below `background-image`. `linear-gradient` supports an angle or `to <side>`, and `radial-gradient` an optional `circle`/`ellipse`. Size and position keywords on `radial-gradient` (`closest-side`, `at 30% 70%`) are ignored: a circle is drawn from the centre to the farthest corner. Colour stops are positioned in per cent only, and `conic-gradient` and repeating gradients are not supported.
+32. Lengths in different units (`10px` → `50%`) are not mixed: the value switches at the midpoint of the transition. Zero goes with every unit (`0` → `50%`). `filter` is interpolated function by function, and `clip-path` between two shapes of one kind, with the same number of points in a `polygon`; anything else switches at the midpoint too. `steps()` easing is not supported.
+33. A gradient always fills the whole box: `background-size`, `background-position` and `background-repeat`, and the same of `mask`, count for images only. `radial-gradient` takes an optional `circle`/`ellipse` and a centre; its size (`closest-side`, `40px`) is ignored, and it reaches to the farthest corner. Colour stops are positioned in per cent, or by angle in a `conic-gradient`, and not in lengths. The edge between two sectors of a `conic-gradient` is not smoothed. Repeating gradients are not supported.
 34. `text-shadow` and `box-shadow` are not animatable: a transition or keyframes on them leave the value as the cascade has it.
 35. An element with `position: fixed` inside a box with `overflow` other than `visible` scrolls with that box and is clipped by it. Put it directly into `<body>` to keep it in place.
 36. A flex item does not shrink below its content, as in a browser, but there are three differences. One with a `flex-basis` (`flex: 1`) or a width in per cent does, as if it had `min-width: 0`, so `flex: 1` always means equal shares. A box with `overflow` other than `visible` counts as empty wherever it is inside the item, so text with an ellipsis can shrink without `min-width: 0` on every box around it. And in a column an item with a `height` of its own can get lower than its content.
 37. A word that is wider than its box is broken, as with `overflow-wrap: anywhere`, when the box has a width; a box that takes its width from its content is at least as wide as its longest word. `overflow-wrap` and `word-break` are not supported.
 38. Elements are nested 512 levels deep at most: what is deeper in the HTML becomes a sibling at that level. What scripts nest more than 1024 levels deep is not displayed. Either logs a warning.
+39. `backdrop-filter` works on what the page itself has painted behind the element. The game is drawn by Unity, under the finished page, so `blur()` does not frost it: over an empty part of the page the filter has nothing to work on. Whatever changes behind such an element repaints all of it, so keep a large `blur()` away from things that move all the time, above all with the CPU renderer (Direct3D 11): there `blur(8px)` on 300×200 px took about 16 ms a frame.
+40. `mask` takes one layer, and of a list the first. Its alpha counts, never its luminance, and `mask-mode`, `mask-clip`, `mask-origin` and `mask-composite` are not supported: the mask is laid out in the border box and cuts off what is outside of it, shadows included. SVG is not supported, so there is no `url(#id)` in `mask`, `filter` or `clip-path`. A mask whose image is missing hides the element, as in a browser.
+41. `clip-path` is measured by the border box only. Elliptical corners in `inset(… round a / b)` use the first radii, with a warning.
+42. The background of `<html>` or `<body>` that fills the view (see 10) stays as it is when these elements have a `filter`, a `mask` or a `clip-path`. An inline element without a box of its own, such as a `<span>`, takes none of the effects, as with `opacity`: give it `display: inline-block`.

@@ -14,6 +14,8 @@
 #include <include/core/SkBlurTypes.h>
 #include <include/core/SkCanvas.h>
 #include <include/core/SkColor.h>
+#include <include/core/SkColorFilter.h>
+#include <include/core/SkImageFilter.h>
 #include <include/core/SkMaskFilter.h>
 #include <include/core/SkPaint.h>
 #include <include/core/SkPath.h>
@@ -23,10 +25,13 @@
 #include <include/core/SkTileMode.h>
 #include <include/effects/SkDashPathEffect.h>
 #include <include/effects/SkGradient.h>
+#include <include/effects/SkImageFilters.h>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace xgu::paint {
@@ -43,7 +48,7 @@ SkColor toSkColor(const css::Color& color) { return static_cast<SkColor>(color.t
 const SkSamplingOptions kImageSampling(SkFilterMode::kLinear, SkMipmapMode::kLinear);
 
 bool hasBackground(const ComputedStyle& style) {
-    return !style.backgroundColor.isTransparent() || style.backgroundGradient.valid() || !style.backgroundImage.empty();
+    return !style.backgroundColor.isTransparent() || style.background.gradient.valid() || !style.background.image.empty();
 }
 
 std::array<float, 4> borderWidths(const LayoutBox& box) {
@@ -59,6 +64,241 @@ Rect fromDevice(const SkIRect& rect) {
 SkIRect toDevice(const Rect& rect) {
     return SkIRect::MakeXYWH(static_cast<int>(rect.x), static_cast<int>(rect.y), static_cast<int>(rect.width),
                              static_cast<int>(rect.height));
+}
+
+// Four rows for red, green, blue and alpha; the last column is a constant.
+using ColorMatrix = std::array<float, 20>;
+
+// From the colours as they are to those of `full`, which mixes the three channels.
+ColorMatrix mixTowards(const std::array<float, 9>& full, float amount) {
+    ColorMatrix result{};
+    for (size_t row = 0; row < 3; ++row) {
+        for (size_t column = 0; column < 3; ++column) {
+            const float identity = row == column ? 1.0f : 0.0f;
+            result[row * 5 + column] = identity + (full[row * 3 + column] - identity) * amount;
+        }
+    }
+    result[18] = 1.0f;
+    return result;
+}
+
+// Every channel on its own: factor * value + constant.
+ColorMatrix scaleChannels(float factor, float constant, float alpha = 1.0f) {
+    return {factor, 0, 0, 0, constant, 0, factor, 0, 0, constant, 0, 0, factor, 0, constant, 0, 0, 0, alpha, 0};
+}
+
+// The matrices of the Filter Effects specification.
+ColorMatrix colorMatrix(const css::FilterOperation& operation) {
+    constexpr std::array<float, 9> kGray = {0.2126f, 0.7152f, 0.0722f, 0.2126f, 0.7152f,
+                                            0.0722f, 0.2126f, 0.7152f, 0.0722f};
+    constexpr std::array<float, 9> kSepia = {0.393f, 0.769f, 0.189f, 0.349f, 0.686f, 0.168f, 0.272f, 0.534f, 0.131f};
+    const float amount = operation.amount;
+    switch (operation.kind) {
+    case css::FilterKind::Brightness:
+        return scaleChannels(amount, 0.0f);
+    case css::FilterKind::Contrast:
+        return scaleChannels(amount, 0.5f - 0.5f * amount);
+    case css::FilterKind::Invert:
+        return scaleChannels(1.0f - 2.0f * amount, amount);
+    case css::FilterKind::Opacity:
+        return scaleChannels(1.0f, 0.0f, amount);
+    case css::FilterKind::Grayscale:
+        return mixTowards(kGray, amount);
+    case css::FilterKind::Saturate:
+        return mixTowards(kGray, 1.0f - amount);
+    case css::FilterKind::Sepia:
+        return mixTowards(kSepia, amount);
+    case css::FilterKind::HueRotate: {
+        const float radians = amount * 3.14159265358979323846f / 180.0f;
+        const float c = std::cos(radians);
+        const float s = std::sin(radians);
+        return mixTowards({0.213f + c * 0.787f - s * 0.213f, 0.715f - c * 0.715f - s * 0.715f,
+                           0.072f - c * 0.072f + s * 0.928f, 0.213f - c * 0.213f + s * 0.143f,
+                           0.715f + c * 0.285f + s * 0.140f, 0.072f - c * 0.072f - s * 0.283f,
+                           0.213f - c * 0.213f - s * 0.787f, 0.715f - c * 0.715f + s * 0.715f,
+                           0.072f + c * 0.928f + s * 0.072f},
+                          1.0f);
+    }
+    case css::FilterKind::Blur:
+    case css::FilterKind::DropShadow:
+        break; // no colours to change
+    }
+    return scaleChannels(1.0f, 0.0f);
+}
+
+// One function after the other, the first one applied to `input` (null for what is
+// drawn). Returns `input` when none of them changes anything.
+sk_sp<SkImageFilter> makeFilter(const std::vector<css::FilterOperation>& operations,
+                                sk_sp<SkImageFilter> input = nullptr) {
+    for (const css::FilterOperation& operation : operations) {
+        switch (operation.kind) {
+        case css::FilterKind::Blur:
+            if (operation.amount > 0.0f) {
+                input = SkImageFilters::Blur(operation.amount, operation.amount, std::move(input));
+            }
+            break;
+        case css::FilterKind::DropShadow:
+            input = SkImageFilters::DropShadow(operation.offsetX, operation.offsetY, operation.amount,
+                                               operation.amount, toSkColor(operation.color), std::move(input));
+            break;
+        default:
+            input = SkImageFilters::ColorFilter(SkColorFilters::Matrix(colorMatrix(operation).data()),
+                                                std::move(input));
+            break;
+        }
+    }
+    return input;
+}
+
+// A gradient that fills `frame`.
+sk_sp<SkShader> gradientShader(const css::Gradient& gradient, const Rect& frame) {
+    std::vector<SkColor4f> colors;
+    std::vector<float> positions;
+    colors.reserve(gradient.stops.size());
+    positions.reserve(gradient.stops.size());
+    for (const css::GradientStop& stop : gradient.stops) {
+        colors.push_back(SkColor4f::FromColor(toSkColor(stop.color)));
+        positions.push_back(std::clamp(stop.position, 0.0f, 1.0f));
+    }
+
+    SkGradient::Interpolation interpolation;
+    interpolation.fInPremul = SkGradient::Interpolation::InPremul::kYes; // "transparent" is not black
+    const SkGradient description(SkGradient::Colors(SkSpan<const SkColor4f>(colors),
+                                                    SkSpan<const float>(positions), SkTileMode::kClamp),
+                                 interpolation);
+    if (gradient.kind != css::GradientKind::Linear) {
+        const auto offset = [&gradient](size_t axis, float extent) {
+            const css::Length& length = gradient.center[axis];
+            return length.isPercent() ? length.value / 100.0f * extent : length.value;
+        };
+        const float x = offset(0, frame.width);
+        const float y = offset(1, frame.height);
+        const SkPoint centre = SkPoint::Make(frame.x + x, frame.y + y);
+        if (gradient.kind == css::GradientKind::Radial) {
+            // farthest-corner, which is what an unqualified radial-gradient means.
+            const float radius = std::hypot(std::max(std::fabs(x), std::fabs(frame.width - x)),
+                                            std::max(std::fabs(y), std::fabs(frame.height - y)));
+            return SkShaders::RadialGradient(centre, radius, description);
+        }
+        // Skia starts on the right, CSS at the top. Both go clockwise.
+        const SkMatrix turn = SkMatrix::RotateDeg(gradient.angleDegrees - 90.0f, centre);
+        return SkShaders::SweepGradient(centre, description, &turn);
+    }
+    // The CSS gradient line runs through the centre at `angle`, with 0deg
+    // pointing up and growing clockwise, and is long enough that the corners
+    // land exactly on its ends.
+    const float radians = gradient.angleDegrees * 3.14159265358979323846f / 180.0f;
+    const float dirX = std::sin(radians);
+    const float dirY = -std::cos(radians);
+    const float halfLength = (std::fabs(frame.width * dirX) + std::fabs(frame.height * dirY)) * 0.5f;
+    const SkPoint centre = SkPoint::Make(frame.x + frame.width * 0.5f, frame.y + frame.height * 0.5f);
+    const SkPoint ends[2] = {
+        SkPoint::Make(centre.fX - dirX * halfLength, centre.fY - dirY * halfLength),
+        SkPoint::Make(centre.fX + dirX * halfLength, centre.fY + dirY * halfLength),
+    };
+    return SkShaders::LinearGradient(ends, description);
+}
+
+void drawGradient(SkCanvas& canvas, const css::Gradient& gradient, const Rect& frame, const SkRRect& clip) {
+    if (sk_sp<SkShader> shader = gradientShader(gradient, frame)) {
+        SkPaint paint;
+        paint.setAntiAlias(true);
+        paint.setShader(std::move(shader));
+        canvas.drawRRect(clip, paint);
+    }
+}
+
+// The image of a layer, and where its first copy goes.
+struct PlacedImage {
+    ImageSource source;
+    SkRect target = SkRect::MakeEmpty();
+    bool repeatsX = false;
+    bool repeatsY = false;
+
+    // The part of `area` that the copies of the image cover.
+    SkRect covered(const SkRect& area) const {
+        return SkRect::MakeLTRB(repeatsX ? area.left() : std::max(area.left(), target.left()),
+                                repeatsY ? area.top() : std::max(area.top(), target.top()),
+                                repeatsX ? area.right() : std::min(area.right(), target.right()),
+                                repeatsY ? area.bottom() : std::min(area.bottom(), target.bottom()));
+    }
+    // Only meant for what is covered; the edges would fade out with a decal.
+    sk_sp<SkShader> shader() const {
+        const SkImage& image = *source.image;
+        SkMatrix local = SkMatrix::Translate(target.x(), target.y());
+        local.preScale(target.width() / static_cast<float>(image.width()),
+                       target.height() / static_cast<float>(image.height()));
+        return image.makeShader(repeatsX ? SkTileMode::kRepeat : SkTileMode::kClamp,
+                                repeatsY ? SkTileMode::kRepeat : SkTileMode::kClamp, kImageSampling, &local);
+    }
+};
+
+// Nothing when there is no image, or none of it is left to see.
+std::optional<PlacedImage> placeImage(const dom::Document& document, const css::ImageLayer& layer,
+                                      const css::LengthContext& context, const Rect& area) {
+    if (layer.image.empty()) {
+        return std::nullopt;
+    }
+    PlacedImage placed;
+    placed.source = findImage(document, layer.image);
+    if (!placed.source.image) {
+        return std::nullopt;
+    }
+    const float imageWidth = static_cast<float>(placed.source.image->width());
+    const float imageHeight = static_cast<float>(placed.source.image->height());
+    if (imageWidth <= 0.0f || imageHeight <= 0.0f) {
+        return std::nullopt;
+    }
+
+    // background-size
+    float drawWidth = imageWidth;
+    float drawHeight = imageHeight;
+    switch (layer.size.kind) {
+    case css::BackgroundSizeKind::Cover:
+    case css::BackgroundSizeKind::Contain: {
+        const float scaleX = area.width / imageWidth;
+        const float scaleY = area.height / imageHeight;
+        const float scale = layer.size.kind == css::BackgroundSizeKind::Cover ? std::max(scaleX, scaleY)
+                                                                              : std::min(scaleX, scaleY);
+        drawWidth = imageWidth * scale;
+        drawHeight = imageHeight * scale;
+        break;
+    }
+    case css::BackgroundSizeKind::Explicit: {
+        const css::Length& width = layer.size.width;
+        const css::Length& height = layer.size.height;
+        drawWidth = width.isPercent() ? width.value / 100.0f * area.width
+                                      : css::resolveLength(width, context, imageWidth);
+        if (height.isAuto()) {
+            drawHeight = drawWidth * imageHeight / imageWidth;
+        } else {
+            drawHeight = height.isPercent() ? height.value / 100.0f * area.height
+                                            : css::resolveLength(height, context, imageHeight);
+        }
+        break;
+    }
+    case css::BackgroundSizeKind::Auto:
+        break;
+    }
+    if (drawWidth <= 0.0f || drawHeight <= 0.0f) {
+        return std::nullopt;
+    }
+
+    // background-position
+    const auto position = [&](size_t index, float extent, float imageExtent) {
+        const css::Length& length = layer.position[index];
+        if (length.isPercent()) {
+            return length.value / 100.0f * (extent - imageExtent);
+        }
+        return css::resolveLength(length, context, 0.0f);
+    };
+    placed.target = SkRect::MakeXYWH(area.x + position(0, area.width, drawWidth),
+                                     area.y + position(1, area.height, drawHeight), drawWidth, drawHeight);
+
+    using css::BackgroundRepeat;
+    placed.repeatsX = layer.repeat == BackgroundRepeat::Repeat || layer.repeat == BackgroundRepeat::RepeatX;
+    placed.repeatsY = layer.repeat == BackgroundRepeat::Repeat || layer.repeat == BackgroundRepeat::RepeatY;
+    return placed;
 }
 
 } // namespace
@@ -80,6 +320,7 @@ render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_
     damage_ = toDevice(layout_.takeRemovedBounds());
     damageEverything_ = layout_.takeRebuiltTree() || fullDamage || rootCameOrWent;
     hostImages_.clear();
+    backdrops_.clear();
 
     SkPictureRecorder recorder;
     SkCanvas* canvas = recorder.beginRecording(SkRect::MakeIWH(widthPx, heightPx));
@@ -88,6 +329,8 @@ render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_
     paintInto(*canvas);
 
     list.picture = recorder.finishRecordingAsPicture();
+    list.backdrops = std::move(backdrops_);
+    backdrops_.clear();
     const SkIRect whole = SkIRect::MakeWH(widthPx, heightPx);
     if (damageEverything_) {
         list.dirtyPx = whole;
@@ -97,7 +340,7 @@ render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_
         if (!damage_.intersect(whole)) {
             damage_ = SkIRect::MakeEmpty();
         }
-        list.dirtyPx = damage_;
+        list.dirtyPx = list.withBackdrops(damage_);
     }
     list.sizePx = SkISize::Make(widthPx, heightPx);
     list.devicePixelRatio = dpr;
@@ -147,21 +390,117 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
 
     const bool hasTransform = !style->transform.identity;
     const bool hasOpacity = style->opacity < 1.0f;
+    const bool hasClip = !style->clipPath.empty();
+    const bool hasMask = !style->mask.empty();
     const bool wasInvisible = invisible_;
-    SkAutoCanvasRestore restore(&canvas, hasTransform || hasOpacity);
+    SkAutoCanvasRestore restore(&canvas, hasTransform || hasOpacity || hasClip || hasMask || !style->filter.empty());
     if (hasTransform) {
         canvas.concat(transformMatrix(box));
     }
+    if (hasClip) {
+        canvas.clipPath(clipPathOutline(box), true);
+    }
     if (style->opacity <= 0.0f) {
         invisible_ = true;
-    } else if (hasOpacity && !invisible_) {
+    }
+    if (invisible_) {
+        paintBoxAndDescendants(canvas, box, false, true);
+        invisible_ = wasInvisible;
+        return;
+    }
+
+    if (!style->backdropFilter.empty() && isVisible(box)) {
+        paintBackdrop(canvas, box);
+    }
+    // From the inside out: the filter, the mask, the opacity. The last two share a
+    // layer, and without a mask so do the first and the last.
+    if (hasMask) {
+        const SkRRect area = borderBoxRRect(box);
+        canvas.clipRRect(area, true);
+        SkPaint group;
+        group.setAlphaf(style->opacity);
+        canvas.saveLayer(&area.rect(), &group);
+    }
+    const int masked = canvas.getSaveCount();
+    sk_sp<SkImageFilter> filter = makeFilter(style->filter);
+    if (filter) {
+        if (hasOpacity && !hasMask) {
+            filter = makeFilter({{css::FilterKind::Opacity, style->opacity}}, std::move(filter));
+        }
+        const SkIRect clip = canvas.getDeviceClipBounds();
+        const SkRect bounds = subtreeBounds(box);
+        SkPaint paint;
+        paint.setImageFilter(filter);
+        canvas.saveLayer(&bounds, &paint);
+        filters_.push_back({filter, canvas.getTotalMatrix(), clip});
+    } else if (hasOpacity && !hasMask) {
         // The layer has to hold everything inside: descendants overflow, and
         // shadows reach past the box.
         const SkRect bounds = subtreeBounds(box);
         canvas.saveLayerAlphaf(&bounds, style->opacity);
     }
     paintBoxAndDescendants(canvas, box, false, true);
-    invisible_ = wasInvisible;
+    if (filter) {
+        filters_.pop_back();
+    }
+    if (hasMask) {
+        canvas.restoreToCount(masked);
+        SkPaint keep;
+        keep.setBlendMode(SkBlendMode::kDstIn);
+        canvas.saveLayer(nullptr, &keep);
+        paintImageLayer(canvas, box, style->mask, box.borderBox(), SkRRect::MakeRect(toSkRect(box.borderBox())));
+        canvas.restore();
+    }
+}
+
+void Painter::paintBackdrop(SkCanvas& canvas, const LayoutBox& box) {
+    const ComputedStyle& style = *box.style();
+    const SkRect border = toSkRect(box.borderBox());
+    SkMatrix toLocal;
+    if (!makeFilter(style.backdropFilter) || !canvas.getTotalMatrix().invert(&toLocal)) {
+        return;
+    }
+    const SkIRect device = deviceBounds(canvas, border);
+    // What an ancestor clips away, or is outside of the view, has no pixels to read.
+    SkRect area = toLocal.mapRect(SkRect::Make(canvas.getDeviceClipBounds()));
+    if (device.isEmpty() || !area.intersect(border)) {
+        return;
+    }
+    SkAutoCanvasRestore restore(&canvas, true);
+    canvas.clipRRect(borderBoxRRect(box), true);
+    // The result takes the place of what was there, instead of covering it: the page
+    // may be translucent here. A clip blends the two where the element is
+    // translucent or masked itself.
+    if (style.opacity < 1.0f) {
+        canvas.clipShader(SkShaders::Color(SkColor4f{0.0f, 0.0f, 0.0f, style.opacity}, nullptr));
+    }
+    if (!style.mask.empty()) {
+        sk_sp<SkShader> mask;
+        if (style.mask.gradient.valid()) {
+            mask = gradientShader(style.mask.gradient, box.borderBox());
+        } else if (const auto placed = placeImage(document_, style.mask, box.lengthContext(), box.borderBox())) {
+            mask = placed->shader();
+            noteHostImage(canvas, placed->source, border);
+            if (const SkRect covered = placed->covered(border); !covered.isEmpty()) {
+                canvas.clipRect(covered, true);
+            } else {
+                mask = nullptr;
+            }
+        }
+        if (!mask) {
+            return;
+        }
+        canvas.clipShader(std::move(mask));
+    }
+    // Mirrored at the edges, as in a browser: what is next to the element does not
+    // show in it.
+    const sk_sp<SkImageFilter> filter =
+        makeFilter(style.backdropFilter, SkImageFilters::Crop(area, SkTileMode::kMirror, nullptr));
+    SkPaint replace;
+    replace.setBlendMode(SkBlendMode::kSrc);
+    canvas.saveLayer(SkCanvas::SaveLayerRec(&area, &replace, filter.get(), 0));
+    canvas.restore();
+    backdrops_.push_back(device);
 }
 
 namespace {
@@ -310,8 +649,8 @@ SkRect Painter::paintedBounds(const LayoutBox& box) const {
     const bool insetShadow = std::any_of(style->boxShadow.begin(), style->boxShadow.end(),
                                          [](const css::BoxShadow& shadow) { return shadow.inset; });
     SkRect bounds = SkRect::MakeEmpty();
-    if (hasBackground(*style) || style->hasVisibleBorder() || insetShadow || box.kind() == BoxKind::Replaced ||
-        box.scrollsHorizontally() || box.scrollsVertically()) {
+    if (hasBackground(*style) || style->hasVisibleBorder() || insetShadow || !style->backdropFilter.empty() ||
+        box.kind() == BoxKind::Replaced || box.scrollsHorizontally() || box.scrollsVertically()) {
         bounds = border;
     }
     if (&box == canvasBackground_) {
@@ -335,7 +674,12 @@ SkRect Painter::subtreeBounds(const LayoutBox& box) const {
         if (!style || style->display == css::Display::None) {
             return;
         }
-        const SkRect bounds = subtreeBounds(child);
+        SkRect bounds = subtreeBounds(child);
+        if (!child.isAnonymous() && !style->filter.empty() && !bounds.isEmpty()) {
+            if (const sk_sp<SkImageFilter> filter = makeFilter(style->filter)) {
+                bounds = filter->computeFastBounds(bounds);
+            }
+        }
         inside.join(child.isAnonymous() || style->transform.identity ? bounds
                                                                      : transformMatrix(child).mapRect(bounds));
     };
@@ -353,6 +697,23 @@ SkRect Painter::subtreeBounds(const LayoutBox& box) const {
     return bounds;
 }
 
+SkIRect Painter::deviceBounds(const SkCanvas& canvas, const SkRect& area) const {
+    // The canvas already carries the device scale, every ancestor transform and
+    // every clip, so mapping through it gives exactly where this lands.
+    SkIRect device = canvas.getTotalMatrix().mapRect(area).roundOut();
+    if (!device.intersect(canvas.getDeviceClipBounds())) {
+        return SkIRect::MakeEmpty();
+    }
+    // A blur or a shadow takes it further, up to the clip around the filter.
+    for (auto around = filters_.rbegin(); around != filters_.rend(); ++around) {
+        device = around->filter->filterBounds(device, around->matrix, SkImageFilter::kForward_MapDirection);
+        if (!device.intersect(around->clip)) {
+            return SkIRect::MakeEmpty();
+        }
+    }
+    return device;
+}
+
 bool Painter::trackDamage(SkCanvas& canvas, LayoutBox& box, bool repaint) {
     // The bounds are recorded even on a frame that redraws everything: without
     // that, the next frame would see every box as brand new and damage the whole
@@ -361,13 +722,8 @@ bool Painter::trackDamage(SkCanvas& canvas, LayoutBox& box, bool repaint) {
     SkRect mapped = SkRect::MakeEmpty();
     const SkRect local = invisible_ ? SkRect::MakeEmpty() : paintedBounds(box);
     if (!local.isEmpty()) {
-        // The canvas already carries the device scale, every ancestor transform
-        // and every clip, so mapping through it gives exactly where this lands.
         mapped = canvas.getTotalMatrix().mapRect(local);
-        device = mapped.roundOut();
-        if (!device.intersect(canvas.getDeviceClipBounds())) {
-            device = SkIRect::MakeEmpty();
-        }
+        device = deviceBounds(canvas, local);
     }
 
     // Compared before clipping: a box can move inside a clip it fills.
@@ -389,8 +745,8 @@ void Painter::noteHostImage(const SkCanvas& canvas, const ImageSource& source, c
     if (!source.texture) {
         return;
     }
-    SkIRect device = canvas.getTotalMatrix().mapRect(area).roundOut();
-    if (!device.intersect(canvas.getDeviceClipBounds())) {
+    const SkIRect device = deviceBounds(canvas, area);
+    if (device.isEmpty()) {
         return;
     }
     const auto known = std::find_if(hostImages_.begin(), hostImages_.end(), [&source](const render::HostImage& image) {
@@ -426,12 +782,7 @@ void Painter::paintBackground(SkCanvas& canvas, const LayoutBox& box, const Rect
     }
     // Images and gradients paint over the padding box, inside the border, as CSS
     // says for the default background-origin.
-    if (style.backgroundGradient.valid()) {
-        paintBackgroundGradient(canvas, style, area, inner);
-    }
-    if (!style.backgroundImage.empty()) {
-        paintBackgroundImage(canvas, box, area, inner);
-    }
+    paintImageLayer(canvas, box, style.background, area, inner);
 }
 
 void Painter::paintDecorations(SkCanvas& canvas, LayoutBox& box) {
@@ -471,7 +822,7 @@ void Painter::paintInlineDecorations(SkCanvas& canvas, LayoutBox& box) {
     content.forEachInlineElement([&](dom::Element& element) {
         const ComputedStyle* style = element.computedStyle();
         if (!style || style->visibility != css::Visibility::Visible ||
-            (style->backgroundColor.isTransparent() && !style->backgroundGradient.valid() &&
+            (style->backgroundColor.isTransparent() && !style->background.gradient.valid() &&
              !style->hasVisibleBorder())) {
             return;
         }
@@ -493,8 +844,8 @@ void Painter::paintInlineDecorations(SkCanvas& canvas, LayoutBox& box) {
                 paint.setColor(toSkColor(style->backgroundColor));
                 canvas.drawRRect(outer, paint);
             }
-            if (style->backgroundGradient.valid()) {
-                paintBackgroundGradient(canvas, *style, frame, inner);
+            if (style->background.gradient.valid()) {
+                drawGradient(canvas, style->background.gradient, frame, inner);
             }
             paintBorders(canvas, *style, widths, outer, inner);
         }
@@ -602,137 +953,31 @@ void Painter::paintInsetShadows(SkCanvas& canvas, const LayoutBox& box) {
     }
 }
 
-void Painter::paintBackgroundGradient(SkCanvas& canvas, const ComputedStyle& style, const Rect& frame,
-                                      const SkRRect& clip) {
-    const css::Gradient& gradient = style.backgroundGradient;
-    std::vector<SkColor4f> colors;
-    std::vector<float> positions;
-    colors.reserve(gradient.stops.size());
-    positions.reserve(gradient.stops.size());
-    for (const css::GradientStop& stop : gradient.stops) {
-        colors.push_back(SkColor4f::FromColor(toSkColor(stop.color)));
-        positions.push_back(std::clamp(stop.position, 0.0f, 1.0f));
+void Painter::paintImageLayer(SkCanvas& canvas, const LayoutBox& box, const css::ImageLayer& layer, const Rect& area,
+                              const SkRRect& clip) {
+    if (layer.gradient.valid()) {
+        drawGradient(canvas, layer.gradient, area, clip);
     }
-
-    SkGradient::Interpolation interpolation;
-    interpolation.fInPremul = SkGradient::Interpolation::InPremul::kYes; // "transparent" is not black
-    const SkGradient description(SkGradient::Colors(SkSpan<const SkColor4f>(colors),
-                                                    SkSpan<const float>(positions), SkTileMode::kClamp),
-                                 interpolation);
-    sk_sp<SkShader> shader;
-    if (gradient.kind == css::GradientKind::Radial) {
-        const SkPoint centre = SkPoint::Make(frame.x + frame.width * 0.5f, frame.y + frame.height * 0.5f);
-        // farthest-corner, which is what an unqualified radial-gradient means.
-        const float radius = std::hypot(frame.width, frame.height) * 0.5f;
-        shader = SkShaders::RadialGradient(centre, radius, description);
-    } else {
-        // The CSS gradient line runs through the centre at `angle`, with 0deg
-        // pointing up and growing clockwise, and is long enough that the corners
-        // land exactly on its ends.
-        const float radians = gradient.angleDegrees * 3.14159265358979323846f / 180.0f;
-        const float dirX = std::sin(radians);
-        const float dirY = -std::cos(radians);
-        const float halfLength =
-            (std::fabs(frame.width * dirX) + std::fabs(frame.height * dirY)) * 0.5f;
-        const SkPoint centre = SkPoint::Make(frame.x + frame.width * 0.5f, frame.y + frame.height * 0.5f);
-        const SkPoint ends[2] = {
-            SkPoint::Make(centre.fX - dirX * halfLength, centre.fY - dirY * halfLength),
-            SkPoint::Make(centre.fX + dirX * halfLength, centre.fY + dirY * halfLength),
-        };
-        shader = SkShaders::LinearGradient(ends, description);
-    }
-    if (!shader) {
+    const std::optional<PlacedImage> placed = placeImage(document_, layer, box.lengthContext(), area);
+    if (!placed) {
         return;
     }
-    SkPaint paint;
-    paint.setAntiAlias(true);
-    paint.setShader(std::move(shader));
-    canvas.drawRRect(clip, paint);
-}
-
-void Painter::paintBackgroundImage(SkCanvas& canvas, const LayoutBox& box, const Rect& area, const SkRRect& clip) {
-    const ComputedStyle& style = *box.style();
-    const ImageSource source = findImage(document_, style.backgroundImage);
-    const sk_sp<SkImage>& image = source.image;
-    if (!image) {
-        return;
-    }
-    const float imageWidth = static_cast<float>(image->width());
-    const float imageHeight = static_cast<float>(image->height());
-    if (imageWidth <= 0.0f || imageHeight <= 0.0f) {
-        return;
-    }
-
-    const css::LengthContext context = box.lengthContext();
-
-    // background-size
-    float drawWidth = imageWidth;
-    float drawHeight = imageHeight;
-    switch (style.backgroundSize.kind) {
-    case css::BackgroundSizeKind::Cover:
-    case css::BackgroundSizeKind::Contain: {
-        const float scaleX = area.width / imageWidth;
-        const float scaleY = area.height / imageHeight;
-        const float scale = style.backgroundSize.kind == css::BackgroundSizeKind::Cover ? std::max(scaleX, scaleY)
-                                                                                       : std::min(scaleX, scaleY);
-        drawWidth = imageWidth * scale;
-        drawHeight = imageHeight * scale;
-        break;
-    }
-    case css::BackgroundSizeKind::Explicit: {
-        const css::Length& width = style.backgroundSize.width;
-        const css::Length& height = style.backgroundSize.height;
-        drawWidth = width.isPercent() ? width.value / 100.0f * area.width
-                                      : css::resolveLength(width, context, imageWidth);
-        if (height.isAuto()) {
-            drawHeight = drawWidth * imageHeight / imageWidth;
-        } else {
-            drawHeight = height.isPercent() ? height.value / 100.0f * area.height
-                                            : css::resolveLength(height, context, imageHeight);
-        }
-        break;
-    }
-    case css::BackgroundSizeKind::Auto:
-        break;
-    }
-    if (drawWidth <= 0.0f || drawHeight <= 0.0f) {
-        return;
-    }
-
-    // background-position
-    const auto position = [&](size_t index, float extent, float imageExtent) {
-        const css::Length& length = style.backgroundPosition[index];
-        if (length.isPercent()) {
-            return length.value / 100.0f * (extent - imageExtent);
-        }
-        return css::resolveLength(length, context, 0.0f);
-    };
-    const float x = area.x + position(0, area.width, drawWidth);
-    const float y = area.y + position(1, area.height, drawHeight);
-
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.clipRRect(clip, true);
-    noteHostImage(canvas, source, clip.rect());
-
-        if (style.backgroundRepeat == css::BackgroundRepeat::NoRepeat) {
-        canvas.drawImageRect(image, SkRect::MakeXYWH(x, y, drawWidth, drawHeight), kImageSampling);
+    noteHostImage(canvas, placed->source, clip.rect());
+    if (layer.repeat == css::BackgroundRepeat::NoRepeat) {
+        canvas.drawImageRect(placed->source.image, placed->target, kImageSampling);
         return;
     }
-    // Tiling: a shader repeats the scaled image across the padding box.
-    const SkTileMode tileX = (style.backgroundRepeat == css::BackgroundRepeat::Repeat ||
-                              style.backgroundRepeat == css::BackgroundRepeat::RepeatX)
-                                 ? SkTileMode::kRepeat
-                                 : SkTileMode::kDecal;
-    const SkTileMode tileY = (style.backgroundRepeat == css::BackgroundRepeat::Repeat ||
-                              style.backgroundRepeat == css::BackgroundRepeat::RepeatY)
-                                 ? SkTileMode::kRepeat
-                                 : SkTileMode::kDecal;
-    SkMatrix local = SkMatrix::Translate(x, y);
-    local.preScale(drawWidth / imageWidth, drawHeight / imageHeight);
+    // Tiling: a shader repeats the scaled image across the area.
+    const SkRect covered = placed->covered(clip.rect());
+    if (covered.isEmpty()) {
+        return;
+    }
     SkPaint paint;
     paint.setAntiAlias(true);
-    paint.setShader(image->makeShader(tileX, tileY, kImageSampling, &local));
-    canvas.drawRect(clip.rect(), paint);
+    paint.setShader(placed->shader());
+    canvas.drawRect(covered, paint);
 }
 
 void Painter::paintBorders(SkCanvas& canvas, const ComputedStyle& style, const std::array<float, 4>& widths,
