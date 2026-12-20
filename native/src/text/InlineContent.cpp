@@ -15,6 +15,7 @@
 #include <modules/skparagraph/include/TextStyle.h>
 // Not part of the public interface: the only way to move a line.
 #include <modules/skparagraph/src/ParagraphImpl.h>
+#include <modules/skparagraph/src/ParagraphPainterImpl.h>
 #include <modules/skparagraph/src/TextLine.h>
 
 #include <algorithm>
@@ -148,6 +149,13 @@ size_t utf16Units(std::string_view utf8) {
 // A line is never laid out wider than this; skparagraph works in floats and
 // loses pixels far away from the origin.
 constexpr float kUnboundedWidth = 1.0e6f;
+
+// Widths are whole multiples of this, like in a browser, and a paragraph gets
+// one more than it was measured with: what the layout does to a width on the way
+// back must not wrap the last word.
+constexpr float kWidthUnit = 1.0f / 64.0f;
+
+float roundWidthUp(float width) { return std::ceil(width / kWidthUnit - 1.0e-3f) * kWidthUnit; }
 
 } // namespace
 
@@ -474,6 +482,7 @@ void InlineContent::ensureParagraph() {
     paragraphStyle.setTextAlign(toTextAlign(containerStyle_->textAlign));
     paragraphStyle.setTextStyle(toTextStyle(*containerStyle_));
     paragraphStyle.setReplaceTabCharacters(true);
+    paragraphStyle.setApplyRoundingHack(false); // it drops the fraction of a width
     if (!literal_ && containerStyle_->whiteSpace == css::WhiteSpace::NoWrap &&
         containerStyle_->textOverflow == css::TextOverflow::Ellipsis) {
         paragraphStyle.setMaxLines(1);
@@ -663,6 +672,13 @@ void InlineContent::placeLines() {
         box.baseline = box.top + extent.above;
         box.byteStart = range.start;
         box.byteEnd = range.end;
+        // skparagraph puts half of the letter spacing in front of a line, unless it
+        // moved the line to the right or the centre; in CSS all of it follows the
+        // letter.
+        const TextAlign align = paragraph.paragraphStyle().getTextAlign();
+        if ((align != TextAlign::kRight && align != TextAlign::kCenter) || line.width() >= laidOutWidth_) {
+            box.letterShift = line.offset().fX;
+        }
         // skparagraph rounds the baseline within the line before it paints.
         line.shiftVertically(box.baseline - std::floor(line.baseline() + 0.5f) - line.offset().fY);
         paragraphHeight_ += box.height;
@@ -700,7 +716,7 @@ void InlineContent::forEachTextRect(size_t start, size_t end, Visitor visitor) {
         for (const TextBox& box :
              paragraph.getRectsForRange(static_cast<unsigned>(from), static_cast<unsigned>(to), RectHeightStyle::kTight,
                                         RectWidthStyle::kTight)) {
-            visitor(i, box.rect);
+            visitor(i, box.rect.makeOffset(-lines_[i].letterShift, 0.0f));
         }
     }
 }
@@ -754,6 +770,7 @@ size_t InlineContent::offsetAtPoint(float x, float y) {
     }
     ParagraphImpl& paragraph = implementationOf(*paragraph_);
     paragraph.ensureUTF16Mapping();
+    x += lines_[index].letterShift;
     return static_cast<size_t>(std::max(0, paragraph.lines()[index].getGlyphPositionAtCoordinate(x).position));
 }
 
@@ -871,7 +888,7 @@ float InlineContent::minContentWidth() {
             minContentWidth_ = 0.0f; // there is always something left to cut off
         } else {
             layout(kUnboundedWidth);
-            minContentWidth_ = wraps() ? std::ceil(paragraph_->getMinIntrinsicWidth()) : lineExtent_;
+            minContentWidth_ = wraps() ? roundWidthUp(paragraph_->getMinIntrinsicWidth()) : lineExtent_;
         }
     }
     return minContentWidth_;
@@ -890,10 +907,11 @@ InlineContent::Size InlineContent::layout(float width) {
         if (naturalWidth_ < 0.0f) {
             paragraph_->layout(kUnboundedWidth);
             laidOutWidth_ = kUnboundedWidth;
-            naturalWidth_ = std::ceil(paragraph_->getMaxIntrinsicWidth()) + 1.0f;
+            naturalWidth_ = roundWidthUp(paragraph_->getMaxIntrinsicWidth());
         }
         target = std::max(target, naturalWidth_);
     }
+    target += kWidthUnit;
     if (laidOutWidth_ != target) {
         paragraph_->layout(target);
         laidOutWidth_ = target;
@@ -907,12 +925,15 @@ InlineContent::Size InlineContent::layout(float width) {
         placeLines();
     }
     // A paragraph of nothing but line breaks has a longest line of -FLT_MAX.
-    lineExtent_ = std::max(std::ceil(paragraph_->getLongestLine()), 0.0f);
+    lineExtent_ = std::max(roundWidthUp(paragraph_->getLongestLine()), 0.0f);
 
     // Record where the placeholders ended up so the boxes can be positioned.
     const std::vector<TextBox> boxes = paragraph_->getRectsForPlaceholders();
     for (size_t i = 0; i < placeholders_.size() && i < boxes.size(); ++i) {
         placeholders_[i].x = boxes[i].rect.left();
+        if (placeholders_[i].line >= 0) {
+            placeholders_[i].x -= lines_[static_cast<size_t>(placeholders_[i].line)].letterShift;
+        }
     }
     for (size_t i = boxes.size(); i < placeholders_.size(); ++i) {
         // Behind the ellipsis. The box that cuts the text off cuts these off too.
@@ -939,7 +960,11 @@ void InlineContent::paint(SkCanvas* canvas, float x, float y) {
     // Skia puts a baseline halfway between two pixels on the upper one, a browser
     // on the lower one.
     constexpr float kHalfGoesDown = 1.0f / 256.0f;
-    paragraph_->paint(canvas, x, y + kHalfGoesDown);
+    CanvasParagraphPainter painter(canvas);
+    SkSpan<TextLine> lines = implementationOf(*paragraph_).lines();
+    for (size_t i = 0; i < lines.size() && i < lines_.size(); ++i) {
+        lines[i].paint(&painter, x - lines_[i].letterShift, y + kHalfGoesDown);
+    }
 }
 
 } // namespace xgu::text

@@ -1107,17 +1107,14 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
 
 Rect LayoutEngine::snap(float x, float y, float width, float height, bool isText) const {
     // Both edges are rounded, not the size, so neighbours that touch keep
-    // touching. Text is only ever given more room: losing a fraction of a pixel
-    // would wrap its last word. From top to bottom it stays where it is: the
-    // lines add up from there, and Skia puts each baseline on a whole pixel.
+    // touching. Text stays where it is: its letters and lines add up from there,
+    // and Skia puts each baseline on a whole pixel.
+    if (isText) {
+        return Rect{x, y, width, height};
+    }
     const float scale = devicePixelRatio_;
     constexpr float kSlack = 1.0e-3f;
     const auto nearest = [scale](float value) { return std::floor(value * scale + 0.5f + kSlack) / scale; };
-    const auto down = [scale](float value) { return std::floor(value * scale + kSlack) / scale; };
-    const auto up = [scale](float value) { return std::ceil(value * scale - kSlack) / scale; };
-    if (isText) {
-        return Rect{down(x), y, up(x + width) - down(x), height};
-    }
     const float left = nearest(x);
     const float top = nearest(y);
     return Rect{left, top, nearest(x + width) - left, nearest(y + height) - top};

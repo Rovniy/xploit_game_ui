@@ -588,6 +588,24 @@ TEST_F(LayoutTest, TopAndBottomAreThoseOfTheLine) {
     EXPECT_FLOAT_EQ(frame("bottom").bottom(), 60.0f);
 }
 
+TEST_F(LayoutTest, WidthsOfTextInARowAddUp) {
+    // Digits are all as wide, and nothing moves them closer to each other.
+    std::string row = "<div id='row'>";
+    for (int i = 0; i < 20; ++i) {
+        row += "<span><i id='s" + std::to_string(i) + "'>0000</i></span>";
+    }
+    load(row + "</div><div><i id='long'>" + std::string(76, '0') + "</i></div>",
+         "#row { display: flex } div { font-size: 13px; white-space: nowrap }");
+    EXPECT_NEAR(textFrame("s19").x, textFrame("long").width, 0.5f);
+}
+
+TEST_F(LayoutTest, LetterSpacingFollowsTheLetter) {
+    load("<div id='left'><i id='a'>WW</i></div><div id='right'><i id='b'>WW</i></div>",
+         "div { font-size: 20px; letter-spacing: 30px; width: 400px } #right { text-align: right }");
+    EXPECT_NEAR(textFrame("a").x, 0.0f, 0.05f);
+    EXPECT_NEAR(textFrame("b").right(), 400.0f, 0.05f);
+}
+
 TEST_F(LayoutTest, TextOfARowSharesABaseline) {
     const std::string html = "<div id='out'><div id='row'><div id='box'><div id='inner'><i id='deep'>x</i></div></div>"
                              "<span id='side'><i id='flat'>x</i></span></div></div>";

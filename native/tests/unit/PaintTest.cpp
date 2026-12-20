@@ -465,6 +465,8 @@ TEST_F(PaintTest, WhatIsBetweenStillClipsAndScrolls) {
 
 TEST_F(PaintTest, TextIsPaintedWhereTheLayoutPutsIt) {
     const std::string open = "<div style='position:absolute;left:0;top:0;width:200px;font-size:20px;";
+    const Frame spaced = paint(open + "letter-spacing:60px'>HH</div>");
+    EXPECT_GT(spaced.inkIn(0, 0, 10, 40, kTransparent), 0u) << "nothing in front of the first letter";
     const Frame high = paint(open + "line-height:100px'>H</div>");
     EXPECT_EQ(high.inkIn(0, 0, 200, 38, kTransparent), 0u);
     EXPECT_GT(high.inkIn(0, 40, 200, 20, kTransparent), 0u) << "in the middle of the line";

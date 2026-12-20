@@ -217,6 +217,7 @@ private:
         float top = 0.0f;
         float height = 0.0f;
         float baseline = 0.0f;
+        float letterShift = 0.0f; // see placeLines()
         size_t byteStart = 0; // what is on it, the line break included
         size_t byteEnd = 0;
     };
