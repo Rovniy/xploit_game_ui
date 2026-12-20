@@ -7,6 +7,10 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+## [0.14.2] — 2026-12-20
+
+Two fixes to the package itself. The runtime is the one of 0.14.1.
+
 ### Fixed
 
 - The package compiles in a project that has the built-in modules Physics or JSONSerialize
@@ -473,7 +477,8 @@ The first public release.
 - The first slice: creating a view, a Skia texture on D3D12 plus the software
   provider, and `HtmlViewManager`.
 
-[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.14.2...HEAD
+[0.14.2]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.14.2
 [0.14.1]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.14.1
 [0.14.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.14.0
 [0.13.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.13.0
