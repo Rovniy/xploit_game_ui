@@ -77,7 +77,15 @@ A complete worked example ships as **Samples → HUD** in the Package Manager.
 ## Textures of the game in a page
 
 A minimap, an item icon or the portrait of a character is already a texture in
-Unity. Give it a name and the page shows it:
+Unity. Give it a name and the page shows it.
+
+**In the Inspector.** Drop textures and sprites on **Page Textures** of the `HtmlView`;
+each gets a line with its name. A RenderTexture asset that is the target of a camera and
+is in the list too is a live picture in the page without any code. In Play Mode, *Runtime ▸
+Page Textures* shows which names the page has, shows and misses, and the list can be
+edited while the game runs.
+
+**In code**, which has the last word about a name that is also in the list:
 
 ```csharp
 view.SetTexture("minimap", minimapCamera.targetTexture, PageTextureAlpha.Opaque);
@@ -105,7 +113,8 @@ a change on the GPU alone (`Graphics.CopyTexture`, a native plugin) call
 
 **Alpha.** Sprites and imported textures have straight alpha, the default. What a camera
 leaves in the alpha of its target is often not coverage, and makes holes in the picture:
-use `PageTextureAlpha.Opaque`. A RenderTexture that was blended into from a clear one is
+use `PageTextureAlpha.Opaque`, which the list in the Inspector sets for a RenderTexture by
+itself. A RenderTexture that was blended into from a clear one is
 `PageTextureAlpha.Premultiplied`.
 
 **Icons on demand.** A page with a thousand items need not have a thousand textures set.

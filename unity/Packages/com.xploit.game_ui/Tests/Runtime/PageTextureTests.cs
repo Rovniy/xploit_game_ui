@@ -44,7 +44,7 @@ namespace Xploit.GameUI.Tests
             return thing;
         }
 
-        HtmlView CreateView(string body)
+        HtmlView CreateView(string body, System.Action<HtmlView> prepare = null)
         {
             var go = Keep(new GameObject("PageTextures"));
             go.SetActive(false);
@@ -52,6 +52,7 @@ namespace Xploit.GameUI.Tests
             view.SizeFromRectTransform = false;
             view.Size = new Vector2Int(Size, Size);
             view.LoadHtml(Style + body);
+            prepare?.Invoke(view);
             go.SetActive(true);
             Assert.IsTrue(view.IsCreated);
             return view;
@@ -303,6 +304,86 @@ namespace Xploit.GameUI.Tests
             view.LoadHtml(Style + "<img src='unity:icon' width='50' height='50'>");
             yield return Read(view);
             AssertPixel(40, 40, Blue);
+        }
+
+        static PageTextureEntry Entry(string name, Texture texture, Sprite sprite = null,
+            PageTextureAlpha alpha = PageTextureAlpha.Straight)
+        {
+            return new PageTextureEntry
+            {
+                Name = name,
+                Kind = sprite != null ? PageTextureKind.Sprite : PageTextureKind.Texture,
+                Texture = texture,
+                Sprite = sprite,
+                Alpha = alpha,
+            };
+        }
+
+        [UnityTest]
+        public IEnumerator TheListOfTheInspectorIsThereFromTheStart()
+        {
+            var atlas = CreateTexture(20, Blue, Green);
+            var view = CreateView("<img src='unity:a' width='20' height='20'><img src='unity:b' width='20' height='20'>" +
+                                  "<img src='unity:c' width='20' height='20'>", off =>
+            {
+                off.PageTextureList = new List<PageTextureEntry>
+                {
+                    Entry("a", CreateTexture(8, new Color32(255, 0, 0, 100)), alpha: PageTextureAlpha.Opaque),
+                    Entry("b", null, Keep(Sprite.Create(atlas, new Rect(0, 1, 20, 1), Vector2.zero))),
+                    Entry("c", CreateTexture(8, Red)),
+                    Entry("", CreateTexture(8, Red)),
+                    Entry("empty", null),
+                };
+                off.SetTexture("c", CreateTexture(8, Green)); // the game has the last word
+            });
+            yield return Read(view);
+            AssertPixel(10, 10, Red);
+            AssertPixel(10, 30, Blue);
+            AssertPixel(10, 50, Green);
+        }
+
+        [UnityTest]
+        public IEnumerator EditingTheListWhilePlayingChangesOnlyWhatWasEdited()
+        {
+            var red = CreateTexture(8, Red);
+            var view = CreateView("<img src='unity:a' width='20' height='20'><img src='unity:b' width='20' height='20'>" +
+                                  "<img src='unity:c' width='20' height='20'>", off =>
+                off.PageTextureList = new List<PageTextureEntry> { Entry("a", red), Entry("b", red), Entry("c", red) });
+            yield return Read(view);
+            AssertPixel(10, 10, Red);
+            view.SetTexture("a", CreateTexture(8, Green));
+            view.PageTextureList = new List<PageTextureEntry> { Entry("a", red), Entry("b", CreateTexture(8, Blue)) };
+            yield return Read(view);
+            AssertPixel(10, 10, Green, "the line of a is as it was");
+            AssertPixel(10, 30, Blue);
+            AssertPixel(10, 50, Nothing, "the line of c is gone");
+            view.PageTextureList = new List<PageTextureEntry>();
+            yield return Read(view);
+            AssertPixel(10, 10, Green, "this one is the game's");
+            AssertPixel(10, 30, Nothing);
+        }
+
+        [UnityTest]
+        public IEnumerator TheInspectorCanTellWhatIsShownAndWhatIsMissing()
+        {
+            var states = new List<(string Name, string State)>();
+            var view = CreateView("<img src='unity:icon'><img src='unity:late'>");
+            view.TextureRequested += (_, name) => { }; // one that does not find it
+            view.SetTexture("icon", CreateTexture(8, Red, Red));
+            view.SetTexture("unused", CreateTexture(4, Red));
+            yield return Read(view);
+            view.GetPageTextures(states);
+            CollectionAssert.AreEqual(
+                new[] { ("icon", "8 x 2, shown"), ("late", "missing"), ("unused", "4 x 1, not shown") }, states);
+            view.SetTexture("late", CreateTexture(4, Red));
+            view.LoadHtml(Style + "<img src='unity:another'>");
+            yield return Read(view);
+            view.GetPageTextures(states);
+            CollectionAssert.AreEqual(new[]
+            {
+                ("another", "missing"), ("icon", "8 x 2, not shown"), ("late", "4 x 1, not shown"),
+                ("unused", "4 x 1, not shown"),
+            }, states);
         }
 
         [UnityTest]

@@ -7,6 +7,12 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Added
+
+- **Page Textures** in the Inspector of an `HtmlView`: textures and sprites that the page
+  shows as `unity:name`, without code. Drop them on the list. In Play Mode it can be edited,
+  and *Runtime ▸ Page Textures* shows which names the page has, shows and misses.
+
 ### Fixed
 
 - A triangle made of borders is whole. With borders of different widths, as in an arrow

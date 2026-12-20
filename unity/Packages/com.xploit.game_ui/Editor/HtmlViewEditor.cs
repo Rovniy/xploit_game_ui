@@ -23,6 +23,7 @@ namespace Xploit.GameUI.Editor
         SerializedProperty m_targetImage;
         SerializedProperty m_drawTestFrameOnEnable;
         SerializedProperty m_documentPath;
+        SerializedProperty m_pageTextures;
         SerializedProperty m_targetRenderer;
         SerializedProperty m_keepRendererMaterial;
         SerializedProperty m_rendererTextureProperty;
@@ -42,6 +43,7 @@ namespace Xploit.GameUI.Editor
             m_targetImage = serializedObject.FindProperty("m_targetImage");
             m_drawTestFrameOnEnable = serializedObject.FindProperty("m_drawTestFrameOnEnable");
             m_documentPath = serializedObject.FindProperty("m_documentPath");
+            m_pageTextures = serializedObject.FindProperty("m_pageTextures");
             m_targetRenderer = serializedObject.FindProperty("m_targetRenderer");
             m_keepRendererMaterial = serializedObject.FindProperty("m_keepRendererMaterial");
             m_rendererTextureProperty = serializedObject.FindProperty("m_rendererTextureProperty");
@@ -74,6 +76,7 @@ namespace Xploit.GameUI.Editor
 
             EditorGUILayout.LabelField("Document", EditorStyles.boldLabel);
             DrawDocumentPath();
+            PageTexturesGui.Draw(m_pageTextures);
 
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Surface", EditorStyles.boldLabel);
@@ -164,6 +167,12 @@ namespace Xploit.GameUI.Editor
                 {
                     EditorGUILayout.HelpBox($"StreamingAssets/{path} does not exist.", MessageType.Warning);
                 }
+            }
+
+            var textureProblem = PageTexturesGui.FindProblem(view.PageTextureList);
+            if (textureProblem != null)
+            {
+                EditorGUILayout.HelpBox(textureProblem, MessageType.Warning);
             }
 
             if (view.GetComponent<WebInput>() != null && WebInputSource.Problem != null)
@@ -292,6 +301,7 @@ namespace Xploit.GameUI.Editor
                     EditorGUILayout.TextField("Redrawn", $"{damage.width}x{damage.height} at {damage.x},{damage.y}");
                 }
             }
+            PageTexturesGui.DrawStates(view);
 
             DrawVerboseLogging();
 

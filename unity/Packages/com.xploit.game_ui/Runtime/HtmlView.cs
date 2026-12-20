@@ -56,6 +56,10 @@ namespace Xploit.GameUI
         [Tooltip("Document to load on enable, relative to StreamingAssets (for example UI/MainMenu/index.html).")]
         [SerializeField] string m_documentPath = "";
 
+        [Tooltip("Textures and sprites of the game that the page shows as unity:name, for example " +
+                 "<img src=\"unity:minimap\">. Drop them here. SetTexture does the same from code.")]
+        [SerializeField] List<PageTextureEntry> m_pageTextures = new List<PageTextureEntry>();
+
         ulong m_handle = Native.InvalidView;
         WebTexture m_webTexture;
         Material m_material;
@@ -213,6 +217,7 @@ namespace Xploit.GameUI
             {
                 m_targetRenderer = GetComponent<Renderer>();
             }
+            ApplyPageTextures();
             CreateNativeView();
             m_manager.Register(this);
             OpenRememberedDocument();
@@ -307,6 +312,7 @@ namespace Xploit.GameUI
                 return;
             }
             UpdateSurface();
+            ApplyPageTextures();
             // In this order: the textures a new frame shows for the first time have to
             // be there before it is painted.
             var hasFrame = Native.xgu_view_has_pending_frame(m_handle);
@@ -613,7 +619,84 @@ namespace Xploit.GameUI
         }
 
         readonly Dictionary<string, NamedTexture> m_textures = new Dictionary<string, NamedTexture>();
+        // What the page has asked for and nobody has given it. Only the Inspector reads it.
+        readonly HashSet<string> m_missingTextures = new HashSet<string>();
         static bool s_warnedAboutTextures;
+
+        // The list of the Inspector as it was applied last.
+        Dictionary<string, PageTextureSource> m_listedTextures = new Dictionary<string, PageTextureSource>();
+        [NonSerialized] bool m_listIsNew = true;
+
+        internal List<PageTextureEntry> PageTextureList
+        {
+            get => m_pageTextures;
+            set
+            {
+                m_pageTextures = value;
+                m_listIsNew = true;
+            }
+        }
+
+        // The editor calls this for every change in the Inspector, Undo included.
+        void OnValidate()
+        {
+            m_listIsNew = true;
+        }
+
+        // The list comes before whatever the game does, so a name that both use is the
+        // game's. When the list is edited while playing, only the lines that are
+        // different count: the rest may have been replaced by the game since.
+        void ApplyPageTextures()
+        {
+            if (!m_listIsNew)
+            {
+                return;
+            }
+            m_listIsNew = false;
+            if (m_pageTextures.Count == 0 && m_listedTextures.Count == 0)
+            {
+                return;
+            }
+            var before = m_listedTextures;
+            m_listedTextures = new Dictionary<string, PageTextureSource>();
+            foreach (var entry in m_pageTextures)
+            {
+                if (!string.IsNullOrEmpty(entry.Name) && entry.HasPicture)
+                {
+                    m_listedTextures[entry.Name] = entry.Source;
+                }
+            }
+            foreach (var pair in before)
+            {
+                if (!m_listedTextures.ContainsKey(pair.Key) && m_textures.TryGetValue(pair.Key, out var current) &&
+                    current.Source.Equals(pair.Value))
+                {
+                    RemoveTexture(pair.Key);
+                }
+            }
+            foreach (var pair in m_listedTextures)
+            {
+                if (!before.TryGetValue(pair.Key, out var old) || !old.Equals(pair.Value))
+                {
+                    SetTexture(pair.Key, pair.Value);
+                }
+            }
+        }
+
+        /// <summary>For the Inspector: what has a name in this view, and what the page misses.</summary>
+        internal void GetPageTextures(List<(string Name, string State)> result)
+        {
+            result.Clear();
+            foreach (var pair in m_textures)
+            {
+                result.Add((pair.Key, pair.Value.Copy != null ? pair.Value.Copy.Describe(this) : "not created"));
+            }
+            foreach (var missing in m_missingTextures)
+            {
+                result.Add((missing, "missing"));
+            }
+            result.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+        }
 
         /// <summary>
         /// Raised when the page wants to show `unity:name` and nothing has that name.
@@ -643,11 +726,6 @@ namespace Xploit.GameUI
                 RemoveTexture(name);
                 return;
             }
-            if (texture.dimension != UnityEngine.Rendering.TextureDimension.Tex2D)
-            {
-                Debug.LogError($"[xploit_game_ui] SetTexture(\"{name}\"): \"{texture.name}\" is not a 2D texture", this);
-                return;
-            }
             SetTexture(name, new PageTextureSource(texture, null, alpha, update));
         }
 
@@ -673,6 +751,14 @@ namespace Xploit.GameUI
                 Debug.LogError("[xploit_game_ui] SetTexture: the name is empty", this);
                 return;
             }
+            if (source.Texture != null && source.Texture.dimension != UnityEngine.Rendering.TextureDimension.Tex2D)
+            {
+                Debug.LogError($"[xploit_game_ui] view \"{this.name}\": \"{source.Texture.name}\" is not a 2D texture, " +
+                               $"so the page cannot show it as \"unity:{name}\"", this);
+                return;
+            }
+            ApplyPageTextures();
+            m_missingTextures.Remove(name);
             if (!m_textures.TryGetValue(name, out var entry))
             {
                 entry = new NamedTexture();
@@ -692,6 +778,7 @@ namespace Xploit.GameUI
         /// <summary>Takes a name away again; the page shows nothing there.</summary>
         public void RemoveTexture(string name)
         {
+            ApplyPageTextures();
             if (name != null && m_textures.Remove(name, out var entry))
             {
                 entry.Copy?.RemoveName(this, name, true);
@@ -769,10 +856,12 @@ namespace Xploit.GameUI
             for (int i = 0; i < maxPerFrame && IsCreated && Native.xgu_view_poll_texture_request(m_handle, out var text); i++)
             {
                 var requested = System.Runtime.InteropServices.Marshal.PtrToStringUTF8(text);
+                m_missingTextures.Add(requested);
                 if (TextureRequested == null)
                 {
                     Debug.LogWarning($"[xploit_game_ui] view \"{name}\": the page shows \"unity:{requested}\", and no texture " +
-                                     $"has that name yet. Call SetTexture(\"{requested}\", ...), or answer TextureRequested.", this);
+                                     "has that name yet. Add it to Page Textures in the Inspector, call " +
+                                     $"SetTexture(\"{requested}\", ...), or answer TextureRequested.", this);
                     continue;
                 }
                 try
@@ -1141,6 +1230,7 @@ namespace Xploit.GameUI
                 Debug.LogError($"[xploit_game_ui] view \"{name}\": {m_loadFailure}", this);
                 return;
             }
+            m_missingTextures.Clear();
             m_previousSource = m_source;
             m_stageBeforeLoad = m_reportedStage;
             m_source = source;

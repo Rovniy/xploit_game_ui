@@ -291,6 +291,13 @@ namespace Xploit.GameUI
             m_native = IntPtr.Zero;
         }
 
+        /// <summary>The size, and whether the view shows it, for the Inspector.</summary>
+        public string Describe(HtmlView view)
+        {
+            var shown = m_id != Native.InvalidTexture && Native.xgu_view_shows_texture(view.Handle, m_id) != 0;
+            return $"{m_width} x {m_height}, {(shown ? "shown" : "not shown")}";
+        }
+
         // The texture to sample; null once the game has destroyed it.
         Texture Picture
         {

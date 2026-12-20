@@ -240,11 +240,11 @@ $bin = ".\native\out\x64-windows-release\bin"
 ctest --preset x64-windows-release --output-on-failure
 ```
 
-816 native tests, including golden image comparisons. Set `XGU_UPDATE_GOLDEN=1`
+817 native tests, including golden image comparisons. Set `XGU_UPDATE_GOLDEN=1`
 to regenerate the reference images; on a mismatch a test writes
 `<name>.actual.png` and `<name>.diff.png` beside the reference.
 
-The Unity PlayMode suite (114 tests) runs against a real D3D12 device:
+The Unity PlayMode suite (117 tests) runs against a real D3D12 device:
 
 ```powershell
 & "<Unity>\Editor\Unity.exe" -batchmode -force-d3d12 -projectPath .\unity\Sandbox `
