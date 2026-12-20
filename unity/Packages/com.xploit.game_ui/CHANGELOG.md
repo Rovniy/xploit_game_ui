@@ -7,6 +7,15 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+## [0.14.1] — 2026-12-20
+
+The same package as 0.14.0, now signed.
+
+### Changed
+
+- The tarball carries a signature, which Unity checks since 6.3. Unity 6.7 refuses to install
+  an unsigned package under its default settings.
+
 ## [0.14.0] — 2026-12-20
 
 Filters, masks and clip paths, and less to redraw when several places change at once.
@@ -457,7 +466,8 @@ The first public release.
 - The first slice: creating a view, a Skia texture on D3D12 plus the software
   provider, and `HtmlViewManager`.
 
-[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.14.1
 [0.14.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.14.0
 [0.13.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.13.0
 [0.12.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.12.0
