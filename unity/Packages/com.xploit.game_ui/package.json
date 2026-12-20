@@ -22,6 +22,8 @@
   "changelogUrl": "https://github.com/Rovniy/xploit_game_ui/blob/main/unity/Packages/com.xploit.game_ui/CHANGELOG.md",
   "licensesUrl": "https://github.com/Rovniy/xploit_game_ui/blob/main/LICENSE",
   "dependencies": {
+    "com.unity.modules.jsonserialize": "1.0.0",
+    "com.unity.modules.physics": "1.0.0",
     "com.unity.ugui": "2.0.0"
   },
   "samples": [

@@ -7,6 +7,13 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Fixed
+
+- The package compiles in a project that has the built-in modules Physics or JSONSerialize
+  turned off. It did not name them as dependencies.
+- Unity no longer warns that `LICENSE.md`, `Third Party Licences.md` and
+  `Third Party Notices.md` have no meta file.
+
 ## [0.14.1] — 2026-12-20
 
 The same package as 0.14.0, now signed.

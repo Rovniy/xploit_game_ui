@@ -133,6 +133,28 @@ if (Test-Path $vcpkgShare) {
     Write-Warning "vcpkg_installed not found; 'Third Party Licences.md' is not included."
 }
 
+# Unity cannot write a .meta into an installed package, so it ignores a file that
+# comes without one and warns. The GUIDs stay the same from release to release.
+$licenceGuids = @{
+    'LICENSE.md'              = '41d4a48f510d484eb2847afcd8655552'
+    'Third Party Notices.md'  = '3136a9a9a58c4b95b9c692431677bd6e'
+    'Third Party Licences.md' = '5fdede4ce4c849f081ce71b2e21ec108'
+}
+foreach ($name in $licenceGuids.Keys) {
+    $file = Join-Path $stagedPackage $name
+    if (-not (Test-Path $file)) { continue }
+    $meta = "fileFormatVersion: 2`nguid: $($licenceGuids[$name])`nTextScriptImporter:`n" +
+        "  externalObjects: {}`n  userData: `n  assetBundleName: `n  assetBundleVariant: `n"
+    [IO.File]::WriteAllText("$file.meta", $meta)
+}
+
+# Nothing else may lack one. Unity skips what starts with a dot or ends in a tilde.
+$noMeta = Get-ChildItem -Path $stagedPackage -Recurse -Force |
+    Where-Object { $_.Extension -ne '.meta' -and -not (Test-Path -LiteralPath "$($_.FullName).meta") } |
+    ForEach-Object { $_.FullName.Substring($stagedPackage.Length + 1) } |
+    Where-Object { $_ -notmatch '(^|\\)\.|~(\\|$)' }
+if ($noMeta) { throw "No .meta file for: $($noMeta -join ', ')" }
+
 # --- Tarball -------------------------------------------------------------------
 # A UPM tarball is an npm tarball: gzipped tar with everything under package/.
 New-Item -ItemType Directory -Force $dist | Out-Null
