@@ -26,8 +26,8 @@ public:
     // sink as "Uncaught ..." with a stack trace; they never propagate.
     virtual void evaluate(std::string_view source, std::string_view origin) = 0;
 
-    // Once per frame: pumps the engine's message loop and microtasks (timers and
-    // requestAnimationFrame are layered on top in later stages).
+    // Advance the page clock before running inserted scripts, pumping the
+    // engine's message loop and dispatching timers and animation frames.
     virtual void tick(double timeSeconds) = 0;
 
     // Hands the page one message the host queued: a Send to deliver to the
