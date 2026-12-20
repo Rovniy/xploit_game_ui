@@ -388,6 +388,23 @@ TEST_F(PaintTest, BordersOfDifferentColoursMeetOnTheDiagonal) {
     EXPECT_EQ(frame.at(3, 8), kBlue) << "below the diagonal";
 }
 
+TEST_F(PaintTest, ATriangleIsMadeOfBorders) {
+    const Frame frame = paint(
+        "<style>div { position: absolute; top: 0; border: 0 solid transparent }</style>"
+        "<div style='left:0;border-width:0 10px 40px;border-bottom-color:#ff0000'></div>"
+        "<div style='left:30px;border-width:10px 0 10px 30px;border-left-color:#0000ff'></div>"
+        "<div style='left:70px;border-width:4px 10px 36px;border-color:#0000ff transparent #ff0000'></div>");
+    EXPECT_EQ(frame.at(10, 8), kRed) << "up to the tip";
+    EXPECT_EQ(frame.at(10, 36), kRed);
+    EXPECT_EQ(frame.at(2, 38), kRed);
+    EXPECT_EQ(frame.at(3, 20), kTransparent);
+    EXPECT_EQ(frame.at(16, 20), kTransparent);
+    EXPECT_EQ(frame.at(52, 10), kBlue) << "the same to the right";
+    EXPECT_EQ(frame.at(52, 4), kTransparent);
+    EXPECT_EQ(frame.at(80, 1), kBlue) << "two that touch";
+    EXPECT_EQ(frame.at(80, 12), kRed);
+}
+
 TEST_F(PaintTest, AnInlineElementHasABackgroundAndABorder) {
     const Frame frame = paint(
         "<div style='position:absolute;left:10px;top:10px;width:180px;font-size:20px;line-height:20px'>"

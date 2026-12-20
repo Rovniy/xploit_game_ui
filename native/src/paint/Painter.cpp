@@ -805,14 +805,16 @@ void Painter::paintBorders(SkCanvas& canvas, const ComputedStyle& style, const s
 
     // Sides of different colours meet on the line through the outer and the inner
     // corner. Each side is cut out of the ring with a polygon that follows those
-    // lines up to the middle of the box, so it also covers the round corners.
+    // lines until two of them meet. The four cover the whole box then, which takes in
+    // round corners, and sides that end in a point: a triangle made of borders.
     const SkRect frame = outer.rect();
+    const float across = widths[css::kLeft] + widths[css::kRight];
+    const float down = widths[css::kTop] + widths[css::kBottom];
+    const float reach = std::min(across > 0.0f ? frame.width() / across : std::numeric_limits<float>::max(),
+                                 down > 0.0f ? frame.height() / down : std::numeric_limits<float>::max());
     const auto corner = [&](bool right, bool bottom) {
         const float horizontal = widths[right ? css::kRight : css::kLeft];
         const float vertical = widths[bottom ? css::kBottom : css::kTop];
-        const float reachX = horizontal > 0.0f ? frame.width() * 0.5f / horizontal : std::numeric_limits<float>::max();
-        const float reachY = vertical > 0.0f ? frame.height() * 0.5f / vertical : std::numeric_limits<float>::max();
-        const float reach = horizontal > 0.0f || vertical > 0.0f ? std::min(reachX, reachY) : 0.0f;
         return SkPoint::Make(right ? frame.right() - horizontal * reach : frame.left() + horizontal * reach,
                              bottom ? frame.bottom() - vertical * reach : frame.top() + vertical * reach);
     };

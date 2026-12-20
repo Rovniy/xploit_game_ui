@@ -7,6 +7,11 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Fixed
+
+- A triangle made of borders is whole. With borders of different widths, as in an arrow
+  that is higher than it is wide, its upper half was missing.
+
 ## [0.12.0] — 2026-12-20
 
 Textures of the game in a page, and text and images where a browser puts them.
