@@ -11,6 +11,7 @@
 #include <yoga/YGNode.h>
 #include <yoga/YGNodeLayout.h>
 #include <yoga/YGNodeStyle.h>
+#include <yoga/algorithm/Baseline.h>
 
 #include <algorithm>
 #include <cmath>
@@ -145,32 +146,75 @@ LayoutEngine& engineOf(const LayoutBox& box) {
     return *static_cast<LayoutEngine*>(YGConfigGetContext(YGNodeGetConfig(box.yogaNode())));
 }
 
-// The baseline of the first line of a text box that is `width` wide. The last
-// measurement may have been for another width, where another word or a box of
-// another height is on that line.
-float baselineAt(LayoutBox& box, float width) {
+// Which line of a box the text next to it lines up with.
+enum class Line : uint8_t { First, Last };
+
+// The baseline of a text box that is `width` wide. The last measurement may
+// have been for another width, where another word or a box of another height is
+// on that line.
+float baselineAt(LayoutBox& box, float width, Line line) {
     text::InlineContent& content = *box.inlineContent();
-    if (const std::optional<text::InlineContent::Baselines> known = content.knownBaselines(width)) {
-        return known->first;
+    std::optional<text::InlineContent::Baselines> baselines = content.knownBaselines(width);
+    if (!baselines) {
+        engineOf(box).noteMeasured(box);
+        measureAtomicInlines(box, width);
+        baselines = content.baselinesAt(width);
     }
-    engineOf(box).noteMeasured(box);
-    measureAtomicInlines(box, width);
-    return content.baselinesAt(width).first;
+    return line == Line::First ? baselines->first : baselines->last;
 }
 
-// Where the text of a box sits, from the top of its border box: the first line
-// of the first text in it. Negative when it has none.
-float textBaseline(LayoutBox& box) {
+LayoutBox& boxOf(YGNodeConstRef node) { return *static_cast<LayoutBox*>(YGNodeGetContext(node)); }
+
+bool isAlignedToBaseline(YGNodeConstRef item, YGNodeConstRef container) {
+    const YGAlign own = YGNodeStyleGetAlignSelf(item);
+    return (own == YGAlignAuto ? YGNodeStyleGetAlignItems(container) : own) == YGAlignBaseline;
+}
+
+// Where the baseline of a box is, from the top of its border box. Negative when
+// there is no text in it. The node has to be laid out: it may be a copy, so the
+// geometry comes from the node and not from the box.
+float baselineOf(YGNodeConstRef node, Line line) {
+    LayoutBox& box = boxOf(node);
     if (const text::InlineContent* content = box.inlineContent()) {
-        return content->empty() ? -1.0f : baselineAt(box, YGNodeLayoutGetWidth(box.yogaNode()));
+        return content->empty() ? -1.0f : baselineAt(box, YGNodeLayoutGetWidth(node), line);
     }
-    for (const std::unique_ptr<LayoutBox>& child : box.children()) {
-        if (child->layoutRoot()) {
+    const size_t count = YGNodeGetChildCount(node);
+    const auto childAt = [node](size_t index) { return YGNodeGetChild(const_cast<YGNodeRef>(node), index); };
+
+    if (box.kind() == BoxKind::Flex) {
+        // The first item decides, or the first one that is aligned to a baseline.
+        // Without text in it, it stands on the baseline.
+        const YGFlexDirection direction = YGNodeStyleGetFlexDirection(node);
+        const bool row = direction == YGFlexDirectionRow || direction == YGFlexDirectionRowReverse;
+        YGNodeRef item = nullptr;
+        for (size_t i = 0; i < count; ++i) {
+            YGNodeRef child = childAt(i);
+            if (YGNodeStyleGetPositionType(child) == YGPositionTypeAbsolute) {
+                continue;
+            }
+            const bool aligned = row && isAlignedToBaseline(child, node);
+            if (!item || aligned) {
+                item = child;
+            }
+            if (!row || aligned) {
+                break;
+            }
+        }
+        if (!item) {
+            return -1.0f;
+        }
+        const float baseline = baselineOf(item, Line::First);
+        return YGNodeLayoutGetTop(item) + (baseline >= 0.0f ? baseline : YGNodeLayoutGetHeight(item));
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        YGNodeRef child = childAt(line == Line::First ? i : count - 1 - i);
+        if (YGNodeStyleGetPositionType(child) == YGPositionTypeAbsolute) {
             continue;
         }
-        const float baseline = textBaseline(*child);
+        const float baseline = baselineOf(child, line);
         if (baseline >= 0.0f) {
-            return YGNodeLayoutGetTop(child->yogaNode()) + baseline;
+            return YGNodeLayoutGetTop(child) + baseline;
         }
     }
     return -1.0f;
@@ -181,6 +225,26 @@ bool hasTag(const LayoutBox& box, html::HtmlTag tag) { return !box.isAnonymous()
 // A button and a field keep what is in them halfway between top and bottom.
 bool centresContent(const LayoutBox& box) {
     return box.kind() == BoxKind::Block && (hasTag(box, html::HtmlTag::Button) || hasTag(box, html::HtmlTag::Input));
+}
+
+// The baseline of an atomic inline that was laid out on its own, from the top of
+// its border box.
+float atomicBaseline(const LayoutBox& box) {
+    YGNodeConstRef node = box.yogaNode();
+    const float height = YGNodeLayoutGetHeight(node);
+    const bool scrolls = hasTag(box, html::HtmlTag::Textarea) ||
+                         (box.kind() == BoxKind::Block && box.style() && box.style()->clipsOverflow() &&
+                          !centresContent(box));
+    if (!scrolls) {
+        const float baseline = baselineOf(node, box.kind() == BoxKind::Block ? Line::Last : Line::First);
+        if (baseline >= 0.0f) {
+            return baseline;
+        }
+        if (hasTag(box, html::HtmlTag::Button)) { // the room where the text would be
+            return height - YGNodeLayoutGetPadding(node, YGEdgeBottom) - YGNodeLayoutGetBorder(node, YGEdgeBottom);
+        }
+    }
+    return height + YGNodeLayoutGetMargin(node, YGEdgeBottom);
 }
 
 // Anything wider stands for "as wide as it wants to be".
@@ -203,8 +267,7 @@ void measureAtomicInlines(LayoutBox& inlineBox, float available) {
                             YGNodeLayoutGetMargin(node, YGEdgeRight);
         const float height = top + YGNodeLayoutGetHeight(node) + YGNodeLayoutGetMargin(node, YGEdgeBottom);
         // Text lines up with the text around it; anything else stands on it.
-        const float baseline = textBaseline(*child);
-        content->setPlaceholder(*child, width, height, baseline >= 0.0f ? top + baseline : height,
+        content->setPlaceholder(*child, width, height, top + atomicBaseline(*child),
                                 child->style() ? child->style()->verticalAlign : css::VerticalAlign::Baseline);
     }
 }
@@ -271,13 +334,88 @@ YGSize measureBox(YGNodeConstRef node, float width, YGMeasureMode widthMode, flo
                   heightMode == YGMeasureModeExactly ? height : size.height};
 }
 
-float baselineBox(YGNodeConstRef node, float width, float height) {
-    auto* box = static_cast<LayoutBox*>(YGNodeGetContext(node));
-    if (!box || !box->inlineContent() || box->inlineContent()->empty()) {
-        return height;
+// Frees a copy made by YGNodeClone() and what was copied below it. The children
+// Yoga had no reason to copy still belong to the original.
+void freeCopy(YGNodeRef node) {
+    for (size_t i = 0; i < YGNodeGetChildCount(node); ++i) {
+        YGNodeRef child = YGNodeGetChild(node, i);
+        if (YGNodeGetOwner(child) == node) {
+            freeCopy(child);
+        }
     }
-    const float baseline = baselineAt(*box, width);
-    return baseline > 0.0f ? baseline : height;
+    YGNodeFinalize(node);
+}
+
+// The first baseline of a box with boxes in it, at a size Yoga is trying out.
+// Negative when it has none.
+float nestedBaseline(YGNodeConstRef node, float width, float height) {
+    // While Yoga measures it does not say where the children are: they still have
+    // the places of the last layout, or none at all. So a copy is laid out at this
+    // size, and the tree itself stays as Yoga left it.
+    LayoutBox& box = boxOf(node);
+    const uint32_t pass = engineOf(box).pass();
+    for (const LayoutBox::MeasuredBaseline& known : box.measuredBaselines(pass)) {
+        if (known.width == width && known.height == height) {
+            return known.value;
+        }
+    }
+    if (!YGNodeIsDirty(node) && YGNodeLayoutGetWidth(node) == width && YGNodeLayoutGetHeight(node) == height) {
+        const float baseline = baselineOf(node, Line::First);
+        box.measuredBaselines(pass).push_back(LayoutBox::MeasuredBaseline{width, height, baseline});
+        return baseline;
+    }
+    YGNodeRef copy = YGNodeClone(node);
+    for (const YGEdge edge : kEdges) {
+        // Percentages have been resolved against a parent the copy does not have.
+        YGNodeStyleSetPadding(copy, edge, YGNodeLayoutGetPadding(node, edge));
+        YGNodeStyleSetMargin(copy, edge, 0.0f);
+        YGNodeStyleSetPosition(copy, edge, YGUndefined);
+    }
+    YGNodeStyleSetBoxSizing(copy, YGBoxSizingBorderBox);
+    YGNodeStyleSetMinWidth(copy, YGUndefined);
+    YGNodeStyleSetMinHeight(copy, YGUndefined);
+    YGNodeStyleSetMaxWidth(copy, YGUndefined);
+    YGNodeStyleSetMaxHeight(copy, YGUndefined);
+    YGNodeStyleSetAspectRatio(copy, YGUndefined);
+    YGNodeStyleSetWidth(copy, width);
+    YGNodeStyleSetHeight(copy, height);
+    YGNodeCalculateLayout(copy, width, height, YGDirectionLTR);
+    const float baseline = baselineOf(copy, Line::First);
+    freeCopy(copy);
+    box.measuredBaselines(pass).push_back(LayoutBox::MeasuredBaseline{width, height, baseline});
+    return baseline;
+}
+
+// Baseline callback, for every item of a row that aligns something to a baseline.
+float baselineBox(YGNodeConstRef node, float width, float height) {
+    LayoutBox& box = boxOf(node);
+    float baseline = -1.0f;
+    if (const text::InlineContent* content = box.inlineContent()) {
+        baseline = content->empty() ? -1.0f : baselineAt(box, width, Line::First);
+    } else if (YGNodeGetChildCount(node) > 0) {
+        baseline = nestedBaseline(node, width, height);
+    }
+    if (baseline < 0.0f) {
+        baseline = height; // without text in it, it stands on the baseline
+    }
+
+    YGNodeRef row = YGNodeGetOwner(const_cast<YGNodeRef>(node));
+    if (!row || isAlignedToBaseline(node, row)) {
+        return baseline;
+    }
+    // Yoga makes room above and below the common baseline for every item, also
+    // for one that is not aligned to it. Such an item is as good as any height
+    // when it seems to share the baseline of the others.
+    float reach = 0.0f;
+    for (size_t i = 0; i < YGNodeGetChildCount(row); ++i) {
+        YGNodeRef item = YGNodeGetChild(row, i);
+        if (item != node && YGNodeStyleGetPositionType(item) != YGPositionTypeAbsolute &&
+            isAlignedToBaseline(item, row)) {
+            reach = std::max(reach, YGNodeLayoutGetMargin(item, YGEdgeTop) +
+                                        facebook::yoga::calculateBaseline(facebook::yoga::resolveRef(item)));
+        }
+    }
+    return std::clamp(reach - YGNodeLayoutGetMargin(node, YGEdgeTop), 0.0f, std::max(0.0f, height));
 }
 
 bool isReplaced(const dom::Element& element) { return element.knownTag() == html::HtmlTag::Img; }
@@ -323,12 +461,10 @@ LayoutEngine::~LayoutEngine() {
 std::unique_ptr<LayoutBox> LayoutEngine::makeBox(BoxKind kind, dom::Element& element) {
     auto box = std::make_unique<LayoutBox>(kind, element, config_, units_);
     boxesChanged_ = true;
-    if (kind == BoxKind::InlineContext) {
-        YGNodeSetMeasureFunc(box->yogaNode(), &measureBox);
-        YGNodeSetBaselineFunc(box->yogaNode(), &baselineBox);
-    } else if (kind == BoxKind::Replaced) {
+    if (kind == BoxKind::InlineContext || kind == BoxKind::Replaced) {
         YGNodeSetMeasureFunc(box->yogaNode(), &measureBox);
     }
+    YGNodeSetBaselineFunc(box->yogaNode(), &baselineBox);
     return box;
 }
 
@@ -1178,6 +1314,7 @@ void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devic
         }
     }
 
+    ++pass_;
     refresh(*root_, unitsChanged && !rebuild);
     YGNodeCalculateLayout(root_->yogaNode(), viewportWidth_, viewportHeight_, YGDirectionLTR);
     transferFrames(*root_, 0.0f, 0.0f);

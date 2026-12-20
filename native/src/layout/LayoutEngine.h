@@ -52,6 +52,8 @@ public:
 
     // Called by the measure callback for every text box Yoga asks about.
     void noteMeasured(LayoutBox& box) { measured_.push_back(&box); }
+    // Tells one layout() from the next.
+    uint32_t pass() const { return pass_; }
 
     // Forces a full rebuild on the next layout() call.
     void invalidateTree() { treeDirty_ = true; }
@@ -133,6 +135,7 @@ private:
     bool boxesChanged_ = false;
     std::vector<LayoutBox*> fixedBoxes_;
     std::vector<LayoutBox*> measured_;
+    uint32_t pass_ = 0;
     // The former children of the box rebuildChildren() is working on.
     std::vector<std::unique_ptr<LayoutBox>> reusable_;
     size_t reuseCursor_ = 0;

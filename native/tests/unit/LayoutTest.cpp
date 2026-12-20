@@ -588,6 +588,56 @@ TEST_F(LayoutTest, TopAndBottomAreThoseOfTheLine) {
     EXPECT_FLOAT_EQ(frame("bottom").bottom(), 60.0f);
 }
 
+TEST_F(LayoutTest, TextOfARowSharesABaseline) {
+    const std::string html = "<div id='out'><div id='row'><div id='box'><div id='inner'><i id='deep'>x</i></div></div>"
+                             "<span id='side'><i id='flat'>x</i></span></div></div>";
+    const std::string css = "#row { display: flex; align-items: baseline }"
+                            "div, span { font-size: 20px; line-height: 24px } #box { padding-top: 30px }";
+    for (const char* container : {"", "#row { flex-wrap: wrap }", "#out { display: flex }",
+                                  "#out { display: flex; flex-direction: column; align-items: center }"}) {
+        load(html, css + container);
+        EXPECT_FLOAT_EQ(textFrame("deep").y, textFrame("flat").y) << container;
+        EXPECT_FLOAT_EQ(frame("row").height, 54.0f) << container;
+
+        // A change leaves no trace of where things were before.
+        const auto change = [&](const char* id, const char* style, float height) {
+            document_->getElementById(id)->setAttribute(Atom("style"), style);
+            relayout();
+            EXPECT_FLOAT_EQ(textFrame("deep").y, textFrame("flat").y) << container << " / " << style;
+            EXPECT_FLOAT_EQ(frame("row").height, height) << container << " / " << style;
+            EXPECT_FLOAT_EQ(frame("row").y, 0.0f) << container << " / " << style;
+        };
+        change("box", "padding-top: 7px", 31.0f);
+        change("box", "padding-top: 50px", 74.0f);
+        change("box", "padding-top: 0", 24.0f);
+        change("side", "padding-top: 20px", 44.0f);
+        change("inner", "margin-top: 40px", 64.0f);
+    }
+}
+
+TEST_F(LayoutTest, ARowFindsTheBaselineOfTheRowsInIt) {
+    const std::string css = ".r { display: flex; align-items: baseline } span, b { font-size: 20px; line-height: 24px }"
+                            "b { font-weight: normal; padding: 11px }";
+    load("<div class='r'><div class='r'><div class='r'><span><i id='a'>x</i></span><b><i id='b'>x</i></b></div>"
+         "<b><i id='c'>x</i></b></div><span><i id='d'>x</i></span></div>", css);
+    for (const char* id : {"a", "b", "c", "d"}) {
+        EXPECT_FLOAT_EQ(textFrame(id).y, textFrame("a").y) << id;
+    }
+    // What is not aligned to the baseline takes no part in it.
+    load("<div id='row' class='r'><span><i>x</i></span><u id='tall'></u></div>",
+         css + "#tall { align-self: flex-end; width: 5px; height: 40px }");
+    EXPECT_FLOAT_EQ(frame("row").height, 40.0f);
+}
+
+TEST_F(LayoutTest, AnInlineBlockStandsOnItsLastLine) {
+    const std::string css = "div { font-size: 20px; line-height: 24px } b { display: inline-block }";
+    load("<div><i id='out'>x</i><b id='block'>one<br><i id='in'>two</i></b></div>", css);
+    EXPECT_FLOAT_EQ(textFrame("in").y, textFrame("out").y);
+    load("<div>x<b id='block' style='overflow: hidden'>one<br>two</b><u id='empty'></u></div>",
+         css + "u { display: inline-block; width: 5px; height: 5px }");
+    EXPECT_FLOAT_EQ(frame("block").bottom(), frame("empty").bottom()) << "one that clips stands on its edge";
+}
+
 TEST_F(LayoutTest, AButtonCentresItsText) {
     const std::string css = "button, input { font-size: 20px; line-height: 24px; padding: 0; border: 0 }";
     load("<button id='b' style='height: 100px'><i id='t'>x</i></button>", css);

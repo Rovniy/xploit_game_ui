@@ -133,6 +133,21 @@ public:
     std::optional<float> minContentWidth() const { return minContentWidth_; }
     void setMinContentWidth(std::optional<float> width) { minContentWidth_ = width; }
 
+    // Where the first baseline of this box is at the sizes it was measured with,
+    // for as long as the layout that asked goes on. See nestedBaseline().
+    struct MeasuredBaseline {
+        float width = 0.0f;
+        float height = 0.0f;
+        float value = 0.0f;
+    };
+    std::vector<MeasuredBaseline>& measuredBaselines(uint32_t pass) {
+        if (baselinePass_ != pass) {
+            baselinePass_ = pass;
+            measuredBaselines_.clear();
+        }
+        return measuredBaselines_;
+    }
+
     // --- damage ---------------------------------------------------------------
     // Asks for this box alone to be painted again. An anonymous box has no
     // element whose dirty bits could say so.
@@ -199,6 +214,8 @@ private:
     std::vector<std::unique_ptr<LayoutBox>> atomicInlines_;
     uint8_t pending_ = kPendingStyle;
     std::optional<float> minContentWidth_;
+    std::vector<MeasuredBaseline> measuredBaselines_;
+    uint32_t baselinePass_ = 0;
     float layoutX_ = 0.0f;
     float layoutY_ = 0.0f;
     float intrinsicWidth_ = 0.0f;
