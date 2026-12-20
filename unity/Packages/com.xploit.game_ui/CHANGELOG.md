@@ -7,6 +7,33 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Text moves.** It is now where a browser puts it, usually 1–5 px from where it was,
+  and more with large fonts or a large `line-height`. Margins and paddings that made up
+  for the old position can go.
+- A line is at least as high as the `line-height` of its block, as in a browser: small
+  text in a block with a large font takes a full line, and an `<img>` in a block has a few
+  pixels below it. `display: block` on the image, or a smaller `font-size` or
+  `line-height` on the block, removes them.
+
+### Fixed
+
+- The room that `line-height` leaves is split evenly above and below the text. Most of it
+  used to go above, so text sat too low in its line.
+- Fractions of a pixel add up from line to line: ten lines of 22.5px are 225px high and
+  not 230px. Widths of text are no longer rounded up to whole pixels either, which made a
+  row of words a few pixels too long.
+- `vertical-align: top` and `bottom` are the edges of the line, not of its text.
+- `align-items: baseline` lines up the text of nested boxes, and the result no longer
+  depends on what the page looked like before: a row kept its old height when something in
+  it got smaller.
+- An inline-block with several lines stands on its last line, and one with `overflow` other
+  than `visible` on its bottom edge.
+- The text of a `button` and an `input` with a `height` is in the middle, not at the top.
+- `letter-spacing` is behind each letter; half of it used to be in front of the line.
+- With a device pixel ratio other than 1, text is on the same pixels as in a browser.
+
 ## [0.11.1] — 2026-12-19
 
 ### Fixed

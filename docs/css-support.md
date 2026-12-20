@@ -18,7 +18,7 @@ lays out and paints.
 | `div`, `p`, `ul`, `li` | done | list markers are not drawn |
 | `span`, `label` | done | inline elements get events, `:hover` and a geometry of their own; a `label` passes the click and the focus on to its control, named by `for` or nested |
 | `img` | done | PNG/JPEG/WebP, intrinsic sizing; no `load` or `error` event |
-| `button` | done | inline-block, user-agent styles, focusable; Enter and Space click it; a `disabled` one gets no clicks |
+| `button` | done | inline-block, user-agent styles, focusable; its content is halfway between top and bottom; Enter and Space click it; a `disabled` one gets no clicks |
 | `input` | done | `type=text`, `password` and the other text types; `type=checkbox` and `radio` are switched by a click, Space or their label, and draw nothing of their own: style them with `:checked`; `placeholder`, `value`, `disabled`, `readonly`, `maxlength`; `input` and `change` events |
 | `textarea` | done | multi-line, `pre-wrap`; scrolls along with the caret |
 | `script` | done | inline and `src`, in document order; one that a script inserts runs too, see [deviation 9](#documented-deviations-from-browsers); `load` and `error` events; `type="module"` is not supported |
@@ -46,7 +46,7 @@ lays out and paints.
 | `color`, `opacity` | done | |
 | `box-shadow` | done | outer and `inset` shadows (offset, blur, spread), several separated by commas, the first on top; outer ones are clipped out of the border box |
 | `font-family`, `font-size`, `font-weight`, `font-style` | done | system fonts through DirectWrite, plus `fonts/` under the UI root and `@font-face` |
-| `line-height` | done | a number, a length, a percentage or `normal`; a number is inherited as a factor |
+| `line-height` | done | a number, a length, a percentage or `normal`; a number is inherited as a factor; half of the room it leaves is above the text and half below; a line is at least as high as that of its block, also when the text on it is smaller |
 | `vertical-align` | done | `baseline`, `top`, `middle`, `bottom`, for inline-blocks, images and other boxes in a line |
 | `text-align`, `text-decoration`, `text-transform`, `letter-spacing` | done | |
 | `text-shadow` | done | several shadows separated by commas, the first on top; offsets, blur and colour (`currentColor` when omitted, taken from the text it is under); inherited |
