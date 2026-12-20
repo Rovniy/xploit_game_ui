@@ -27,7 +27,7 @@
   "samples": [
     {
       "displayName": "HUD",
-      "description": "A complete game HUD: the page, the game script, and the bridge between them.",
+      "description": "A complete game HUD with a minimap: the page, the game scripts, and the bridge between them.",
       "path": "Samples~/HUD"
     }
   ]

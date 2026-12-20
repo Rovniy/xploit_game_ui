@@ -125,6 +125,9 @@ once per document:
 view.TextureRequested += async (v, name) => v.SetTexture(name, await LoadIcon(name));
 ```
 
+The HUD sample has a minimap made this way: a camera from above draws it a few times a
+second, and the page adds the round shape, the border and the arrow of the player.
+
 The names belong to the view and stay when it loads another document or is disabled.
 `RemoveTexture(name)` takes one away. The texture itself stays yours: destroy it when you
 like, and the page keeps the last picture. Two views with the same texture share one

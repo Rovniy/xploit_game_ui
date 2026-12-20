@@ -1,8 +1,8 @@
 # HUD sample
 
-A complete game HUD: a health bar, an ammo counter, two buttons, and a request
-that waits on the game. The page decides how it looks; `Hud.cs` decides what it
-means.
+A complete game HUD: a health bar, an ammo counter, a minimap, two buttons, and a
+request that waits on the game. The page decides how it looks; `Hud.cs` and
+`Minimap.cs` decide what it means.
 
 ## Setting it up
 
@@ -12,7 +12,7 @@ means.
 2. Create a `Canvas` (Screen Space — Overlay) and, inside it, an object with a
    `RawImage`, an `HtmlView` and a `WebInput`.
 3. On the `HtmlView`, set **Path (in StreamingAssets)** to `UI/HUD/index.html`.
-4. Add `Hud.cs` to the same object.
+4. Add `Hud.cs` to the same object, and `Minimap.cs` if you want the minimap.
 5. Make sure the scene has an `EventSystem` — Unity adds one along with the
    Canvas. The inspector warns you if something is missing.
 
@@ -22,11 +22,30 @@ means.
 |---|---|---|
 | game → page | `healthChanged` | the new health, a number from 0 to 100 |
 | game → page | `ammoChanged` | the new round count |
+| game → page | `playerTurned` | where the player looks, in degrees clockwise from north; the first one makes the minimap visible |
 | page → game | `inventory` | the INVENTORY button was pressed |
 | page → game | `reload` (a call) | reload the weapon; resolves with the number of rounds chambered, or rejects with a reason |
 
 The RELOAD button is the point of `Unity.call`: the page waits for the game to
 finish and then shows either the result or why it was refused.
+
+## The minimap
+
+`Minimap.cs` puts a camera above the player (the main camera, or whatever you assign
+to **Player**) and has it draw into a texture. The texture has the name `minimap` in the
+view, and the page shows it like any image:
+
+```html
+<img src="unity:minimap">
+```
+
+The texture has no border, no round shape and no arrow: those are CSS, so you can
+change them without touching the game. The map is drawn 15 times a second (**Updates Per
+Second**), because each time the scene is rendered once more. The arrow is an element
+of the page and turns with every frame.
+
+Indoors, lower **Height** so that the camera is under the ceiling. With **Layers** you
+choose what is on the map.
 
 ## From your own code
 

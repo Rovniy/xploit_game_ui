@@ -123,8 +123,8 @@ rasterising together, the median of 300 frames:
    `Send`, `RegisterFunction`. Send the page its state from `view.JsReady`, which
    comes with every load.
 
-A complete working HUD — page, game script and the bridge between them — ships as
-a package sample: *Package Manager → xploit_game_ui → Samples → HUD → Import*.
+A complete working HUD — page, game scripts, a live minimap and the bridge between
+them — ships as a package sample: *Package Manager → xploit_game_ui → Samples → HUD → Import*.
 
 ---
 

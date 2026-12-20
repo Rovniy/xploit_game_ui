@@ -12,6 +12,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - **Page Textures** in the Inspector of an `HtmlView`: textures and sprites that the page
   shows as `unity:name`, without code. Drop them on the list. In Play Mode it can be edited,
   and *Runtime ▸ Page Textures* shows which names the page has, shows and misses.
+- The HUD sample has a minimap: a camera from above in an `<img>`, with a round border and
+  the arrow of the player in CSS.
 
 ### Fixed
 
