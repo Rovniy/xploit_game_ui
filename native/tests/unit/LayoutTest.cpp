@@ -20,6 +20,9 @@ namespace {
 class LayoutTest : public ::testing::Test {
 protected:
     void load(std::string_view html, std::string_view css, float width = 800.0f, float height = 600.0f) {
+        // In this order, as a view does it: the engines refer to the document.
+        layoutEngine_.reset();
+        styleEngine_.reset();
         document_ = makeRef<dom::Document>();
         html::LexborHtmlParser parser;
         ASSERT_TRUE(parser.parseDocument(html, *document_));

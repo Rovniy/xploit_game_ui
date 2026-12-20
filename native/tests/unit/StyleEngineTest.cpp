@@ -49,6 +49,7 @@ public:
 class StyleEngineTest : public ::testing::Test {
 protected:
     void load(std::string_view html, std::string_view css = {}) {
+        engine_.reset(); // before the document it refers to
         document_ = makeRef<dom::Document>();
         html::LexborHtmlParser parser;
         ASSERT_TRUE(parser.parseDocument(html, *document_));
@@ -68,6 +69,7 @@ protected:
 
     // Like load(), but the way a view does it: with the sheets the page names.
     void loadPage(std::string_view html) {
+        engine_.reset();
         document_ = makeRef<dom::Document>();
         document_->setAssetLoader(&files_);
         engine_ = std::make_unique<StyleEngine>(*document_);
