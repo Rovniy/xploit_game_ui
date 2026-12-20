@@ -587,3 +587,11 @@ TEST_F(LayoutTest, TopAndBottomAreThoseOfTheLine) {
     EXPECT_FLOAT_EQ(frame("top").y, 0.0f);
     EXPECT_FLOAT_EQ(frame("bottom").bottom(), 60.0f);
 }
+
+TEST_F(LayoutTest, AButtonCentresItsText) {
+    const std::string css = "button, input { font-size: 20px; line-height: 24px; padding: 0; border: 0 }";
+    load("<button id='b' style='height: 100px'><i id='t'>x</i></button>", css);
+    EXPECT_NEAR(textFrame("t").y + textFrame("t").height / 2.0f, frame("b").y + 50.0f, 1.0f);
+    load("<button id='b' style='height: 10px; line-height: 40px'><i id='t'>one<br>two<br>three</i></button>", css);
+    EXPECT_GE(textFrame("t").y, frame("b").y) << "what does not fit starts at the top";
+}

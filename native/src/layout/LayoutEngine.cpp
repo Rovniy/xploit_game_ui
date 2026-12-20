@@ -176,6 +176,13 @@ float textBaseline(LayoutBox& box) {
     return -1.0f;
 }
 
+bool hasTag(const LayoutBox& box, html::HtmlTag tag) { return !box.isAnonymous() && box.owner().knownTag() == tag; }
+
+// A button and a field keep what is in them halfway between top and bottom.
+bool centresContent(const LayoutBox& box) {
+    return box.kind() == BoxKind::Block && (hasTag(box, html::HtmlTag::Button) || hasTag(box, html::HtmlTag::Input));
+}
+
 // Anything wider stands for "as wide as it wants to be".
 constexpr float kUnboundedWidth = 1.0e6f;
 
@@ -823,8 +830,10 @@ void LayoutEngine::update(LayoutBox& box, bool restyleAll) {
             changed = true;
         }
         if (changed) {
-            // Text in a row may be squeezed and wrap, like any other flex item.
-            YGNodeStyleSetFlexShrink(box.yogaNode(), box.parent()->kind() == BoxKind::Flex ? 1.0f : 0.0f);
+            // Text in a row may be squeezed and wrap, like any other flex item. In
+            // a button that is too low for it, it starts at the top.
+            const bool shrinks = box.parent()->kind() == BoxKind::Flex || centresContent(*box.parent());
+            YGNodeStyleSetFlexShrink(box.yogaNode(), shrinks ? 1.0f : 0.0f);
         }
         for (const std::unique_ptr<LayoutBox>& child : box.atomicInlines()) {
             // The style also says how the box is aligned in its line.
@@ -886,7 +895,7 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
     } else {
         // Block container: children stretch across and never grow.
         YGNodeStyleSetAlignItems(node, YGAlignStretch);
-        YGNodeStyleSetJustifyContent(node, YGJustifyFlexStart);
+        YGNodeStyleSetJustifyContent(node, centresContent(box) ? YGJustifyCenter : YGJustifyFlexStart);
         YGNodeStyleSetFlexWrap(node, YGWrapNoWrap);
     }
     YGNodeStyleSetAlignSelf(node, toYogaAlign(style->alignSelf, YGAlignAuto));
