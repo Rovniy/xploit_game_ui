@@ -372,3 +372,105 @@ TEST_F(TimerTest, EventsAndPerformanceNowShareOneClock) {
     EXPECT_TRUE(logged("made at 500 now 500")) << transcript();
     EXPECT_TRUE(logged("resize at 1000 now 1000")) << transcript();
 }
+
+TEST_F(TimerTest, ARejectedDelayDoesNotLeaveATimerRunning) {
+    load(R"html(<script>
+      for (const schedule of [setTimeout, setInterval]) {
+        try {
+          schedule(() => console.log('unexpected callback'), Symbol('bad delay'));
+        } catch (error) {
+          console.log('rejected delay');
+        }
+      }
+    </script>)html");
+
+    xgu_tick(0.0);
+    xgu_tick(0.02);
+    xgu_tick(0.04);
+    EXPECT_EQ(countLogged("rejected delay"), 2) << transcript();
+    EXPECT_FALSE(logged("unexpected callback")) << transcript();
+}
+
+TEST_F(TimerTest, IntervalSkipsMissedBeatsWithoutDriftingAfterASlowFrame) {
+    load(R"html(<script>
+      setInterval(() => console.log('beat ' + Math.round(performance.now())), 100);
+    </script>)html");
+
+    xgu_tick(0.0);
+    xgu_tick(0.350); // Three deadlines passed. Fire once, then wait for 400 ms.
+    xgu_tick(0.351);
+    xgu_tick(0.399);
+    EXPECT_EQ(countLogged("beat "), 1) << transcript();
+    EXPECT_TRUE(logged("beat 350"));
+    xgu_tick(0.400);
+    EXPECT_TRUE(logged("beat 400")) << transcript();
+    xgu_tick(0.700); // Land exactly on a later deadline.
+    xgu_tick(0.700);
+    EXPECT_EQ(countLogged("beat 700"), 1) << transcript();
+    xgu_tick(0.800);
+    EXPECT_TRUE(logged("beat 800")) << transcript();
+}
+
+TEST_F(TimerTest, TimerAndAnimationFrameCancellationStaySeparate) {
+    load(R"html(<script>
+      const timeout = setTimeout(() => console.log('timeout survived'), 0);
+      const frame = requestAnimationFrame(() => console.log('frame survived'));
+      clearTimeout(frame);
+      cancelAnimationFrame(timeout);
+      clearInterval(setTimeout(() => console.log('cancelled timeout'), 0));
+      clearTimeout(setInterval(() => console.log('cancelled interval'), 10));
+    </script>)html");
+
+    xgu_tick(0.0);
+    xgu_tick(0.02);
+    EXPECT_TRUE(logged("timeout survived")) << transcript();
+    EXPECT_TRUE(logged("frame survived")) << transcript();
+    EXPECT_FALSE(logged("cancelled")) << transcript();
+}
+
+TEST_F(TimerTest, DueCallbacksCanGrowTheQueueAndCancelAnotherDueTimer) {
+    load(R"html(<script>
+      const order = [];
+      let nested = 0;
+      const skip = setTimeout(() => order.push('cancelled'), 20);
+      setTimeout(() => {
+        order.push('first');
+        for (let i = 0; i < 256; ++i) setTimeout(() => ++nested, 0);
+        clearTimeout(skip);
+      }, 10);
+      setTimeout((name, value) => order.push(name + value), 20, 'second', 2);
+      setTimeout(() => console.log('batch ' + order.join(',') + ' nested ' + nested), 20);
+      setTimeout(() => console.log('total ' + nested), 40);
+    </script>)html");
+
+    xgu_tick(0.0);
+    xgu_tick(0.030);
+    EXPECT_TRUE(logged("batch first,second2 nested 0")) << transcript();
+    xgu_tick(0.040);
+    EXPECT_TRUE(logged("total 256")) << transcript();
+}
+
+TEST_F(TimerTest, AnInsertedScriptStartsTimersOnTheCurrentFrameClock) {
+    load(R"html(<body><script>
+      requestAnimationFrame(() => {
+        const script = document.createElement('script');
+        script.text = `
+          console.log('shown at ' + Math.round(performance.now()));
+          setTimeout(() => console.log('deferred'), 0);
+          setTimeout(() => console.log('hidden at ' + Math.round(performance.now())), 50);
+        `;
+        document.head.appendChild(script);
+      });
+    </script></body>)html");
+
+    xgu_tick(0.0);
+    xgu_tick(0.200);
+    EXPECT_TRUE(logged("shown at 200")) << transcript();
+    EXPECT_FALSE(logged("deferred")) << transcript();
+    EXPECT_FALSE(logged("hidden at")) << transcript();
+    xgu_tick(0.210);
+    EXPECT_TRUE(logged("deferred")) << transcript();
+    EXPECT_FALSE(logged("hidden at")) << transcript();
+    xgu_tick(0.250);
+    EXPECT_TRUE(logged("hidden at 250")) << transcript();
+}

@@ -7,6 +7,18 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Fixed
+
+- A script that is inserted while the page runs reads the time of the present frame. It
+  saw the one before, so a short timeout could hide a message before it was ever drawn.
+- An interval skips what it missed in a slow frame and keeps its beat. It ran once more
+  right after the slow frame and was late from then on.
+- A delay that cannot be converted to a number, such as a Symbol, leaves no timer behind
+  that nobody can clear.
+- `clearTimeout` and `clearInterval` do not cancel animation frames any more, nor does
+  `cancelAnimationFrame` a timer.
+- Running or clearing thousands of timers at once no longer takes the square of their number.
+
 ## [0.13.0] — 2026-12-20
 
 Textures of the game in a page without code, and a minimap in the HUD sample.
