@@ -190,3 +190,4 @@ TEST_F(GoldenImageTest, GridInventory) { check("grid-inventory", 320, 200); }
 TEST_F(GoldenImageTest, Canvas) { check("canvas", 240, 200); }
 
 TEST_F(GoldenImageTest, CanvasPaths) { check("canvas-paths", 320, 220); }
+TEST_F(GoldenImageTest, CanvasImages) { check("canvas-images", 240, 160); }

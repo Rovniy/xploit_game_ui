@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- drawImage and createPattern: a picture of 4 by 2 pixels, red and blue,
+     scaled sharp and smooth, cut, repeated; a canvas drawn into a canvas. -->
+<style>body { margin: 0; background: #fff; }</style>
+<canvas id="c" width="240" height="160"></canvas>
+<script>
+const ctx = document.getElementById('c').getContext('2d');
+const img = new Image();
+img.onload = () => {
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, 10, 10, 80, 40);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(img, 10, 60, 80, 40);
+  ctx.drawImage(img, 2, 0, 2, 2, 100, 10, 40, 40);
+
+  const sprite = document.createElement('canvas');
+  sprite.width = 20;
+  sprite.height = 20;
+  const s = sprite.getContext('2d');
+  s.fillStyle = '#38a169';
+  s.beginPath();
+  s.arc(10, 10, 9, 0, Math.PI * 2);
+  s.fill();
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 3;
+  ctx.translate(180, 30);
+  ctx.rotate(0.3);
+  ctx.globalAlpha = 0.8;
+  ctx.drawImage(sprite, -20, -20, 40, 40);
+  ctx.restore();
+
+  ctx.imageSmoothingEnabled = false;
+  const stripes = ctx.createPattern(img, 'repeat');
+  stripes.setTransform({a: 4, d: 4});
+  ctx.fillStyle = stripes;
+  ctx.fillRect(100, 60, 120, 40);
+  ctx.fillStyle = ctx.createPattern(img, 'repeat-y');
+  ctx.save();
+  ctx.translate(10, 110);
+  ctx.scale(5, 5);
+  ctx.fillRect(0, 0, 40, 8);
+  ctx.restore();
+  ctx.strokeStyle = ctx.createPattern(sprite, 'repeat');
+  ctx.lineWidth = 8;
+  ctx.strokeRect(110, 114, 110, 32);
+};
+img.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAVSURBVBhXY/jPwPAfhKHUfzgLJgAABykP8UQIshQAAAAASUVORK5CYII=';
+</script>

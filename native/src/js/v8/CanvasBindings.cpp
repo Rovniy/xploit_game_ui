@@ -2,7 +2,9 @@
 
 #include "css/ComputedStyle.h"
 #include "css/StyleSheet.h"
+#include "core/HostTexture.h"
 #include "dom/Element.h"
+#include "paint/ImageCache.h"
 #include "js/v8/BindingSupport.h"
 #include "paint/Canvas2D.h"
 #include "paint/CanvasPath.h"
@@ -30,6 +32,8 @@ const char* interfaceName(const Args& info) {
         return "Path2D";
     case kTagCanvasGradient:
         return "CanvasGradient";
+    case kTagCanvasPattern:
+        return "CanvasPattern";
     default:
         return "CanvasRenderingContext2D";
     }
@@ -164,6 +168,19 @@ v8::Local<v8::Value> wrapGradient(v8::Isolate* isolate, paint::CanvasGradient& g
                                 RefPtr<RefCounted>(&gradient), gradient.wrapperSlot());
 }
 
+v8::Local<v8::Value> wrapPattern(v8::Isolate* isolate, paint::CanvasPattern& pattern) {
+    DomBindings* bindings = bindingsOf(isolate);
+    if (!bindings) {
+        return v8::Null(isolate);
+    }
+    return bindings->wrapObject(isolate->GetCurrentContext(), Interface::CanvasPattern, &pattern, kTagCanvasPattern,
+                                RefPtr<RefCounted>(&pattern), pattern.wrapperSlot());
+}
+
+paint::CanvasPattern* patternOf(v8::Local<v8::Value> value) {
+    return typeTagOf(value) == kTagCanvasPattern ? static_cast<paint::CanvasPattern*>(nativeOf(value)) : nullptr;
+}
+
 paint::CanvasGradient* gradientOf(v8::Local<v8::Value> value) {
     return typeTagOf(value) == kTagCanvasGradient ? static_cast<paint::CanvasGradient*>(nativeOf(value)) : nullptr;
 }
@@ -173,7 +190,9 @@ paint::CanvasGradient* gradientOf(v8::Local<v8::Value> value) {
 template <bool Fill> void styleGetter(const Args& info) {
     if (Canvas2D* canvas = receiverContext(info)) {
         const Canvas2D::Style& style = Fill ? canvas->state().fill : canvas->state().stroke;
-        if (style.gradient) {
+        if (style.pattern) {
+            info.GetReturnValue().Set(wrapPattern(info.GetIsolate(), *style.pattern));
+        } else if (style.gradient) {
             info.GetReturnValue().Set(wrapGradient(info.GetIsolate(), *style.gradient));
         } else {
             info.GetReturnValue().Set(toV8(info.GetIsolate(), colorText(style.color)));
@@ -189,12 +208,19 @@ template <bool Fill> void styleSetter(const Args& info) {
     Canvas2D::Style& style = Fill ? canvas->state().fill : canvas->state().stroke;
     if (paint::CanvasGradient* gradient = gradientOf(info[0])) {
         style.gradient = gradient;
+        style.pattern = nullptr;
+        return;
+    }
+    if (paint::CanvasPattern* pattern = patternOf(info[0])) {
+        style.pattern = pattern;
+        style.gradient = nullptr;
         return;
     }
     const std::optional<std::string> text = textArgument(info, 0);
     if (const std::optional<css::Color> color = text ? parseColor(*text, &canvas->element()) : std::nullopt) {
         style.color = *color;
         style.gradient = nullptr;
+        style.pattern = nullptr;
     }
 }
 
@@ -248,6 +274,7 @@ void defineEnum(const Members& members, const char* name, const char* const (&na
 
 constexpr const char* kLineCaps[] = {"butt", "round", "square"};
 constexpr const char* kLineJoins[] = {"round", "bevel", "miter"};
+constexpr const char* kSmoothing[] = {"low", "medium", "high"};
 
 // "nonzero" or "evenodd", the argument at `index` when there is one.
 std::optional<Canvas2D::FillRule> fillRuleArgument(const Args& info, int index) {
@@ -563,6 +590,141 @@ void addColorStopCallback(const Args& info) {
     gradient->addColorStop(static_cast<float>(offset), *color);
 }
 
+// --- pictures -------------------------------------------------------------------------
+
+// The picture an argument of drawImage or createPattern stands for: that of an
+// <img>, or the bitmap of a canvas. Nullopt when it threw; a null image when
+// there is nothing to draw yet, which draws nothing.
+std::optional<sk_sp<SkImage>> imageArgument(const Args& info, const char* method, int index) {
+    v8::Isolate* isolate = info.GetIsolate();
+    dom::Node* node = info.Length() > index ? DomBindings::unwrap(info[index]) : nullptr;
+    auto* element = node && node->isElement() ? static_cast<dom::Element*>(node) : nullptr;
+    const html::HtmlTag tag = element ? element->knownTag() : html::HtmlTag::Count;
+    if (tag == html::HtmlTag::Img) {
+        static const Atom srcAttribute("src");
+        const std::string* src = element->getAttribute(srcAttribute);
+        if (!src || src->empty()) {
+            return sk_sp<SkImage>(); // nothing asked for yet
+        }
+        if (HostTextureNames::nameIn(*src)) {
+            if (DomBindings* bindings = bindingsOf(isolate)) {
+                bindings->warnOnce(std::string(method) + "() cannot draw a texture of the game (" + *src +
+                                   "): the canvas is drawn by the CPU, and the texture is on the GPU");
+            }
+            return sk_sp<SkImage>();
+        }
+        sk_sp<SkImage> image = pictureOf(*element).image;
+        if (!image) {
+            throwDomError(isolate, "InvalidStateError",
+                          failure(info, method, "The HTMLImageElement provided is in the 'broken' state."));
+            return std::nullopt;
+        }
+        return image;
+    }
+    if (tag == html::HtmlTag::Canvas) {
+        const dom::CanvasSize size = dom::canvasSize(*element);
+        if (size.width == 0 || size.height == 0) {
+            throwDomError(isolate, "InvalidStateError",
+                          failure(info, method, "The image argument is a canvas element with a width or height of 0."));
+            return std::nullopt;
+        }
+        dom::CanvasContext* context = element->canvasContext();
+        return context ? context->snapshot() : sk_sp<SkImage>();
+    }
+    throwTypeError(isolate, failure(info, method,
+                                    "The provided value is not of type '(HTMLCanvasElement or HTMLImageElement)'."));
+    return std::nullopt;
+}
+
+void drawImageCallback(const Args& info) {
+    Canvas2D* canvas = receiverContext(info);
+    if (!canvas) {
+        return;
+    }
+    const int count = info.Length();
+    if (count != 3 && count != 5 && count != 9) {
+        throwTypeError(info.GetIsolate(),
+                       count < 3 ? failure(info, "drawImage",
+                                           "3 arguments required, but only " + std::to_string(count) + " present.")
+                                 : failure(info, "drawImage", "Valid arities are: [3, 5, 9], but " +
+                                                                  std::to_string(count) + " arguments provided."));
+        return;
+    }
+    const std::optional<sk_sp<SkImage>> image = imageArgument(info, "drawImage", 0);
+    double v[8];
+    if (!image || !numberArguments(info, "drawImage", count - 1, v, 1) || !allFinite(v, count - 1) || !*image) {
+        return;
+    }
+    const float width = static_cast<float>((*image)->width());
+    const float height = static_cast<float>((*image)->height());
+    SkRect source = SkRect::MakeWH(width, height);
+    SkRect destination;
+    if (count == 3) {
+        destination = SkRect::MakeXYWH(f(v[0]), f(v[1]), width, height);
+    } else if (count == 5) {
+        destination = SkRect::MakeXYWH(f(v[0]), f(v[1]), f(v[2]), f(v[3]));
+    } else {
+        source = SkRect::MakeXYWH(f(v[0]), f(v[1]), f(v[2]), f(v[3]));
+        destination = SkRect::MakeXYWH(f(v[4]), f(v[5]), f(v[6]), f(v[7]));
+    }
+    canvas->drawImage(*image, source, destination);
+}
+
+void createPatternCallback(const Args& info) {
+    v8::Isolate* isolate = info.GetIsolate();
+    Canvas2D* canvas = receiverContext(info);
+    if (!canvas || !enoughArguments(info, "createPattern", 2)) {
+        return;
+    }
+    const std::optional<sk_sp<SkImage>> image = imageArgument(info, "createPattern", 0);
+    if (!image) {
+        return;
+    }
+    paint::CanvasPattern::Repeat repeat = paint::CanvasPattern::Repeat::Both;
+    if (!info[1]->IsNull()) {
+        const std::optional<std::string> text = textArgument(info, 1);
+        if (!text) {
+            return;
+        }
+        if (*text == "repeat-x") {
+            repeat = paint::CanvasPattern::Repeat::X;
+        } else if (*text == "repeat-y") {
+            repeat = paint::CanvasPattern::Repeat::Y;
+        } else if (*text == "no-repeat") {
+            repeat = paint::CanvasPattern::Repeat::None;
+        } else if (!text->empty() && *text != "repeat") {
+            throwDomError(isolate, "SyntaxError",
+                          failure(info, "createPattern",
+                                  "The provided type ('" + *text +
+                                      "') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'."));
+            return;
+        }
+    }
+    if (!*image) {
+        info.GetReturnValue().SetNull(); // nothing to repeat yet
+        return;
+    }
+    const RefPtr<paint::CanvasPattern> pattern = makeRef<paint::CanvasPattern>(*image, repeat);
+    info.GetReturnValue().Set(wrapPattern(isolate, *pattern));
+}
+
+void patternSetTransformCallback(const Args& info) {
+    paint::CanvasPattern* pattern = patternOf(info.This());
+    if (!pattern) {
+        throwTypeError(info.GetIsolate(), "Illegal invocation");
+        return;
+    }
+    double m[6] = {1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
+    if (info.Length() > 0 && info[0]->IsObject() &&
+        !matrixFromObject(info.GetIsolate(), info[0].As<v8::Object>(), m)) {
+        return;
+    }
+    if (allFinite(m, 6)) {
+        pattern->setTransform(
+            SkMatrix::MakeAll(f(m[0]), f(m[2]), f(m[4]), f(m[1]), f(m[3]), f(m[5]), 0.0f, 0.0f, 1.0f));
+    }
+}
+
 // --- Path2D ---------------------------------------------------------------------------
 
 void addPathCallback(const Args& info) {
@@ -851,6 +1013,12 @@ void defineContextMembers(const Members& members) {
     members.method("createLinearGradient", createGradient<paint::CanvasGradient::Kind::Linear, 4>);
     members.method("createRadialGradient", createGradient<paint::CanvasGradient::Kind::Radial, 6>);
     members.method("createConicGradient", createGradient<paint::CanvasGradient::Kind::Conic, 3>);
+
+    // --- pictures
+    members.method("drawImage", drawImageCallback);
+    members.method("createPattern", createPatternCallback);
+    defineEnum<Canvas2D::Smoothing, &Canvas2D::State::imageSmoothingQuality>(members, "imageSmoothingQuality",
+                                                                             kSmoothing);
 }
 
 // --- <canvas> ----------------------------------------------------------------------
@@ -940,6 +1108,10 @@ void constructPath2D(const Args& info) {
 void defineCanvasMembers(Interface interface, const Members& members) {
     if (interface == Interface::CanvasGradient) {
         members.method("addColorStop", addColorStopCallback);
+        return;
+    }
+    if (interface == Interface::CanvasPattern) {
+        members.method("setTransform", patternSetTransformCallback);
         return;
     }
     if (interface == Interface::Path2D) {

@@ -80,6 +80,7 @@ public:
         Storage,
         CanvasRenderingContext2D,
         CanvasGradient,
+        CanvasPattern,
         Path2D,
         Count,
     };

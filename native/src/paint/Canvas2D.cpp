@@ -188,6 +188,13 @@ void Canvas2D::setTransform(float a, float b, float c, float d, float e, float f
 SkPaint Canvas2D::paintFor(const Style& style) const {
     SkPaint paint;
     paint.setAntiAlias(true);
+    if (style.pattern) {
+        SkMatrix drawn = state().transform;
+        drawn.preConcat(style.pattern->transform());
+        paint.setShader(style.pattern->shader(sampling(drawn.getMinScale() < 1.0f)));
+        paint.setAlphaf(state().globalAlpha);
+        return paint;
+    }
     if (style.gradient) {
         if (sk_sp<SkShader> shader = style.gradient->shader()) {
             paint.setShader(std::move(shader));
@@ -290,6 +297,78 @@ void Canvas2D::strokeRect(float x, float y, float width, float height) {
     }
     const SkPath path = outline.detach();
     draw(strokePaint(), [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawPath(path, paint); });
+}
+
+// --- pictures -----------------------------------------------------------------
+
+SkSamplingOptions Canvas2D::sampling(bool shrinks) const {
+    if (!state().imageSmoothingEnabled) {
+        return SkSamplingOptions(SkFilterMode::kNearest);
+    }
+    switch (state().imageSmoothingQuality) {
+    case Smoothing::Low:
+        return SkSamplingOptions(SkFilterMode::kLinear);
+    case Smoothing::Medium:
+        return SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear);
+    case Smoothing::High:
+        // A cubic filter takes no mipmaps, so it would shimmer when shrinking.
+        return shrinks ? SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear)
+                       : SkSamplingOptions(SkCubicResampler::Mitchell());
+    }
+    return SkSamplingOptions(SkFilterMode::kLinear);
+}
+
+void Canvas2D::drawImage(const sk_sp<SkImage>& image, SkRect source, SkRect destination) {
+    source.sort();
+    destination.sort();
+    if (!image || source.isEmpty() || destination.isEmpty()) {
+        return;
+    }
+    SkRect inside = source;
+    if (!inside.intersect(SkRect::MakeIWH(image->width(), image->height()))) {
+        return;
+    }
+    const float scaleX = destination.width() / source.width();
+    const float scaleY = destination.height() / source.height();
+    destination = SkRect::MakeLTRB(destination.left() + (inside.left() - source.left()) * scaleX,
+                                   destination.top() + (inside.top() - source.top()) * scaleY,
+                                   destination.right() - (source.right() - inside.right()) * scaleX,
+                                   destination.bottom() - (source.bottom() - inside.bottom()) * scaleY);
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setAlphaf(state().globalAlpha);
+    SkMatrix drawn = state().transform;
+    drawn.preScale(scaleX, scaleY);
+    const SkSamplingOptions options = sampling(drawn.getMinScale() < 1.0f);
+    const sk_sp<SkImage> shown = options.mipmap == SkMipmapMode::kNone ? image : withMipmaps(image);
+    // Strict: a sprite of a sheet takes nothing of its neighbours. Skia samples
+    // a part without mipmaps, so the whole picture is drawn as fast.
+    const bool whole = inside == SkRect::MakeIWH(image->width(), image->height());
+    const SkCanvas::SrcRectConstraint constraint =
+        whole ? SkCanvas::kFast_SrcRectConstraint : SkCanvas::kStrict_SrcRectConstraint;
+    draw(paint, [&](SkCanvas& canvas, const SkPaint& with) {
+        canvas.drawImageRect(shown, inside, destination, options, &with, constraint);
+    });
+}
+
+sk_sp<SkImage> Canvas2D::withMipmaps(const sk_sp<SkImage>& image) {
+    if (image->hasMipmaps()) {
+        return image;
+    }
+    // Skia makes none of its own for a picture in memory. A canvas drawn on gets
+    // a new id each time, so the map is emptied before it grows without end.
+    if (const auto found = mipmapped_.find(image->uniqueID()); found != mipmapped_.end()) {
+        return found->second;
+    }
+    if (mipmapped_.size() >= 32) {
+        mipmapped_.clear();
+    }
+    sk_sp<SkImage> made = image->withDefaultMipmaps();
+    if (!made) {
+        return image;
+    }
+    mipmapped_.emplace(image->uniqueID(), made);
+    return made;
 }
 
 // --- paths ------------------------------------------------------------------

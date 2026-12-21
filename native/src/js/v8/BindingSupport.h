@@ -89,6 +89,7 @@ constexpr uintptr_t kTagResizeObserverEntry = 12;
 constexpr uintptr_t kTagCanvasContext = 14;
 constexpr uintptr_t kTagCanvasGradient = 16;
 constexpr uintptr_t kTagPath2D = 18;
+constexpr uintptr_t kTagCanvasPattern = 20;
 
 // The tag of a wrapper, or 0 for any other value.
 uintptr_t typeTagOf(v8::Local<v8::Value> value);

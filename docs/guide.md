@@ -566,8 +566,21 @@ by `height` pixels, and the frame shows that bitmap in the box of the canvas.
 - A shape drawn again and again, an icon or a marker, is a `Path2D`, made once,
   from SVG path data as well: `new Path2D('M 0 -8 L 6 6 L -6 6 Z')`, then
   `ctx.fill(marker)` after a `translate` to where it goes.
-- Not there yet: patterns, `drawImage`, text, `getImageData`, `putImageData`
-  and `toDataURL`.
+- Draw a picture once it has loaded, as in a browser:
+
+  ```js
+  const icons = new Image();
+  icons.onload = () => drawMinimap();   // drawImage(icons, sx, sy, 16, 16, x, y, 16, 16)
+  icons.src = 'img/icons.png';
+  ```
+
+  A part of a sprite sheet takes nothing from its neighbours. Set
+  `imageSmoothingEnabled = false` for pixel art. A `unity:` texture cannot be
+  drawn into a canvas, because the canvas is on the CPU; put an
+  `<img src="unity:...">` over it instead.
+- A canvas is a picture too: draw a marker once into a small canvas, then
+  `drawImage` it wherever it goes, or make it a pattern with `createPattern`.
+- Not there yet: text, `getImageData`, `putImageData` and `toDataURL`.
 
 ## 8. Speed
 

@@ -21,8 +21,9 @@ minor release may contain a breaking change; those are called out explicitly.
   arcs and ellipses, transformations, `save` and `restore`, clipping, `fill` with `nonzero`
   or `evenodd`, line widths, caps, joins and dashes, `globalAlpha`, every composite operation
   and blend mode, shadows, `isPointInPath` and `isPointInStroke`, `roundRect`. Styles are colours
-  and linear, radial and conic gradients. `Path2D`, also from SVG path data, is drawn, clipped
-  and hit-tested like the current path.
+  and linear, radial and conic gradients, and patterns. `Path2D`, also from SVG path data, is
+  drawn, clipped and hit-tested like the current path. `drawImage` draws an `<img>` or another
+  canvas, whole or a part, as `imageSmoothingEnabled` and `imageSmoothingQuality` say.
 - `<img>` fires `load` and `error`: after the script that set `src`, and for the pictures of the
   page before the `load` of the window. `complete`, `decode()` and `new Image()` are there,
   and `naturalWidth` and `width` of a picture that is not shown give its size.

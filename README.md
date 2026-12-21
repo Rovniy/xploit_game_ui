@@ -151,7 +151,7 @@ linear, radial and conic gradients, borders, `border-radius`, `box-shadow`, `out
 `transform`, `filter`, `mask`, `clip-path`, `overflow` with clipping and wheel scrolling,
 `::before` and `::after`.
 `backdrop-filter` works on what the page itself paints. `<canvas>` with the `2d` context: paths,
-arcs and curves, `Path2D`, gradients, transformations, clipping, line styles and dashes,
+arcs and curves, `Path2D`, gradients, patterns, pictures, transformations, clipping, line styles and dashes,
 shadows and composite operations, drawn by the CPU.
 
 **Text** — real shaping through HarfBuzz and ICU, so scripts that need it get it.

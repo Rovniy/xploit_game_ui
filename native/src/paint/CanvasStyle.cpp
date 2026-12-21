@@ -61,4 +61,22 @@ sk_sp<SkShader> CanvasGradient::shader() const {
     return nullptr;
 }
 
+sk_sp<SkShader> CanvasPattern::shader(const SkSamplingOptions& sampling) const {
+    if (!image_) {
+        return nullptr;
+    }
+    // Where it does not repeat, there is nothing.
+    const bool alongX = repeat_ == Repeat::Both || repeat_ == Repeat::X;
+    const bool alongY = repeat_ == Repeat::Both || repeat_ == Repeat::Y;
+    const SkImage* image = image_.get();
+    if (sampling.mipmap != SkMipmapMode::kNone && !image_->hasMipmaps()) {
+        if (!mipmapped_) {
+            mipmapped_ = image_->withDefaultMipmaps();
+        }
+        image = mipmapped_ ? mipmapped_.get() : image;
+    }
+    return image->makeShader(alongX ? SkTileMode::kRepeat : SkTileMode::kDecal,
+                              alongY ? SkTileMode::kRepeat : SkTileMode::kDecal, sampling, &transform_);
+}
+
 } // namespace xgu::paint

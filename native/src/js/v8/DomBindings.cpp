@@ -72,6 +72,7 @@ const InterfaceInfo& infoOf(DomBindings::Interface interface) {
         {"Storage", I::Count, kStorageFieldCount},
         {"CanvasRenderingContext2D", I::Count, kViewFieldCount},
         {"CanvasGradient", I::Count, kObjectFieldCount},
+        {"CanvasPattern", I::Count, kObjectFieldCount},
         {"Path2D", I::Count, kObjectFieldCount},
     };
     static_assert(std::size(kInfos) == static_cast<size_t>(I::Count));

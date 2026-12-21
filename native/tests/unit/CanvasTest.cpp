@@ -33,6 +33,10 @@ std::ostream& operator<<(std::ostream& out, const Pixel& p) {
 }
 
 // Within a step or two of rounding, which antialiasing and premultiplying cost.
+// 4 by 2 pixels: the left half red, the right half blue.
+const std::string kPicture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAAXNSR0IArs"
+                             "4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAVSURBVBhXY/jPwPAfhKHUfzgLJgAABykP8UQIshQAAAAASUVORK5CYII=";
+
 bool looksLike(const Pixel& p, int r, int g, int b, int a) {
     return std::abs(p.r - r) <= 2 && std::abs(p.g - g) <= 2 && std::abs(p.b - b) <= 2 && std::abs(p.a - a) <= 2;
 }
@@ -356,6 +360,100 @@ TEST_F(CanvasTest, RoundRectCutsTheCornersAndChecksItsRadii) {
     EXPECT_PRED5(looksLike, pixel(22, 22), 255, 0, 0, 255)
         << "drawn from the bottom right, the top left is the corner of 0";
     EXPECT_PRED5(looksLike, pixel(88, 22), 255, 255, 255, 255) << "and the top right of 30";
+}
+
+TEST_F(CanvasTest, DrawImageTakesAPictureOrACanvas) {
+    load("const img = new Image(); img.src = '" + kPicture +
+         "';"
+         "ctx.imageSmoothingEnabled = false;"
+         "ctx.drawImage(img, 0, 0, 40, 20);"
+         "ctx.drawImage(img, 2, 0, 2, 2, 50, 0, 20, 20);"
+         "ctx.drawImage(img, -2, 0, 4, 2, 0, 30, 40, 20);"
+         "ctx.imageSmoothingEnabled = true; ctx.drawImage(img, 2, 0, 2, 2, 50, 30, 20, 20);"
+         "const sprite = document.createElement('canvas'); sprite.width = 10; sprite.height = 10;"
+         "const s = sprite.getContext('2d'); s.fillStyle = '#0f0'; s.fillRect(0, 0, 10, 10);"
+         "ctx.globalAlpha = 0.5; ctx.drawImage(sprite, 80, 80); ctx.globalAlpha = 1;"
+         "ctx.drawImage(sprite, 60, 60, 10, 10);");
+    capture();
+    EXPECT_PRED5(looksLike, pixel(5, 5), 255, 0, 0, 255) << pixel(5, 5);
+    EXPECT_PRED5(looksLike, pixel(35, 5), 0, 0, 255, 255) << "nearest: the halves stay sharp";
+    EXPECT_PRED5(looksLike, pixel(52, 5), 0, 0, 255, 255) << "the right half alone";
+    EXPECT_PRED5(looksLike, pixel(68, 18), 0, 0, 255, 255) << pixel(68, 18);
+    EXPECT_PRED5(looksLike, pixel(10, 40), 255, 255, 255, 255) << "what lies left of the picture is cut away";
+    EXPECT_PRED5(looksLike, pixel(30, 40), 255, 0, 0, 255) << "and the rest keeps its place";
+    EXPECT_PRED5(looksLike, pixel(50, 40), 0, 0, 255, 255) << "smoothed, a part takes nothing from its neighbours";
+    EXPECT_PRED5(looksLike, pixel(85, 85), 127, 255, 127, 255) << "a canvas, with globalAlpha";
+    EXPECT_PRED5(looksLike, pixel(65, 65), 0, 255, 0, 255) << pixel(65, 65);
+}
+
+TEST_F(CanvasTest, DrawImageChecksWhatItIsGiven) {
+    load("const img = new Image(); img.src = '" + kPicture +
+         "';"
+         "const caught = f => { try { f(); return 'drew'; } catch (e) { return e.name; } };"
+         "const broken = new Image(); broken.src = 'data:image/png;base64,AAAA';"
+         "const empty = document.createElement('canvas'); empty.width = 0;");
+    EXPECT_EQ(eval("[caught(() => ctx.drawImage(img, 0, 0, 1)), caught(() => ctx.drawImage(img, 0)),"
+                   " caught(() => ctx.drawImage({}, 0, 0)), caught(() => ctx.drawImage(broken, 0, 0)),"
+                   " caught(() => ctx.drawImage(empty, 0, 0)), caught(() => ctx.drawImage(new Image(), 0, 0)),"
+                   " caught(() => ctx.drawImage(img, NaN, 0)), caught(() => ctx.drawImage(c, 0, 0))].join()"),
+              "TypeError,TypeError,TypeError,InvalidStateError,InvalidStateError,drew,drew,drew")
+        << "an <img> without a picture yet and a canvas without a drawing draw nothing";
+    EXPECT_EQ(eval("(() => { const t = new Image(); t.src = 'unity:minimap'; ctx.drawImage(t, 0, 0);"
+                   " ctx.drawImage(t, 0, 0); return 'ok'; })()"),
+              "ok");
+    EXPECT_EQ(count("cannot draw a texture of the game"), 1u);
+    EXPECT_EQ(eval("[ctx.imageSmoothingQuality, (ctx.imageSmoothingQuality = 'high', ctx.imageSmoothingQuality),"
+                   " (ctx.imageSmoothingQuality = 'best', ctx.imageSmoothingQuality)].join()"),
+              "low,high,high");
+}
+
+TEST_F(CanvasTest, ImageSmoothingChoosesHowAPictureIsShrunk) {
+    // A checkerboard of single pixels, 9 times smaller: each pixel of the canvas
+    // falls on the centre of one of the board, black or white, unless mipmaps
+    // average them to grey.
+    load("const board = document.createElement('canvas'); board.width = 72; board.height = 72;"
+         "const b = board.getContext('2d'); b.fillStyle = '#fff'; b.fillRect(0, 0, 72, 72); b.fillStyle = '#000';"
+         "for (let y = 0; y < 72; y++) for (let x = y & 1; x < 72; x += 2) b.fillRect(x, y, 1, 1);"
+         "ctx.imageSmoothingEnabled = false; ctx.drawImage(board, 0, 0, 8, 8);"
+         "ctx.imageSmoothingEnabled = true; ctx.drawImage(board, 10, 0, 8, 8);"
+         "ctx.imageSmoothingQuality = 'medium'; ctx.drawImage(board, 20, 0, 8, 8);"
+         "ctx.imageSmoothingQuality = 'high'; ctx.drawImage(board, 30, 0, 8, 8);"
+         "const p = ctx.createPattern(board, 'repeat'); p.setTransform({a: 1 / 9, d: 1 / 9});"
+         "ctx.fillStyle = p; ctx.fillRect(40, 0, 8, 8);");
+    capture();
+    for (const int left : {0, 10}) {
+        EXPECT_PRED5(looksLike, pixel(left + 2, 3), 255, 255, 255, 255) << left;
+        EXPECT_PRED5(looksLike, pixel(left + 3, 3), 0, 0, 0, 255) << left;
+    }
+    for (const int left : {20, 30, 40}) {
+        EXPECT_PRED5(looksLike, pixel(left + 2, 3), 127, 127, 127, 255) << left;
+        EXPECT_PRED5(looksLike, pixel(left + 3, 3), 127, 127, 127, 255) << left;
+    }
+}
+
+TEST_F(CanvasTest, APatternRepeatsItsPictureFromTheOrigin) {
+    load("const img = new Image(); img.src = '" + kPicture +
+         "';"
+         "ctx.imageSmoothingEnabled = false;"
+         "const p = ctx.createPattern(img, 'repeat'); ctx.fillStyle = p; ctx.fillRect(0, 0, 100, 10);"
+         "ctx.fillStyle = ctx.createPattern(img, 'no-repeat'); ctx.fillRect(0, 20, 100, 10);"
+         "ctx.translate(0, 40); ctx.fillRect(0, 0, 100, 10);"
+         "const big = ctx.createPattern(img, 'repeat-y'); big.setTransform({a: 10, d: 10});"
+         "ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = big; ctx.fillRect(0, 60, 100, 30);");
+    capture();
+    EXPECT_PRED5(looksLike, pixel(1, 1), 255, 0, 0, 255) << pixel(1, 1);
+    EXPECT_PRED5(looksLike, pixel(3, 1), 0, 0, 255, 255) << pixel(3, 1);
+    EXPECT_PRED5(looksLike, pixel(5, 1), 255, 0, 0, 255) << "repeated";
+    EXPECT_PRED5(looksLike, pixel(1, 1 + 20), 255, 255, 255, 255) << "from the origin, which is above";
+    EXPECT_PRED5(looksLike, pixel(1, 41), 255, 0, 0, 255) << "moved with the transformation";
+    EXPECT_PRED5(looksLike, pixel(5, 41), 255, 255, 255, 255) << "once";
+    EXPECT_PRED5(looksLike, pixel(5, 65), 255, 0, 0, 255) << "setTransform scales it: 0 to 20 is red";
+    EXPECT_PRED5(looksLike, pixel(25, 85), 0, 0, 255, 255) << "and 20 to 40 blue, repeated downwards";
+    EXPECT_PRED5(looksLike, pixel(45, 65), 255, 255, 255, 255) << "repeat-y: right of the picture there is none";
+    EXPECT_EQ(eval("[ctx.fillStyle === big, big instanceof CanvasPattern, String(big),"
+                   " ctx.createPattern(new Image(), 'repeat'),"
+                   " (() => { try { ctx.createPattern(img, 'tile'); } catch (e) { return e.name; } })()].join()"),
+              "true,true,[object CanvasPattern],,SyntaxError");
 }
 
 TEST_F(CanvasTest, ACanvasTooLargeStaysEmpty) {

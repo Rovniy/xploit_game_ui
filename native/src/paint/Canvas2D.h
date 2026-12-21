@@ -14,11 +14,15 @@
 #include <include/core/SkPaint.h>
 #include <include/core/SkPath.h>
 #include <include/core/SkRefCnt.h>
+#include <include/core/SkImage.h>
+#include <include/core/SkRect.h>
+#include <include/core/SkSamplingOptions.h>
 #include <include/core/SkSurface.h>
 
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace xgu::dom {
@@ -69,6 +73,7 @@ public:
     enum class LineCap : uint8_t { Butt, Round, Square };
     enum class LineJoin : uint8_t { Round, Bevel, Miter };
     enum class FillRule : uint8_t { NonZero, EvenOdd };
+    enum class Smoothing : uint8_t { Low, Medium, High };
 
     using Style = CanvasStyle;
 
@@ -91,6 +96,7 @@ public:
         float shadowOffsetX = 0.0f;
         float shadowOffsetY = 0.0f;
         bool imageSmoothingEnabled = true;
+        Smoothing imageSmoothingQuality = Smoothing::Low;
     };
 
     explicit Canvas2D(dom::Element& canvas);
@@ -127,6 +133,15 @@ public:
     void fillRect(float x, float y, float width, float height);
     void strokeRect(float x, float y, float width, float height);
 
+    // --- pictures ----------------------------------------------------------------
+    // drawImage: the part `source` of `image`, in its pixels, into `destination`,
+    // in the units of the page. Rectangles of any sign; a source that reaches out
+    // of the picture is cut, and the destination with it.
+    void drawImage(const sk_sp<SkImage>& image, SkRect source, SkRect destination);
+    // How pictures and patterns are sampled now; `shrinks` when the picture is
+    // drawn smaller than it is, which takes mipmaps at `high` as well.
+    SkSamplingOptions sampling(bool shrinks = false) const;
+
     // --- paths ---------------------------------------------------------------
     // The current path, in the coordinates of the bitmap: its points are put
     // through state().transform as they are added.
@@ -159,12 +174,15 @@ private:
     void strokeUserPath(const SkPath& path);
     void clipDevicePath(SkPath path, FillRule rule);
     bool userStrokeContains(const SkPath& path, float x, float y) const;
+    // `image` with mipmaps, made once for a picture that is drawn again.
+    sk_sp<SkImage> withMipmaps(const sk_sp<SkImage>& image);
 
     dom::Element& element_;
     dom::CanvasSize size_;
     sk_sp<SkSurface> surface_;
     std::vector<State> states_; // never empty; the last is the current one
     CanvasPath path_;
+    std::unordered_map<uint32_t, sk_sp<SkImage>> mipmapped_; // by the id of the picture
     bool drawn_ = false;
     bool warnedTooLarge_ = false;
 };
