@@ -2,6 +2,8 @@
 
 #include <include/core/SkRefCnt.h>
 
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -44,6 +46,8 @@ public:
     void useTestFontsOnly(const std::string& directory);
 
     sk_sp<skia::textlayout::FontCollection> fontCollection();
+    // Changes whenever the fonts do, so what was shaped before can be thrown away.
+    uint32_t generation() const { return generation_.load(std::memory_order_relaxed); }
     sk_sp<SkUnicode> unicode();
 
     // Family used when a document asks for something unavailable.
@@ -63,6 +67,7 @@ private:
     sk_sp<FaceList> directoryFonts_;
     sk_sp<FaceList> webFonts_;
     bool testMode_ = false;
+    std::atomic<uint32_t> generation_{0};
 };
 
 } // namespace xgu::text

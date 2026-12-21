@@ -76,7 +76,7 @@ sk_sp<SkShader> CanvasPattern::shader(const SkSamplingOptions& sampling) const {
         image = mipmapped_ ? mipmapped_.get() : image;
     }
     return image->makeShader(alongX ? SkTileMode::kRepeat : SkTileMode::kDecal,
-                              alongY ? SkTileMode::kRepeat : SkTileMode::kDecal, sampling, &transform_);
+                             alongY ? SkTileMode::kRepeat : SkTileMode::kDecal, sampling, &transform_);
 }
 
 } // namespace xgu::paint

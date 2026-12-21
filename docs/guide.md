@@ -580,7 +580,21 @@ by `height` pixels, and the frame shows that bitmap in the box of the canvas.
   `<img src="unity:...">` over it instead.
 - A canvas is a picture too: draw a marker once into a small canvas, then
   `drawImage` it wherever it goes, or make it a pattern with `createPattern`.
-- Not there yet: text, `getImageData`, `putImageData` and `toDataURL`.
+- Text is `fillText` and `strokeText`, one line each, in the `font` of the
+  context, which is written as the CSS `font` shorthand. Name the family:
+  `sans-serif` and the other generic families are the default font, Segoe UI.
+
+  ```js
+  ctx.font = '600 14px "Segoe UI"';
+  ctx.textAlign = 'center';      // centred on x
+  ctx.textBaseline = 'middle';   // and on y
+  ctx.fillText(name, x, y, 80);  // squeezed to 80 if it is wider
+  ```
+
+  `measureText` gives the width and the box of the ink, to place a label or a
+  frame around it. A line is shaped once and kept, so a label drawn again costs
+  only its pixels.
+- Not there yet: `getImageData`, `putImageData` and `toDataURL`.
 
 ## 8. Speed
 
@@ -675,4 +689,5 @@ since. What to drop:
 | builds a grid of slots from `flex-wrap` and widths that a script computes, or nests rows of flex containers for a screen of areas | 0.16.0 | `display: grid` |
 | keeps what the page remembers for itself in the game, through `Unity.call` or a message, because `localStorage` was empty after a reload | 0.17.0 | `localStorage` |
 | waits for a picture with a timer, or reads `naturalWidth` again and again, because an `<img>` fired no `load` | 0.17.0 | `onload`, or `await img.decode()` |
+| puts the labels of a chart over the canvas as positioned elements, because a canvas drew no text | 0.17.0 | `fillText` and `measureText` |
 | writes `#ee82ee` for `violet`, or the hex of another colour name, because a declaration with the name was left out | 0.17.0 | the name |

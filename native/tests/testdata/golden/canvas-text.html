@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- fillText and strokeText: the six baselines against a red line, the three
+     alignments against another, a gradient, a stroke, a shadow, italic, maxWidth,
+     letterSpacing and a rotation. Segoe UI by name, as a generic family is the
+     default font of the engine. -->
+<style>body { margin: 0; background: #fff; }</style>
+<canvas id="c" width="360" height="240"></canvas>
+<script>
+const ctx = document.getElementById('c').getContext('2d');
+ctx.fillStyle = '#fff';
+ctx.fillRect(0, 0, 360, 240);
+ctx.strokeStyle = '#e53e3e';
+ctx.lineWidth = 1;
+ctx.beginPath();
+ctx.moveTo(0, 30.5);
+ctx.lineTo(360, 30.5);
+ctx.moveTo(180.5, 0);
+ctx.lineTo(180.5, 240);
+ctx.stroke();
+
+ctx.font = '16px "Segoe UI"';
+ctx.fillStyle = '#1a202c';
+['top', 'hanging', 'middle', 'alphabetic', 'ideographic', 'bottom'].forEach((baseline, i) => {
+  ctx.textBaseline = baseline;
+  ctx.fillText('Ég' + baseline.slice(0, 3), 4 + i * 58, 30);
+});
+ctx.textBaseline = 'alphabetic';
+['left', 'center', 'right'].forEach((align, i) => {
+  ctx.textAlign = align;
+  ctx.fillText(align + ' aligned', 180, 60 + i * 20);
+});
+ctx.textAlign = 'start';
+
+ctx.font = 'bold 28px "Segoe UI"';
+const gradient = ctx.createLinearGradient(10, 0, 200, 0);
+gradient.addColorStop(0, '#d53f8c');
+gradient.addColorStop(1, '#3182ce');
+ctx.fillStyle = gradient;
+ctx.fillText('Gradient text', 10, 150);
+ctx.strokeStyle = '#2f855a';
+ctx.lineWidth = 1.5;
+ctx.strokeText('Stroked', 220, 150);
+
+ctx.save();
+ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+ctx.shadowBlur = 3;
+ctx.shadowOffsetY = 2;
+ctx.fillStyle = '#ecc94b';
+ctx.font = 'italic 600 22px "Segoe UI"';
+ctx.fillText('Shadow and italic', 10, 185);
+ctx.restore();
+
+ctx.font = '14px "Segoe UI"';
+ctx.fillStyle = '#4a5568';
+ctx.fillText('squeezed into 100 px by maxWidth', 10, 215, 100);
+ctx.letterSpacing = '3px';
+ctx.fillText('SPACED', 130, 215);
+ctx.letterSpacing = '0px';
+ctx.save();
+ctx.translate(300, 200);
+ctx.rotate(-0.4);
+ctx.fillStyle = '#805ad5';
+ctx.fillText('rotated', 0, 0);
+ctx.restore();
+</script>

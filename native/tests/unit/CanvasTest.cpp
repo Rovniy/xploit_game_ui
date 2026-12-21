@@ -8,9 +8,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -454,6 +456,154 @@ TEST_F(CanvasTest, APatternRepeatsItsPictureFromTheOrigin) {
                    " ctx.createPattern(new Image(), 'repeat'),"
                    " (() => { try { ctx.createPattern(img, 'tile'); } catch (e) { return e.name; } })()].join()"),
               "true,true,[object CanvasPattern],,SyntaxError");
+}
+
+TEST_F(CanvasTest, FontIsReadAsTheCssShorthandIs) {
+    load("const set = v => { ctx.font = '10px sans-serif'; ctx.font = v; return ctx.font; };",
+         "<canvas id=c width=100 height=100 style='font-size: 20px'></canvas>");
+    EXPECT_EQ(eval("ctx.font"), "10px sans-serif");
+    // As a browser writes them back.
+    EXPECT_EQ(eval("[set('bold 20px Arial'), set('italic 600 1.5em \"Segoe UI\", serif'), set('12px/30px serif'),"
+                   " set('700 10px serif'), set('oblique 10px a'), set('10PX Arial')].join('|')"),
+              "bold 20px Arial|italic 600 30px \"Segoe UI\", serif|12px serif|bold 10px serif|"
+              "italic 10px a|10px Arial");
+    // What a browser ignores; small-caps is taken by a browser, not by the font
+    // shorthand of the engine.
+    EXPECT_EQ(eval("[set('nonsense'), set('20px'), set('inherit'), set('var(--x) 10px a'), set(''),"
+                   " set('small-caps 12px serif')].join('|')"),
+              "10px sans-serif|10px sans-serif|10px sans-serif|10px sans-serif|10px sans-serif|10px sans-serif");
+    // em and % are of the font size of the canvas, and of 10px for one not shown.
+    EXPECT_EQ(eval("[set('2em a'), set('50% a'), set('1rem a'),"
+                   " (() => { const d = document.createElement('canvas').getContext('2d'); d.font = '2em a';"
+                   " return d.font; })()].join('|')"),
+              "40px a|10px a|16px a|20px a");
+    EXPECT_EQ(eval("(ctx.save(), ctx.font = '30px a', ctx.restore(), ctx.font)"), "16px a");
+    EXPECT_EQ(eval("(ctx.font = '30px a', ctx.reset(), ctx.font)"), "10px sans-serif");
+}
+
+// The numbers are those of Edge on Windows, for Segoe UI.
+TEST_F(CanvasTest, MeasureTextPlacesTheBaselinesAsABrowserDoes) {
+    load("ctx.font = '20px \"Segoe UI\"';"
+         "const round = v => Math.round(v * 100) / 100;"
+         "const m = (t, b, a) => { ctx.textBaseline = b || 'alphabetic'; ctx.textAlign = a || 'start';"
+         " const r = ctx.measureText(t); ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'start'; return r; };");
+    EXPECT_EQ(eval("(r => [r.width, r.actualBoundingBoxLeft, r.actualBoundingBoxRight, r.actualBoundingBoxAscent,"
+                   " r.actualBoundingBoxDescent, r.fontBoundingBoxAscent, r.fontBoundingBoxDescent,"
+                   " r.hangingBaseline, r.alphabeticBaseline, r.ideographicBaseline].map(round).join())(m('Hxg'))"),
+              "35.16,-1,34.38,14,5,22,5,17.6,0,-5");
+    EXPECT_EQ(eval("['top', 'hanging', 'middle', 'ideographic', 'bottom'].map(b => (r =>"
+                   " [r.fontBoundingBoxAscent, r.actualBoundingBoxAscent, r.alphabeticBaseline].map(round).join('/'))"
+                   "(m('Hxg', b))).join()"),
+              "6.48/-1.52/-15.52,4.4/-3.6/-17.6,16.48/8.48/-5.52,27/19/5,26.48/18.48/4.48");
+    // The em square: top is its top, bottom its bottom, middle its middle.
+    EXPECT_EQ(eval("[m('H', 'top').emHeightAscent, m('H', 'bottom').emHeightDescent,"
+                   " m('H', 'middle').emHeightAscent - m('H', 'middle').emHeightDescent,"
+                   " m('H').emHeightAscent + m('H').emHeightDescent].map(round).join()"),
+              "0,0,0,20");
+    EXPECT_EQ(eval("['right', 'center', 'end'].map(a => (r => round(r.actualBoundingBoxLeft) + '/' +"
+                   " round(r.actualBoundingBoxRight))(m('Hxg', '', a))).join()"),
+              "34.16/-0.78,16.58/16.8,34.16/-0.78");
+    EXPECT_EQ(eval("(() => { ctx.direction = 'rtl'; const r = m('Hxg'); ctx.direction = 'inherit';"
+                   " return round(r.actualBoundingBoxLeft); })()"),
+              "34.16")
+        << "start is the right in rtl";
+    EXPECT_EQ(eval("['b', 'x b', ' b', 'abc'].map(t => (r => round(r.actualBoundingBoxLeft) + '/' +"
+                   " round(r.actualBoundingBoxRight))(m(t))).join()"),
+              "-1/12,1/26.66,-6.48/17.48,0/30.93");
+    EXPECT_EQ(eval("[m('').width, m(' ').actualBoundingBoxRight, m(' ').actualBoundingBoxAscent].join()"), "0,0,0");
+}
+
+TEST_F(CanvasTest, SpacesAndSpacingWidenALine) {
+    load("ctx.font = '20px \"Segoe UI\"'; const w = t => ctx.measureText(t).width;"
+         "const round = v => Math.round(v * 100) / 100;");
+    EXPECT_EQ(eval("[w('a\\nb') === w('a b'), w('a\\tb') === w('a b'), w('a\\r\\fb') === w('a  b')].join()"),
+              "true,true,true")
+        << "a line has no breaks";
+    EXPECT_EQ(eval("(() => { const plain = w('abc'); ctx.letterSpacing = '2px'; const two = w('abc');"
+                   " ctx.letterSpacing = '0.1em'; const em = w('abc'); const ink = ctx.measureText('abc');"
+                   " ctx.letterSpacing = '0px'; ctx.wordSpacing = '10px'; const words = w('a b c');"
+                   " ctx.wordSpacing = '0px'; return [two - plain, em - plain, words - w('a b c'),"
+                   " ink.actualBoundingBoxLeft, ink.actualBoundingBoxRight].map(round).join(); })()"),
+              "6,6,20,0,34.93")
+        << "the spacing comes after each letter, as in a browser";
+    EXPECT_EQ(eval("[(ctx.letterSpacing = '1.5px', ctx.letterSpacing),"
+                   " (ctx.letterSpacing = 'normal', ctx.letterSpacing), (ctx.letterSpacing = '10%', ctx.letterSpacing),"
+                   " (ctx.letterSpacing = 'x', ctx.letterSpacing),"
+                   " (ctx.letterSpacing = '0.1em', ctx.letterSpacing)].join()"),
+              "1.5px,1.5px,1.5px,1.5px,0.1em");
+    EXPECT_EQ(eval("[ctx.textAlign, ctx.textBaseline, ctx.direction, ctx.wordSpacing,"
+                   " (ctx.textAlign = 'middle', ctx.textAlign),"
+                   " (ctx.textBaseline = 'center', ctx.textBaseline)].join()"),
+              "start,alphabetic,inherit,0px,start,alphabetic");
+}
+
+TEST_F(CanvasTest, TextIsDrawnWhereMeasureTextSaysItIs) {
+    load("ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 100, 100); ctx.fillStyle = '#000';"
+         "ctx.font = 'bold 14px \"Segoe UI\"';"
+         "const cases = [['left', 'alphabetic', 4, 14], ['center', 'top', 50, 22], ['right', 'bottom', 96, 55],"
+         " ['end', 'middle', 96, 66], ['start', 'hanging', 4, 78]];"
+         "var boxes = cases.map(([a, b, x, y]) => { ctx.textAlign = a; ctx.textBaseline = b; ctx.fillText('Hxg', x, y);"
+         " const m = ctx.measureText('Hxg'); return [x - m.actualBoundingBoxLeft, y - m.actualBoundingBoxAscent,"
+         " x + m.actualBoundingBoxRight, y + m.actualBoundingBoxDescent]; });");
+    std::istringstream numbers(eval("boxes.flat().join(' ')"));
+    capture();
+    for (int i = 0; i < 5; ++i) {
+        float left = 0, top = 0, right = 0, bottom = 0;
+        numbers >> left >> top >> right >> bottom;
+        // Where it is dark, in the band of this line.
+        int inkLeft = 100, inkTop = 100, inkRight = -1, inkBottom = -1;
+        for (int y = std::max(0, static_cast<int>(top) - 2); y < std::min(100, static_cast<int>(bottom) + 3); ++y) {
+            for (int x = 0; x < 100; ++x) {
+                if (const int r = pixel(x, y).r; r >= 0 && r < 128) {
+                    inkLeft = std::min(inkLeft, x);
+                    inkRight = std::max(inkRight, x + 1);
+                    inkTop = std::min(inkTop, y);
+                    inkBottom = std::max(inkBottom, y + 1);
+                }
+            }
+        }
+        // Measured with the outset of ClearType, as a browser on Windows measures.
+        EXPECT_NEAR(inkLeft, left, 2.5f) << "line " << i;
+        EXPECT_NEAR(inkRight, right, 2.5f) << "line " << i;
+        EXPECT_NEAR(inkTop, top, 1.6f) << "line " << i;
+        EXPECT_NEAR(inkBottom, bottom, 1.6f) << "line " << i;
+    }
+}
+
+TEST_F(CanvasTest, MaxWidthSqueezesALine) {
+    load("ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 100, 100); ctx.fillStyle = '#000';"
+         "ctx.font = '14px \"Segoe UI\"';"
+         "ctx.fillText('MMMMMMMM', 10, 20, 40);"
+         "ctx.fillText('MMMM', 10, 50, 0); ctx.fillText('MMMM', 10, 50, -5); ctx.fillText('MMMM', 10, 50, NaN);"
+         "ctx.fillText('MM', 10, 85, 1000); var natural = ctx.measureText('MM').width;");
+    const float natural = std::stof(eval("natural"));
+    capture();
+    const auto inkWidth = [this](int from, int to) {
+        int left = 100, right = -1;
+        for (int y = from; y < to; ++y) {
+            for (int x = 0; x < 100; ++x) {
+                if (const int r = pixel(x, y).r; r >= 0 && r < 128) {
+                    left = std::min(left, x);
+                    right = std::max(right, x + 1);
+                }
+            }
+        }
+        return right < 0 ? 0 : right - left;
+    };
+    EXPECT_NEAR(inkWidth(5, 25), 40, 2) << "squeezed to maxWidth";
+    EXPECT_EQ(inkWidth(38, 58), 0) << "a maxWidth not above 0 draws nothing";
+    EXPECT_NEAR(inkWidth(72, 92), natural, 3) << "a line narrower than maxWidth keeps its width";
+}
+
+TEST_F(CanvasTest, TextChecksItsArguments) {
+    load("const caught = f => { try { f(); return 'drew'; } catch (e) { return e.name; } };");
+    EXPECT_EQ(eval("[caught(() => ctx.fillText('a', 0)), caught(() => ctx.strokeText('a')),"
+                   " caught(() => ctx.measureText()), caught(() => ctx.fillText('a', NaN, 0)),"
+                   " caught(() => ctx.fillText(5, 0, 0)), caught(() => ctx.fillText('a', 0, 0, undefined)),"
+                   " ctx.measureText(12).width > 0, typeof ctx.measureText('a')].join()"),
+              "TypeError,TypeError,TypeError,drew,drew,drew,true,object");
+    EXPECT_EQ(eval("(() => { try { ctx.fillText('a', 0); } catch (e) { return e.message; } })()"),
+              "Failed to execute 'fillText' on 'CanvasRenderingContext2D': 3 arguments required, but only 2 present.");
 }
 
 TEST_F(CanvasTest, ACanvasTooLargeStaysEmpty) {

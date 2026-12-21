@@ -130,6 +130,7 @@ FontManager& FontManager::instance() {
 }
 
 void FontManager::createCollection() {
+    generation_.fetch_add(1, std::memory_order_relaxed);
     collection_ = sk_make_sp<skia::textlayout::FontCollection>();
     if (testMode_) {
         collection_->disableFontFallback();
@@ -209,6 +210,7 @@ void FontManager::registerFontFace(const std::string& family, int weight, bool i
     if (collection_) {
         collection_->setDynamicFontManager(webFonts_);
         collection_->clearCaches(); // they remember which font a family stood for
+        generation_.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -236,6 +238,7 @@ sk_sp<skia::textlayout::FontCollection> FontManager::fontCollection() {
             collection_->setTestFontManager(directoryFonts_);
         }
         collection_->clearCaches();
+        generation_.fetch_add(1, std::memory_order_relaxed);
     }
     return collection_;
 }

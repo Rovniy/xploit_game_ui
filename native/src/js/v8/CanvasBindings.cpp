@@ -4,6 +4,7 @@
 #include "css/StyleSheet.h"
 #include "core/HostTexture.h"
 #include "dom/Element.h"
+#include "layout/LayoutBox.h"
 #include "paint/ImageCache.h"
 #include "js/v8/BindingSupport.h"
 #include "paint/Canvas2D.h"
@@ -275,6 +276,9 @@ void defineEnum(const Members& members, const char* name, const char* const (&na
 constexpr const char* kLineCaps[] = {"butt", "round", "square"};
 constexpr const char* kLineJoins[] = {"round", "bevel", "miter"};
 constexpr const char* kSmoothing[] = {"low", "medium", "high"};
+constexpr const char* kTextAligns[] = {"start", "end", "left", "right", "center"};
+constexpr const char* kTextBaselines[] = {"top", "hanging", "middle", "alphabetic", "ideographic", "bottom"};
+constexpr const char* kDirections[] = {"ltr", "rtl", "inherit"};
 
 // "nonzero" or "evenodd", the argument at `index` when there is one.
 std::optional<Canvas2D::FillRule> fillRuleArgument(const Args& info, int index) {
@@ -588,6 +592,119 @@ void addColorStopCallback(const Args& info) {
         return;
     }
     gradient->addColorStop(static_cast<float>(offset), *color);
+}
+
+// --- text -----------------------------------------------------------------------------
+
+// What em, rem, % and vw mean for the font of a context: em and % are of the
+// font size of the canvas, or of the 10px of a context's own font when nothing
+// shows the canvas, as in a browser.
+css::LengthContext fontLengths(dom::Element& canvas) {
+    css::LengthContext lengths;
+    lengths.fontSize = 10.0f;
+    dom::Document* document = canvas.document();
+    if (!document) {
+        return lengths;
+    }
+    document->updateLayout();
+    if (canvas.layoutBox() && canvas.computedStyle()) {
+        lengths.fontSize = canvas.computedStyle()->fontSize;
+    }
+    if (const dom::Element* root = document->documentElement()) {
+        if (root->computedStyle()) {
+            lengths.rootFontSize = root->computedStyle()->fontSize;
+        }
+        if (root->layoutBox()) {
+            lengths.viewportWidth = root->layoutBox()->borderBox().width;
+            lengths.viewportHeight = root->layoutBox()->borderBox().height;
+        }
+    }
+    return lengths;
+}
+
+template <paint::CanvasSpacing Canvas2D::State::*Field>
+void defineSpacing(const Members& members, const char* name) {
+    members.property(
+        name,
+        [](const Args& info) {
+            if (Canvas2D* canvas = receiverContext(info)) {
+                info.GetReturnValue().Set(toV8(info.GetIsolate(), (canvas->state().*Field).text));
+            }
+        },
+        [](const Args& info) {
+            Canvas2D* canvas = receiverContext(info);
+            const std::optional<std::string> text = canvas ? textArgument(info, 0) : std::nullopt;
+            if (!text) {
+                return;
+            }
+            // Anything else is ignored, as in a browser.
+            if (std::optional<paint::CanvasSpacing> spacing =
+                    paint::parseCanvasSpacing(*text, fontLengths(canvas->element()))) {
+                canvas->state().*Field = std::move(*spacing);
+            }
+        });
+}
+
+template <bool Stroke>
+void drawTextCallback(const Args& info) {
+    const char* method = Stroke ? "strokeText" : "fillText";
+    Canvas2D* canvas = receiverContext(info);
+    if (!canvas || !enoughArguments(info, method, 3)) {
+        return;
+    }
+    const std::optional<std::string> text = textArgument(info, 0);
+    double v[3];
+    if (!text || !numberArguments(info, method, 2, v, 1)) {
+        return;
+    }
+    std::optional<float> maxWidth;
+    if (info.Length() > 3 && !info[3]->IsUndefined()) {
+        if (!numberArguments(info, method, 1, v + 2, 3)) {
+            return;
+        }
+        maxWidth = static_cast<float>(v[2]); // NaN draws nothing
+    }
+    if (Stroke) {
+        canvas->strokeText(*text, f(v[0]), f(v[1]), maxWidth);
+    } else {
+        canvas->fillText(*text, f(v[0]), f(v[1]), maxWidth);
+    }
+}
+
+void measureTextCallback(const Args& info) {
+    v8::Isolate* isolate = info.GetIsolate();
+    Canvas2D* canvas = receiverContext(info);
+    if (!canvas || !enoughArguments(info, "measureText", 1)) {
+        return;
+    }
+    const std::optional<std::string> text = textArgument(info, 0);
+    if (!text) {
+        return;
+    }
+    const Canvas2D::TextMetrics metrics = canvas->measureText(*text);
+    v8::Local<v8::Context> context = isolate->GetCurrentContext();
+    v8::Local<v8::Object> result = v8::Object::New(isolate);
+    const std::pair<const char*, float> values[] = {
+        {"width", metrics.width},
+        {"actualBoundingBoxLeft", metrics.actualBoundingBoxLeft},
+        {"actualBoundingBoxRight", metrics.actualBoundingBoxRight},
+        {"fontBoundingBoxAscent", metrics.fontBoundingBoxAscent},
+        {"fontBoundingBoxDescent", metrics.fontBoundingBoxDescent},
+        {"actualBoundingBoxAscent", metrics.actualBoundingBoxAscent},
+        {"actualBoundingBoxDescent", metrics.actualBoundingBoxDescent},
+        {"emHeightAscent", metrics.emHeightAscent},
+        {"emHeightDescent", metrics.emHeightDescent},
+        {"hangingBaseline", metrics.hangingBaseline},
+        {"alphabeticBaseline", metrics.alphabeticBaseline},
+        {"ideographicBaseline", metrics.ideographicBaseline},
+    };
+    for (const auto& [name, value] : values) {
+        // -0 reads as 0.
+        if (result->Set(context, toV8(isolate, name), v8::Number::New(isolate, value + 0.0)).IsNothing()) {
+            return;
+        }
+    }
+    info.GetReturnValue().Set(result);
 }
 
 // --- pictures -------------------------------------------------------------------------
@@ -1019,6 +1136,34 @@ void defineContextMembers(const Members& members) {
     members.method("createPattern", createPatternCallback);
     defineEnum<Canvas2D::Smoothing, &Canvas2D::State::imageSmoothingQuality>(members, "imageSmoothingQuality",
                                                                              kSmoothing);
+
+    // --- text
+    members.method("fillText", drawTextCallback<false>);
+    members.method("strokeText", drawTextCallback<true>);
+    members.method("measureText", measureTextCallback);
+    members.property(
+        "font",
+        [](const Args& info) {
+            if (Canvas2D* canvas = receiverContext(info)) {
+                info.GetReturnValue().Set(toV8(info.GetIsolate(), canvas->state().font.text));
+            }
+        },
+        [](const Args& info) {
+            Canvas2D* canvas = receiverContext(info);
+            const std::optional<std::string> text = canvas ? textArgument(info, 0) : std::nullopt;
+            if (!text) {
+                return;
+            }
+            // A value a browser does not take leaves the font as it was.
+            if (std::optional<paint::CanvasFont> font = paint::parseCanvasFont(*text, fontLengths(canvas->element()))) {
+                canvas->state().font = std::move(*font);
+            }
+        });
+    defineEnum<Canvas2D::TextAlign, &Canvas2D::State::textAlign>(members, "textAlign", kTextAligns);
+    defineEnum<Canvas2D::TextBaseline, &Canvas2D::State::textBaseline>(members, "textBaseline", kTextBaselines);
+    defineEnum<Canvas2D::Direction, &Canvas2D::State::direction>(members, "direction", kDirections);
+    defineSpacing<&Canvas2D::State::letterSpacing>(members, "letterSpacing");
+    defineSpacing<&Canvas2D::State::wordSpacing>(members, "wordSpacing");
 }
 
 // --- <canvas> ----------------------------------------------------------------------

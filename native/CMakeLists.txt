@@ -157,6 +157,7 @@ add_library(xgu_layout STATIC
     src/paint/Canvas2D.cpp
     src/paint/CanvasPath.cpp
     src/paint/CanvasStyle.cpp
+    src/paint/CanvasText.cpp
     src/paint/Painter.cpp
     src/input/ElementGeometry.cpp
     src/input/HitTester.cpp

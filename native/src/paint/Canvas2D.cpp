@@ -299,6 +299,107 @@ void Canvas2D::strokeRect(float x, float y, float width, float height) {
     draw(strokePaint(), [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawPath(path, paint); });
 }
 
+// --- text ---------------------------------------------------------------------
+
+std::shared_ptr<const ShapedLine> Canvas2D::shapeText(std::string_view text) {
+    // Every ASCII space is a space: a line has no breaks, as in a browser.
+    std::string line(text);
+    for (char& c : line) {
+        if (c == '\t' || c == '\n' || c == '\f' || c == '\r') {
+            c = ' ';
+        }
+    }
+    const State& now = state();
+    const TextSpacing spacing{now.letterSpacing.resolve(now.font.size), now.wordSpacing.resolve(now.font.size)};
+    // The engine has no direction of CSS, so inherit is ltr.
+    return shaper_.shape(line, now.font, now.direction == Direction::Rtl, spacing);
+}
+
+float Canvas2D::textStart(float width) const {
+    const bool rightToLeft = state().direction == Direction::Rtl;
+    switch (state().textAlign) {
+    case TextAlign::Start:
+        return rightToLeft ? -width : 0.0f;
+    case TextAlign::End:
+        return rightToLeft ? 0.0f : -width;
+    case TextAlign::Left:
+        return 0.0f;
+    case TextAlign::Right:
+        return -width;
+    case TextAlign::Center:
+        return -width / 2.0f;
+    }
+    return 0.0f;
+}
+
+float Canvas2D::baselineHeight(const ShapedLine& line) const {
+    switch (state().textBaseline) {
+    case TextBaseline::Top:
+        return line.emAscent;
+    case TextBaseline::Hanging:
+        return line.hanging;
+    case TextBaseline::Middle:
+        return (line.emAscent - line.emDescent) / 2.0f;
+    case TextBaseline::Alphabetic:
+        return 0.0f;
+    case TextBaseline::Ideographic:
+        return line.ideographic;
+    case TextBaseline::Bottom:
+        return -line.emDescent;
+    }
+    return 0.0f;
+}
+
+void Canvas2D::drawText(std::string_view text, float x, float y, std::optional<float> maxWidth, bool stroke) {
+    if (!std::isfinite(x) || !std::isfinite(y) || (maxWidth && !(*maxWidth > 0.0f))) {
+        return;
+    }
+    const std::shared_ptr<const ShapedLine> line = shapeText(text);
+    if (!line->blob) {
+        return;
+    }
+    const float squeeze = maxWidth && line->width > *maxWidth ? *maxWidth / line->width : 1.0f;
+    const float start = textStart(line->width);
+    const float lift = baselineHeight(*line);
+    draw(stroke ? strokePaint() : paintFor(state().fill), [&](SkCanvas& canvas, const SkPaint& paint) {
+        canvas.save();
+        canvas.translate(x, y + lift);
+        canvas.scale(squeeze, 1.0f);
+        canvas.drawTextBlob(line->blob, start, 0.0f, paint);
+        canvas.restore();
+    });
+}
+
+void Canvas2D::fillText(std::string_view text, float x, float y, std::optional<float> maxWidth) {
+    drawText(text, x, y, maxWidth, false);
+}
+
+void Canvas2D::strokeText(std::string_view text, float x, float y, std::optional<float> maxWidth) {
+    drawText(text, x, y, maxWidth, true);
+}
+
+Canvas2D::TextMetrics Canvas2D::measureText(std::string_view text) {
+    const std::shared_ptr<const ShapedLine> line = shapeText(text);
+    const float start = textStart(line->width);
+    const float lift = baselineHeight(*line);
+    // Ink that is not there, of spaces, is a point where the line starts.
+    const SkRect ink = line->ink.isEmpty() ? SkRect::MakeEmpty() : line->ink;
+    TextMetrics metrics;
+    metrics.width = line->width;
+    metrics.actualBoundingBoxLeft = -(start + ink.left());
+    metrics.actualBoundingBoxRight = start + ink.right();
+    metrics.actualBoundingBoxAscent = -ink.top() - lift;
+    metrics.actualBoundingBoxDescent = ink.bottom() + lift;
+    metrics.fontBoundingBoxAscent = line->ascent - lift;
+    metrics.fontBoundingBoxDescent = line->descent + lift;
+    metrics.emHeightAscent = line->emAscent - lift;
+    metrics.emHeightDescent = line->emDescent + lift;
+    metrics.hangingBaseline = line->hanging - lift;
+    metrics.alphabeticBaseline = -lift;
+    metrics.ideographicBaseline = line->ideographic - lift;
+    return metrics;
+}
+
 // --- pictures -----------------------------------------------------------------
 
 SkSamplingOptions Canvas2D::sampling(bool shrinks) const {

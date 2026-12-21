@@ -8,6 +8,7 @@
 #include "css/CssValue.h"
 #include "dom/Canvas.h"
 #include "paint/CanvasPath.h"
+#include "paint/CanvasText.h"
 #include "paint/CanvasStyle.h"
 
 #include <include/core/SkMatrix.h>
@@ -74,6 +75,9 @@ public:
     enum class LineJoin : uint8_t { Round, Bevel, Miter };
     enum class FillRule : uint8_t { NonZero, EvenOdd };
     enum class Smoothing : uint8_t { Low, Medium, High };
+    enum class TextAlign : uint8_t { Start, End, Left, Right, Center };
+    enum class TextBaseline : uint8_t { Top, Hanging, Middle, Alphabetic, Ideographic, Bottom };
+    enum class Direction : uint8_t { Ltr, Rtl, Inherit };
 
     using Style = CanvasStyle;
 
@@ -97,6 +101,29 @@ public:
         float shadowOffsetY = 0.0f;
         bool imageSmoothingEnabled = true;
         Smoothing imageSmoothingQuality = Smoothing::Low;
+        CanvasFont font;
+        TextAlign textAlign = TextAlign::Start;
+        TextBaseline textBaseline = TextBaseline::Alphabetic;
+        Direction direction = Direction::Inherit;
+        CanvasSpacing letterSpacing;
+        CanvasSpacing wordSpacing;
+    };
+
+    // What measureText gives, in the units of the page; see TextMetrics in the
+    // HTML standard for what each one is.
+    struct TextMetrics {
+        float width = 0.0f;
+        float actualBoundingBoxLeft = 0.0f;
+        float actualBoundingBoxRight = 0.0f;
+        float fontBoundingBoxAscent = 0.0f;
+        float fontBoundingBoxDescent = 0.0f;
+        float actualBoundingBoxAscent = 0.0f;
+        float actualBoundingBoxDescent = 0.0f;
+        float emHeightAscent = 0.0f;
+        float emHeightDescent = 0.0f;
+        float hangingBaseline = 0.0f;
+        float alphabeticBaseline = 0.0f;
+        float ideographicBaseline = 0.0f;
     };
 
     explicit Canvas2D(dom::Element& canvas);
@@ -142,6 +169,13 @@ public:
     // drawn smaller than it is, which takes mipmaps at `high` as well.
     SkSamplingOptions sampling(bool shrinks = false) const;
 
+    // --- text --------------------------------------------------------------------
+    // One line at (x, y), placed by textAlign and textBaseline; a line wider than
+    // maxWidth is squeezed to it, and a maxWidth that is not above 0 draws nothing.
+    void fillText(std::string_view text, float x, float y, std::optional<float> maxWidth);
+    void strokeText(std::string_view text, float x, float y, std::optional<float> maxWidth);
+    TextMetrics measureText(std::string_view text);
+
     // --- paths ---------------------------------------------------------------
     // The current path, in the coordinates of the bitmap: its points are put
     // through state().transform as they are added.
@@ -174,6 +208,12 @@ private:
     void strokeUserPath(const SkPath& path);
     void clipDevicePath(SkPath path, FillRule rule);
     bool userStrokeContains(const SkPath& path, float x, float y) const;
+    std::shared_ptr<const ShapedLine> shapeText(std::string_view text);
+    // Where the line starts, from x, for textAlign.
+    float textStart(float width) const;
+    // How far the line of textBaseline lies above the alphabetic baseline.
+    float baselineHeight(const ShapedLine& line) const;
+    void drawText(std::string_view text, float x, float y, std::optional<float> maxWidth, bool stroke);
     // `image` with mipmaps, made once for a picture that is drawn again.
     sk_sp<SkImage> withMipmaps(const sk_sp<SkImage>& image);
 
@@ -182,6 +222,7 @@ private:
     sk_sp<SkSurface> surface_;
     std::vector<State> states_; // never empty; the last is the current one
     CanvasPath path_;
+    TextShaper shaper_;
     std::unordered_map<uint32_t, sk_sp<SkImage>> mipmapped_; // by the id of the picture
     bool drawn_ = false;
     bool warnedTooLarge_ = false;
