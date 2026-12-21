@@ -1014,6 +1014,21 @@ bool normalizeValue(PropertyId property, const Group& components, CssValue& out)
         return single && isKeywordIn(first, {"auto", "none"}) && (out = first, true);
     case PropertyId::Cursor:
         return single && first.isKeyword() && (out = first, true);
+    case PropertyId::ScrollbarWidth:
+        return single && isKeywordIn(first, {"auto", "thin", "none"}) && (out = first, true);
+    case PropertyId::ScrollbarColor: {
+        // auto, or the colour of the thumb and that of the track.
+        if (single && first.isKeyword("auto")) {
+            out = first;
+            return true;
+        }
+        const auto isColor = [](const CssValue& value) { return value.isColor() || value.isKeyword("currentcolor"); };
+        if (components.size() != 2 || !isColor(components[0]) || !isColor(components[1])) {
+            return false;
+        }
+        out = CssValue::makeList({components[0], components[1]});
+        return true;
+    }
 
     case PropertyId::Top:
     case PropertyId::Right:

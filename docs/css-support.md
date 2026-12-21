@@ -60,6 +60,7 @@ lays out and paints.
 | `transform`, `transform-origin` | done | translate/scale/rotate/skew/matrix; a percentage in `translate` is of the element's own border box; visual only, layout is unaffected |
 | `overflow` | done | visible, hidden, scroll, auto; clipped to the rounded padding box, wheel scrolling chains to the ancestor |
 | `box-sizing`, `visibility`, `pointer-events`, `cursor` | done | |
+| `scrollbar-width`, `scrollbar-color` | done | `auto` is a thumb 4px wide, `thin` 2px, `none` draws none; the colours of the thumb and the track, inherited; see [deviation 25](#documented-deviations-from-browsers) |
 | `transition`, `@keyframes` and `animation`, with their longhands | done | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier()`; direction, iteration count, `forwards`/`backwards`/`both` |
 | custom properties (`--name`) and `var(--name, fallback)` | done | inherited; in any property, in shorthands and in keyframes; a value that turns out invalid leaves the property unset and logs a warning |
 | `grid-*`, `float`, `clear` | later | grid is the first candidate |
@@ -198,7 +199,7 @@ works as long as it is one file and not an ES module.
 22. Timers run at most once per frame, from `xgu_tick`. The page clock advances with the host clock (`Time.unscaledTimeAsDouble` in Unity) and stops while the view is paused. After a slow frame, an interval skips missed deadlines and resumes on its original schedule. `setTimeout(fn, 0)` waits for the next tick, even in a newly inserted script or a resize listener. Use `clearTimeout` or `clearInterval` for timers and `cancelAnimationFrame` for frame callbacks.
 23. `setTimeout`/`setInterval` accept a function only. The string-of-code form is not supported, because the runtime does not expose `eval` to outside code.
 24. `performance.now()` counts from the view's first frame, not from process start.
-25. The scrollbar is drawn as a plain 4 px thumb and cannot be styled: `::-webkit-scrollbar` and `scrollbar-width` are not supported. UI that needs its own scrollbar builds it from elements and drives `scrollTop`.
+25. The scrollbar is a thumb over the content, as overlay scrollbars are: it takes no room in the layout, has no buttons and cannot be dragged. `scrollbar-width` and `scrollbar-color` style it; `::-webkit-scrollbar` and the other pseudo-elements of WebKit are not supported, and Chrome ignores them too where `scrollbar-width` or `scrollbar-color` is set. UI that needs a scrollbar to drag builds it from elements and drives `scrollTop`.
 26. Scrolling is instant: `behavior: 'smooth'` in `scrollTo`/`scrollBy`/`scrollIntoView` is ignored, and smoothness is left to your own animation.
 27. `getBoundingClientRect` and `getClientRects` return plain objects with fields rather than `DOMRect`s, computed at the moment of the call.
 28. Animations and transitions advance per frame, recomputed once a frame on the host clock, with no separate thread. Their resolution is one frame, and a `transition` shorter than a frame takes effect immediately.

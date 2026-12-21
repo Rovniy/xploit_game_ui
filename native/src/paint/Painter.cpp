@@ -630,18 +630,35 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
 }
 
 void Painter::paintScrollbars(SkCanvas& canvas, LayoutBox& box) {
-    if (!box.scrollsHorizontally() && !box.scrollsVertically()) {
+    const ComputedStyle& style = *box.style();
+    if ((!box.scrollsHorizontally() && !box.scrollsVertically()) || style.scrollbarWidth == css::ScrollbarWidth::None) {
         return;
     }
     const Rect padding = box.paddingBox();
     SkPaint paint;
     paint.setAntiAlias(true);
-    paint.setColor(SkColorSetARGB(0x80, 0xC0, 0xC8, 0xD4));
+    paint.setColor(style.scrollbarColorAuto ? SkColorSetARGB(0x80, 0xC0, 0xC8, 0xD4)
+                                            : toSkColor(style.scrollbarThumbColor));
 
-    // One plain thumb, no track and no buttons. A game UI that wants a styled
-    // scrollbar builds it out of elements; this is only so overflow is visible.
-    constexpr float kThickness = 4.0f;
+    // A thumb over the content, on a track when scrollbar-color names one, and no
+    // buttons. It takes no room, as overlay scrollbars do.
+    const float kThickness = style.scrollbarWidth == css::ScrollbarWidth::Thin ? 2.0f : 4.0f;
     constexpr float kMinThumb = 16.0f;
+    if (!style.scrollbarColorAuto && !style.scrollbarTrackColor.isTransparent()) {
+        SkPaint track;
+        track.setAntiAlias(true);
+        track.setColor(toSkColor(style.scrollbarTrackColor));
+        if (box.scrollsVertically()) {
+            canvas.drawRoundRect(
+                SkRect::MakeXYWH(padding.right() - kThickness - 1.0f, padding.y, kThickness, padding.height),
+                kThickness * 0.5f, kThickness * 0.5f, track);
+        }
+        if (box.scrollsHorizontally()) {
+            canvas.drawRoundRect(
+                SkRect::MakeXYWH(padding.x, padding.bottom() - kThickness - 1.0f, padding.width, kThickness),
+                kThickness * 0.5f, kThickness * 0.5f, track);
+        }
+    }
     if (box.scrollsVertically()) {
         const float ratio = padding.height / box.scrollHeight();
         const float thumb = std::max(kMinThumb, padding.height * ratio);

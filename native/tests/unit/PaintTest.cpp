@@ -397,6 +397,26 @@ TEST_F(PaintTest, AnOutlineFollowsRoundCornersAndMayGoInside) {
     EXPECT_EQ(frame.at(119, 80), kTransparent) << "and clipped by the box around it";
 }
 
+TEST_F(PaintTest, ScrollbarsTakeTheirWidthAndColoursFromCss) {
+    const std::string scroller = "position:absolute;top:0;width:40px;height:100px;overflow:auto;";
+    const std::string content = "<div style='height:300px'></div></div>";
+    const Frame frame = paint("<div style='" + scroller + "left:0'>" + content +
+                              "<div style='" + scroller + "left:50px;scrollbar-color:#ff0000 #0000ff'>" + content +
+                              "<div style='" + scroller +
+                              "left:100px;scrollbar-color:#ff0000 #0000ff;scrollbar-width:thin'>" + content +
+                              "<div style='" + scroller +
+                              "left:150px;scrollbar-color:#ff0000 #0000ff;scrollbar-width:none'>" + content);
+    EXPECT_GT(frame.at(37, 10).a, 0) << "the thumb of the engine";
+    EXPECT_EQ(frame.at(37, 80), kTransparent) << "with no track";
+    EXPECT_EQ(frame.at(87, 10), kRed) << "the thumb";
+    EXPECT_EQ(frame.at(87, 80), kBlue) << "the track";
+    EXPECT_EQ(frame.at(84, 80), kTransparent) << "4px wide";
+    EXPECT_EQ(frame.at(138, 10), kRed);
+    EXPECT_EQ(frame.at(136, 80), kTransparent) << "thin is 2px wide";
+    EXPECT_EQ(frame.at(187, 10), kTransparent) << "none draws nothing";
+    EXPECT_EQ(frame.at(187, 80), kTransparent);
+}
+
 TEST_F(PaintTest, OneBorderSideFollowsTheRoundCorner) {
     const Frame frame = paint(
         "<div style='position:absolute;left:0;top:0;width:60px;height:60px;border-left:4px solid #ff0000;"

@@ -50,6 +50,7 @@ struct Gradient {
     }
 };
 enum class Visibility : uint8_t { Visible, Hidden, Collapse };
+enum class ScrollbarWidth : uint8_t { Auto, Thin, None };
 // Auto is for outline-style only, and drawn solid.
 enum class BorderStyle : uint8_t { None, Hidden, Solid, Dashed, Dotted, Double, Auto };
 enum class FlexDirection : uint8_t { Row, RowReverse, Column, ColumnReverse };
@@ -312,6 +313,11 @@ struct StyleValues {
     std::array<Length, 2> transformOrigin{Length::percent(50.0f), Length::percent(50.0f)};
     PointerEvents pointerEvents = PointerEvents::Auto;
     Atom cursor;
+    ScrollbarWidth scrollbarWidth = ScrollbarWidth::Auto;
+    // scrollbar-color, inherited: the engine's own colours while auto.
+    bool scrollbarColorAuto = true;
+    Color scrollbarThumbColor = Color::transparent();
+    Color scrollbarTrackColor = Color::transparent();
 
     // --- animation ---
     // Usually empty, so the vector costs nothing for most elements.

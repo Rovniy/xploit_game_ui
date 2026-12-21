@@ -92,6 +92,8 @@ constexpr std::array<PropertyMeta, kPropertyCount> kProperties = {{
     {"transform-origin", false, false},
     {"pointer-events", true, false},
     {"cursor", true, false},
+    {"scrollbar-width", false, false},
+    {"scrollbar-color", true, false},
 
     {"font-family", true, true},
     {"font-size", true, true},

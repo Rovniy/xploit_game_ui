@@ -404,9 +404,17 @@ older layout engines:
 
 **Scrolling.** `overflow: auto` and `scroll` scroll with the wheel, which goes on
 to the box around when one reaches its end. `scrollTop`, `scrollTo` and
-`scrollIntoView` work, and `scroll` is fired. The scrollbar is a plain thumb 4px
-wide and cannot be styled yet: for a scrollbar of your own, set
-`overflow: hidden` and drive `scrollTop` from your own elements.
+`scrollIntoView` work, and `scroll` is fired. The scrollbar is a thumb 4px wide
+over the content, and the standard properties style it:
+
+```css
+.inventory { overflow-y: auto; scrollbar-color: #c8a85a #00000040; scrollbar-width: thin; }
+```
+
+`scrollbar-width` is `auto`, `thin` (2px) or `none`, and `scrollbar-color` gives
+the thumb and the track. `::-webkit-scrollbar` is not read; Chrome ignores it too
+where these two are set. The thumb cannot be dragged: for a scrollbar the player
+drags, set `scrollbar-width: none` and drive `scrollTop` from elements of your own.
 
 **What is not there yet**, and what to use instead:
 
@@ -517,5 +525,6 @@ since. What to drop:
 | brings its own `URL` or `URLSearchParams` | 0.16.0 | the engine's |
 | sets `assetsInlineLimit: 0` in Vite | 0.16.0 | nothing: `data:` URLs work |
 | draws the focus ring with `box-shadow`, or sets a class of its own to tell the keyboard focus from a click | 0.16.0 | `outline` and `:focus-visible` |
+| builds a scrollbar of its own only to give it other colours | 0.16.0 | `scrollbar-color` and `scrollbar-width` |
 | keeps every style sheet in the folder of its page, or writes the `url()` in a sheet relative to the page | 0.16.0 | a sheet anywhere, with paths relative to it |
 | sends its state again from `JsReady` after every load, or asks for it with `Unity.call` when the page starts | 0.16.0 | `SetState` and `Unity.watch` |

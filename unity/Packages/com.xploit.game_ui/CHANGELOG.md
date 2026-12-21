@@ -35,6 +35,8 @@ minor release may contain a breaking change; those are called out explicitly.
   element. They animate.
 - `:focus-visible`: after a key, before any input, in a text field and when the game moves the
   focus with `HtmlView.SetFocus`, but not after a click. The engine draws no focus ring of its own.
+- `scrollbar-width` (`auto`, `thin`, `none`) and `scrollbar-color`, the colours of the thumb and
+  the track.
 
 ### Changed
 

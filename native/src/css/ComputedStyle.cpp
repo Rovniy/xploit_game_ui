@@ -140,6 +140,9 @@ void ComputedStyle::inheritFrom(const ComputedStyle& parent) {
     visibility = parent.visibility;
     pointerEvents = parent.pointerEvents;
     cursor = parent.cursor;
+    scrollbarColorAuto = parent.scrollbarColorAuto;
+    scrollbarThumbColor = parent.scrollbarThumbColor;
+    scrollbarTrackColor = parent.scrollbarTrackColor;
     customProperties = parent.customProperties;
 }
 
@@ -196,6 +199,10 @@ ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const Compu
                    before.boxShadow != after.boxShadow || before.visibility != after.visibility ||
                    before.outlineWidth != after.outlineWidth || before.outlineStyle != after.outlineStyle ||
                    before.outlineColor != after.outlineColor || before.outlineOffset != after.outlineOffset ||
+                   before.scrollbarWidth != after.scrollbarWidth ||
+                   before.scrollbarColorAuto != after.scrollbarColorAuto ||
+                   before.scrollbarThumbColor != after.scrollbarThumbColor ||
+                   before.scrollbarTrackColor != after.scrollbarTrackColor ||
                    before.borderColor != after.borderColor || before.borderStyle != after.borderStyle ||
                    before.borderRadius != after.borderRadius || before.objectFit != after.objectFit;
 
@@ -215,7 +222,9 @@ ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const Compu
         before.textAlign != after.textAlign || before.textTransform != after.textTransform ||
         before.textShadow != after.textShadow || before.whiteSpace != after.whiteSpace ||
         before.visibility != after.visibility || before.pointerEvents != after.pointerEvents ||
-        before.cursor != after.cursor ||
+        before.cursor != after.cursor || before.scrollbarColorAuto != after.scrollbarColorAuto ||
+        before.scrollbarThumbColor != after.scrollbarThumbColor ||
+        before.scrollbarTrackColor != after.scrollbarTrackColor ||
         !CustomProperties::equal(before.customProperties.get(), after.customProperties.get());
 
     return result;

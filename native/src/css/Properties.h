@@ -98,6 +98,8 @@ enum class PropertyId : uint8_t {
     TransformOrigin,
     PointerEvents,
     Cursor,
+    ScrollbarWidth,
+    ScrollbarColor,
 
     // text (inherited)
     FontFamily,

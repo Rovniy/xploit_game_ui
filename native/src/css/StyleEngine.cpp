@@ -2206,6 +2206,19 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
         case PropertyId::Cursor:
             style->cursor = value.keyword;
             break;
+        case PropertyId::ScrollbarWidth:
+            style->scrollbarWidth = keywordIs(value, "none")   ? ScrollbarWidth::None
+                                    : keywordIs(value, "thin") ? ScrollbarWidth::Thin
+                                                               : ScrollbarWidth::Auto;
+            break;
+        case PropertyId::ScrollbarColor:
+            style->scrollbarColorAuto = value.type != ValueType::List || value.items.size() != 2;
+            if (!style->scrollbarColorAuto) {
+                // currentcolor is the element's own, and inherited as that colour.
+                style->scrollbarThumbColor = value.items[0].isColor() ? value.items[0].color : style->color;
+                style->scrollbarTrackColor = value.items[1].isColor() ? value.items[1].color : style->color;
+            }
+            break;
 
         case PropertyId::FontFamily:
             style->fontFamily = toFontFamilies(value);

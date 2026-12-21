@@ -628,6 +628,17 @@ TEST_F(StyleEngineTest, FontFacesLoadTheFirstFileThatCanBeRead) {
     EXPECT_EQ(files_.reads.back(), "b.ttf") << "but a reload picks up a changed file";
 }
 
+TEST_F(StyleEngineTest, ScrollbarColourIsInheritedAndItsWidthIsNot) {
+    load("<div id=\"p\"><div id=\"d\">x</div></div><div id=\"o\">y</div>",
+         "#p { scrollbar-color: #010203 #040506; scrollbar-width: none }");
+    EXPECT_FALSE(styleOf("d")->scrollbarColorAuto);
+    EXPECT_EQ(styleOf("d")->scrollbarThumbColor, Color::rgba(1, 2, 3));
+    EXPECT_EQ(styleOf("d")->scrollbarTrackColor, Color::rgba(4, 5, 6));
+    EXPECT_EQ(styleOf("p")->scrollbarWidth, ScrollbarWidth::None);
+    EXPECT_EQ(styleOf("d")->scrollbarWidth, ScrollbarWidth::Auto);
+    EXPECT_TRUE(styleOf("o")->scrollbarColorAuto);
+}
+
 TEST_F(StyleEngineTest, AnOutlineWithoutAStyleHasNoWidth) {
     load("<div id=\"d\">x</div><div id=\"e\">y</div>",
          "div { color: #010203; outline-width: 5px } #e { outline: 2em solid; outline-offset: 1em }");

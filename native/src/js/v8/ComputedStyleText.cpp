@@ -479,6 +479,13 @@ std::string Reader::property(PropertyId id) const {
         return s.pointerEvents == css::PointerEvents::None ? "none" : "auto";
     case PropertyId::Cursor:
         return s.cursor.empty() ? "auto" : s.cursor.string();
+    case PropertyId::ScrollbarWidth: {
+        static const char* const kNames[] = {"auto", "thin", "none"};
+        return nameOf(kNames, s.scrollbarWidth);
+    }
+    case PropertyId::ScrollbarColor:
+        return s.scrollbarColorAuto ? std::string("auto")
+                                    : colorText(s.scrollbarThumbColor) + " " + colorText(s.scrollbarTrackColor);
     case PropertyId::FontFamily:
         return listText(s.fontFamily, [](const std::string& family) {
             return family.find(' ') == std::string::npos ? family : "\"" + family + "\"";

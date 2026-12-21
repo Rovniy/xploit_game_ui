@@ -609,6 +609,14 @@ TEST(CssParser, FontFaceRules) {
     EXPECT_FALSE(sheet.warnings.empty()) << "a face without a family is reported";
 }
 
+TEST(CssParser, ScrollbarsTakeTheStandardValues) {
+    EXPECT_EQ(textOf("scrollbar-width: thin", PropertyId::ScrollbarWidth), "thin");
+    EXPECT_EQ(textOf("scrollbar-width: 8px", PropertyId::ScrollbarWidth), "") << "no length, as in the standard";
+    EXPECT_EQ(textOf("scrollbar-color: auto", PropertyId::ScrollbarColor), "auto");
+    EXPECT_EQ(textOf("scrollbar-color: red", PropertyId::ScrollbarColor), "") << "the thumb and the track";
+    EXPECT_NE(textOf("scrollbar-color: red transparent", PropertyId::ScrollbarColor), "");
+}
+
 TEST(CssParser, OutlineIsAShorthandLikeABorderSide) {
     EXPECT_EQ(textOf("outline: 2px dashed red", PropertyId::OutlineWidth), "2px");
     EXPECT_EQ(textOf("outline: 2px dashed red", PropertyId::OutlineStyle), "dashed");
