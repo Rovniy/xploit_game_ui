@@ -95,6 +95,62 @@ std::string alignText(css::Align value) {
     return nameOf(kNames, value);
 }
 
+// The tracks of a grid as it was laid out, with the names of its lines.
+std::string usedTracks(const layout::GridOutput& grid, bool columns) {
+    const std::vector<float>& sizes = columns ? grid.columns : grid.rows;
+    const std::vector<std::vector<std::string>>& names = columns ? grid.columnNames : grid.rowNames;
+    if (sizes.empty()) {
+        return "none";
+    }
+    std::string text;
+    for (size_t line = 0; line <= sizes.size(); ++line) {
+        if (line < names.size() && !names[line].empty()) {
+            text += text.empty() ? "[" : " [";
+            for (size_t i = 0; i < names[line].size(); ++i) {
+                text += (i ? " " : "") + names[line][i];
+            }
+            text += "]";
+        }
+        if (line < sizes.size()) {
+            text += (text.empty() ? "" : " ") + pixels(sizes[line]);
+        }
+    }
+    return text;
+}
+
+// grid-row, grid-column and grid-area leave out what they would repeat: the
+// name of the start for its end, auto after a line given by number.
+std::string gridLinesText(std::vector<css::GridLine> lines) {
+    const auto omitted = [](const css::GridLine& from) {
+        css::GridLine line;
+        if (from.kind == css::GridLine::Kind::Line && !from.name.empty()) {
+            line = from;
+        }
+        return line;
+    };
+    if (lines.size() == 4) {
+        // row-start / column-start / row-end / column-end
+        size_t count = 4;
+        if (lines[3] == omitted(lines[1])) {
+            count = 3;
+            if (lines[2] == omitted(lines[0])) {
+                count = 2;
+                if (lines[1] == omitted(lines[0])) {
+                    count = 1;
+                }
+            }
+        }
+        lines.resize(count);
+    } else if (lines.size() == 2 && lines[1] == omitted(lines[0])) {
+        lines.resize(1);
+    }
+    std::string text;
+    for (const css::GridLine& line : lines) {
+        text += (text.empty() ? "" : " / ") + css::gridLineText(line);
+    }
+    return text;
+}
+
 std::string overflowText(css::Overflow value) {
     static const char* const kNames[] = {"visible", "hidden", "scroll", "auto"};
     return nameOf(kNames, value);
@@ -332,8 +388,8 @@ std::string Reader::property(PropertyId id) const {
     const css::ComputedStyle& s = style_;
     switch (id) {
     case PropertyId::Display: {
-        static const char* const kNames[] = {"block",       "inline", "inline-block", "flex",
-                                             "inline-flex", "none",   "contents"};
+        static const char* const kNames[] = {"block", "inline",   "inline-block", "flex",       "inline-flex",
+                                             "none",  "contents", "grid",         "inline-grid"};
         return nameOf(kNames, s.display);
     }
     case PropertyId::Position: {
@@ -439,8 +495,8 @@ std::string Reader::property(PropertyId id) const {
         return nameOf(kNames, s.flexWrap);
     }
     case PropertyId::JustifyContent: {
-        static const char* const kNames[] = {"flex-start",    "flex-end",     "center",
-                                             "space-between", "space-around", "space-evenly"};
+        static const char* const kNames[] = {"flex-start",   "flex-end",     "center", "space-between",
+                                             "space-around", "space-evenly", "normal", "stretch"};
         return nameOf(kNames, s.justifyContent);
     }
     case PropertyId::AlignItems:
@@ -459,6 +515,37 @@ std::string Reader::property(PropertyId id) const {
         return length(s.rowGap);
     case PropertyId::ColumnGap:
         return length(s.columnGap);
+    case PropertyId::JustifyItems:
+        return s.justifyItems == css::Align::Auto ? "normal" : alignText(s.justifyItems);
+    case PropertyId::JustifySelf:
+        return alignText(s.justifySelf);
+    case PropertyId::GridTemplateColumns:
+    case PropertyId::GridTemplateRows: {
+        const bool columns = id == PropertyId::GridTemplateColumns;
+        // A grid that has a box gives the size of each of its tracks.
+        if (box_ && box_->gridLayout() && s.isGridContainer() && !pseudo_) {
+            return usedTracks(*box_->gridLayout(), columns);
+        }
+        return css::gridTrackListText(columns ? s.gridStyle().columns : s.gridStyle().rows,
+                                      [this](const css::Length& value) { return length(value); });
+    }
+    case PropertyId::GridTemplateAreas:
+        return css::gridAreasText(s.gridStyle().areas);
+    case PropertyId::GridAutoColumns:
+    case PropertyId::GridAutoRows:
+        return css::gridTrackSizesText(id == PropertyId::GridAutoColumns ? s.gridStyle().autoColumns
+                                                                         : s.gridStyle().autoRows,
+                                       [this](const css::Length& value) { return length(value); });
+    case PropertyId::GridAutoFlow:
+        return std::string(s.gridStyle().columnFlow ? "column" : "row") + (s.gridStyle().dense ? " dense" : "");
+    case PropertyId::GridColumnStart:
+        return css::gridLineText(s.gridLines().columnStart);
+    case PropertyId::GridColumnEnd:
+        return css::gridLineText(s.gridLines().columnEnd);
+    case PropertyId::GridRowStart:
+        return css::gridLineText(s.gridLines().rowStart);
+    case PropertyId::GridRowEnd:
+        return css::gridLineText(s.gridLines().rowEnd);
     case PropertyId::BackgroundColor:
         return colorText(s.backgroundColor);
     case PropertyId::BackgroundImage:
@@ -605,6 +692,16 @@ std::string Reader::shorthand(std::string_view name) const {
     const std::vector<PropertyId> parts = css::longhandsOf(name);
     if (parts.size() == 4 && std::find(std::begin(kSides), std::end(kSides), name) != std::end(kSides)) {
         return sidesText({property(parts[0]), property(parts[1]), property(parts[2]), property(parts[3])});
+    }
+    if (name == "grid-row" || name == "grid-column" || name == "grid-area") {
+        const css::GridPlacement& lines = style_.gridLines();
+        if (name == "grid-row") {
+            return gridLinesText({lines.rowStart, lines.rowEnd});
+        }
+        if (name == "grid-column") {
+            return gridLinesText({lines.columnStart, lines.columnEnd});
+        }
+        return gridLinesText({lines.rowStart, lines.columnStart, lines.rowEnd, lines.columnEnd});
     }
     if (parts.size() == 2 && (name == "overflow" || name == "gap")) {
         const std::string first = property(parts[0]);

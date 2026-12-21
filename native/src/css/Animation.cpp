@@ -493,6 +493,45 @@ void copyProperty(PropertyId property, const StyleValues& from, StyleValues& out
     case PropertyId::AlignContent:
         out.alignContent = from.alignContent;
         break;
+    case PropertyId::JustifyItems:
+        out.justifyItems = from.justifyItems;
+        break;
+    case PropertyId::JustifySelf:
+        out.justifySelf = from.justifySelf;
+        break;
+    case PropertyId::GridTemplateColumns:
+        writable(out.grid).columns = from.gridStyle().columns;
+        break;
+    case PropertyId::GridTemplateRows:
+        writable(out.grid).rows = from.gridStyle().rows;
+        break;
+    case PropertyId::GridTemplateAreas:
+        writable(out.grid).areas = from.gridStyle().areas;
+        break;
+    case PropertyId::GridAutoColumns:
+        writable(out.grid).autoColumns = from.gridStyle().autoColumns;
+        break;
+    case PropertyId::GridAutoRows:
+        writable(out.grid).autoRows = from.gridStyle().autoRows;
+        break;
+    case PropertyId::GridAutoFlow: {
+        GridContainerStyle& grid = writable(out.grid);
+        grid.columnFlow = from.gridStyle().columnFlow;
+        grid.dense = from.gridStyle().dense;
+        break;
+    }
+    case PropertyId::GridColumnStart:
+        writable(out.gridPlacement).columnStart = from.gridLines().columnStart;
+        break;
+    case PropertyId::GridColumnEnd:
+        writable(out.gridPlacement).columnEnd = from.gridLines().columnEnd;
+        break;
+    case PropertyId::GridRowStart:
+        writable(out.gridPlacement).rowStart = from.gridLines().rowStart;
+        break;
+    case PropertyId::GridRowEnd:
+        writable(out.gridPlacement).rowEnd = from.gridLines().rowEnd;
+        break;
     case PropertyId::FlexBasis:
         out.flexBasis = from.flexBasis;
         break;

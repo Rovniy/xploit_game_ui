@@ -128,6 +128,7 @@ add_library(xgu_dom STATIC
     src/css/SelectorMatcher.cpp
     src/css/Properties.cpp
     src/css/CssValue.cpp
+    src/css/Grid.cpp
     src/css/Tokenizer.cpp
     src/css/MediaQuery.cpp
     src/css/Parser.cpp
@@ -147,6 +148,7 @@ add_library(xgu_layout STATIC
     src/text/InlineContent.cpp
     src/layout/LayoutBox.cpp
     src/layout/LayoutEngine.cpp
+    src/layout/GridLayout.cpp
     src/layout/Scrollbars.cpp
     src/paint/BoxGeometry.cpp
     src/paint/ImageCache.cpp
@@ -295,6 +297,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/CssParserTest.cpp
         tests/unit/StyleEngineTest.cpp
         tests/unit/LayoutTest.cpp
+        tests/unit/GridTest.cpp
         tests/unit/StyleLayoutPipelineTest.cpp
         tests/unit/PaintTest.cpp
         tests/unit/GoldenImageTest.cpp

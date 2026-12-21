@@ -49,6 +49,7 @@ enum class LengthUnit : uint8_t {
     Number,  // unitless (line-height multiplier, flex-grow, opacity, z-index)
     Seconds, // time, always normalised to seconds (transition and animation)
     Mixed,   // `value` per cent plus `offset` px, from a calc() that adds the two
+    Fr,      // a share of the free room in a grid; only grid track sizes take it
 };
 
 struct Length {

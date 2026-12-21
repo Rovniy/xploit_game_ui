@@ -67,6 +67,19 @@ constexpr std::array<PropertyMeta, kPropertyCount> kProperties = {{
     {"row-gap", false, true},
     {"column-gap", false, true},
 
+    {"justify-items", false, true},
+    {"justify-self", false, true},
+    {"grid-template-columns", false, true},
+    {"grid-template-rows", false, true},
+    {"grid-template-areas", false, true},
+    {"grid-auto-columns", false, true},
+    {"grid-auto-rows", false, true},
+    {"grid-auto-flow", false, true},
+    {"grid-column-start", false, true},
+    {"grid-column-end", false, true},
+    {"grid-row-start", false, true},
+    {"grid-row-end", false, true},
+
     {"background-color", false, false},
     {"background-image", false, false},
     {"background-size", false, false},
@@ -140,6 +153,8 @@ const std::unordered_map<std::string_view, PropertyId>& nameMap() {
         result->emplace("-webkit-clip-path", PropertyId::ClipPath);
         result->emplace("-webkit-filter", PropertyId::Filter);
         result->emplace("-webkit-backdrop-filter", PropertyId::BackdropFilter);
+        result->emplace("grid-row-gap", PropertyId::RowGap); // the old names of the gaps
+        result->emplace("grid-column-gap", PropertyId::ColumnGap);
         return result;
     }();
     return *map;

@@ -184,3 +184,5 @@ TEST_F(GoldenImageTest, Shadows) { check("shadows", 240, 200); }
 TEST_F(GoldenImageTest, Effects) { check("effects", 240, 240); }
 
 TEST_F(GoldenImageTest, FlexHud) { check("flex-hud", 320, 120); }
+
+TEST_F(GoldenImageTest, GridInventory) { check("grid-inventory", 320, 200); }

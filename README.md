@@ -64,7 +64,7 @@ each do one job well:
 | **[Yoga](https://github.com/facebook/yoga)** | flexbox layout |
 | **[Skia](https://github.com/google/skia)** | text shaping and GPU painting, the same engine as Chrome |
 
-The DOM, the CSS cascade and the paint order are ours, about 30k lines of C++20,
+The DOM, the CSS cascade, grid layout and the paint order are ours, about 30k lines of C++20,
 so that every piece stays replaceable and every millisecond stays accountable.
 It runs in-process, on Unity's own D3D12 device, with no copy between Skia and
 the texture your `RawImage` samples (in a project with the Linear colour space,
@@ -140,7 +140,8 @@ A short version of the [full support matrix](docs/css-support.md), which is the
 honest list and names every gap.
 
 **Layout** — flexbox (`flex-direction`, `wrap`, `justify-*`, `align-*`, `gap`,
-`flex-grow/shrink/basis`), block, inline, inline-block, `position` static /
+`flex-grow/shrink/basis`), grid (`fr`, `minmax()`, `repeat(auto-fill)`, named areas and
+lines, auto-placement), block, inline, inline-block, `position` static /
 relative / absolute / fixed, `z-index` with real CSS 2.1 stacking contexts,
 `box-sizing`, percentages, `em`/`rem`/`vw`/`vh`.
 
@@ -187,7 +188,7 @@ Being explicit about this is more useful than a longer feature list.
   absolute paths, drive letters, UNC paths, URL schemes and `..` escapes are
   rejected. The only native surface reachable from the page is the `Unity`
   object, and a C# function is callable only after you register it.
-- **No CSS grid or float** — grid is the first candidate for the next round.
+- **No `float`.** Flexbox and grid do what it was used for.
 - **No `<table>`, `<select>`, `<canvas>`, `<video>` or `<iframe>`.**
 - **Chrome DevTools for JavaScript only.** Console, breakpoints, profiler and
   memory work through V8's inspector; there is no Elements or Styles panel.

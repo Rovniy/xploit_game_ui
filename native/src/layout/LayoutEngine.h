@@ -4,6 +4,7 @@
 #include "layout/LayoutBox.h"
 
 #include <memory>
+#include <optional>
 #include <unordered_set>
 #include <vector>
 
@@ -53,6 +54,8 @@ public:
 
     // Called by the measure callback for every text box Yoga asks about.
     void noteMeasured(LayoutBox& box) { measured_.push_back(&box); }
+    // Called by the measure callback of the leaf of a grid: runs the grid.
+    YGSize measureGrid(LayoutBox& box, float width, YGMeasureMode widthMode, float height, YGMeasureMode heightMode);
     // Tells one layout() from the next.
     uint32_t pass() const { return pass_; }
 
@@ -132,6 +135,15 @@ private:
     // Lays the text of a box out at the width the box ended up with.
     text::InlineContent::Size settleText(LayoutBox& box);
     void collectFixed(LayoutBox& box);
+    // The grid at the size of its leaf: the areas, and each item laid out in its own.
+    void layoutGridItems(LayoutBox& box);
+    // Places the items and sizes the tracks. Without a width the grid is as wide
+    // as its content wants; with `minContent` only the least width is wanted.
+    GridOutput runGrid(LayoutBox& box, std::optional<float> width, std::optional<float> height, bool minContent,
+                       const GridRepeatRoom& columnRoom, const GridRepeatRoom& rowRoom);
+    // The room repeat(auto-fill) counts with on an axis whose size comes from the
+    // tracks: the width or height of the grid, else its max, else its min.
+    GridRepeatRoom repeatRoom(const LayoutBox& box, bool rows) const;
     void layoutFixed();
     Rect snap(float x, float y, float width, float height, bool isText) const;
 

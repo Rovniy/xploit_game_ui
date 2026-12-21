@@ -37,10 +37,17 @@ lays out and paints.
 | `border` (and per-side), `border-radius` | done | sides may differ in width and colour, with round corners too; `solid`, and `dashed`, `dotted`, `double` when all sides are alike |
 | `position`, `top/right/bottom/left`, `inset` | done | static, relative, absolute, fixed |
 | `z-index` | done | stacking contexts per CSS 2.1 Appendix E, for drawing and for the pointer |
-| `display` | done | block, inline, inline-block, flex, none, contents |
+| `display` | done | block, inline, inline-block, flex, grid, inline-grid, none, contents |
 | `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-self`, `align-content` | done | |
 | `flex`, `flex-grow`, `flex-shrink`, `flex-basis` | done | |
-| `gap`, `row-gap`, `column-gap` | done | |
+| `gap`, `row-gap`, `column-gap` | done | in a flex container and in a grid; also by the old names `grid-gap`, `grid-row-gap` and `grid-column-gap` |
+| `grid-template-columns`, `grid-template-rows` | done | lengths, percentages, `fr`, `auto`, `min-content`, `max-content`, `minmax()`, `fit-content()`, `repeat()` with a number, `auto-fill` or `auto-fit`, and line names in brackets; `getComputedStyle` gives the size of every track in pixels, as a browser does; see [deviation 48](#documented-deviations-from-browsers) |
+| `grid-template-areas`, `grid-template` | done | areas by name, `.` for an empty cell; an area also names the lines around it, `main-start` and `main-end` |
+| `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow` | done | the size of implicit tracks; `row`, `column` and `dense` |
+| `grid-row`, `grid-column`, `grid-area`, and `grid-row-start` and the other longhands | done | a line by number, negative ones too, by name or by area, `span` with a number, `auto`; see [deviation 48](#documented-deviations-from-browsers) |
+| `justify-items`, `justify-self`, `place-items`, `place-self`, `place-content` | done | in a grid: `start`, `end`, `center`, `stretch`, `normal`, `left`, `right`, `self-start`, `self-end`; `justify-content` and `align-content` place the tracks, `align-items` and `align-self` the items in their areas, and `margin: auto` centres an item in its area |
+| `grid` | not supported | write `grid-template` and `grid-auto-flow` |
+| `order` | later | items go in the order of the document, in a flex container and in a grid |
 | `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` | done | several layers separated by commas, the first on top, and the colour under all of them; the lists of size, position and repeat start again to cover the images, as in a browser; PNG/JPEG/WebP, from a file or a `data:` URL, and textures of the game with `url(unity:name)`; `cover`, `contain` or an explicit size; repeats through a shader; a gradient fills the box, see [deviation 33](#documented-deviations-from-browsers) |
 | `linear-gradient`, `radial-gradient`, `conic-gradient` in `background-image`, `background`, `mask-image` and `mask` | done | an angle or `to <side>`; `at <position>` for radial and conic ones, `from <angle>` for conic ones; colour stops positioned in per cent, in a conic gradient also by angle, with one position or two; `currentColor`; see [deviation 33](#documented-deviations-from-browsers) |
 | `filter` | done | `blur`, `brightness`, `contrast`, `drop-shadow`, `grayscale`, `hue-rotate`, `invert`, `opacity`, `saturate`, `sepia`, in any order and number; no `url()` |
@@ -64,7 +71,7 @@ lays out and paints.
 | `content` | done | for `::before` and `::after`: strings and `attr()`, one after another, `normal` and `none`; `counter()`, `url()` and the quotes are not supported |
 | `transition`, `@keyframes` and `animation`, with their longhands | done | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier()`; direction, iteration count, `forwards`/`backwards`/`both` |
 | custom properties (`--name`) and `var(--name, fallback)` | done | inherited; in any property, in shorthands and in keyframes; a value that turns out invalid leaves the property unset and logs a warning |
-| `grid-*`, `float`, `clear` | later | grid is the first candidate |
+| `float`, `clear` | later | |
 
 ## Selectors
 
@@ -112,7 +119,8 @@ lays out and paints.
 Shorthands expand to longhands while parsing, so declaration order behaves as it
 does in a browser: `margin`, `padding`, `inset`, `border`,
 `border-{top,right,bottom,left}`, `border-width/style/color`, `border-radius`,
-`flex`, `flex-flow`, `gap`, `overflow`, `background`, `mask`, `font`, `text-decoration`, `outline`.
+`flex`, `flex-flow`, `gap`, `grid-template`, `grid-row`, `grid-column`, `grid-area`, `place-items`,
+`place-self`, `place-content`, `overflow`, `background`, `mask`, `font`, `text-decoration`, `outline`.
 
 `filter`, `backdrop-filter`, `clip-path`, `mask` and the longhands of `mask` also go by
 their names with `-webkit-`.
@@ -236,3 +244,4 @@ works as long as it is one file and not an ES module.
 45. `:focus-visible` matches as browsers guess it: after a key other than a modifier, before any input, in a text field, and when the game moves the focus with `SetFocus` (`xgu_view_set_focus`), but not after a press of the pointer; a script that focuses follows the last input. There is no focus ring of the engine's own, where a browser draws one for `:focus-visible`: a game UI draws its own, so style `:focus-visible`. The `focusVisible` option of `focus()` is not supported.
 46. `::before` and `::after` are boxes, not nodes. Layout and paint take them for the first and the last child of their element, and they inherit from it, but no script finds them: they are not in `childNodes`, `textContent` or `querySelector`, and an event over one goes to the element, as in a browser. `getComputedStyle(element, '::before')` reads the style of one, and a `transitionend` or `animationend` it ran says which in `pseudoElement`. An element without children of its own in the layout, `<input>`, `<textarea>` and `<img>`, shows no `::before` or `::after`, as in a browser.
 47. A media query knows the size of the view and its pixel ratio, and nothing about the player: `hover` is `hover`, `pointer` is `fine`, `prefers-color-scheme` is `light`, `prefers-reduced-motion`, `prefers-contrast` and `prefers-reduced-transparency` are `no-preference`, `color` is 8, `color-gamut` is `srgb`, and `forced-colors` and `inverted-colors` are `none`. A game played with a gamepad or on a touch screen, or with a setting for less motion, says so with a class on `<html>`. A feature the engine does not know (`display-mode`, `device-width`) matches nothing, and so does a query it cannot parse; both are logged. `@font-face` inside `@media` counts whatever the media. A `MediaQueryList` is no node: it is an `instanceof EventTarget`, but it keeps its listeners itself, and its `change` comes before the listeners of the page get the `resize` of the window.
+48. Grid has no `subgrid`, no masonry and no `grid` shorthand: write `grid-template` and `grid-auto-flow`. A line is given by a number, a name or an area, and `span` takes a number: `span header` and `2 header` (the second line of that name) are not supported, and the declaration is left out with a warning. A negative line beyond the start of the grid is its first line, where a browser adds implicit tracks before it. `baseline` aligns an item as `start` does. An absolutely positioned child of a grid is not a grid item, as in a browser, but it is placed in the padding box of the grid even when it names grid lines, where a browser places it in the area of those lines. `grid-template-columns` and `grid-template-rows` are not animatable: a transition changes them at once, and keyframes leave them as the cascade has them, with a warning. `getComputedStyle` gives `stretch` for the initial `align-items` and `align-content`, where a browser gives `normal`; in a grid both mean the same.

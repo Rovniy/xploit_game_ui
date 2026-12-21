@@ -447,6 +447,34 @@ button at the very edge of a list is not clicked where the thumb is beside it; g
 the list a `padding-right` of 12px when that matters. A press on the track away
 from the thumb goes to the page, and does not page the list.
 
+**Grid for inventories and screens of areas.** A grid of slots that fills
+its width is one rule, with no script that counts columns:
+
+```css
+.bag  { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 4px; }
+.bag .big { grid-column: span 2; grid-row: span 2; }
+```
+
+A screen of fixed parts gets names for its areas, and each part says where it
+goes, whatever its place in the HTML:
+
+```css
+.hud  { display: grid; height: 100%; grid-template: "map . quests" 1fr "bar bar bar" 64px / 240px 1fr 300px; }
+.map  { grid-area: map; }
+.bar  { grid-area: bar; }
+```
+
+`repeat(auto-fill, …)` counts its columns from the width of the grid, which
+is there for a grid in a block. A grid that takes its width from its content, as
+`inline-grid` or in a flex row, has one repetition unless it has a `width`,
+`max-width` or `min-width`; rows are counted from `height`, `max-height`
+or `min-height` in the same way. Give the grid one, as in a browser.
+
+When its size changes, a grid measures its items again: with 400 slots whose
+grid changed its width every frame, layout took about 2.6 ms a frame on a
+desktop CPU. So do not animate the width of a large grid. A change inside one
+slot took 0.2 ms, because the grid remembers the sizes of the others.
+
 **Decorations.** `::before` and `::after` draw a frame, a badge or an icon
 without an element of their own:
 
@@ -465,9 +493,10 @@ work, so number a list from the script and put a picture in an `<img>`.
 
 | Missing | Instead |
 |---|---|
-| CSS grid | flexbox with `flex-wrap`, or rows of flex containers |
 | a percentage in `min()`, `max()` or `clamp()` | `width: 100%; max-width: 600px` for `min(100%, 600px)` |
-| `float` | flexbox |
+| `float` | flexbox or grid |
+| `order` | the order of the HTML, or `grid-area` in a grid |
+| `subgrid`, and the `grid` shorthand | a grid inside a grid item, and `grid-template` |
 
 ## 7. Pictures, fonts and textures of the game
 
@@ -578,3 +607,4 @@ since. What to drop:
 | keeps every style sheet in the folder of its page, or writes the `url()` in a sheet relative to the page | 0.16.0 | a sheet anywhere, with paths relative to it |
 | sends its state again from `JsReady` after every load, or asks for it with `Unity.call` when the page starts | 0.16.0 | `SetState` and `Unity.watch` |
 | leaves Play Mode, or presses **Reload**, after every build of the page | 0.16.0 | nothing: in Play Mode a page loads again when its files change |
+| builds a grid of slots from `flex-wrap` and widths that a script computes, or nests rows of flex containers for a screen of areas | 0.16.0 | `display: grid` |

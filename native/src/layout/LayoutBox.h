@@ -2,6 +2,7 @@
 
 #include "css/ComputedStyle.h"
 #include "dom/Element.h"
+#include "layout/GridLayout.h"
 #include "layout/Rect.h"
 #include "text/InlineContent.h"
 
@@ -18,6 +19,7 @@ namespace xgu::layout {
 enum class BoxKind : uint8_t {
     Block,          // block container, laid out as a column flex line
     Flex,           // flex container
+    Grid,           // grid container: its items are laid out on their own
     InlineContext,  // anonymous box holding an inline formatting context
     Replaced,       // <img> and friends: intrinsic size, no children
 };
@@ -102,6 +104,39 @@ public:
     // box, hangs off a root node of its own that stands for its containing block.
     void detachLayout(YGConfigRef config);
     YGNodeRef layoutRoot() const { return layoutRoot_; }
+
+    // --- grid -----------------------------------------------------------------
+    // Yoga has no grid. The node of a grid container has one leaf in place of its
+    // items, whose measure function runs the grid; the items hang off roots of
+    // their own, sized to their areas. Its absolutely positioned children stay
+    // children of the node, after the leaf.
+    YGNodeRef gridNode() const { return gridNode_; }
+    // What the last layout of the grid came to: null before there was one.
+    const GridOutput* gridLayout() const { return gridLayout_.get(); }
+    void setGridLayout(GridOutput output) { gridLayout_ = std::make_unique<GridOutput>(std::move(output)); }
+    // The area of a grid item, from the content box of its grid.
+    const std::optional<Rect>& gridArea() const { return gridArea_; }
+    void setGridArea(const Rect& area) { gridArea_ = area; }
+    // What its grid found out about the size of an item, kept until something in
+    // the item changes: an item of an inventory is not laid out again because
+    // another one changed.
+    struct GridItemSizes {
+        std::optional<float> maxContentWidth;
+        struct Height {
+            float width = 0.0f; // of the area
+            int across = 0;     // how the item is aligned in it, a YGAlign
+            float height = 0.0f;
+        };
+        std::vector<Height> heights;
+    };
+    GridItemSizes& gridItemSizes() { return gridItemSizes_; }
+    // What a grid measured on an axis whose size it was not given. A grid laid
+    // out at that size is as big as its tracks, not given a size from outside.
+    struct GridMeasured {
+        std::optional<float> width;
+        std::optional<float> height;
+    };
+    GridMeasured& gridMeasured() { return gridMeasured_; }
 
     // --- invalidation ---------------------------------------------------------
     // What the next layout has to do with this box. A new box needs its style.
@@ -221,6 +256,11 @@ private:
     const css::LengthContext* units_;
     YGNodeRef yogaNode_ = nullptr;
     YGNodeRef layoutRoot_ = nullptr;
+    YGNodeRef gridNode_ = nullptr;
+    std::unique_ptr<GridOutput> gridLayout_;
+    std::optional<Rect> gridArea_;
+    GridItemSizes gridItemSizes_;
+    GridMeasured gridMeasured_;
     std::optional<MixedBasis> mixedBasis_;
     LayoutBox* parent_ = nullptr;
     std::vector<std::unique_ptr<LayoutBox>> children_;

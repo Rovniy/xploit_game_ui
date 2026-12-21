@@ -657,3 +657,23 @@ TEST_F(DomApiTest, ComputedStylesExistInsideWhatIsHidden) {
     EXPECT_EQ(eval(style + ".getPropertyValue('--gap')"), "7px");
     EXPECT_EQ(eval("getComputedStyle(document.createElement('p')).display"), "");
 }
+
+TEST_F(DomApiTest, ComputedStyleOfAGridGivesTheSizesOfItsTracks) {
+    load(R"html(<div id="g"><i></i><i id="i"></i><i></i></div>
+      <style>#g { display: grid; grid-template-columns: [a] 50px repeat(auto-fill, 40px) [b]; width: 200px;
+                   grid-auto-rows: 15px }
+             #i { grid-area: 2 / 3; }</style>
+      <script>const g = document.getElementById('g'); const i = document.getElementById('i');</script>)html");
+    EXPECT_EQ(eval("getComputedStyle(document.createElement('div')).gridTemplateColumns"), "")
+        << "an element outside the document has no style";
+    run("g.style.gridTemplateColumns = '[a] 50px repeat(auto-fill, 40px) [b]';");
+    EXPECT_EQ(eval("(g.getBoundingClientRect(), getComputedStyle(g).gridTemplateColumns)"),
+              "[a] 50px 40px 40px 40px [b]")
+        << "three repetitions fit into 200px, written out, with the names of the lines";
+    EXPECT_EQ(eval("getComputedStyle(g).gridTemplateRows"), "15px 15px") << "implicit rows count too";
+    EXPECT_EQ(eval("g.style.gridTemplateColumns"), "[a] 50px repeat(auto-fill, 40px) [b]");
+    EXPECT_EQ(eval("getComputedStyle(i).gridArea + ' | ' + getComputedStyle(i).gridColumn"), "2 / 3 | 3");
+    EXPECT_EQ(eval("getComputedStyle(i).justifySelf + ' ' + getComputedStyle(g).justifyItems + ' ' +"
+                   " getComputedStyle(g).justifyContent + ' ' + getComputedStyle(g).display"),
+              "auto normal normal grid");
+}

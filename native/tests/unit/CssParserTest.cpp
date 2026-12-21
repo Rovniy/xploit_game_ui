@@ -776,3 +776,96 @@ TEST(CssParser, WhatIsWrittenBackIsValidCss) {
               "clip-path: polygon(evenodd, 0 0, 100% 0, 50% 1em);");
     EXPECT_EQ(roundTrip("clip-path: inset(1px 2px round 3px / 4px)"), "clip-path: inset(1px 2px round 3px / 4px);");
 }
+
+TEST(CssParser, GridTrackLists) {
+    const auto columns = [](const char* value) {
+        return textOf(std::string("grid-template-columns: ") + value, PropertyId::GridTemplateColumns);
+    };
+    EXPECT_EQ(columns("100px 1fr 2.5fr"), "100px 1fr 2.5fr");
+    EXPECT_EQ(columns("repeat(3, minmax(0, 1fr))"), "repeat(3, minmax(0, 1fr))");
+    EXPECT_EQ(columns("[Start] 1fr [mid end] auto [End]"), "[Start] 1fr [mid end] auto [End]")
+        << "line names keep their case";
+    EXPECT_EQ(columns("repeat(auto-fill, minmax(100px, 1fr))"), "repeat(auto-fill, minmax(100px, 1fr))");
+    EXPECT_EQ(columns("min-content max-content fit-content(10em)"), "min-content max-content fit-content(10em)");
+    EXPECT_EQ(columns("none"), "none");
+    EXPECT_EQ(columns("1fr fr"), "");
+    EXPECT_EQ(columns("minmax(1fr, 100px)"), "") << "a fraction is no minimum";
+    EXPECT_EQ(columns("repeat(auto-fill, 1fr)"), "") << "auto-fill counts fixed sizes only";
+    EXPECT_EQ(columns("repeat(auto-fill, 10px) repeat(auto-fit, 10px)"), "") << "only one of them";
+    EXPECT_EQ(columns("repeat(0, 1fr)"), "");
+    EXPECT_EQ(columns("-10px"), "");
+    EXPECT_EQ(columns("[span] 1fr"), "");
+    EXPECT_TRUE(parse("width: 1fr").empty()) << "fr is a unit of grid tracks alone";
+    EXPECT_TRUE(parse("margin-left: calc(1fr + 2px)").empty());
+
+    GridTrackList list;
+    const DeclarationBlock block = parse("grid-template-columns: [a] 10px repeat(2, [b] 1fr [c]) [d]");
+    ASSERT_TRUE(parseGridTrackList(find(block, PropertyId::GridTemplateColumns)->value.items, list));
+    ASSERT_EQ(list.tracks.size(), 3u) << "a repeat() with a count is written out";
+    ASSERT_EQ(list.lineNames.size(), 4u);
+    EXPECT_EQ(list.lineNames[1], (std::vector<std::string>{"b"}));
+    EXPECT_EQ(list.lineNames[2], (std::vector<std::string>{"c", "b"})) << "where two repetitions meet";
+    EXPECT_EQ(list.lineNames[3], (std::vector<std::string>{"c", "d"}));
+    EXPECT_TRUE(list.tracks[1].isFlexible());
+    EXPECT_EQ(list.tracks[1].min.kind, GridSizeKind::Auto) << "1fr is minmax(auto, 1fr)";
+}
+
+TEST(CssParser, GridAreasAndLines) {
+    EXPECT_EQ(textOf("grid-template-areas: 'head head' 'side main'", PropertyId::GridTemplateAreas),
+              "\"head head\" \"side main\"");
+    EXPECT_EQ(textOf("grid-template-areas: 'a b' 'b a'", PropertyId::GridTemplateAreas), "")
+        << "an area has to be a rectangle";
+    EXPECT_EQ(textOf("grid-template-areas: 'a b' 'c'", PropertyId::GridTemplateAreas), "")
+        << "every row has as many cells";
+    GridTemplateAreas areas;
+    const DeclarationBlock block = parse("grid-template-areas: '. top top' 'left ... right'");
+    ASSERT_TRUE(parseGridAreas(find(block, PropertyId::GridTemplateAreas)->value.items, areas));
+    EXPECT_EQ(areas.columns, 3u) << "a run of dots is one empty cell";
+    ASSERT_NE(areas.find("top"), nullptr);
+    EXPECT_EQ(areas.find("top")->columnStart, 1u);
+    EXPECT_EQ(areas.find("top")->columnEnd, 3u);
+    EXPECT_EQ(areas.find("right")->rowStart, 1u);
+
+    EXPECT_EQ(textOf("grid-row-start: span 2", PropertyId::GridRowStart), "span 2");
+    EXPECT_EQ(textOf("grid-row-start: -1", PropertyId::GridRowStart), "-1");
+    EXPECT_EQ(textOf("grid-row-start: Header", PropertyId::GridRowStart), "Header") << "a name keeps its case";
+    EXPECT_EQ(textOf("grid-row-start: 0", PropertyId::GridRowStart), "") << "there is no line 0";
+    EXPECT_EQ(textOf("grid-row-start: span 0", PropertyId::GridRowStart), "");
+    EXPECT_EQ(textOf("grid-row-start: span foo", PropertyId::GridRowStart), "") << "not supported";
+    EXPECT_EQ(textOf("grid-auto-flow: dense column", PropertyId::GridAutoFlow), "dense column");
+    EXPECT_EQ(textOf("grid-auto-flow: row column", PropertyId::GridAutoFlow), "");
+    EXPECT_EQ(textOf("grid-auto-rows: 20px minmax(10px, auto)", PropertyId::GridAutoRows), "20px minmax(10px, auto)");
+}
+
+TEST(CssParser, GridShorthands) {
+    DeclarationBlock block = parse("grid-area: main");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::GridRowStart)->value), "main");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::GridColumnStart)->value), "main");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::GridRowEnd)->value), "main") << "a name goes to every edge";
+    EXPECT_EQ(serializeValue(find(block, PropertyId::GridColumnEnd)->value), "main");
+
+    block = parse("grid-area: 1 / 2 / span 3");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::GridRowEnd)->value), "span 3");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::GridColumnEnd)->value), "auto") << "a number is not repeated";
+
+    block = parse("grid-column: 1 / -1; grid-row: span 2");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::GridColumnEnd)->value), "-1");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::GridRowEnd)->value), "auto");
+
+    block = parse("grid-template: 'a a' 40px 'b c' / 1fr 2fr");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::GridTemplateRows)->value), "40px auto");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::GridTemplateColumns)->value), "1fr 2fr");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::GridTemplateAreas)->value), "\"a a\" \"b c\"");
+    block = parse("grid-template: 100px / auto 1fr");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::GridTemplateAreas)->value), "none");
+    EXPECT_TRUE(parse("grid-template: 100px").empty()) << "rows alone need the columns";
+
+    block = parse("place-items: center end; place-self: start; place-content: space-between center");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::AlignItems)->value), "center");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::JustifyItems)->value), "end");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::JustifySelf)->value), "start");
+    EXPECT_EQ(serializeValue(find(block, PropertyId::JustifyContent)->value), "center");
+    EXPECT_FLOAT_EQ(lengthPx(parse("grid-gap: 12px"), PropertyId::ColumnGap), 12.0f) << "the old name of gap";
+    EXPECT_FLOAT_EQ(lengthPx(parse("grid-row-gap: 7px"), PropertyId::RowGap), 7.0f);
+    EXPECT_FLOAT_EQ(lengthPx(parse("grid-column-gap: 3px"), PropertyId::ColumnGap), 3.0f);
+}

@@ -13,6 +13,13 @@ LayoutBox::LayoutBox(BoxKind kind, dom::Element& element, YGConfigRef config, co
     : kind_(kind), owner_(&element), units_(&units) {
     yogaNode_ = YGNodeNewWithConfig(config);
     YGNodeSetContext(yogaNode_, this);
+    if (kind == BoxKind::Grid) {
+        // Across the content box, and down it when the box has a height.
+        gridNode_ = YGNodeNewWithConfig(config);
+        YGNodeSetContext(gridNode_, this);
+        YGNodeStyleSetFlexGrow(gridNode_, 1.0f);
+        YGNodeStyleSetFlexShrink(gridNode_, 0.0f);
+    }
     if (!isAnonymous()) {
         element.setLayoutBox(this);
         // A list that was scrolled stays scrolled when its boxes are rebuilt.
@@ -44,6 +51,11 @@ LayoutBox::~LayoutBox() {
         YGNodeRemoveChild(owner, yogaNode_);
     }
     YGNodeFree(yogaNode_);
+    if (gridNode_) {
+        YGNodeSetContext(gridNode_, nullptr);
+        YGNodeSetMeasureFunc(gridNode_, nullptr);
+        YGNodeFree(gridNode_);
+    }
     if (layoutRoot_) {
         YGNodeFree(layoutRoot_);
     }
@@ -71,7 +83,11 @@ LayoutBox& LayoutBox::addChild(std::unique_ptr<LayoutBox> child) {
 
 void LayoutBox::syncLayoutChildren() {
     std::vector<YGNodeRef> nodes;
-    nodes.reserve(children_.size());
+    nodes.reserve(children_.size() + 1);
+    if (gridNode_) {
+        nodes.push_back(gridNode_);
+        YGNodeMarkDirty(gridNode_); // other items, or the same ones in another order
+    }
     for (const std::unique_ptr<LayoutBox>& child : children_) {
         if (!child->layoutRoot_) {
             nodes.push_back(child->yogaNode_);

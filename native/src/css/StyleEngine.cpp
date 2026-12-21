@@ -467,6 +467,8 @@ Display toDisplay(const CssValue& value) {
     if (keywordIs(value, "inline-block")) return Display::InlineBlock;
     if (keywordIs(value, "flex")) return Display::Flex;
     if (keywordIs(value, "inline-flex")) return Display::InlineFlex;
+    if (keywordIs(value, "grid")) return Display::Grid;
+    if (keywordIs(value, "inline-grid")) return Display::InlineGrid;
     if (keywordIs(value, "none")) return Display::None;
     if (keywordIs(value, "contents")) return Display::Contents;
     return Display::Inline;
@@ -504,17 +506,26 @@ FlexDirection toFlexDirection(const CssValue& value) {
 }
 
 Justify toJustify(const CssValue& value) {
-    if (keywordIs(value, "flex-end") || keywordIs(value, "end")) return Justify::FlexEnd;
+    if (keywordIs(value, "flex-end") || keywordIs(value, "end") || keywordIs(value, "right")) return Justify::FlexEnd;
     if (keywordIs(value, "center")) return Justify::Center;
     if (keywordIs(value, "space-between")) return Justify::SpaceBetween;
     if (keywordIs(value, "space-around")) return Justify::SpaceAround;
     if (keywordIs(value, "space-evenly")) return Justify::SpaceEvenly;
+    if (keywordIs(value, "normal")) return Justify::Normal;
+    if (keywordIs(value, "stretch")) return Justify::Stretch;
     return Justify::FlexStart;
 }
 
+// normal and legacy are Auto: what they mean depends on the container.
 Align toAlign(const CssValue& value) {
-    if (keywordIs(value, "flex-start") || keywordIs(value, "start")) return Align::FlexStart;
-    if (keywordIs(value, "flex-end") || keywordIs(value, "end")) return Align::FlexEnd;
+    if (keywordIs(value, "flex-start") || keywordIs(value, "start") || keywordIs(value, "self-start") ||
+        keywordIs(value, "left")) {
+        return Align::FlexStart;
+    }
+    if (keywordIs(value, "flex-end") || keywordIs(value, "end") || keywordIs(value, "self-end") ||
+        keywordIs(value, "right")) {
+        return Align::FlexEnd;
+    }
     if (keywordIs(value, "center")) return Align::Center;
     if (keywordIs(value, "baseline")) return Align::Baseline;
     if (keywordIs(value, "stretch")) return Align::Stretch;
@@ -2262,6 +2273,47 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
         case PropertyId::ColumnGap:
             style->columnGap = value.length;
             break;
+        case PropertyId::JustifyItems:
+            style->justifyItems = toAlign(value);
+            break;
+        case PropertyId::JustifySelf:
+            style->justifySelf = toAlign(value);
+            break;
+        case PropertyId::GridTemplateColumns:
+            parseGridTrackList(value.items, writable(style->grid).columns);
+            break;
+        case PropertyId::GridTemplateRows:
+            parseGridTrackList(value.items, writable(style->grid).rows);
+            break;
+        case PropertyId::GridTemplateAreas:
+            parseGridAreas(value.items, writable(style->grid).areas);
+            break;
+        case PropertyId::GridAutoColumns:
+            parseGridTrackSizes(value.items, writable(style->grid).autoColumns);
+            break;
+        case PropertyId::GridAutoRows:
+            parseGridTrackSizes(value.items, writable(style->grid).autoRows);
+            break;
+        case PropertyId::GridAutoFlow: {
+            GridContainerStyle& grid = writable(style->grid);
+            grid.columnFlow = std::any_of(value.items.begin(), value.items.end(),
+                                          [](const CssValue& item) { return keywordIs(item, "column"); });
+            grid.dense = std::any_of(value.items.begin(), value.items.end(),
+                                     [](const CssValue& item) { return keywordIs(item, "dense"); });
+            break;
+        }
+        case PropertyId::GridColumnStart:
+            parseGridLine(value.items, writable(style->gridPlacement).columnStart);
+            break;
+        case PropertyId::GridColumnEnd:
+            parseGridLine(value.items, writable(style->gridPlacement).columnEnd);
+            break;
+        case PropertyId::GridRowStart:
+            parseGridLine(value.items, writable(style->gridPlacement).rowStart);
+            break;
+        case PropertyId::GridRowEnd:
+            parseGridLine(value.items, writable(style->gridPlacement).rowEnd);
+            break;
 
         case PropertyId::BackgroundColor:
             style->backgroundColor = value.isColor() ? value.color : style->color;
@@ -2472,6 +2524,8 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
             style->display = Display::Block;
         } else if (style->display == Display::InlineFlex) {
             style->display = Display::Flex;
+        } else if (style->display == Display::InlineGrid) {
+            style->display = Display::Grid;
         }
     }
     return style;

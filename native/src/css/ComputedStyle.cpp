@@ -177,7 +177,9 @@ ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const Compu
         before.flexGrow != after.flexGrow || before.flexShrink != after.flexShrink ||
         before.flexBasis != after.flexBasis || before.rowGap != after.rowGap ||
         before.columnGap != after.columnGap || before.aspectRatio != after.aspectRatio ||
-        before.verticalAlign != after.verticalAlign;
+        before.verticalAlign != after.verticalAlign || before.justifyItems != after.justifyItems ||
+        before.justifySelf != after.justifySelf || !sameValue(before.grid, after.grid) ||
+        !sameValue(before.gridPlacement, after.gridPlacement);
 
     const bool textMetricsChanged =
         before.fontSize != after.fontSize || before.fontWeight != after.fontWeight ||

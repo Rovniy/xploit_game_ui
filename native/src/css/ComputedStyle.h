@@ -4,6 +4,7 @@
 #include "core/RefCounted.h"
 #include "css/Animation.h"
 #include "css/CssValue.h"
+#include "css/Grid.h"
 
 #include <algorithm>
 #include <array>
@@ -14,7 +15,7 @@
 
 namespace xgu::css {
 
-enum class Display : uint8_t { Block, Inline, InlineBlock, Flex, InlineFlex, None, Contents };
+enum class Display : uint8_t { Block, Inline, InlineBlock, Flex, InlineFlex, None, Contents, Grid, InlineGrid };
 enum class PositionType : uint8_t { Static, Relative, Absolute, Fixed };
 enum class BoxSizing : uint8_t { ContentBox, BorderBox };
 enum class Overflow : uint8_t { Visible, Hidden, Scroll, Auto };
@@ -58,7 +59,9 @@ enum class ContentKind : uint8_t { Normal, None, Text };
 enum class BorderStyle : uint8_t { None, Hidden, Solid, Dashed, Dotted, Double, Auto };
 enum class FlexDirection : uint8_t { Row, RowReverse, Column, ColumnReverse };
 enum class FlexWrap : uint8_t { NoWrap, Wrap, WrapReverse };
-enum class Justify : uint8_t { FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly };
+// Normal and Stretch are flex-start in a flex container; in a grid they stretch
+// the tracks sized auto.
+enum class Justify : uint8_t { FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly, Normal, Stretch };
 enum class Align : uint8_t { Auto, FlexStart, FlexEnd, Center, Stretch, Baseline, SpaceBetween, SpaceAround, SpaceEvenly };
 enum class TextAlign : uint8_t { Start, Left, Right, Center, Justify };
 enum class TextTransform : uint8_t { None, Uppercase, Lowercase, Capitalize };
@@ -285,7 +288,7 @@ struct StyleValues {
     // --- flex ---
     FlexDirection flexDirection = FlexDirection::Row;
     FlexWrap flexWrap = FlexWrap::NoWrap;
-    Justify justifyContent = Justify::FlexStart;
+    Justify justifyContent = Justify::Normal;
     Align alignItems = Align::Stretch;
     Align alignSelf = Align::Auto;
     Align alignContent = Align::Stretch;
@@ -294,6 +297,16 @@ struct StyleValues {
     Length flexBasis = Length::automatic();
     Length rowGap = Length::zero();
     Length columnGap = Length::zero();
+
+    // --- grid ---
+    // Auto is normal for justify-items, which stretches an item across its area,
+    // and auto for justify-self, which takes justify-items of the container.
+    Align justifyItems = Align::Auto;
+    Align justifySelf = Align::Auto;
+    std::shared_ptr<const GridContainerStyle> grid;     // null: every property initial
+    std::shared_ptr<const GridPlacement> gridPlacement; // null: auto
+    const GridContainerStyle& gridStyle() const { return valueOf(grid); }
+    const GridPlacement& gridLines() const { return valueOf(gridPlacement); }
 
     // --- painting ---
     Color backgroundColor = Color::transparent();
@@ -387,8 +400,11 @@ public:
     // --- helpers ---
     bool isDisplayNone() const { return display == Display::None; }
     bool isFlexContainer() const { return display == Display::Flex || display == Display::InlineFlex; }
-    bool isInlineLevel() const { return display == Display::Inline || display == Display::InlineBlock ||
-                                        display == Display::InlineFlex; }
+    bool isGridContainer() const { return display == Display::Grid || display == Display::InlineGrid; }
+    bool isInlineLevel() const {
+        return display == Display::Inline || display == Display::InlineBlock || display == Display::InlineFlex ||
+               display == Display::InlineGrid;
+    }
     bool isPositioned() const { return position != PositionType::Static; }
     bool hasVisibleBorder() const;
     bool hasOutline() const {

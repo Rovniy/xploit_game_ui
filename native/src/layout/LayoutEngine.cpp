@@ -5,6 +5,7 @@
 #include "dom/Document.h"
 #include "dom/Element.h"
 #include "dom/TextControl.h"
+#include "layout/GridLayout.h"
 #include "paint/ImageCache.h"
 
 #include <yoga/YGConfig.h>
@@ -373,6 +374,16 @@ YGSize measureBox(YGNodeConstRef node, float width, YGMeasureMode widthMode, flo
                   heightMode == YGMeasureModeExactly ? height : size.height};
 }
 
+// Measure callback for the leaf that stands for the items of a grid.
+YGSize measureGridNode(YGNodeConstRef node, float width, YGMeasureMode widthMode, float height,
+                       YGMeasureMode heightMode) {
+    auto* box = static_cast<LayoutBox*>(YGNodeGetContext(node));
+    if (!box || !box->style()) {
+        return YGSize{0.0f, 0.0f};
+    }
+    return engineOf(*box).measureGrid(*box, width, widthMode, height, heightMode);
+}
+
 // Frees a copy made by YGNodeClone() and what was copied below it. The children
 // Yoga had no reason to copy still belong to the original.
 void freeCopy(YGNodeRef node) {
@@ -459,8 +470,94 @@ float baselineBox(YGNodeConstRef node, float width, float height) {
 
 bool isReplaced(const dom::Element& element) { return element.knownTag() == html::HtmlTag::Img; }
 
+bool isOutOfFlow(const ComputedStyle& style);
+
+// A child of a grid container that has a place in the grid: text, or an
+// element that is not positioned out of it.
+bool isGridItem(const LayoutBox& box) {
+    return box.parent() && box.parent()->kind() == BoxKind::Grid &&
+           (box.isAnonymous() || (box.style() && !isOutOfFlow(*box.style())));
+}
+
 bool isOutOfFlow(const ComputedStyle& style) {
     return style.position == css::PositionType::Absolute || style.position == css::PositionType::Fixed;
+}
+
+// The kind of box an element that is not replaced makes. A text control shows
+// its value, whatever its display says.
+BoxKind containerKind(const dom::Element& element, const ComputedStyle& style) {
+    if (style.isGridContainer() && !element.isTextControl()) {
+        return BoxKind::Grid;
+    }
+    return style.isFlexContainer() ? BoxKind::Flex : BoxKind::Block;
+}
+
+// The items of a grid, in the order of the tree.
+std::vector<LayoutBox*> gridItemsOf(const LayoutBox& grid) {
+    std::vector<LayoutBox*> items;
+    for (const std::unique_ptr<LayoutBox>& child : grid.children()) {
+        if (isGridItem(*child)) {
+            items.push_back(child.get());
+        }
+    }
+    return items;
+}
+
+// How an item sits in its area. Normal stretches it, except an image, which
+// keeps its proportions unless the item itself asks for stretch.
+struct ItemAlignment {
+    YGAlign across = YGAlignStretch;
+    YGJustify down = YGJustifyFlexStart;
+    bool stretchesDown = true;
+};
+
+ItemAlignment alignmentOf(const LayoutBox& item, const ComputedStyle& grid) {
+    const ComputedStyle* style = item.isAnonymous() ? nullptr : item.style();
+    const bool replaced = item.kind() == BoxKind::Replaced;
+    css::Align justify = style ? style->justifySelf : css::Align::Auto;
+    if (justify == css::Align::Auto) {
+        justify = grid.justifyItems;
+    }
+    css::Align align = style ? style->alignSelf : css::Align::Auto;
+    if (align == css::Align::Auto) {
+        align = replaced ? css::Align::FlexStart : grid.alignItems;
+    }
+    if (align == css::Align::Auto) {
+        align = css::Align::Stretch; // normal
+    }
+    if (justify == css::Align::Auto) {
+        justify = replaced ? css::Align::FlexStart : css::Align::Stretch;
+    }
+    ItemAlignment result;
+    switch (justify) {
+    case css::Align::FlexEnd:
+        result.across = YGAlignFlexEnd;
+        break;
+    case css::Align::Center:
+        result.across = YGAlignCenter;
+        break;
+    case css::Align::Stretch:
+        result.across = YGAlignStretch;
+        break;
+    default:
+        result.across = YGAlignFlexStart;
+        break;
+    }
+    result.stretchesDown = align == css::Align::Stretch && (!style || style->height.isAuto());
+    result.down = align == css::Align::FlexEnd  ? YGJustifyFlexEnd
+                  : align == css::Align::Center ? YGJustifyCenter
+                                                : YGJustifyFlexStart;
+    return result;
+}
+
+float outerWidth(YGNodeConstRef node) {
+    return YGNodeLayoutGetMargin(node, YGEdgeLeft) + YGNodeLayoutGetWidth(node) +
+           YGNodeLayoutGetMargin(node, YGEdgeRight);
+}
+
+float outerHeight(YGNodeConstRef node) {
+    return YGNodeLayoutGetMargin(node, YGEdgeTop) + YGNodeLayoutGetHeight(node) +
+           YGNodeLayoutGetMargin(node, YGEdgeBottom);
 }
 
 Rect unite(const Rect& a, const Rect& b) {
@@ -507,6 +604,9 @@ std::unique_ptr<LayoutBox> LayoutEngine::makeBox(BoxKind kind, dom::Element& ele
     if (kind == BoxKind::InlineContext || kind == BoxKind::Replaced) {
         YGNodeSetMeasureFunc(box->yogaNode(), &measureBox);
     }
+    if (kind == BoxKind::Grid) {
+        YGNodeSetMeasureFunc(box->gridNode(), &measureGridNode);
+    }
     YGNodeSetBaselineFunc(box->yogaNode(), &baselineBox);
     return box;
 }
@@ -521,7 +621,7 @@ std::unique_ptr<LayoutBox> LayoutEngine::buildBox(dom::Element& element) {
         updateIntrinsicSize(*box);
         return box;
     }
-    std::unique_ptr<LayoutBox> box = makeBox(style->isFlexContainer() ? BoxKind::Flex : BoxKind::Block, element);
+    std::unique_ptr<LayoutBox> box = makeBox(containerKind(element, *style), element);
     buildChildren(element, *box);
     box->syncLayoutChildren();
     return box;
@@ -578,6 +678,8 @@ void LayoutEngine::addChildBox(dom::Element& child, LayoutBox& parent) {
     if (child.computedStyle()->position == css::PositionType::Fixed) {
         // Painted where it is in the tree, but laid out against the viewport.
         box->detachLayout(config_);
+    } else if (parent.kind() == BoxKind::Grid && !isOutOfFlow(*child.computedStyle())) {
+        box->detachLayout(config_); // laid out in its area
     }
     parent.addChild(std::move(box));
 }
@@ -598,9 +700,9 @@ void LayoutEngine::buildChildren(dom::Element& element, LayoutBox& box) {
     }
 
     // Every run of inline-level children becomes one anonymous box, between the
-    // boxes of its block-level siblings. In a flex container only bare text is
-    // wrapped: an element is a flex item of its own whatever its display says.
-    const bool inFlex = box.kind() == BoxKind::Flex;
+    // boxes of its block-level siblings. In a flex or grid container only bare
+    // text is wrapped: an element is an item of its own whatever its display says.
+    const bool inFlex = box.kind() == BoxKind::Flex || box.kind() == BoxKind::Grid;
     constexpr size_t kNone = static_cast<size_t>(-1);
     size_t runBegin = kNone;
     const auto closeRun = [&](size_t end) {
@@ -667,6 +769,9 @@ void LayoutEngine::buildInlineRun(dom::Element& container, size_t begin, size_t 
 
     // White space between blocks is not worth a box.
     if (!inlineBox->inlineContent()->empty()) {
+        if (parent.kind() == BoxKind::Grid) {
+            inlineBox->detachLayout(config_); // an item of the grid
+        }
         parent.addChild(std::move(inlineBox));
     }
 }
@@ -692,10 +797,9 @@ std::unique_ptr<LayoutBox> LayoutEngine::reuseBox(dom::Element& element, const L
     if (!style || style->display == css::Display::None) {
         return nullptr;
     }
-    const BoxKind kind = isReplaced(element)        ? BoxKind::Replaced
-                         : style->isFlexContainer() ? BoxKind::Flex
-                                                    : BoxKind::Block;
-    const bool detached = style->position == css::PositionType::Fixed;
+    const BoxKind kind = isReplaced(element) ? BoxKind::Replaced : containerKind(element, *style);
+    const bool detached =
+        style->position == css::PositionType::Fixed || (parent.kind() == BoxKind::Grid && !isOutOfFlow(*style));
     if (existing->kind() != kind || (existing->layoutRoot() != nullptr) != detached) {
         return nullptr;
     }
@@ -843,6 +947,7 @@ void LayoutEngine::refresh(LayoutBox& box, bool restyleAll) {
     }
     // What is inside has been through this already, so its sizes are up to date.
     box.setMinContentWidth(std::nullopt);
+    box.gridItemSizes() = {};
     if (box.kind() == BoxKind::Flex) {
         limitShrinking(box);
     }
@@ -912,6 +1017,8 @@ float LayoutEngine::minContentWidth(LayoutBox& box) {
                 height = std::max(height, fixedLength(style.minHeight, context).value_or(height));
                 width *= height / box.intrinsicHeight();
             }
+        } else if (box.kind() == BoxKind::Grid && !style.clipsOverflow()) {
+            width = runGrid(box, std::nullopt, std::nullopt, true, repeatRoom(box, false), repeatRoom(box, true)).width;
         } else if (!style.clipsOverflow()) {
             const bool inOneLine =
                 box.kind() == BoxKind::Flex && isRow(style) && style.flexWrap == css::FlexWrap::NoWrap;
@@ -1057,6 +1164,17 @@ void LayoutEngine::update(LayoutBox& box, bool restyleAll) {
     }
     for (const std::unique_ptr<LayoutBox>& child : box.children()) {
         refresh(*child, restyleAll);
+    }
+    if (box.kind() == BoxKind::Grid) {
+        // The leaf of the grid has to be measured again when anything in an item
+        // changed, or the style of the grid did.
+        bool changed = restyleAll || (pending & LayoutBox::kPendingStyle) != 0;
+        for (const std::unique_ptr<LayoutBox>& child : box.children()) {
+            changed = changed || (isGridItem(*child) && YGNodeIsDirty(child->layoutRoot()));
+        }
+        if (changed) {
+            YGNodeMarkDirty(box.gridNode());
+        }
     }
 }
 
@@ -1205,6 +1323,9 @@ Rect LayoutEngine::percentBasis(const LayoutBox& box) const {
         return viewport;
     }
     const LayoutBox* reference = box.parent();
+    if (isGridItem(box) && box.gridArea()) {
+        return known(Rect{0.0f, 0.0f, box.gridArea()->width, box.gridArea()->height});
+    }
     if (style->position == css::PositionType::Absolute) {
         while (reference && (reference->isAnonymous() || !reference->style() || !reference->style()->isPositioned())) {
             reference = reference->parent();
@@ -1228,9 +1349,187 @@ bool LayoutEngine::reapplyMixed() {
         if (*used != LayoutBox::MixedBasis{basis.width, basis.height, own.width, own.height}) {
             applyStyle(*box);
             changed = true;
+            // A box laid out on its own, or inside one, is not part of the tree Yoga
+            // lays out: what holds it has to be measured again.
+            for (LayoutBox* current = box; current->parent(); current = current->parent()) {
+                LayoutBox& holder = *current->parent();
+                if (!current->layoutRoot()) {
+                    continue;
+                }
+                if (isGridItem(*current)) {
+                    YGNodeMarkDirty(holder.gridNode());
+                } else if (holder.kind() == BoxKind::InlineContext) {
+                    YGNodeMarkDirty(holder.yogaNode());
+                }
+            }
         }
     }
     return changed;
+}
+
+// --- grid ------------------------------------------------------------------------
+
+GridOutput LayoutEngine::runGrid(LayoutBox& box, std::optional<float> width, std::optional<float> height,
+                                 bool minContent, const GridRepeatRoom& columnRoom, const GridRepeatRoom& rowRoom) {
+    // What the grid asks about an item, found by laying the item out in its root.
+    class Sizer final : public GridItemSizer {
+    public:
+        Sizer(LayoutEngine& engine, std::vector<LayoutBox*> items, const ComputedStyle& grid)
+            : engine_(engine), items_(std::move(items)), grid_(grid) {}
+
+        float minContentWidth(size_t item) override { return engine_.outerMinWidth(*items_[item]); }
+        float maxContentWidth(size_t item) override {
+            LayoutBox& box = *items_[item];
+            LayoutBox::GridItemSizes& known = box.gridItemSizes();
+            if (!known.maxContentWidth) {
+                YGNodeStyleSetAlignSelf(box.yogaNode(), YGAlignFlexStart);
+                YGNodeStyleSetFlexGrow(box.yogaNode(), 0.0f);
+                YGNodeStyleSetFlexShrink(box.yogaNode(), 0.0f);
+                YGNodeStyleSetWidthAuto(box.layoutRoot());
+                YGNodeStyleSetHeightAuto(box.layoutRoot());
+                YGNodeCalculateLayout(box.layoutRoot(), YGUndefined, YGUndefined, YGDirectionLTR);
+                known.maxContentWidth = outerWidth(box.yogaNode());
+            }
+            return *known.maxContentWidth;
+        }
+        float heightAt(size_t item, float width) override {
+            LayoutBox& box = *items_[item];
+            const YGAlign across = alignmentOf(box, grid_).across;
+            std::vector<LayoutBox::GridItemSizes::Height>& known = box.gridItemSizes().heights;
+            for (const LayoutBox::GridItemSizes::Height& height : known) {
+                if (height.width == width && height.across == static_cast<int>(across)) {
+                    return height.height;
+                }
+            }
+            YGNodeStyleSetAlignSelf(box.yogaNode(), across);
+            YGNodeStyleSetFlexGrow(box.yogaNode(), 0.0f);
+            YGNodeStyleSetFlexShrink(box.yogaNode(), 0.0f);
+            YGNodeStyleSetWidth(box.layoutRoot(), width);
+            YGNodeStyleSetHeightAuto(box.layoutRoot());
+            YGNodeCalculateLayout(box.layoutRoot(), width, YGUndefined, YGDirectionLTR);
+            const float height = outerHeight(box.yogaNode());
+            if (known.size() >= 8) {
+                known.erase(known.begin()); // the widths of a resize that is over
+            }
+            known.push_back({width, static_cast<int>(across), height});
+            return height;
+        }
+
+    private:
+        LayoutEngine& engine_;
+        std::vector<LayoutBox*> items_;
+        const ComputedStyle& grid_;
+    };
+
+    GridInput input;
+    input.style = box.style();
+    input.context = box.lengthContext();
+    input.width = width;
+    input.height = height;
+    input.minContent = minContent;
+    input.columnRoom = columnRoom;
+    input.rowRoom = rowRoom;
+    std::vector<LayoutBox*> items = gridItemsOf(box);
+    for (const LayoutBox* item : items) {
+        // Text has the style of the grid, whose own grid-area means nothing here.
+        input.items.push_back(item->isAnonymous() ? nullptr : item->style()->gridPlacement.get());
+    }
+    Sizer sizer(*this, std::move(items), *box.style());
+    return layoutGrid(input, sizer);
+}
+
+GridRepeatRoom LayoutEngine::repeatRoom(const LayoutBox& box, bool rows) const {
+    GridRepeatRoom room;
+    const ComputedStyle* style = box.style();
+    if (!style) {
+        return room;
+    }
+    const css::LengthContext context = box.lengthContext();
+    const Rect basis = percentBasis(box);
+    const float along = rows ? basis.height : basis.width;
+    const css::Side start = rows ? css::kTop : css::kLeft;
+    const css::Side end = rows ? css::kBottom : css::kRight;
+    // Padding is a share of the width on both axes.
+    const float edges = css::resolveAgainst(style->padding[start], basis.width, context) +
+                        css::resolveAgainst(style->padding[end], basis.width, context) + style->borderWidth[start] +
+                        style->borderWidth[end];
+    const auto content = [&](const Length& length) -> std::optional<float> {
+        if (length.isAuto() || length.isNone()) {
+            return std::nullopt;
+        }
+        const float size = css::resolveAgainst(length, along, context);
+        return std::max(0.0f, style->boxSizing == css::BoxSizing::BorderBox ? size - edges : size);
+    };
+    const std::optional<float> size = content(rows ? style->height : style->width);
+    const std::optional<float> most = content(rows ? style->maxHeight : style->maxWidth);
+    const std::optional<float> least = content(rows ? style->minHeight : style->minWidth);
+    if (size || most) {
+        const float fit = size ? (most ? std::min(*size, *most) : *size) : *most;
+        room.fitInto = least ? std::max(fit, *least) : fit;
+    } else if (least && *least > 0.0f) {
+        room.reach = least;
+    }
+    return room;
+}
+
+YGSize LayoutEngine::measureGrid(LayoutBox& box, float width, YGMeasureMode widthMode, float height,
+                                 YGMeasureMode heightMode) {
+    const bool widthGiven = widthMode == YGMeasureModeExactly;
+    const std::optional<float> givenHeight =
+        heightMode == YGMeasureModeExactly ? std::optional<float>(height) : std::nullopt;
+    const GridRepeatRoom columnRoom = widthGiven ? GridRepeatRoom{width, std::nullopt} : repeatRoom(box, false);
+    const GridRepeatRoom rowRoom = givenHeight ? GridRepeatRoom{givenHeight, std::nullopt} : repeatRoom(box, true);
+    GridOutput output =
+        runGrid(box, widthGiven ? std::optional<float>(width) : std::nullopt, givenHeight, false, columnRoom, rowRoom);
+    if (!widthGiven && widthMode == YGMeasureModeAtMost && output.width > width) {
+        // Too wide for the room it has: the tracks fit into it as far as they can.
+        output = runGrid(box, std::max(0.0f, width), givenHeight, false, columnRoom, rowRoom);
+    }
+    const YGSize size{widthGiven ? width : output.width, givenHeight ? height : output.height};
+    // At these sizes the grid is as big as its tracks, and not given a size.
+    LayoutBox::GridMeasured& measured = box.gridMeasured();
+    if (!widthGiven) {
+        measured.width = size.width;
+    }
+    if (!givenHeight) {
+        measured.height = size.height;
+    }
+    return size;
+}
+
+void LayoutEngine::layoutGridItems(LayoutBox& box) {
+    YGNodeRef grid = box.gridNode();
+    const std::vector<LayoutBox*> items = gridItemsOf(box);
+    if (!YGNodeGetHasNewLayout(grid) && box.gridLayout() && box.gridLayout()->areas.size() == items.size()) {
+        return; // the items are where the last layout put them
+    }
+    YGNodeSetHasNewLayout(grid, false);
+    const float width = YGNodeLayoutGetWidth(grid);
+    const float height = YGNodeLayoutGetHeight(grid);
+    // A size that is what the tracks made is no room to count repetitions in.
+    const LayoutBox::GridMeasured& measured = box.gridMeasured();
+    const auto room = [&](std::optional<float> tracks, float size, bool rows) {
+        return tracks && std::abs(*tracks - size) < 0.5f ? repeatRoom(box, rows) : GridRepeatRoom{size, std::nullopt};
+    };
+    GridOutput output =
+        runGrid(box, width, height, false, room(measured.width, width, false), room(measured.height, height, true));
+    const ComputedStyle& style = *box.style();
+    for (size_t i = 0; i < items.size() && i < output.areas.size(); ++i) {
+        LayoutBox& item = *items[i];
+        const Rect& area = output.areas[i];
+        const ItemAlignment alignment = alignmentOf(item, style);
+        YGNodeRef root = item.layoutRoot();
+        YGNodeStyleSetAlignSelf(item.yogaNode(), alignment.across);
+        // Stretched, it is as high as its area, even when its content is higher.
+        YGNodeStyleSetFlexGrow(item.yogaNode(), alignment.stretchesDown ? 1.0f : 0.0f);
+        YGNodeStyleSetFlexShrink(item.yogaNode(), alignment.stretchesDown ? 1.0f : 0.0f);
+        YGNodeStyleSetJustifyContent(root, alignment.down);
+        YGNodeStyleSetWidth(root, area.width);
+        YGNodeStyleSetHeight(root, area.height);
+        YGNodeCalculateLayout(root, area.width, area.height, YGDirectionLTR);
+        item.setGridArea(area);
+    }
+    box.setGridLayout(std::move(output));
 }
 
 // --- reading the result back -------------------------------------------------------
@@ -1323,9 +1622,20 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
             }
         }
     }
+    if (box.kind() == BoxKind::Grid) {
+        layoutGridItems(box);
+        YGNodeRef grid = box.gridNode();
+        const float gridX = x + YGNodeLayoutGetLeft(grid);
+        const float gridY = y + YGNodeLayoutGetTop(grid);
+        for (LayoutBox* item : gridItemsOf(box)) {
+            const Rect area = item->gridArea().value_or(Rect{});
+            transferFrames(*item, gridX + area.x, gridY + area.y);
+            content = unite(content, item->overflowRect());
+        }
+    }
     for (const std::unique_ptr<LayoutBox>& child : box.children()) {
         if (child->layoutRoot()) {
-            continue; // fixed: laid out on its own, and not part of the content
+            continue; // fixed, or a grid item: laid out on its own
         }
         transferFrames(*child, x, y);
         content = unite(content, child->overflowRect());
@@ -1364,7 +1674,7 @@ text::InlineContent::Size LayoutEngine::settleText(LayoutBox& box) {
 }
 
 void LayoutEngine::collectFixed(LayoutBox& box) {
-    if (box.layoutRoot() && box.parent() && box.parent()->kind() != BoxKind::InlineContext) {
+    if (box.layoutRoot() && box.parent() && box.parent()->kind() != BoxKind::InlineContext && !isGridItem(box)) {
         fixedBoxes_.push_back(&box);
     }
     for (const std::unique_ptr<LayoutBox>& child : box.children()) {

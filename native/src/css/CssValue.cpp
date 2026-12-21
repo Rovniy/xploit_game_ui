@@ -95,6 +95,7 @@ float resolveLength(const Length& length, const LengthContext& context, float fa
     case LengthUnit::Auto:
     case LengthUnit::None:
     case LengthUnit::Seconds:
+    case LengthUnit::Fr:
         break;
     }
     return fallback;

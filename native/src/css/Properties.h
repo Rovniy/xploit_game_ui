@@ -72,6 +72,20 @@ enum class PropertyId : uint8_t {
     RowGap,
     ColumnGap,
 
+    // grid (the gaps and align-* above count too)
+    JustifyItems,
+    JustifySelf,
+    GridTemplateColumns,
+    GridTemplateRows,
+    GridTemplateAreas,
+    GridAutoColumns,
+    GridAutoRows,
+    GridAutoFlow,
+    GridColumnStart,
+    GridColumnEnd,
+    GridRowStart,
+    GridRowEnd,
+
     // painting
     BackgroundColor,
     BackgroundImage,

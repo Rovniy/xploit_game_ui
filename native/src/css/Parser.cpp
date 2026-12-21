@@ -7,6 +7,7 @@
 
 #include "css/StyleSheet.h"
 
+#include "css/Grid.h"
 #include "css/Tokenizer.h"
 
 #include <algorithm>
@@ -194,6 +195,7 @@ Length lengthFromToken(const Token& token, bool& ok) {
         // they are normalised to seconds here.
         if (unit == "s") return Length{value, LengthUnit::Seconds};
         if (unit == "ms") return Length{value / 1000.0f, LengthUnit::Seconds};
+        if (unit == "fr") return Length{value, LengthUnit::Fr};
     }
     ok = false;
     return Length::zero();
@@ -218,7 +220,7 @@ bool ValueParser::parseCalcFactor(Tokenizer& tokenizer, Token& token, CalcSum& o
     }
     bool ok = false;
     const Length length = lengthFromToken(token, ok);
-    if (!ok) {
+    if (!ok || length.unit == LengthUnit::Fr) {
         return fail("calc() takes numbers, lengths and percentages");
     }
     out = CalcSum{};
@@ -496,6 +498,21 @@ bool ValueParser::parseComponent(Tokenizer& tokenizer, Token& token, CssValue& o
         // as a keyword so shorthand handlers can see it.
         out = CssValue::makeKeyword(Atom(token.value));
         return true;
+    case TokenType::LeftBracket: {
+        // [name name]: the names of a line of a grid, a function named "[".
+        std::vector<CssValue> names;
+        for (token = tokenizer.nextSkippingSpace(); token.type == TokenType::Ident;
+             token = tokenizer.nextSkippingSpace()) {
+            CssValue name = CssValue::makeKeyword(Atom(token.value));
+            name.text = token.value;
+            names.push_back(std::move(name));
+        }
+        if (token.type != TokenType::RightBracket) {
+            return fail("line names are identifiers between [ and ]");
+        }
+        out = CssValue::makeFunction(Atom("["), std::move(names));
+        return true;
+    }
     default:
         return false;
     }
@@ -565,7 +582,7 @@ bool acceptsLength(const CssValue& value, bool allowAuto, bool allowNegative) {
     if (value.isCalc() || isMinMax(value)) {
         return true; // a negative result is clamped when it is known
     }
-    if (!value.isLength() || value.length.unit == LengthUnit::Seconds) {
+    if (!value.isLength() || value.length.unit == LengthUnit::Seconds || value.length.unit == LengthUnit::Fr) {
         return false;
     }
     if (value.length.unit == LengthUnit::Number && value.length.value != 0.0f) {
@@ -1019,7 +1036,8 @@ bool normalizeTransform(const Group& components, CssValue& out) {
     for (const CssValue& component : components) {
         if (component.type != ValueType::Function || component.items.empty() ||
             !std::all_of(component.items.begin(), component.items.end(), [](const CssValue& argument) {
-                return argument.isCalc() || (argument.isLength() && argument.length.unit != LengthUnit::Seconds);
+                return argument.isCalc() || (argument.isLength() && argument.length.unit != LengthUnit::Seconds &&
+                                             argument.length.unit != LengthUnit::Fr);
             })) {
             return false;
         }
@@ -1058,8 +1076,56 @@ bool normalizeValue(PropertyId property, const Group& components, CssValue& out)
 
     switch (property) {
     case PropertyId::Display:
-        return single && isKeywordIn(first, {"block", "inline", "inline-block", "flex", "inline-flex", "none",
-                                             "contents"}) &&
+        return single &&
+               isKeywordIn(first, {"block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid",
+                                   "none", "contents"}) &&
+               (out = first, true);
+    case PropertyId::GridTemplateColumns:
+    case PropertyId::GridTemplateRows: {
+        GridTrackList list;
+        return parseGridTrackList(components, list) && (out = gridTrackListValue(components), true);
+    }
+    case PropertyId::GridTemplateAreas: {
+        GridTemplateAreas areas;
+        return parseGridAreas(components, areas) && (out = CssValue::makeList(components), true);
+    }
+    case PropertyId::GridAutoColumns:
+    case PropertyId::GridAutoRows: {
+        std::vector<GridTrackSize> sizes;
+        return parseGridTrackSizes(components, sizes) && (out = CssValue::makeList(components), true);
+    }
+    case PropertyId::GridAutoFlow: {
+        // row or column, and dense, in either order.
+        bool direction = false;
+        bool dense = false;
+        for (const CssValue& component : components) {
+            if (!direction && isKeywordIn(component, {"row", "column"})) {
+                direction = true;
+            } else if (!dense && component.isKeyword("dense")) {
+                dense = true;
+            } else {
+                return false;
+            }
+        }
+        out = CssValue::makeList(components);
+        return true;
+    }
+    case PropertyId::GridColumnStart:
+    case PropertyId::GridColumnEnd:
+    case PropertyId::GridRowStart:
+    case PropertyId::GridRowEnd: {
+        GridLine line;
+        return parseGridLine(components, line) && (out = gridLineValue(components), true);
+    }
+    case PropertyId::JustifyItems:
+        return single &&
+               isKeywordIn(first, {"normal", "legacy", "stretch", "start", "end", "center", "left", "right",
+                                   "flex-start", "flex-end", "self-start", "self-end", "baseline"}) &&
+               (out = first, true);
+    case PropertyId::JustifySelf:
+        return single &&
+               isKeywordIn(first, {"auto", "normal", "stretch", "start", "end", "center", "left", "right", "flex-start",
+                                   "flex-end", "self-start", "self-end", "baseline"}) &&
                (out = first, true);
     case PropertyId::Position:
         return single && isKeywordIn(first, {"static", "relative", "absolute", "fixed"}) && (out = first, true);
@@ -1186,17 +1252,20 @@ bool normalizeValue(PropertyId property, const Group& components, CssValue& out)
     case PropertyId::FlexWrap:
         return single && isKeywordIn(first, {"nowrap", "wrap", "wrap-reverse"}) && (out = first, true);
     case PropertyId::JustifyContent:
-        return single && isKeywordIn(first, {"flex-start", "start", "flex-end", "end", "center", "space-between",
-                                             "space-around", "space-evenly"}) &&
+        return single &&
+               isKeywordIn(first, {"normal", "flex-start", "start", "left", "flex-end", "end", "right", "center",
+                                   "stretch", "space-between", "space-around", "space-evenly"}) &&
                (out = first, true);
     case PropertyId::AlignItems:
     case PropertyId::AlignSelf:
-        return single && isKeywordIn(first, {"auto", "flex-start", "start", "flex-end", "end", "center", "stretch",
-                                             "baseline"}) &&
+        return single &&
+               isKeywordIn(first, {"auto", "normal", "flex-start", "start", "self-start", "flex-end", "end", "self-end",
+                                   "center", "stretch", "baseline"}) &&
                (out = first, true);
     case PropertyId::AlignContent:
-        return single && isKeywordIn(first, {"flex-start", "start", "flex-end", "end", "center", "stretch",
-                                             "space-between", "space-around", "space-evenly"}) &&
+        return single &&
+               isKeywordIn(first, {"normal", "flex-start", "start", "flex-end", "end", "center", "stretch",
+                                   "space-between", "space-around", "space-evenly"}) &&
                (out = first, true);
     case PropertyId::FlexGrow:
     case PropertyId::FlexShrink:
@@ -1779,6 +1848,13 @@ enum class Shorthand : uint8_t {
     TextDecoration,
     Font,
     Outline,
+    GridRow,
+    GridColumn,
+    GridArea,
+    GridTemplate,
+    PlaceItems,
+    PlaceSelf,
+    PlaceContent,
 };
 
 Shorthand shorthandFromName(std::string_view name) {
@@ -1795,7 +1871,8 @@ Shorthand shorthandFromName(std::string_view name) {
     if (name == "border-left") return Shorthand::BorderLeft;
     if (name == "flex") return Shorthand::Flex;
     if (name == "flex-flow") return Shorthand::FlexFlow;
-    if (name == "gap") return Shorthand::Gap;
+    if (name == "gap" || name == "grid-gap")
+        return Shorthand::Gap;
     if (name == "inset") return Shorthand::Inset;
     if (name == "overflow") return Shorthand::Overflow;
     if (name == "background") return Shorthand::Background;
@@ -1803,6 +1880,20 @@ Shorthand shorthandFromName(std::string_view name) {
     if (name == "text-decoration") return Shorthand::TextDecoration;
     if (name == "font") return Shorthand::Font;
     if (name == "outline") return Shorthand::Outline;
+    if (name == "grid-row")
+        return Shorthand::GridRow;
+    if (name == "grid-column")
+        return Shorthand::GridColumn;
+    if (name == "grid-area")
+        return Shorthand::GridArea;
+    if (name == "grid-template")
+        return Shorthand::GridTemplate;
+    if (name == "place-items")
+        return Shorthand::PlaceItems;
+    if (name == "place-self")
+        return Shorthand::PlaceSelf;
+    if (name == "place-content")
+        return Shorthand::PlaceContent;
     return Shorthand::None;
 }
 
@@ -1855,10 +1946,96 @@ std::vector<PropertyId> longhandsOf(Shorthand shorthand) {
         return {FontStyle, FontWeight, FontSize, LineHeight, FontFamily};
     case Shorthand::Outline:
         return {OutlineWidth, OutlineStyle, OutlineColor};
+    case Shorthand::GridRow:
+        return {GridRowStart, GridRowEnd};
+    case Shorthand::GridColumn:
+        return {GridColumnStart, GridColumnEnd};
+    case Shorthand::GridArea:
+        return {GridRowStart, GridColumnStart, GridRowEnd, GridColumnEnd};
+    case Shorthand::GridTemplate:
+        return {GridTemplateRows, GridTemplateColumns, GridTemplateAreas};
+    case Shorthand::PlaceItems:
+        return {AlignItems, JustifyItems};
+    case Shorthand::PlaceSelf:
+        return {AlignSelf, JustifySelf};
+    case Shorthand::PlaceContent:
+        return {AlignContent, JustifyContent};
     case Shorthand::None:
         break;
     }
     return {};
+}
+
+// The parts of a value between its slashes: grid-area: 1 / 2 / 3.
+std::vector<Group> splitAtSlashes(const Group& components) {
+    std::vector<Group> parts(1);
+    for (const CssValue& component : components) {
+        if (component.isKeyword("/")) {
+            parts.emplace_back();
+        } else {
+            parts.back().push_back(component);
+        }
+    }
+    return parts;
+}
+
+// What a grid line a shorthand leaves out is: the same name, or auto.
+CssValue omittedGridLine(const Group& given) {
+    return isGridLineName(given) ? gridLineValue(given) : gridLineValue({CssValue::makeKeyword(Atom("auto"))});
+}
+
+bool expandGridTemplate(const Group& components, bool important, DeclarationBlock& out) {
+    const CssValue none = CssValue::makeList({CssValue::makeKeyword(Atom("none"))});
+    if (components.size() == 1 && components.front().isKeyword("none")) {
+        addDeclaration(out, PropertyId::GridTemplateRows, none, important);
+        addDeclaration(out, PropertyId::GridTemplateColumns, none, important);
+        addDeclaration(out, PropertyId::GridTemplateAreas, none, important);
+        return true;
+    }
+    const std::vector<Group> parts = splitAtSlashes(components);
+    const bool hasAreas = std::any_of(parts.front().begin(), parts.front().end(),
+                                      [](const CssValue& value) { return value.type == ValueType::String; });
+    if (parts.size() > 2 || (!hasAreas && parts.size() != 2) || parts.back().empty()) {
+        return false;
+    }
+    CssValue rows;
+    CssValue columns = none;
+    CssValue areas = none;
+    if (hasAreas) {
+        // "a a" 40px "b c" / 1fr 2fr: each row of areas with its size, auto when
+        // it has none.
+        Group strings;
+        Group sizes;
+        for (size_t i = 0; i < parts.front().size(); ++i) {
+            const CssValue& component = parts.front()[i];
+            if (component.type == ValueType::String) {
+                strings.push_back(component);
+                const bool sized =
+                    i + 1 < parts.front().size() && parts.front()[i + 1].type != ValueType::String &&
+                    !(parts.front()[i + 1].type == ValueType::Function && parts.front()[i + 1].keyword.view() == "[");
+                if (!sized) {
+                    sizes.push_back(CssValue::makeKeyword(Atom("auto")));
+                }
+            } else if (strings.empty() && component.type != ValueType::Function) {
+                return false; // a size before the first row
+            } else {
+                sizes.push_back(component);
+            }
+        }
+        if (!normalizeValue(PropertyId::GridTemplateAreas, strings, areas) ||
+            !normalizeValue(PropertyId::GridTemplateRows, sizes, rows)) {
+            return false;
+        }
+    } else if (!normalizeValue(PropertyId::GridTemplateRows, parts.front(), rows)) {
+        return false;
+    }
+    if (parts.size() == 2 && !normalizeValue(PropertyId::GridTemplateColumns, parts.back(), columns)) {
+        return false;
+    }
+    addDeclaration(out, PropertyId::GridTemplateRows, std::move(rows), important);
+    addDeclaration(out, PropertyId::GridTemplateColumns, std::move(columns), important);
+    addDeclaration(out, PropertyId::GridTemplateAreas, std::move(areas), important);
+    return true;
 }
 
 bool expandShorthand(Shorthand shorthand, const std::vector<Group>& groups, bool important, DeclarationBlock& out,
@@ -1940,6 +2117,62 @@ bool expandShorthand(Shorthand shorthand, const std::vector<Group>& groups, bool
             }
         }
         return ok;
+    }
+    case Shorthand::GridRow:
+    case Shorthand::GridColumn:
+    case Shorthand::GridArea: {
+        // row-start / column-start / row-end / column-end, as far as each goes.
+        const std::vector<Group> parts = splitAtSlashes(components);
+        const bool area = shorthand == Shorthand::GridArea;
+        if (parts.size() > (area ? 4u : 2u)) {
+            return false;
+        }
+        using enum PropertyId;
+        const std::vector<PropertyId> targets =
+            area                              ? std::vector{GridRowStart, GridColumnStart, GridRowEnd, GridColumnEnd}
+            : shorthand == Shorthand::GridRow ? std::vector{GridRowStart, GridRowEnd}
+                                              : std::vector{GridColumnStart, GridColumnEnd};
+        std::vector<CssValue> values(targets.size());
+        for (size_t i = 0; i < targets.size(); ++i) {
+            if (i < parts.size()) {
+                if (!normalizeValue(targets[i], parts[i], values[i])) {
+                    return false;
+                }
+            } else {
+                // An end repeats the name of its start, and column-start that of
+                // row-start.
+                values[i] = omittedGridLine(parts[area && i == 3 && parts.size() > 1 ? 1 : 0]);
+            }
+        }
+        for (size_t i = 0; i < targets.size(); ++i) {
+            addDeclaration(out, targets[i], std::move(values[i]), important);
+        }
+        return true;
+    }
+    case Shorthand::GridTemplate:
+        return expandGridTemplate(components, important, out);
+    case Shorthand::PlaceItems:
+    case Shorthand::PlaceSelf:
+    case Shorthand::PlaceContent: {
+        using enum PropertyId;
+        const PropertyId align = shorthand == Shorthand::PlaceItems  ? AlignItems
+                                 : shorthand == Shorthand::PlaceSelf ? AlignSelf
+                                                                     : AlignContent;
+        const PropertyId justify = shorthand == Shorthand::PlaceItems  ? JustifyItems
+                                   : shorthand == Shorthand::PlaceSelf ? JustifySelf
+                                                                       : JustifyContent;
+        if (components.empty() || components.size() > 2) {
+            return false;
+        }
+        CssValue first;
+        CssValue second;
+        if (!normalizeValue(align, {components[0]}, first) ||
+            !normalizeValue(justify, {components.size() > 1 ? components[1] : components[0]}, second)) {
+            return false;
+        }
+        addDeclaration(out, align, std::move(first), important);
+        addDeclaration(out, justify, std::move(second), important);
+        return true;
     }
     case Shorthand::Gap: {
         if (components.empty() || components.size() > 2) {
@@ -2675,6 +2908,8 @@ std::string_view unitName(LengthUnit unit) {
         return "vmax";
     case LengthUnit::Seconds:
         return "s";
+    case LengthUnit::Fr:
+        return "fr";
     case LengthUnit::Auto:
     case LengthUnit::None:
     case LengthUnit::Number:
@@ -2754,9 +2989,18 @@ std::string serializeValue(const CssValue& value) {
         const bool spaces = name == "drop-shadow" || name == "inset" || name == "circle" || name == "ellipse";
         const bool polygon = name == "polygon";
         const size_t points = polygon && !value.items.empty() && value.items.front().isKeyword() ? 1 : 0;
+        if (name == "[") { // the names of a line of a grid
+            out = "[";
+            appendItems(" ");
+            out.push_back(']');
+            break;
+        }
         const auto startsArgument = [&](size_t i) {
             if (polygon) {
                 return i >= points && (i - points) % 2 == 0;
+            }
+            if (name == "repeat") {
+                return i == 1; // repeat(3, 1fr 100px)
             }
             return gradient ? isGradientColor(value.items[i]) : !spaces;
         };

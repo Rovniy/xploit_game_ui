@@ -58,8 +58,19 @@ minor release may contain a breaking change; those are called out explicitly.
 - In Play Mode a view loads its page again when a file in the folder of the page changes under
   `StreamingAssets`, so `vite build` with `watch: {}` shows in the game as soon as it has built.
   *Window ▸ Xploit ▸ Reload Pages On Change* turns it off.
+- CSS grid: `display: grid` and `inline-grid`; `grid-template-columns` and `-rows` with `fr`,
+  `minmax()`, `fit-content()`, `min-content`, `max-content`, `repeat()` with a number,
+  `auto-fill` or `auto-fit`, and line names; `grid-template-areas`, `grid-template`,
+  `grid-auto-columns`, `-rows` and `-flow` (`dense` too); `grid-row`, `grid-column` and
+  `grid-area` by number, name, area or `span`; `justify-items`, `justify-self` and the
+  `place-*` shorthands; `grid-gap`, `grid-row-gap` and `grid-column-gap` as the old names of the
+  gaps. `getComputedStyle` gives the tracks of a grid in pixels. No `subgrid`, no `grid`
+  shorthand, and `span` takes a number only.
 
 ### Changed
+
+- `getComputedStyle` gives `normal` for the initial `justify-content`, as a browser does, where it
+  gave `flex-start`. A flex container lays out as before.
 
 - **Breaking:** the URLs of a page start at the UI root. `document.URL` is
   `file:///UI/Menu/index.html`, where it was `UI/Menu/index.html`, and `img.src`, `script.src`,

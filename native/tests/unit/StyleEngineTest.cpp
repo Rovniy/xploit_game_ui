@@ -330,11 +330,11 @@ TEST_F(StyleEngineTest, TextShadowChangeRepaintsTheSubtree) {
 }
 
 TEST_F(StyleEngineTest, UnsupportedPropertiesAreReported) {
-    load("<div id=\"d\"></div>", "#d { grid-template-columns: 1fr 1fr; color: #010101 }");
+    load("<div id=\"d\"></div>", "#d { column-count: 2; color: #010101 }");
     EXPECT_EQ(styleOf("d")->color, Color::rgba(1, 1, 1)) << "the valid declaration still applies";
     bool reported = false;
     for (const std::string& warning : engine_->warnings()) {
-        if (warning.find("grid-template-columns") != std::string::npos) {
+        if (warning.find("column-count") != std::string::npos) {
             reported = true;
         }
     }
