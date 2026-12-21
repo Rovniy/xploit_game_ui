@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Text.RegularExpressions;
 using UnityEngine;
 
 namespace Xploit.GameUI.Tests
@@ -19,6 +20,38 @@ namespace Xploit.GameUI.Tests
             for (int i = 0; i < frames || Time.realtimeSinceStartup < until; i++)
             {
                 yield return null;
+            }
+        }
+
+        /// <summary>
+        /// Waits until every pattern has matched a line of the log, or the time is
+        /// up. A view starts its isolate on the runtime thread, and how many frames
+        /// that takes depends on the machine: waiting for what the test expects
+        /// keeps it from failing on a busy one. Start it before the first frame
+        /// after the call that logs.
+        /// </summary>
+        public static IEnumerator UntilLogged(float seconds, params Regex[] patterns)
+        {
+            var seen = new bool[patterns.Length];
+            Application.LogCallback note = (text, _, _) =>
+            {
+                for (int i = 0; i < patterns.Length; i++)
+                {
+                    seen[i] |= patterns[i].IsMatch(text);
+                }
+            };
+            Application.logMessageReceived += note;
+            try
+            {
+                var until = Time.realtimeSinceStartup + seconds;
+                while (System.Array.IndexOf(seen, false) >= 0 && Time.realtimeSinceStartup < until)
+                {
+                    yield return null;
+                }
+            }
+            finally
+            {
+                Application.logMessageReceived -= note;
             }
         }
     }

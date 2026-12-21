@@ -26,8 +26,6 @@ namespace Xploit.GameUI.Tests
             return view;
         }
 
-        // Frames the runtime needs to pick up posted scripts and drain their logs.
-        const int SettleFrames = 20;
 
         [UnityTest]
         public IEnumerator ExecuteJS_ConsoleLog_ReachesUnityConsole()
@@ -35,10 +33,7 @@ namespace Xploit.GameUI.Tests
             var view = CreateView("js-log");
             LogAssert.Expect(LogType.Log, new Regex("Hello from V8 42 \\{\"ok\":true\\}"));
             view.ExecuteJS("console.log('Hello from V8', 6 * 7, { ok: true })");
-            for (int i = 0; i < SettleFrames; i++)
-            {
-                yield return null;
-            }
+            yield return TestFrames.UntilLogged(10f, new Regex("Hello from V8"));
             Assert.AreEqual(ViewState.JsReady, view.State);
             Object.Destroy(view.gameObject);
             yield return null;
@@ -51,10 +46,7 @@ namespace Xploit.GameUI.Tests
             LogAssert.Expect(LogType.Warning, new Regex("careful now"));
             LogAssert.Expect(LogType.Error, new Regex("this is bad"));
             view.ExecuteJS("console.warn('careful now'); console.error('this is bad');");
-            for (int i = 0; i < SettleFrames; i++)
-            {
-                yield return null;
-            }
+            yield return TestFrames.UntilLogged(10f, new Regex("careful now"), new Regex("this is bad"));
             Object.Destroy(view.gameObject);
             yield return null;
         }
@@ -65,10 +57,7 @@ namespace Xploit.GameUI.Tests
             var view = CreateView("js-error");
             LogAssert.Expect(LogType.Error, new Regex("Uncaught Error: boom[\\s\\S]*at explode[\\s\\S]*app\\.js:1"));
             view.ExecuteJS("function explode() { throw new Error('boom'); }\nexplode();", "app.js");
-            for (int i = 0; i < SettleFrames; i++)
-            {
-                yield return null;
-            }
+            yield return TestFrames.UntilLogged(10f, new Regex("Uncaught Error: boom"));
             Object.Destroy(view.gameObject);
             yield return null;
         }
@@ -85,10 +74,7 @@ namespace Xploit.GameUI.Tests
             first.ExecuteJS("globalThis.marker = 'first'; console.log('first sees ' + marker);");
             LogAssert.Expect(LogType.Log, new Regex("second sees undefined"));
             second.ExecuteJS("console.log('second sees ' + typeof marker);");
-            for (int i = 0; i < SettleFrames; i++)
-            {
-                yield return null;
-            }
+            yield return TestFrames.UntilLogged(10f, new Regex("first sees first"), new Regex("second sees undefined"));
             Object.Destroy(first.gameObject);
             Object.Destroy(second.gameObject);
             yield return null;
@@ -100,10 +86,7 @@ namespace Xploit.GameUI.Tests
             var view = CreateView("js-micro");
             LogAssert.Expect(LogType.Log, new Regex("microtask done"));
             view.ExecuteJS("Promise.resolve().then(() => console.log('microtask done'))");
-            for (int i = 0; i < SettleFrames; i++)
-            {
-                yield return null;
-            }
+            yield return TestFrames.UntilLogged(10f, new Regex("microtask done"));
             Object.Destroy(view.gameObject);
             yield return null;
         }
