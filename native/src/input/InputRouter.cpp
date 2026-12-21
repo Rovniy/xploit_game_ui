@@ -713,8 +713,8 @@ bool InputRouter::handleMouseDown(const InputEvent& event) {
             const layout::Scrollbars bars = layout::scrollbarsOf(*box);
             const bool vertical = bar.bar == layout::LayoutBox::kScrollbarVertical;
             SkMatrix toBox;
-            boxToView(*box).invert(&toBox);
-            const SkPoint point = toBox.mapPoint(SkPoint::Make(event.x, event.y));
+            const SkPoint point = boxToView(*box).invert(&toBox) ? toBox.mapPoint(SkPoint::Make(event.x, event.y))
+                                                                 : SkPoint::Make(event.x, event.y);
             grabOffset_ = vertical ? point.y() - bars.vertical->thumb.y : point.x() - bars.horizontal->thumb.x;
             draggedBar_ = bar;
             hostReportsButtons_ = event.buttons != 0;
