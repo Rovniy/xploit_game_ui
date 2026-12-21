@@ -4,6 +4,7 @@
 #include <include/core/SkRefCnt.h>
 
 #include <cstddef>
+#include <functional>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -44,6 +45,8 @@ public:
 
     // Already-resolved root-relative path.
     sk_sp<SkImage> getResolved(const IAssetLoader& loader, const std::string& resolvedPath);
+    // The picture of a data: URL, which belongs to no UI root.
+    sk_sp<SkImage> getData(std::string_view url);
 
     // Forgets what could not be loaded from `root`; a new document tries again.
     void forgetFailures(const std::string& root);
@@ -65,15 +68,23 @@ private:
 
     ImageCache() = default;
 
+    // Keeps what was decoded (or that nothing was) under `key`, and returns it.
+    sk_sp<SkImage> remember(const std::string& key, sk_sp<SkImage> image);
     // mutex_ held by the caller.
     void erase(Entries::iterator entry);
     void trim();
     template <typename Predicate>
     void eraseFrom(const std::string& root, Predicate matches);
 
+    // Finds a key without a copy of it, which for a data: URL is long.
+    struct KeyHash {
+        using is_transparent = void;
+        size_t operator()(std::string_view key) const { return std::hash<std::string_view>{}(key); }
+    };
+
     mutable std::mutex mutex_;
     Entries entries_; // most recently used first
-    std::unordered_map<std::string, Entries::iterator> index_;
+    std::unordered_map<std::string, Entries::iterator, KeyHash, std::equal_to<>> index_;
     size_t bytes_ = 0;
     size_t budget_ = kDefaultBudgetBytes;
 };
@@ -87,7 +98,8 @@ struct ImageSource {
     explicit operator bool() const { return image != nullptr; }
 };
 
-// A file under the UI root, or for "unity:name" a texture of the host.
+// A file under the UI root, the picture of a data: URL, or for "unity:name" a
+// texture of the host.
 ImageSource findImage(const dom::Document& document, const std::string& reference);
 
 } // namespace xgu::paint

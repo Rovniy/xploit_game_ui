@@ -132,7 +132,6 @@ await build({
     emptyOutDir: false,          // emptying it would delete the .meta files of Unity
     modulePreload: false,        // its helper needs ES modules
     cssCodeSplit: false,         // one style.css
-    assetsInlineLimit: 0,        // no data: URLs, see below
     sourcemap: 'inline',         // DevTools reads only inline source maps; leave it out of a release
     rollupOptions: {
       input: 'src/hud/main.ts',  // the script, not an index.html
@@ -163,7 +162,8 @@ The input is the script and not an `index.html`, because Vite would put a
 What to know about files:
 
 - **In CSS**, `url(./img/frame.png)` works: Vite copies the picture and writes the
-  URL relative to `style.css`.
+  URL relative to `style.css`, or puts a picture under 4 KiB into it as a
+  `data:` URL. The engine reads both.
 - **In templates and scripts**, a picture that Vite imports
   (`<img src="./img/a.png">` in a template, `import a from './a.png'`) works:
   Vite copies it and writes its URL relative to the script, which the engine
@@ -171,8 +171,6 @@ What to know about files:
 - **`new URL('./a.png', import.meta.url)`** written by hand does not work in an
   `iife` build, in Chrome either: `import.meta` is empty there and Vite warns
   about it. Import the picture instead.
-- **`assetsInlineLimit: 0`** keeps small files as files: the engine does not read
-  `data:` URLs yet.
 - **A path from the root**, `/img/a.png`, starts at the UI root, which is
   `StreamingAssets`, and not at the folder of the page. In Chrome it starts at
   the root of the dev server. Write paths relative to the file that names them:
@@ -412,8 +410,9 @@ wide and cannot be styled yet: for a scrollbar of your own, set
 
 ## 7. Pictures, fonts and textures of the game
 
-**Pictures** are PNG, JPEG or WebP, and their paths are relative to the document or
-to the style sheet that names them. There is no SVG and, for now, no `data:` URL.
+**Pictures** are PNG, JPEG or WebP, in a file or in a `data:` URL. Their paths are
+relative to the document, or to the style sheet file that names them, as in a
+browser. There is no SVG.
 A picture that is drawn smaller than it is uses mipmaps, and decoded pictures are
 kept up to 256 MB.
 
@@ -505,4 +504,6 @@ since. What to drop:
 | declares the type of `Unity` itself, or writes its own stand-in for Chrome | 0.16.0 | `xploit-game-ui.d.ts` and `unity-mock.js` of the package |
 | binds the path of a picture in a Vue template (`:src="'img/a.png'"`) so that Vite leaves it alone, or keeps imported pictures in `public/` | 0.16.0 | `src="./img/a.png"` and `import` |
 | brings its own `URL` or `URLSearchParams` | 0.16.0 | the engine's |
+| sets `assetsInlineLimit: 0` in Vite | 0.16.0 | nothing: `data:` URLs work |
+| keeps every style sheet in the folder of its page, or writes the `url()` in a sheet relative to the page | 0.16.0 | a sheet anywhere, with paths relative to it |
 | sends its state again from `JsReady` after every load, or asks for it with `Unity.call` when the page starts | 0.16.0 | `SetState` and `Unity.watch` |

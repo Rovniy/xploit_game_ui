@@ -64,6 +64,12 @@ struct StyleSheet {
 StyleSheet parseStyleSheet(std::string_view css, Origin origin = Origin::Author, uint32_t firstOrder = 0,
                            std::string_view source = {});
 
+// Puts what `rewrite` makes of every url() of the sheet in its place: in rules,
+// keyframes, custom properties and the sources of @font-face. A sheet from a
+// file uses it to make its URLs relative to the file and not to the page.
+using UrlRewriter = std::function<std::string(std::string_view url)>;
+void rewriteUrls(StyleSheet& sheet, const UrlRewriter& rewrite);
+
 // Parses the contents of a style="" attribute (no selectors, no braces).
 DeclarationBlock parseDeclarationBlock(std::string_view text, std::vector<std::string>* warnings = nullptr);
 

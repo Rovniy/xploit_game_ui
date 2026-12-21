@@ -144,7 +144,7 @@ honest list and names every gap.
 relative / absolute / fixed, `z-index` with real CSS 2.1 stacking contexts,
 `box-sizing`, percentages, `em`/`rem`/`vw`/`vh`.
 
-**Painting** — backgrounds, images (PNG/JPEG/WebP), live Unity textures and sprites
+**Painting** — backgrounds, images (PNG/JPEG/WebP, also as `data:` URLs), live Unity textures and sprites
 ([`<img src="unity:minimap">`](unity/Packages/com.xploit.game_ui/README.md#textures-of-the-game-in-a-page)),
 linear, radial and conic gradients, borders, `border-radius`, `box-shadow`, `opacity`,
 `transform`, `filter`, `mask`, `clip-path`, `overflow` with clipping and wheel scrolling.

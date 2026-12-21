@@ -17,12 +17,12 @@ lays out and paints.
 | `html`, `head`, `body` | done | |
 | `div`, `p`, `ul`, `li` | done | list markers are not drawn |
 | `span`, `label` | done | inline elements get events, `:hover` and a geometry of their own; a `label` passes the click and the focus on to its control, named by `for` or nested |
-| `img` | done | PNG/JPEG/WebP, and textures of the game with `unity:name`; the size of the picture, or `width` and `height` as attributes or rules; no `load` or `error` event |
+| `img` | done | PNG/JPEG/WebP, from a file or a `data:` URL, and textures of the game with `unity:name`; the size of the picture, or `width` and `height` as attributes or rules; no `load` or `error` event |
 | `button` | done | inline-block, user-agent styles, focusable; its content is halfway between top and bottom; Enter and Space click it; a `disabled` one gets no clicks |
 | `input` | done | `type=text`, `password` and the other text types; `type=checkbox` and `radio` are switched by a click, Space or their label, and draw nothing of their own: style them with `:checked`; `placeholder`, `value`, `disabled`, `readonly`, `maxlength`; `input` and `change` events |
 | `textarea` | done | multi-line, `pre-wrap`; scrolls along with the caret |
-| `script` | done | inline and `src`, in document order; one that a script inserts runs too, see [deviation 9](#documented-deviations-from-browsers); `load` and `error` events; `type="module"` is not supported |
-| `link rel=stylesheet`, `style` | done | may be added, changed and removed at run time; `disabled` switches a sheet off; a sheet with a `media` other than `all` or `screen` is left out, with a warning when it is a query |
+| `script` | done | inline and `src`, also a `data:` URL, in document order; one that a script inserts runs too, see [deviation 9](#documented-deviations-from-browsers); `load` and `error` events; `type="module"` is not supported |
+| `link rel=stylesheet`, `style` | done | the `url()` in a sheet from a file are relative to that file, as in a browser; `href` may be a `data:` URL; a sheet may be added, changed and removed at run time; `disabled` switches a sheet off; a sheet with a `media` other than `all` or `screen` is left out, with a warning when it is a query |
 | `template` | done | its content is in `content`, apart from the document; `innerHTML` reads and replaces it |
 | `table`, `select`, `canvas`, `video`, `iframe` | later / not planned | |
 
@@ -41,7 +41,7 @@ lays out and paints.
 | `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-self`, `align-content` | done | |
 | `flex`, `flex-grow`, `flex-shrink`, `flex-basis` | done | |
 | `gap`, `row-gap`, `column-gap` | done | |
-| `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` | done | one layer; PNG/JPEG/WebP, and textures of the game with `url(unity:name)`; `cover`, `contain` or an explicit size; repeats through a shader; a `background` with several layers uses the first and logs a warning |
+| `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` | done | one layer; PNG/JPEG/WebP, from a file or a `data:` URL, and textures of the game with `url(unity:name)`; `cover`, `contain` or an explicit size; repeats through a shader; a `background` with several layers uses the first and logs a warning |
 | `linear-gradient`, `radial-gradient`, `conic-gradient` in `background-image`, `background`, `mask-image` and `mask` | done | an angle or `to <side>`; `at <position>` for radial and conic ones, `from <angle>` for conic ones; colour stops positioned in per cent, in a conic gradient also by angle, with one position or two; `currentColor`; see [deviation 33](#documented-deviations-from-browsers) |
 | `filter` | done | `blur`, `brightness`, `contrast`, `drop-shadow`, `grayscale`, `hue-rotate`, `invert`, `opacity`, `saturate`, `sepia`, in any order and number; no `url()` |
 | `backdrop-filter` | partial | the same functions, applied to what the page has painted behind the element; the game behind the page is not filtered, see [deviation 39](#documented-deviations-from-browsers) |
@@ -49,7 +49,7 @@ lays out and paints.
 | `mask-image`, `mask-size`, `mask-position`, `mask-repeat` | done | one layer, whose alpha counts: a gradient, an image, or a texture of the game with `url(unity:name)`; see [deviation 40](#documented-deviations-from-browsers) |
 | `color`, `opacity` | done | |
 | `box-shadow` | done | outer and `inset` shadows (offset, blur, spread), several separated by commas, the first on top; outer ones are clipped out of the border box |
-| `font-family`, `font-size`, `font-weight`, `font-style` | done | system fonts through DirectWrite, plus `fonts/` under the UI root and `@font-face` |
+| `font-family`, `font-size`, `font-weight`, `font-style` | done | system fonts through DirectWrite, plus `fonts/` under the UI root and `@font-face` with TrueType or OpenType, in a file or a `data:` URL |
 | `line-height` | done | a number, a length, a percentage or `normal`; a number is inherited as a factor; half of the room it leaves is above the text and half below; a line is at least as high as that of its block, also when the text on it is smaller |
 | `vertical-align` | done | `baseline`, `top`, `middle`, `bottom`, for inline-blocks, images and other boxes in a line |
 | `text-align`, `text-decoration`, `text-transform`, `letter-spacing` | done | |
@@ -215,4 +215,4 @@ works as long as it is one file and not an ES module.
 41. `clip-path` is measured by the border box only. Elliptical corners in `inset(… round a / b)` use the first radii, with a warning.
 42. The background of `<html>` or `<body>` that fills the view (see 10) stays as it is when these elements have a `filter`, a `mask` or a `clip-path`. An inline element without a box of its own, such as a `<span>`, takes none of the effects, as with `opacity`: give it `display: inline-block`.
 43. `ResizeObserver` knows horizontal writing only: `inlineSize` is the width, `blockSize` the height, and each list of sizes has one entry. The sizes are those of layout, which puts boxes on whole device pixels. `contentRect` is a plain frozen object, like the rectangles of `getBoundingClientRect`. When callbacks keep resizing what they observe, or something above it, the rest waits for the next frame as in a browser, but there is no `error` event on `window`: the log gets a warning, once per page. An observer that observes something lives on without a reference from the page and keeps the elements it observes, also once they are out of the document, so call `disconnect` when the component that made it goes away.
-44. The URLs of a page start at the UI root: the document `UI/Menu/index.html` has the URL `file:///UI/Menu/index.html`, a path from the root (`/img/a.png`) names a file of the UI root, and so does `file:///img/a.png`. No file outside the root is read, and no file of another host: `file://server/...`, a drive letter and `..` past the root are refused, as before. In Chrome, with a dev server, a path from the root starts at the root of the server, so a path relative to the file that names it is the one that means the same in both.
+44. The URLs of a page start at the UI root: the document `UI/Menu/index.html` has the URL `file:///UI/Menu/index.html`, a path from the root (`/img/a.png`) names a file of the UI root, and so does `file:///img/a.png`. No file outside the root is read, and no file of another host: `file://server/...`, a drive letter and `..` past the root are refused, as before. In Chrome, with a dev server, a path from the root starts at the root of the server, so a path relative to the file that names it is the one that means the same in both. `getComputedStyle` gives a `url()` of a style sheet file as the `file:///` URL it points to, as a browser does, but one of a `<style>` or a `style` attribute as it was written.

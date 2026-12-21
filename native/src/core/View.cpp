@@ -1,5 +1,6 @@
 #include "core/View.h"
 
+#include "core/DataUrl.h"
 #include "core/Log.h"
 #include "css/ComputedStyle.h"
 #include "css/StyleEngine.h"
@@ -551,6 +552,16 @@ bool View::runInsertedScripts() {
         }
         element->setScriptStarted();
         PendingScript& script = scripts.emplace_back(PendingScript{element.get(), std::nullopt, *src, true});
+        if (isDataUrl(*src)) {
+            script.origin = document->url() + " (data: URL)";
+            if (std::optional<DataUrl> data = parseDataUrl(*src)) {
+                script.source = std::move(data->bytes);
+            } else {
+                XGU_LOG_ERROR("view \"%s\": <script src=\"%s\"> is not a valid data: URL", desc_.name.c_str(),
+                              describeDataUrl(*src).c_str());
+            }
+            continue;
+        }
         if (!assetLoader_) {
             XGU_LOG_ERROR("view \"%s\": <script src> needs a UI root", desc_.name.c_str());
             continue;

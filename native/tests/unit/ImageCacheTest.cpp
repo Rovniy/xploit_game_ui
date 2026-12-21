@@ -3,6 +3,8 @@
 #include "paint/ImageCache.h"
 #include "render/RenderSystem.h"
 
+#include "TestImages.h"
+
 #include <xploit_game_ui/xgu.h>
 
 #include <include/core/SkBitmap.h>
@@ -122,6 +124,24 @@ TEST_F(ImageCacheTest, AFailureIsRememberedUntilTheNextDocument) {
     cache().forgetFailures(a_->root());
     EXPECT_TRUE(cache().get(*a_, "", "late.png"));
     EXPECT_EQ(cache().get(*a_, "", "kept.png"), kept) << "only failures are forgotten";
+}
+
+TEST_F(ImageCacheTest, ADataUrlIsItsOwnPicture) {
+    const std::string url = xgu::test::pngDataUrl(SK_ColorRED, 4, 4);
+    const sk_sp<SkImage> image = cache().get(*a_, "", url);
+    EXPECT_EQ(colourOf(image), SK_ColorRED);
+    EXPECT_EQ(cache().get(*b_, "menu/index.html", url), image) << "the same picture under every root";
+    std::string withBreaks = url;
+    withBreaks.insert(40, "\n");
+    withBreaks.insert(30, "\t");
+    EXPECT_EQ(cache().get(*a_, "", withBreaks), image) << "tabs and line breaks are not part of a URL";
+    EXPECT_EQ(cache().size(), 1u);
+
+    cache().evict(a_->root());
+    cache().evict(b_->root());
+    EXPECT_EQ(cache().size(), 1u) << "no root owns it";
+    EXPECT_FALSE(cache().get(*a_, "", "data:image/png;base64,bm90IGEgcGljdHVyZQ=="));
+    EXPECT_FALSE(cache().get(*a_, "", "data:image/png;base64,*"));
 }
 
 TEST_F(ImageCacheTest, EvictForgetsOneRoot) {

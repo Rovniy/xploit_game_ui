@@ -628,6 +628,16 @@ TEST_F(StyleEngineTest, FontFacesLoadTheFirstFileThatCanBeRead) {
     EXPECT_EQ(files_.reads.back(), "b.ttf") << "but a reload picks up a changed file";
 }
 
+TEST_F(StyleEngineTest, FontsAndSheetsCanBeDataUrls) {
+    files_.files["b.ttf"] = "not really a font";
+    loadPage("<link rel=\"stylesheet\" href=\"data:text/css,%23d%7Bcolor:%23010203%7D\">"
+             "<style>@font-face { font-family: A; src: url(data:font/woff2;base64,AAAA), url(b.ttf) }"
+             "@font-face { font-family: B; src: url(data:font/ttf;base64,AAAA), url(c.ttf) }</style><div id=\"d\">x</div>");
+    EXPECT_EQ(styleOf("d")->color, Color::rgba(1, 2, 3));
+    EXPECT_EQ(files_.reads, (std::vector<std::string>{"b.ttf"}))
+        << "WOFF2 is passed over, and a font in a data: URL is read from the URL";
+}
+
 TEST_F(StyleEngineTest, WarningsSayWhereTheProblemIs) {
     files_.files["menu.css"] = "#d {\n  widht: 1px;\n}";
     loadPage("<link rel=\"stylesheet\" href=\"menu.css\"><style>#d { colr: red }</style><div id=\"d\">x</div>");

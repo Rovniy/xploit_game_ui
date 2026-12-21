@@ -28,6 +28,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - `URL` and `URLSearchParams`, as the URL standard has them, and `document.currentScript`,
   `document.baseURI`, `document.documentURI` and `Node.baseURI`. A picture that Vite imports, in a
   template (`<img src="./img/a.png">`) or in a script, now loads in an `iife` build.
+- `data:` URLs in `<img src>`, in `url()` of CSS, in `@font-face`, in `<link href>` and in
+  `<script src>`. A Vite build no longer needs `assetsInlineLimit: 0`.
 
 ### Changed
 
@@ -36,6 +38,12 @@ minor release may contain a breaking change; those are called out explicitly.
   `a.href` and `link.href` read as absolute URLs, as in a browser; `getAttribute` gives what the
   page wrote. A path from the root (`/img/a.png`) and a `file:///` URL of the root load a file of
   the UI root, where they were refused. Nothing outside the root is read, as before.
+
+### Fixed
+
+- A `url()` in a style sheet from a file is relative to that sheet, as in a browser, and no longer
+  to the page: a sheet in another folder than its page found none of its pictures and fonts.
+  `getComputedStyle` gives such a URL as the `file:///` URL it points to.
 
 ## [0.15.0] — 2026-12-21
 

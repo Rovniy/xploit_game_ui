@@ -609,6 +609,32 @@ TEST(CssParser, FontFaceRules) {
     EXPECT_FALSE(sheet.warnings.empty()) << "a face without a family is reported";
 }
 
+TEST(CssParser, RewriteUrlsReachesEveryUrl) {
+    StyleSheet sheet = parseStyleSheet("a, b { background: url(x.png) no-repeat; --icon: URL( 'y.png' ) center }"
+                                       "@keyframes k { to { background-image: url(z.png) } }"
+                                       "@font-face { font-family: F; src: url(f.ttf) }"
+                                       "c { color: red }");
+    ASSERT_EQ(sheet.rules.size(), 3u);
+    const std::shared_ptr<const DeclarationBlock> plain = sheet.rules[2].declarations;
+    std::vector<std::string> seen;
+    rewriteUrls(sheet, [&](std::string_view url) {
+        seen.emplace_back(url);
+        return "/" + std::string(url);
+    });
+    EXPECT_EQ(seen, (std::vector<std::string>{"x.png", "y.png", "z.png", "f.ttf"})) << "once for a rule of two selectors";
+    const std::string rule = serializeDeclarations(*sheet.rules[0].declarations);
+    EXPECT_NE(rule.find("url(\"/x.png\")"), std::string::npos) << rule;
+    EXPECT_NE(rule.find("--icon: url(\"/y.png\") center;"), std::string::npos) << rule;
+    EXPECT_EQ(sheet.rules[1].declarations, sheet.rules[0].declarations) << "still shared";
+    EXPECT_EQ(sheet.rules[2].declarations, plain) << "a rule without a url() is not copied";
+    ASSERT_EQ(sheet.keyframes.size(), 1u);
+    ASSERT_FALSE(sheet.keyframes[0].steps.empty());
+    EXPECT_NE(serializeDeclarations(*sheet.keyframes[0].steps.back().declarations).find("url(\"/z.png\")"),
+              std::string::npos);
+    ASSERT_EQ(sheet.fontFaces.size(), 1u);
+    EXPECT_EQ(sheet.fontFaces[0].sources, (std::vector<std::string>{"/f.ttf"}));
+}
+
 TEST(CssValue, ResolvesRelativeUnits) {
     LengthContext context;
     context.fontSize = 20.0f;

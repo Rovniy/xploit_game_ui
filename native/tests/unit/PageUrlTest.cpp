@@ -8,6 +8,8 @@
 
 #include <xploit_game_ui/xgu.h>
 
+#include "TestImages.h"
+
 #include <include/core/SkBitmap.h>
 #include <include/core/SkStream.h>
 #include <include/encode/SkPngEncoder.h>
@@ -110,6 +112,38 @@ protected:
         return "(nothing; the log was:\n" + all + ")";
     }
 
+    static bool saw(const std::string& text) {
+        std::lock_guard lock(g_logMutex);
+        for (const std::string& line : g_logs) {
+            if (line.find(text) != std::string::npos) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The last frame, kept to read pixels from.
+    void grabFrame() {
+        const void* data = nullptr;
+        uint32_t size = 0;
+        ASSERT_TRUE(xgu_view_acquire_pixels(view_, &data, &size, &frameWidth_, &frameHeight_, nullptr));
+        frame_.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
+        xgu_view_release_pixels(view_);
+    }
+
+    // 0xRRGGBBAA of a pixel of that frame, counted from the top left.
+    uint32_t pixelAt(uint32_t x, uint32_t y) const {
+        const size_t offset = (static_cast<size_t>(frameHeight_ - 1 - y) * frameWidth_ + x) * 4;
+        if (offset + 4 > frame_.size()) {
+            return 0xDEADBEEF;
+        }
+        return (uint32_t{frame_[offset]} << 24) | (uint32_t{frame_[offset + 1]} << 16) |
+               (uint32_t{frame_[offset + 2]} << 8) | uint32_t{frame_[offset + 3]};
+    }
+
+    std::vector<uint8_t> frame_;
+    uint32_t frameWidth_ = 0;
+    uint32_t frameHeight_ = 0;
     std::filesystem::path root_;
     xgu_view_id view_ = XGU_INVALID_VIEW;
     double clock_ = 0.0;
@@ -238,4 +272,52 @@ setTimeout(() => console.log('VITE ' + picture + ' ' + ['v', 'r', 'f'].map((id) 
 )");
     open("UI/Menu/index.html");
     EXPECT_EQ(logged("VITE "), "file:///UI/Menu/assets/a.png 8 8 8");
+}
+
+// Vite puts files under 4 KiB into the build as data: URLs, unless told not to.
+TEST_F(PageUrlTest, PicturesScriptsAndSheetsCanBeDataUrls) {
+    const std::string picture = xgu::test::pngDataUrl(SK_ColorRED, 6, 4);
+    write("UI/Menu/index.html", "<style>body { margin: 0 } #b { width: 10px; height: 10px; background-image: url(" +
+                                    picture + ") } img { display: block }</style>"
+                                    "<link rel=\"stylesheet\" href=\"data:text/css;base64,I2IgeyBtYXJnaW4tbGVmdDogMnB4IH0=\">"
+                                    "<div id=\"b\"></div><img id=\"i\" src=\"" + picture + "\">"
+                                    "<script src=\"data:text/javascript,console.log('SCRIPT%20'%2Bdocument.currentScript.src.slice(0,%205))\"></script>"
+                                    "<script>setTimeout(() => { const i = document.getElementById('i');"
+                                    " console.log('IMG ' + i.naturalWidth + ' ' + i.naturalHeight + ' ' + (i.src === i.getAttribute('src'))) }, 0)</script>");
+    open("UI/Menu/index.html");
+    EXPECT_EQ(logged("SCRIPT "), "data:");
+    EXPECT_EQ(logged("IMG "), "6 4 true");
+    grabFrame();
+    EXPECT_EQ(pixelAt(0, 5), 0u) << "the sheet in a data: URL moved #b by 2px";
+    EXPECT_EQ(pixelAt(5, 5), 0xFF0000FFu) << "a background from a data: URL";
+    EXPECT_EQ(pixelAt(3, 12), 0xFF0000FFu) << "an <img> from a data: URL";
+}
+
+// A browser reads a url() in a style sheet relative to the sheet, and Vite
+// writes them so. One in a <style> of the page is relative to the page.
+TEST_F(PageUrlTest, UrlsInASheetAreRelativeToTheSheet) {
+    writeImage("UI/Menu/img/a.png");
+    write("UI/Menu/fonts/f.ttf", "not a font, but there");
+    write("UI/Menu/css/menu.css", "#a { background-image: url(../img/a.png) }\n"
+                                  ":root { --picture: url('../img/a.png') }\n"
+                                  "#b { background-image: var(--picture) }\n"
+                                  "#c { background-image: url(../../../../a.png) }\n"
+                                  "@font-face { font-family: F; src: url(../fonts/f.ttf) }\n");
+    write("UI/Menu/index.html", R"(<link rel="stylesheet" href="css/menu.css">
+<style>body { margin: 0 } div { width: 8px; height: 8px } #d { background-image: url(img/a.png) }</style>
+<div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div>
+<script>setTimeout(() => {
+  const image = (id) => getComputedStyle(document.getElementById(id)).backgroundImage;
+  console.log('SHEET ' + [image('a'), image('b'), image('d')].join(' '));
+}, 0)</script>)");
+    open("UI/Menu/index.html");
+    EXPECT_EQ(logged("SHEET "),
+              R"(url("file:///UI/Menu/img/a.png") url("file:///UI/Menu/img/a.png") url("img/a.png"))");
+    EXPECT_EQ(logged("image: \"file:///UI/Menu/css/../../../../a.png\""), " was rejected (outside the UI root)");
+    EXPECT_FALSE(saw("none of its files")) << "the font is found next to the sheet";
+    grabFrame();
+    EXPECT_EQ(pixelAt(4, 4), 0xFF0000FFu);
+    EXPECT_EQ(pixelAt(4, 12), 0xFF0000FFu) << "a url() in a custom property is relative to its sheet too";
+    EXPECT_EQ(pixelAt(4, 20), 0u);
+    EXPECT_EQ(pixelAt(4, 28), 0xFF0000FFu);
 }

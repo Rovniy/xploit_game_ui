@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <optional>
+#include <unordered_map>
 
 namespace xgu::css {
 namespace {
@@ -2327,9 +2328,17 @@ void parseKeyframes(std::string name, std::string_view body, StyleSheet& sheet, 
 // The font loader reads TrueType and OpenType. Sheets made for the web list the
 // compressed formats first, so those have to be stepped over, not failed on.
 bool isLoadableFont(const Group& source) {
-    const std::string url = lowered(source.front().text);
+    const std::string url = lowered(trim(source.front().text));
     if (url.ends_with(".woff") || url.ends_with(".woff2") || url.ends_with(".eot") || url.ends_with(".svg")) {
         return false;
+    }
+    if (url.starts_with("data:")) {
+        // font/woff2, application/font-woff, application/vnd.ms-fontobject, image/svg+xml
+        const std::string type = url.substr(5, url.find_first_of(";,") - 5);
+        if (type.find("woff") != std::string::npos || type.find("fontobject") != std::string::npos ||
+            type.find("svg") != std::string::npos) {
+            return false;
+        }
     }
     for (const CssValue& component : source) {
         if (component.type == ValueType::Function && component.keyword.view() == "format" &&
@@ -2617,6 +2626,110 @@ std::string serializeDeclarations(const DeclarationBlock& block) {
         out += declaration.important ? " !important;" : ";";
     }
     return out;
+}
+
+namespace {
+
+bool hasUrl(const CssValue& value) {
+    if (value.type == ValueType::Url) {
+        return true;
+    }
+    if (value.type == ValueType::Raw && lowered(value.text).find("url(") != std::string::npos) {
+        return true;
+    }
+    return std::any_of(value.items.begin(), value.items.end(), [](const CssValue& item) { return hasUrl(item); });
+}
+
+std::string quotedUrl(std::string_view url) {
+    std::string out = "url(\"";
+    for (const char c : url) {
+        if (c == '"' || c == '\\') {
+            out.push_back('\\');
+            out.push_back(c);
+        } else if (c == '\n') {
+            out += "\\a ";
+        } else {
+            out.push_back(c);
+        }
+    }
+    out += "\")";
+    return out;
+}
+
+// The text of a value that waits for var(): its url() tokens are rewritten and
+// the rest stays as it was written.
+std::string rewriteUrlsInText(const std::string& text, const UrlRewriter& rewrite) {
+    Tokenizer tokenizer(text);
+    std::string out;
+    size_t copied = 0;
+    for (;;) {
+        const size_t start = tokenizer.offset();
+        const Token token = tokenizer.next();
+        if (token.is(TokenType::EndOfFile) || tokenizer.offset() <= start) {
+            break;
+        }
+        if (token.is(TokenType::Url)) {
+            out.append(text, copied, start - copied);
+            out += quotedUrl(rewrite(token.value));
+            copied = tokenizer.offset();
+        }
+    }
+    if (copied == 0) {
+        return text;
+    }
+    out.append(text, copied, std::string::npos);
+    return out;
+}
+
+void rewriteUrlsIn(CssValue& value, const UrlRewriter& rewrite) {
+    if (value.type == ValueType::Url) {
+        value.text = rewrite(value.text);
+    } else if (value.type == ValueType::Raw) {
+        value.text = rewriteUrlsInText(value.text, rewrite);
+    }
+    for (CssValue& item : value.items) {
+        rewriteUrlsIn(item, rewrite);
+    }
+}
+
+} // namespace
+
+void rewriteUrls(StyleSheet& sheet, const UrlRewriter& rewrite) {
+    // The selectors of one rule share their declarations, and so they share
+    // the rewritten ones too. A block without a url() stays as it is.
+    std::unordered_map<const DeclarationBlock*, std::shared_ptr<const DeclarationBlock>> rewritten;
+    const auto rewriteBlock = [&](std::shared_ptr<const DeclarationBlock>& block) {
+        if (!block) {
+            return;
+        }
+        if (const auto it = rewritten.find(block.get()); it != rewritten.end()) {
+            block = it->second;
+            return;
+        }
+        const DeclarationBlock* original = block.get();
+        if (std::any_of(original->begin(), original->end(),
+                        [](const Declaration& declaration) { return hasUrl(declaration.value); })) {
+            auto copy = std::make_shared<DeclarationBlock>(*original);
+            for (Declaration& declaration : *copy) {
+                rewriteUrlsIn(declaration.value, rewrite);
+            }
+            block = std::move(copy);
+        }
+        rewritten.emplace(original, block);
+    };
+    for (StyleRule& rule : sheet.rules) {
+        rewriteBlock(rule.declarations);
+    }
+    for (KeyframesRule& keyframes : sheet.keyframes) {
+        for (KeyframeStep& step : keyframes.steps) {
+            rewriteBlock(step.declarations);
+        }
+    }
+    for (FontFaceRule& face : sheet.fontFaces) {
+        for (std::string& source : face.sources) {
+            source = rewrite(source);
+        }
+    }
 }
 
 } // namespace xgu::css

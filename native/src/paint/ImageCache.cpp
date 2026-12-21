@@ -1,6 +1,7 @@
 #include "paint/ImageCache.h"
 
 #include "core/AssetLoader.h"
+#include "core/DataUrl.h"
 #include "core/HostTexture.h"
 #include "core/Log.h"
 #include "dom/Document.h"
@@ -16,6 +17,24 @@ namespace {
 
 // No root contains a line break, so no two pairs share a key.
 std::string keyFor(const std::string& root, const std::string& path) { return root + '\n' + path; }
+
+// PNG, JPEG or WebP bytes as an image with mipmaps; null, with an error in the
+// log that names `what`, when they are not one.
+sk_sp<SkImage> decodeImage(const std::string& bytes, const std::string& what) {
+    sk_sp<SkData> data = SkData::MakeWithCopy(bytes.data(), bytes.size());
+    std::unique_ptr<SkCodec> codec = SkCodec::MakeFromData(std::move(data));
+    if (!codec) {
+        XGU_LOG_ERROR("image: \"%s\" is not a supported format (PNG, JPEG and WebP are)", what.c_str());
+        return nullptr;
+    }
+    auto [decoded, result] = codec->getImage();
+    if (result != SkCodec::kSuccess || !decoded) {
+        XGU_LOG_ERROR("image: cannot decode \"%s\" (codec result %d)", what.c_str(), static_cast<int>(result));
+        return nullptr;
+    }
+    sk_sp<SkImage> withMipmaps = decoded->withDefaultMipmaps();
+    return withMipmaps ? std::move(withMipmaps) : std::move(decoded);
+}
 
 size_t decodedBytes(const SkImage& image) {
     const size_t base = image.imageInfo().computeMinByteSize();
@@ -33,6 +52,9 @@ sk_sp<SkImage> ImageCache::get(const IAssetLoader& loader, std::string_view base
                                std::string_view reference) {
     if (reference.empty()) {
         return nullptr;
+    }
+    if (isDataUrl(reference)) {
+        return getData(reference);
     }
     const std::optional<std::string> resolved = loader.resolve(baseRelative, reference);
     if (!resolved) {
@@ -55,24 +77,43 @@ sk_sp<SkImage> ImageCache::getResolved(const IAssetLoader& loader, const std::st
 
     sk_sp<SkImage> image;
     if (const std::optional<std::string> bytes = loader.read(resolvedPath)) {
-        sk_sp<SkData> data = SkData::MakeWithCopy(bytes->data(), bytes->size());
-        std::unique_ptr<SkCodec> codec = SkCodec::MakeFromData(std::move(data));
-        if (!codec) {
-            XGU_LOG_ERROR("image: \"%s\" is not a supported format (PNG, JPEG and WebP are)", resolvedPath.c_str());
-        } else {
-            auto [decoded, result] = codec->getImage();
-            if (result != SkCodec::kSuccess || !decoded) {
-                XGU_LOG_ERROR("image: cannot decode \"%s\" (codec result %d)", resolvedPath.c_str(),
-                              static_cast<int>(result));
-            } else {
-                sk_sp<SkImage> withMipmaps = decoded->withDefaultMipmaps();
-                image = withMipmaps ? std::move(withMipmaps) : std::move(decoded);
-            }
-        }
+        image = decodeImage(*bytes, resolvedPath);
     } else {
         XGU_LOG_ERROR("image: cannot read \"%s\"", resolvedPath.c_str());
     }
+    return remember(key, std::move(image));
+}
 
+sk_sp<SkImage> ImageCache::getData(std::string_view url) {
+    // The URL is its own key: it is the picture. It loses its tabs and line
+    // breaks, as URLs do, so no key of a data: URL has the line break that
+    // every key of a file has, and none is forgotten with a root.
+    std::string withoutBreaks;
+    if (url.find_first_of("\t\n\r") != std::string_view::npos) {
+        for (const char c : url) {
+            if (c != '\t' && c != '\n' && c != '\r') {
+                withoutBreaks.push_back(c);
+            }
+        }
+        url = withoutBreaks;
+    }
+    {
+        std::lock_guard lock(mutex_);
+        if (const auto it = index_.find(url); it != index_.end()) {
+            entries_.splice(entries_.begin(), entries_, it->second);
+            return it->second->image;
+        }
+    }
+    sk_sp<SkImage> image;
+    if (const std::optional<DataUrl> data = parseDataUrl(url)) {
+        image = decodeImage(data->bytes, describeDataUrl(url));
+    } else {
+        XGU_LOG_ERROR("image: \"%s\" is not a valid data: URL", describeDataUrl(url).c_str());
+    }
+    return remember(std::string(url), std::move(image));
+}
+
+sk_sp<SkImage> ImageCache::remember(const std::string& key, sk_sp<SkImage> image) {
     std::lock_guard lock(mutex_);
     if (const auto it = index_.find(key); it != index_.end()) {
         erase(it->second);
@@ -147,6 +188,9 @@ ImageSource findImage(const dom::Document& document, const std::string& referenc
             document.hostTextures() ? document.hostTextures()->find(*name) : nullptr;
         sk_sp<SkImage> placeholder = texture ? texture->placeholder() : nullptr;
         return {std::move(placeholder), std::move(texture)};
+    }
+    if (isDataUrl(reference)) {
+        return {ImageCache::instance().getData(reference), nullptr};
     }
     const IAssetLoader* loader = document.assetLoader();
     return {loader ? ImageCache::instance().get(*loader, document.url(), reference) : nullptr, nullptr};

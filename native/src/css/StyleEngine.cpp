@@ -1,6 +1,7 @@
 #include "css/StyleEngine.h"
 
 #include "core/AssetLoader.h"
+#include "core/DataUrl.h"
 #include "core/Log.h"
 #include "dom/Element.h"
 #include "text/FontManager.h"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -964,6 +966,47 @@ private:
     int cycleStart_ = kNoCycle;
 };
 
+
+// A url() in a style sheet from a file is relative to that file, as in a
+// browser, and not to the page: it becomes the file: URL of the place it names,
+// which the computed value shows too. One that is no path (data:, unity:, #id,
+// another scheme) stays as it is, and so does one from the root.
+std::string urlOfSheet(const IAssetLoader& loader, const std::string& sheetPath, std::string_view url) {
+    size_t begin = 0;
+    size_t end = url.size();
+    while (begin < end && (url[begin] == ' ' || url[begin] == '\t' || url[begin] == '\n')) {
+        ++begin;
+    }
+    while (end > begin && (url[end - 1] == ' ' || url[end - 1] == '\t' || url[end - 1] == '\n')) {
+        --end;
+    }
+    const std::string_view reference = url.substr(begin, end - begin);
+    const auto isSchemeChar = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' ||
+               c == '.';
+    };
+    size_t schemeEnd = 0;
+    while (schemeEnd < reference.size() && isSchemeChar(reference[schemeEnd])) {
+        ++schemeEnd;
+    }
+    const bool scheme = schemeEnd > 0 && schemeEnd < reference.size() && reference[schemeEnd] == ':' &&
+                        ((reference[0] >= 'a' && reference[0] <= 'z') || (reference[0] >= 'A' && reference[0] <= 'Z'));
+    if (reference.empty() || reference.front() == '#' || reference.front() == '/' || reference.front() == '\\' ||
+        scheme) {
+        return std::string(url);
+    }
+    const size_t suffixAt = reference.find_first_of("?#");
+    const std::string_view suffix = suffixAt == std::string_view::npos ? std::string_view() : reference.substr(suffixAt);
+    if (const std::optional<std::string> path = loader.resolve(sheetPath, reference)) {
+        return FileAssetLoader::toFileUrl(*path) + std::string(suffix);
+    }
+    // Out of the UI root: written from the root it is refused as such, with
+    // the place it went to in the message.
+    const size_t slash = sheetPath.rfind('/');
+    const std::string directory = slash == std::string::npos ? std::string() : sheetPath.substr(0, slash + 1);
+    return FileAssetLoader::toFileUrl(directory) + std::string(reference);
+}
+
 } // namespace
 
 std::string_view userAgentStyleSheet() { return kUserAgentCss; }
@@ -1284,11 +1327,25 @@ void StyleEngine::collectDocumentSheets() {
         warnings_.insert(warnings_.end(), known.begin(), known.end());
         return true;
     };
-    const auto add = [&](std::string_view css, std::string_view source) {
+    // `file` is the path of a sheet from a file, whose URLs are relative to it.
+    const auto add = [&](std::string_view css, std::string_view source, const std::string* file) {
         documentSheets_.push_back(parseSheet(css, Origin::Author, source));
+        if (const IAssetLoader* loader = document_.assetLoader(); file && loader) {
+            rewriteUrls(documentSheets_.back(),
+                        [&](std::string_view url) { return urlOfSheet(*loader, *file, url); });
+        }
         loadFontFaces(documentSheets_.back());
     };
     const auto load = [&](const std::string& href) {
+        if (isDataUrl(href)) {
+            std::optional<DataUrl> data = parseDataUrl(href);
+            if (!data) {
+                XGU_LOG_ERROR("css: <link href=\"%s\"> is not a valid data: URL", describeDataUrl(href).c_str());
+                return false;
+            }
+            add(data->bytes, "data:", nullptr);
+            return true;
+        }
         const IAssetLoader* loader = document_.assetLoader();
         if (!loader) {
             XGU_LOG_ERROR("css: <link href=\"%s\"> needs a UI root", href.c_str());
@@ -1304,7 +1361,7 @@ void StyleEngine::collectDocumentSheets() {
             XGU_LOG_ERROR("css: cannot read stylesheet \"%s\"", resolved->c_str());
             return false;
         }
-        add(*contents, *resolved);
+        add(*contents, *resolved, &*resolved);
         return true;
     };
     int styleCount = 0;
@@ -1323,7 +1380,7 @@ void StyleEngine::collectDocumentSheets() {
             std::string text = element.textContent();
             key = "<style>" + text;
             if (!keep(key)) {
-                add(text, styleCount == 1 ? "<style>" : "<style #" + std::to_string(styleCount) + ">");
+                add(text, styleCount == 1 ? "<style>" : "<style #" + std::to_string(styleCount) + ">", nullptr);
             }
         } else if (element.knownTag() == html::HtmlTag::Link &&
                    Atom(element.getAttributeOrEmpty(relAttribute)).equalsIgnoringCase("stylesheet")) {
@@ -1352,7 +1409,15 @@ void StyleEngine::loadFontFaces(const StyleSheet& sheet) {
     for (const FontFaceRule& face : sheet.fontFaces) {
         bool loaded = false;
         for (const std::string& source : face.sources) {
-            const std::optional<std::string> path = loader ? loader->resolve(document_.url(), source) : std::nullopt;
+            const bool data = isDataUrl(source);
+            std::optional<std::string> path;
+            if (data) {
+                // A data: URL may be long: its hash and length stand for it.
+                path = "data:" + std::to_string(std::hash<std::string_view>{}(source)) + ':' +
+                       std::to_string(source.size());
+            } else if (loader) {
+                path = loader->resolve(document_.url(), source);
+            }
             if (!path) {
                 continue;
             }
@@ -1362,7 +1427,12 @@ void StyleEngine::loadFontFaces(const StyleSheet& sheet) {
                 loaded = true;
                 break;
             }
-            std::optional<std::string> bytes = loader->read(*path);
+            std::optional<std::string> bytes;
+            if (!data) {
+                bytes = loader->read(*path);
+            } else if (std::optional<DataUrl> url = parseDataUrl(source)) {
+                bytes = std::move(url->bytes);
+            }
             if (!bytes) {
                 continue;
             }

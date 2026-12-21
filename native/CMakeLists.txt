@@ -101,6 +101,7 @@ add_library(xgu_core STATIC
     src/bridge/StateStore.cpp
     src/core/Atom.cpp
     src/core/AssetLoader.cpp
+    src/core/DataUrl.cpp
     src/core/HostTexture.cpp
     src/core/Log.cpp
     src/core/ViewRegistry.cpp
@@ -318,6 +319,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/UnityMockTest.cpp
         tests/unit/StateTest.cpp
         tests/unit/PageUrlTest.cpp
+        tests/unit/DataUrlTest.cpp
         tests/unit/GcTest.cpp
         tests/unit/StressTest.cpp)
     target_compile_definitions(xgu_tests PRIVATE
