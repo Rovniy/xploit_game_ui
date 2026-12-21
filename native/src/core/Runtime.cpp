@@ -279,6 +279,18 @@ bool Runtime::sendEvent(ViewId id, std::string name, std::string json) {
     return true;
 }
 
+bool Runtime::setState(ViewId id, std::string_view key, std::optional<std::string> json) {
+    View* view = views_.resolve(id);
+    if (!view) {
+        return false;
+    }
+    // Script reads the store itself, so a Send that follows sees the new value at
+    // once. The watchers hear of it in the view's next frame, once, however often
+    // the host changed it in between.
+    view->hostState().set(key, std::move(json));
+    return true;
+}
+
 bool Runtime::reply(ViewId id, uint64_t callId, bool ok, std::string json) {
     View* view = views_.resolve(id);
     if (!view) {

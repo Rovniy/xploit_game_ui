@@ -2,6 +2,7 @@
 
 #include <xploit_game_ui/xgu.h>
 
+#include "bridge/QueueBridge.h"
 #include "core/Log.h"
 #include "core/Runtime.h"
 #include "devtools/DevToolsHub.h"
@@ -11,6 +12,7 @@
 #include <cstddef>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -404,6 +406,21 @@ XGU_API xgu_status xgu_view_reply(xgu_view_id view, uint64_t id, bool ok, const 
     }
     return Runtime::instance().reply(static_cast<ViewId>(view), id, ok, json ? json : "") ? XGU_OK
                                                                                          : XGU_ERR_INVALID_VIEW;
+}
+
+XGU_API xgu_status xgu_view_set_state(xgu_view_id view, const char* key, const char* json) {
+    if (!Runtime::instance().initialized()) {
+        return XGU_ERR_NOT_INITIALIZED;
+    }
+    if (!key || key[0] == 0 || (json && std::strlen(json) > xgu::bridge::QueueBridge::kMaxPayloadBytes)) {
+        return XGU_ERR_INVALID_ARGUMENT;
+    }
+    std::optional<std::string> value;
+    if (json) {
+        value = std::string(json);
+    }
+    return Runtime::instance().setState(static_cast<ViewId>(view), key, std::move(value)) ? XGU_OK
+                                                                                        : XGU_ERR_INVALID_VIEW;
 }
 
 XGU_API uint64_t xgu_view_bridge_dropped(xgu_view_id view) {

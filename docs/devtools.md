@@ -172,7 +172,8 @@ get it in Development Builds and only when asked.
 ```
 
 It prints the DevTools address and runs until Ctrl+C. There is no game on the
-other side, so `Unity.call` rejects and `Unity.on` never fires, but everything
+other side, so `Unity.call` rejects, `Unity.on` never fires and `Unity.state` is
+empty, but everything
 else about the page can be debugged there.
 
 ## For the curious

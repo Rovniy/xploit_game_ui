@@ -9,6 +9,19 @@
 // TypeScript's own lib.dom. What the engine leaves out of the DOM is listed in
 // docs/css-support.md.
 
+/**
+ * The values the game gives the page with `SetState`, by key. Empty here: declare
+ * the keys a page uses, and `Unity.state` and `Unity.watch` know their types.
+ *
+ *   interface XploitUnityState { gold: number; player: { name: string; level: number } }
+ *
+ * In a module (a file with `import` or `export`), put it in `declare global { }`.
+ */
+interface XploitUnityState {}
+
+/** A key that `XploitUnityState` does not declare, so that a declared one gets its own type. */
+type OtherStateKey<K extends string> = K extends keyof XploitUnityState ? never : K;
+
 /** The bridge to the game, which xploit_game_ui puts into every page as `Unity`. */
 interface XploitUnity {
     /**
@@ -32,6 +45,24 @@ interface XploitUnity {
      * arguments cannot be written as JSON.
      */
     call<T = unknown>(name: string, ...args: unknown[]): Promise<T>;
+
+    /**
+     * What the game set with `view.SetState(key, value)` or
+     * `HtmlViewManager.SetState(key, value)`; a key it has not set is missing.
+     * It is there from the first script of the page on. A value is frozen, and
+     * stays the same object until the game sets the key again. Writing to the
+     * state throws a `TypeError`.
+     */
+    readonly state: Readonly<Partial<XploitUnityState>> & { readonly [key: string]: unknown };
+
+    /**
+     * Runs `handler` with `Unity.state[key]` now, and then in the next frame
+     * after each change: once however often the game changed it in between, and
+     * before the animation frames of that frame. The value is `undefined` while
+     * the key is not set. Returns the function that stops the watching.
+     */
+    watch<K extends keyof XploitUnityState>(key: K, handler: (value: XploitUnityState[K] | undefined) => void): () => void;
+    watch<T = unknown, K extends string = string>(key: OtherStateKey<K>, handler: (value: T | undefined) => void): () => void;
 }
 
 declare var Unity: XploitUnity;

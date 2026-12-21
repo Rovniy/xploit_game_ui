@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bridge/StateStore.h"
 #include "core/interfaces/IBridge.h"
 
 #include <v8.h>
@@ -19,12 +20,14 @@ class V8Runtime;
 //   Unity.on(name, handler)     receives view.Send(name, ...args)
 //   Unity.off(name, handler?)   removes one handler, or all of them for a name
 //   Unity.call(name, ...args)   returns a Promise the host settles
+//   Unity.state[key]            the host's state, read-only
+//   Unity.watch(key, handler)   runs handler with the value now and after each change
 //
 // Arguments cross as a JSON array produced by v8::JSON, so the engine never has
 // to understand them and the host can use its own reader.
 class UnityBindings {
 public:
-    UnityBindings(V8Runtime& runtime, v8::Isolate* isolate, IBridge& bridge);
+    UnityBindings(V8Runtime& runtime, v8::Isolate* isolate, IBridge& bridge, bridge::StateStore& state);
     ~UnityBindings();
 
     // Installs `Unity` on the context's global object.
@@ -35,6 +38,8 @@ public:
 
     // Runs one message the host queued.
     void deliver(const BridgeMessage& message);
+    // Runs the watch handlers of the keys that changed since the last time.
+    void deliverState();
 
     IBridge& bridge() const { return bridge_; }
 
@@ -43,6 +48,18 @@ private:
     static void onCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void offCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void callCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void watchCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void unwatchCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static v8::Intercepted stateGetter(v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::Value>& info);
+    static v8::Intercepted stateSetter(v8::Local<v8::Name> name, v8::Local<v8::Value> value,
+                                       const v8::PropertyCallbackInfo<void>& info);
+    static v8::Intercepted stateQuery(v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::Integer>& info);
+    static v8::Intercepted stateDeleter(v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::Boolean>& info);
+    static void stateEnumerator(const v8::PropertyCallbackInfo<v8::Array>& info);
+
+    // The value of a state key, parsed once for each version; undefined when the
+    // host has not set it.
+    v8::Local<v8::Value> stateValue(v8::Local<v8::Context> context, const std::string& key);
 
     // Serialises the call arguments from `first` onwards into a JSON array.
     // Returns false and leaves an exception pending when a value cannot be
@@ -58,6 +75,22 @@ private:
     V8Runtime& runtime_;
     v8::Isolate* isolate_;
     IBridge& bridge_;
+    bridge::StateStore& state_;
+
+    struct Watcher {
+        uint64_t id = 0;
+        uint64_t seen = 0; // the version of the key it was last given
+        v8::Global<v8::Function> handler;
+    };
+    struct Parsed {
+        uint64_t version = 0;
+        v8::Global<v8::Value> value;
+    };
+    // key -> handlers, in registration order.
+    std::unordered_map<std::string, std::vector<Watcher>> watchers_;
+    std::unordered_map<std::string, Parsed> parsed_;
+    uint64_t nextWatcher_ = 1;
+    uint64_t deliveredVersion_ = 0; // of the state, as far as the watchers were told
 
     // name -> handlers, in registration order.
     std::unordered_map<std::string, std::vector<v8::Global<v8::Function>>> listeners_;

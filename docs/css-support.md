@@ -123,7 +123,7 @@ their names with `-webkit-`.
 | Chrome DevTools: Console, Sources (breakpoints), Profiler, Memory | done (`WebDevTools`, `chrome://inspect`); no Elements or Styles panel |
 | `element.focus()` (with `preventScroll`), `element.blur()`, `element.click()`, `document.activeElement` | done; a dispatched `click` event switches a checkbox and follows a label like a real one |
 | `input`/`textarea`: `value`, `defaultValue`, `checked`, `selectionStart`, `selectionEnd`, `setSelectionRange`, `select()` | done |
-| `Unity.emit`, `Unity.on`, `Unity.off`, `Unity.call` (returns a Promise) | done |
+| `Unity.emit`, `Unity.on`, `Unity.off`, `Unity.call` (returns a Promise), `Unity.state`, `Unity.watch` | done; the values of `Unity.state` are frozen |
 | `ResizeObserver` (`observe` with the `box` option, `unobserve`, `disconnect`) and `ResizeObserverEntry` (`target`, `contentRect`, `contentBoxSize`, `borderBoxSize`, `devicePixelContentBoxSize`) | done; the sizes are compared after layout and before paint, and what a callback changes is laid out again and painted in the same frame |
 | `MutationObserver`, `IntersectionObserver`, custom elements | later |
 | `fetch`, `XMLHttpRequest`, `WebSocket`, `history`, `location`, ES modules | not planned; the globals are `undefined`, and the first use logs a warning |

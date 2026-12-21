@@ -5,7 +5,7 @@ the web project, by hand or with *Window ▸ Xploit ▸ Copy Page Types and Brow
 
 | File | What it is |
 |---|---|
-| `xploit-game-ui.d.ts` | TypeScript types of the `Unity` object: `emit`, `on`, `off`, `call<T>` |
+| `xploit-game-ui.d.ts` | TypeScript types of the `Unity` object: `emit`, `on`, `off`, `call<T>`, `state`, `watch` |
 | `unity-mock.js` | a stand-in for `Unity` in a browser, with `UnityMock` to play the game from the console |
 | `unity-mock.d.ts` | the types of `UnityMock` |
 
@@ -16,6 +16,7 @@ to leave in the page. In a browser:
 UnityMock.send('health', 75);                      // as view.Send("health", 75)
 UnityMock.on('inventory', () => console.log('!'));  // as view.On("inventory", ...)
 UnityMock.handle('getAmmo', () => 30);              // as view.RegisterFunction("getAmmo", ...)
+UnityMock.setState('gold', 120);                    // as view.SetState("gold", 120)
 UnityMock.log = false;                              // stop logging what the page emits and calls
 ```
 

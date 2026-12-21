@@ -10,6 +10,7 @@
 //   UnityMock.send('health', 75);                      // view.Send("health", 75)
 //   UnityMock.on('inventory', () => console.log('!'));  // view.On("inventory", ...)
 //   UnityMock.handle('getAmmo', () => 30);              // view.RegisterFunction("getAmmo", ...)
+//   UnityMock.setState('gold', 120);                    // view.SetState("gold", 120)
 //
 // It behaves as the bridge does where a page could tell the difference: the values
 // travel as JSON, every message arrives later and not during the call that sent it,
@@ -24,6 +25,10 @@
     const pageHandlers = new Map(); // Unity.on
     const gameHandlers = new Map(); // UnityMock.on
     const functions = new Map(); // UnityMock.handle
+    const state = new Map(); // key -> {json, value, version}; a removed key keeps its version
+    const watchers = new Map(); // key -> [{handler, seen}]
+    const changed = new Set(); // keys whose watchers have not been told yet
+    let version = 0;
 
     // What crosses the bridge is JSON text. A cyclic structure throws here, as it does there.
     const cross = (values) => JSON.parse(JSON.stringify(values));
@@ -67,6 +72,75 @@
         }
     }
 
+    // Every reader gets the same value, so none may change it under the others.
+    function freeze(value) {
+        if (value && typeof value === 'object') {
+            for (const key of Object.keys(value)) {
+                freeze(value[key]);
+            }
+            Object.freeze(value);
+        }
+        return value;
+    }
+
+    const valueOf = (key) => {
+        const entry = state.get(key);
+        return entry && entry.present ? entry.value : undefined;
+    };
+    const versionOf = (key) => (state.has(key) ? state.get(key).version : 0);
+
+    function changeState(key, present, json) {
+        const old = state.get(key);
+        if (present ? old && old.present && old.json === json : !old || !old.present) {
+            return; // what was there already
+        }
+        state.set(key, { present, json, value: present ? freeze(JSON.parse(json)) : undefined, version: ++version });
+        if (changed.size === 0) {
+            later(tellWatchers); // the next frame of the engine
+        }
+        changed.add(key);
+    }
+
+    function tellWatchers() {
+        const keys = [...changed].sort((a, b) => versionOf(a) - versionOf(b));
+        changed.clear();
+        for (const key of keys) {
+            const current = versionOf(key);
+            const due = (watchers.get(key) || []).filter((watcher) => watcher.seen < current);
+            for (const watcher of due) {
+                if (!(watchers.get(key) || []).includes(watcher)) {
+                    continue; // stopped by a watcher before it
+                }
+                watcher.seen = current;
+                runWatcher(watcher.handler, valueOf(key));
+            }
+        }
+    }
+
+    function runWatcher(handler, value) {
+        try {
+            handler.call(global, value);
+        } catch (error) {
+            console.error(error);
+        }
+    }
+
+    const readOnly = (message) => () => {
+        throw new TypeError(message);
+    };
+    const stateObject = new Proxy(Object.create(null), {
+        get: (target, key) => (typeof key === 'string' ? valueOf(key) : undefined),
+        has: (target, key) => typeof key === 'string' && valueOf(key) !== undefined,
+        ownKeys: () => [...state.keys()].filter((key) => state.get(key).present).sort(),
+        getOwnPropertyDescriptor: (target, key) =>
+            typeof key === 'string' && valueOf(key) !== undefined
+                ? { value: valueOf(key), writable: false, enumerable: true, configurable: true }
+                : undefined,
+        set: readOnly('Unity.state is read-only: the game sets it with SetState'),
+        defineProperty: readOnly('Unity.state is read-only: the game sets it with SetState'),
+        deleteProperty: readOnly('Unity.state is read-only: the game removes a key with RemoveState'),
+    });
+
     function failure(name, message) {
         const error = new Error(message);
         error.name = name;
@@ -105,10 +179,24 @@
             return mock;
         },
 
+        setState(key, value) {
+            changeState(String(key), true, JSON.stringify(value === undefined ? null : value));
+            return mock;
+        },
+
+        removeState(key) {
+            changeState(String(key), false, undefined);
+            return mock;
+        },
+
         reset() {
             pageHandlers.clear();
             gameHandlers.clear();
             functions.clear();
+            watchers.clear();
+            for (const key of [...state.keys()]) {
+                changeState(key, false, undefined);
+            }
         },
     };
 
@@ -166,6 +254,25 @@
                 }
             }));
         },
+    };
+    Object.defineProperty(unity, 'state', { value: stateObject, enumerable: true });
+    unity.watch = function watch(key, handler) {
+        if (arguments.length < 2 || typeof handler !== 'function') {
+            throw new TypeError('Unity.watch needs a key and a function');
+        }
+        const name = String(key);
+        const watcher = { handler, seen: versionOf(name) };
+        if (!watchers.has(name)) {
+            watchers.set(name, []);
+        }
+        watchers.get(name).push(watcher);
+        runWatcher(handler, valueOf(name)); // the value there is now
+        return function stop() {
+            const list = watchers.get(name);
+            if (list && list.includes(watcher)) {
+                list.splice(list.indexOf(watcher), 1);
+            }
+        };
     };
     Object.defineProperty(unity, 'isMock', { value: true });
 

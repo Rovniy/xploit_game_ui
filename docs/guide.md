@@ -194,7 +194,12 @@ the game:
 UnityMock.send('health', 75);                      // as view.Send("health", 75)
 UnityMock.on('inventory', () => console.log('!'));  // as view.On("inventory", ...)
 UnityMock.handle('getAmmo', () => 30);              // as view.RegisterFunction("getAmmo", ...)
+UnityMock.setState('gold', 120);                    // as view.SetState("gold", 120)
 ```
+
+To have `Unity.state` and `Unity.watch` typed, declare the keys of the state:
+`interface XploitUnityState { gold: number }`, inside `declare global { }` in a
+module.
 
 The mock lets the values travel as JSON and the messages arrive later, as the
 bridge does, so what works with it works in the game.
@@ -210,46 +215,62 @@ game now and then.
 | the game tells the page | `Unity.on(name, (...args) => ...)` | `view.Send(name, ...args)` |
 | the page tells the game | `Unity.emit(name, ...args)` | `view.On(name, e => ...)` |
 | the page asks, the game answers | `await Unity.call(name, ...args)` | `view.RegisterFunction(name, args => value)`, or `RegisterFunctionAsync` for a `Task` |
+| the game keeps a value the page shows | `Unity.state[key]`, `Unity.watch(key, value => ...)` | `view.SetState(key, value)`, or `HtmlViewManager.SetState` for every view |
 
 Register the handlers once, in `Awake`. A view keeps them when it loads a
 document again.
 
-**Send the state with every load.** A view loads its document again after
-`Reload`, after it was disabled and enabled, and after the graphics device was
-lost, and the new page knows nothing. `JsReady` comes after the scripts of the
-page have run, so its `Unity.on` handlers are there. Keep the state in C# and send
-it from `JsReady`, and again when it changes:
+**Keep what the page shows in the state.** A message is for what happens: a hit,
+a finished quest. What the page shows all the time, the health, the gold, the
+contents of the bag, is state. A view loads its document again after `Reload`,
+after it was disabled and enabled, and after the graphics device was lost, and a
+message sent before that is gone. A value of the state stays in the view: the
+page reads it from its first script on, and nobody has to send it again.
 
 ```csharp
 public sealed class HudPresenter : MonoBehaviour
 {
     [SerializeField] HtmlView view;
-    int health = 100;
 
     void Awake()
     {
-        view.JsReady += v => v.Send("health", health);
         view.On("inventory", _ => OpenInventory());
         view.RegisterFunction("getAmmo", _ => ammo);
     }
 
-    public void SetHealth(int value)
+    void Update()
     {
-        health = value;
-        if (view.IsCreated)
-        {
-            view.Send("health", value);
-        }
+        view.SetState("health", player.Health);
     }
 }
 ```
 
-`Send` to a view that is not created drops the message, with a warning in the
-Console.
+```js
+Unity.watch('health', (health) => {
+  bar.style.width = (health ?? 0) + '%';
+});
+```
 
-**Send a value once a frame, not once for each change.** Gather what changed and
-send it in `LateUpdate`. A frame delivers up to 1024 messages of a view, and the
-rest in the frames after it.
+- `Unity.watch` runs the function with the value now, and then in the next frame
+  of the page after each change: once, however often the value changed in
+  between, and before the animation frames of that frame. The value is
+  `undefined` while the key is not set. It returns the function that stops it.
+- `Unity.state.health` reads the value at once, also in the handler of a `Send`
+  that came after the `SetState`.
+- Setting the value that is there already costs its serialisation to JSON and
+  nothing else, so `SetState` in `Update` is fine.
+- `SetState` works before the view is created, and the view gets the value
+  when it is.
+- `HtmlViewManager.SetState(key, value)` gives a value to every view, the ones
+  there now and the ones created later. A view's own `SetState` of the same key
+  wins. `RemoveState(key)` takes a value back.
+- A value is frozen, and every reader gets the same object until the game sets
+  the key again. Copy it to change it. Vue takes a frozen value as it is:
+  `Unity.watch('bag', (bag) => { items.value = bag; })` works with a `ref`.
+
+`Send` to a view that is not created drops the message, with a warning in the
+Console. A frame delivers up to 1024 messages of a page to C#, and the rest in
+the frames after it.
 
 **Values** travel as JSON:
 
@@ -478,3 +499,4 @@ since. What to drop:
 | reads the Input System itself and repeats held keys | 0.11.0 | `WebInput`, with key repeat |
 | polls `offsetHeight` or `getBoundingClientRect()` on a timer | 0.15.0 | `ResizeObserver` |
 | declares the type of `Unity` itself, or writes its own stand-in for Chrome | 0.16.0 | `xploit-game-ui.d.ts` and `unity-mock.js` of the package |
+| sends its state again from `JsReady` after every load, or asks for it with `Unity.call` when the page starts | 0.16.0 | `SetState` and `Unity.watch` |

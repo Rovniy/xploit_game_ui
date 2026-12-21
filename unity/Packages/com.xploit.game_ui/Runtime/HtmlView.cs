@@ -277,6 +277,7 @@ namespace Xploit.GameUI
             {
                 Native.xgu_view_set_paused(m_handle, true);
             }
+            PushAllState(); // before a document, which reads it from its first script on
             m_currentSize = size;
             m_currentRatio = ratio;
             m_webTexture = new WebTexture(m_handle, Provider, format);
@@ -1595,6 +1596,104 @@ namespace Xploit.GameUI
             }
         }
 
+        // ---- state ---------------------------------------------------------
+
+        // What this view was given with SetState, as JSON. It wins over the state of
+        // HtmlViewManager.SetState under the same key.
+        readonly Dictionary<string, string> m_state = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Gives the page a value, which it reads as <c>Unity.state[key]</c> and hears of
+        /// with <c>Unity.watch(key, ...)</c>. The value travels as JSON, as with Send.
+        /// Unlike a message it stays: a page loaded later reads it from its first script
+        /// on, and a view that is not created yet keeps it for when it is. Setting what is
+        /// there already does nothing, so it is fine to call every frame; the watchers of
+        /// the page run once a frame at most.
+        /// </summary>
+        public void SetState(string key, object value)
+        {
+            if (!ReadStateValue("SetState", key, value, this, out var json))
+            {
+                return;
+            }
+            if (m_state.TryGetValue(key, out var old) && old == json)
+            {
+                return;
+            }
+            m_state[key] = json;
+            PushState(key, json);
+        }
+
+        /// <summary>
+        /// Takes back what SetState gave the page under <paramref name="key"/>. The page
+        /// then reads the value of HtmlViewManager.SetState, or undefined when there is
+        /// none.
+        /// </summary>
+        public void RemoveState(string key)
+        {
+            if (key != null && m_state.Remove(key))
+            {
+                PushState(key, HtmlViewManager.SharedStateOf(key));
+            }
+        }
+
+        // A key of the manager's state changed; null when it was removed.
+        internal void OnSharedStateChanged(string key, string json)
+        {
+            if (!m_state.ContainsKey(key))
+            {
+                PushState(key, json);
+            }
+        }
+
+        // Turns a value into the JSON of the state; false, with an error logged, when
+        // it cannot be.
+        internal static bool ReadStateValue(string method, string key, object value, UnityEngine.Object context,
+            out string json)
+        {
+            json = null;
+            if (string.IsNullOrEmpty(key))
+            {
+                Debug.LogError($"[xploit_game_ui] {method}: the key is empty", context);
+                return false;
+            }
+            json = WebJson.Serialize(value);
+            if (IsTooLarge(json))
+            {
+                Debug.LogError($"[xploit_game_ui] {method}(\"{key}\"): {DescribeTooLarge(json)}; nothing was set", context);
+                return false;
+            }
+            return true;
+        }
+
+        void PushState(string key, string json)
+        {
+            if (!IsCreated)
+            {
+                return; // CreateNativeView gives the view all of it
+            }
+            var status = Native.xgu_view_set_state(m_handle, key, json);
+            if (status != Native.Status.Ok)
+            {
+                Debug.LogError($"[xploit_game_ui] SetState(\"{key}\") failed: {status}", this);
+            }
+        }
+
+        void PushAllState()
+        {
+            foreach (var shared in HtmlViewManager.SharedState)
+            {
+                if (!m_state.ContainsKey(shared.Key))
+                {
+                    PushState(shared.Key, shared.Value);
+                }
+            }
+            foreach (var own in m_state)
+            {
+                PushState(own.Key, own.Value);
+            }
+        }
+
         /// <summary>Subscribes to Unity.emit(eventName, ...) from page script.</summary>
         public void On(string eventName, Action<WebEvent> callback)
         {
@@ -1846,7 +1945,7 @@ namespace Xploit.GameUI
             }
         }
 
-        static bool IsTooLarge(string json)
+        internal static bool IsTooLarge(string json)
         {
             // A UTF-16 unit is at most three bytes of UTF-8, so a message of ordinary
             // size is never counted.
@@ -1854,7 +1953,7 @@ namespace Xploit.GameUI
                    System.Text.Encoding.UTF8.GetByteCount(json) > MaxPayloadBytes;
         }
 
-        static string DescribeTooLarge(string json)
+        internal static string DescribeTooLarge(string json)
         {
             return $"{System.Text.Encoding.UTF8.GetByteCount(json) / (1024f * 1024f):0.0} MB of JSON is more than the " +
                    $"{MaxPayloadBytes / (1024 * 1024)} MB one message can carry";

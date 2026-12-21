@@ -143,6 +143,32 @@ UnityMock.handle('fail', () => { throw new RangeError('too far'); });
               "on Unity.on needs an event name and a function");
 }
 
+TEST_F(UnityMockTest, WithoutTheBridgeItKeepsTheState) {
+    load("delete globalThis.Unity;", R"(
+        const log = [];
+        const show = v => v === undefined ? 'none' : JSON.stringify(v);
+        UnityMock.setState('gold', 5);
+        const stop = Unity.watch('gold', v => log.push(show(v)));
+        UnityMock.setState('gold', 6).setState('gold', 7).setState('gold', 7);
+        UnityMock.setState('bag', { items: [1] });
+        const errors = [];
+        try { Unity.state.gold = 1; } catch (e) { errors.push(e.message); }
+        try { Unity.watch('gold'); } catch (e) { errors.push(e.message); }
+        setTimeout(() => {
+            UnityMock.removeState('gold');
+            setTimeout(() => {
+                stop();
+                UnityMock.setState('gold', 8);
+                setTimeout(() => console.log('STATE ' + log.join(',') + ' | ' + Object.keys(Unity.state).join() +
+                    ' ' + Object.isFrozen(Unity.state.bag.items) + ' ' + ('gold' in Unity.state) +
+                    ' | ' + errors.join(' | ')), 0);
+            }, 0);
+        }, 0);
+    )");
+    EXPECT_EQ(logged("STATE "), "5,7,none | bag,gold true true | Unity.state is read-only: the game sets it with SetState | "
+                                "Unity.watch needs a key and a function");
+}
+
 TEST_F(UnityMockTest, OffAndResetForgetHandlers) {
     load("delete globalThis.Unity;", R"(
 const seen = [];

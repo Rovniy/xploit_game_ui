@@ -7,6 +7,7 @@
 #include "core/RefCounted.h"
 #include "core/ViewSurface.h"
 #include "bridge/QueueBridge.h"
+#include "bridge/StateStore.h"
 #include "core/interfaces/IJavaScriptRuntime.h"
 #include "render/DisplayList.h"
 #include "render/FrameMailbox.h"
@@ -169,6 +170,8 @@ public:
     IBridge& bridge() { return bridge_; }
     // Hands the page everything the host queued. Runtime thread.
     void pumpBridge();
+    // The host's state for the page, Unity.state. Outlives the document as well.
+    bridge::StateStore& hostState() { return hostState_; }
 
 private:
     // Tears down the document, its engines and the isolate, so the next load
@@ -295,6 +298,7 @@ private:
     std::unique_ptr<paint::Painter> painter_;
     std::unique_ptr<input::InputRouter> inputRouter_;
     bridge::QueueBridge bridge_;
+    bridge::StateStore hostState_;
     uint64_t id_ = 0;
     double frameTime_ = 0.0;
     double lastHostTime_ = 0.0;

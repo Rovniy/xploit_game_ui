@@ -37,6 +37,7 @@ namespace Xploit.GameUI
         {
             s_instance = null;
             s_quitting = false;
+            s_sharedState.Clear(); // the state of the game that played last
         }
 
         // Only the current manager does anything. Any other one is a leftover and
@@ -190,6 +191,60 @@ namespace Xploit.GameUI
         /// <summary>The views currently alive, in registration order.</summary>
         public static IReadOnlyList<HtmlView> Views =>
             s_instance != null ? s_instance.m_views : System.Array.Empty<HtmlView>();
+
+        // ---- state for every view ---------------------------------------------
+
+        static readonly Dictionary<string, string> s_sharedState = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Gives every view the value under <paramref name="key"/>, the views there now
+        /// and the ones created later: what the HUD, the menus and the dialogs all show,
+        /// such as the gold of the player. A page reads it as <c>Unity.state[key]</c>.
+        /// A view's own <see cref="HtmlView.SetState"/> of the same key wins over it.
+        /// </summary>
+        public static void SetState(string key, object value)
+        {
+            if (!HtmlView.ReadStateValue("HtmlViewManager.SetState", key, value, null, out var json))
+            {
+                return;
+            }
+            if (s_sharedState.TryGetValue(key, out var old) && old == json)
+            {
+                return;
+            }
+            s_sharedState[key] = json;
+            TellViews(key, json);
+        }
+
+        /// <summary>Takes back a value of <see cref="SetState"/> from every view.</summary>
+        public static void RemoveState(string key)
+        {
+            if (key != null && s_sharedState.Remove(key))
+            {
+                TellViews(key, null);
+            }
+        }
+
+        internal static string SharedStateOf(string key) =>
+            s_sharedState.TryGetValue(key, out var json) ? json : null;
+
+        internal static IEnumerable<KeyValuePair<string, string>> SharedState => s_sharedState;
+
+        static void TellViews(string key, string json)
+        {
+            if (s_instance == null)
+            {
+                return; // a view made later reads it when it is created
+            }
+            var views = s_instance.m_views;
+            for (int i = 0; i < views.Count; i++)
+            {
+                if (views[i] != null)
+                {
+                    views[i].OnSharedStateChanged(key, json);
+                }
+            }
+        }
 
         /// <summary>
         /// True while a text field in any view has the caret: the moment to leave

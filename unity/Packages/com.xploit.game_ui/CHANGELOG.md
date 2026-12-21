@@ -19,6 +19,12 @@ minor release may contain a breaking change; those are called out explicitly.
   a stand-in for it in a browser (`Web~/unity-mock.js`), whose `UnityMock` plays the game from
   the console. The values travel as JSON and the errors are those of the bridge. *Window ▸ Xploit ▸
   Copy Page Types and Browser Mock* copies them into a web project.
+- State that the game keeps for a page: `HtmlView.SetState(key, value)`, `RemoveState`, and
+  `HtmlViewManager.SetState` for every view. The page reads it as `Unity.state` from its first
+  script on, after every reload too, and `Unity.watch(key, fn)` runs `fn` with the value now and
+  once a frame at most after it changed. The values are frozen. `xgu_view_set_state` in the C ABI.
+  The types declare it, with `XploitUnityState` for typed keys, and the mock has
+  `UnityMock.setState`.
 
 ## [0.15.0] — 2026-12-21
 

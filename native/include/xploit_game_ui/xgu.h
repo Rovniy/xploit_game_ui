@@ -393,6 +393,14 @@ XGU_API xgu_status xgu_view_send_event(xgu_view_id view, const char* name, const
    value (may be NULL for undefined). */
 XGU_API xgu_status xgu_view_reply(xgu_view_id view, uint64_t id, bool ok, const char* json);
 
+/* Sets a value of the view's state, which its pages read as Unity.state[key] at
+   once. The handlers of Unity.watch(key, ...) run in the view's next frame, once
+   however often the value changed. `json` is one JSON value, at most as large as
+   a message; NULL removes the key. The state belongs to the view: every document
+   it loads reads it from its first script on. Setting what is there already does
+   nothing. Any thread. */
+XGU_API xgu_status xgu_view_set_state(xgu_view_id view, const char* key, const char* json);
+
 /* Messages dropped because a queue was full, since the view was created. */
 XGU_API uint64_t xgu_view_bridge_dropped(xgu_view_id view);
 

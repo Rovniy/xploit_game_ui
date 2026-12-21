@@ -19,7 +19,7 @@ xgu_runtime (static library; knows nothing about Unity)
   ├── text     FontManager, RunBuilder, WhiteSpace, TextControl
   ├── paint    Painter → DisplayList (SkPicture), BoxGeometry, ImageCache, FrameMailbox
   ├── js       V8Platform, V8Runtime, IsolateData, WrapperTemplates, DomBindings, UnityBindings, Timers
-  ├── bridge   BridgeMessage, MessageQueue, QueueBridge, RpcTable
+  ├── bridge   BridgeMessage, MessageQueue, QueueBridge, RpcTable, StateStore
   ├── input    InputEvent, InputRouter, HitTester
   └── render   D3D12GrContext, D3D12TextureProvider (shared texture, or with one copy), CpuTextureProvider
 ```

@@ -341,6 +341,11 @@ namespace Xploit.GameUI
             [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern Status xgu_view_set_state(ulong view,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string key,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern ulong xgu_view_bridge_dropped(ulong view);
 
         // ---- diagnostics ---------------------------------------------------

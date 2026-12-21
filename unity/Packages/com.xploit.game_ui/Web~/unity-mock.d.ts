@@ -22,7 +22,17 @@ interface XploitUnityMock {
      */
     handle(name: string, fn: (...args: any[]) => unknown): XploitUnityMock;
 
-    /** Forgets every handler and function, on both sides. */
+    /**
+     * Does what `view.SetState(key, value)` does in C#: `Unity.state[key]` is the
+     * value at once, and the watchers of the key run a moment later.
+     */
+    setState<K extends keyof XploitUnityState>(key: K, value: XploitUnityState[K]): XploitUnityMock;
+    setState<K extends string>(key: OtherStateKey<K>, value: unknown): XploitUnityMock;
+
+    /** Does what `view.RemoveState(key)` does in C#. */
+    removeState(key: string): XploitUnityMock;
+
+    /** Forgets every handler, function, watcher and value of the state, on both sides. */
     reset(): void;
 }
 

@@ -98,6 +98,7 @@ target_link_libraries(xgu_skia INTERFACE d3d12 dxgi dxguid)
 # ---------------------------------------------------------------------------
 add_library(xgu_core STATIC
     src/bridge/QueueBridge.cpp
+    src/bridge/StateStore.cpp
     src/core/Atom.cpp
     src/core/AssetLoader.cpp
     src/core/HostTexture.cpp
@@ -301,6 +302,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/DomApiTest.cpp
         tests/unit/ResizeObserverTest.cpp
         tests/unit/UnityMockTest.cpp
+        tests/unit/StateTest.cpp
         tests/unit/GcTest.cpp
         tests/unit/StressTest.cpp)
     target_compile_definitions(xgu_tests PRIVATE

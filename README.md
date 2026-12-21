@@ -172,7 +172,9 @@ Unity Console. Vue, petite-vue and Preact [run on it](docs/css-support.md#librar
 
 **The bridge** — `Unity.emit` / `Unity.on` from the page, `view.On` / `view.Send`
 from C#, and `Unity.call` ↔ `RegisterFunction` for request/response, including
-`async` handlers that return a `Task`.
+`async` handlers that return a `Task`. State that the game keeps for a page,
+`view.SetState` ↔ `Unity.state` and `Unity.watch`, which the page reads again after
+every reload.
 
 ## What it deliberately does not do
 

@@ -245,6 +245,9 @@ view.Send("healthChanged", 75);                       // → Unity.on
 view.On("play", e => Play(e.Args.GetString(0)));      // ← Unity.emit
 view.RegisterFunction("getAmmo", _ => ammo);          // ← await Unity.call
 view.RegisterFunctionAsync("loadSave", async _ => await LoadAsync());
+view.SetState("gold", 120);                            // → Unity.state.gold, Unity.watch("gold", ...)
+view.RemoveState("gold");
+HtmlViewManager.SetState("gold", 120);                 // for every view, also the ones made later
 
 view.SetTexture("minimap", renderTexture);             // <img src="unity:minimap">
 view.RefreshTexture("minimap");         // after drawing into one that is set to Manual
@@ -264,6 +267,11 @@ view.LoadFailed  += (v, why) => { };   // not loaded; the document before is sti
 view.TextureRequested += (v, name) => { };   // the page shows unity:name, which nobody has set
 view.Log         += m => { };   // console.* and errors from this page
 ```
+
+A value of the state stays in the view: every document it loads reads it from its
+first script on, and a view that is not created yet keeps it for when it is. The
+watchers of the page run once a frame at most, however often the value changes, so
+`SetState` in `Update` is fine. A view's own value wins over the manager's.
 
 A frame delivers up to 1024 messages of a page, and the rest in the next ones. Up to
 10,000 wait in each direction; beyond that the oldest events are dropped, with a
@@ -299,8 +307,8 @@ The package's `Web~` folder, which Unity does not show, has the types of the
 `Unity` object (`xploit-game-ui.d.ts`) and a stand-in for it that runs in a
 browser (`unity-mock.js`, typed by `unity-mock.d.ts`). *Window ▸ Xploit ▸ Copy Page
 Types and Browser Mock* copies them into a web project. With the mock, the page works
-in Chrome and `UnityMock.send`, `UnityMock.on` and `UnityMock.handle` play the game;
-in the game it does nothing.
+in Chrome and `UnityMock.send`, `UnityMock.on`, `UnityMock.handle` and
+`UnityMock.setState` play the game; in the game it does nothing.
 
 ### Logs
 

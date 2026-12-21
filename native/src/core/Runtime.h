@@ -9,7 +9,9 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace xgu {
@@ -54,6 +56,8 @@ public:
     // --- bridge, called from the host's main thread --------------------------
     bool sendEvent(ViewId id, std::string name, std::string json);
     bool reply(ViewId id, uint64_t callId, bool ok, std::string json);
+    // Sets a key of the view's state, or removes it when there is no `json`.
+    bool setState(ViewId id, std::string_view key, std::optional<std::string> json);
     // Takes the next message the page queued; false when there is none.
     bool pollMessage(ViewId id, BridgeMessage& out);
     // Focuses the element with `elementId`, or clears focus when it is empty.

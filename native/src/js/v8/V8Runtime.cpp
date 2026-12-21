@@ -117,7 +117,7 @@ bool V8Runtime::initialize() {
                                                  document ? document->url() : std::string());
     }
     dom_ = std::make_unique<DomBindings>(*this, isolate_);
-    unity_ = std::make_unique<UnityBindings>(*this, isolate_, view_.bridge());
+    unity_ = std::make_unique<UnityBindings>(*this, isolate_, view_.bridge(), view_.hostState());
     timers_ = std::make_unique<Timers>(*this, isolate_, view_.frameTime());
     {
         // V8 bootstraps its own no-op `console`; replace it after context creation.
@@ -305,6 +305,11 @@ void V8Runtime::tick(double timeSeconds) {
     }
     if (dom_) {
         dom_->beginFrame(); // `resize` and `scroll`
+    }
+    // The Unity.watch handlers of what the host changed since the last frame, once
+    // for each key, before the timers and animation frames that may read it.
+    if (unity_ && !terminated_) {
+        unity_->deliverState();
     }
     // Timers and animation frames run after the engine's own work, before the
     // frame is restyled, which is where a browser fires them too.
