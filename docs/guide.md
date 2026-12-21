@@ -561,9 +561,11 @@ by `height` pixels, and the frame shows that bitmap in the box of the canvas.
   do it before drawing, and again when the ratio changes.
 - Keep CSS for what CSS draws: a ring of a cooldown is a `conic-gradient`, a bar
   is a `width`. On Direct3D 12 those are drawn by the GPU.
-- Not there yet: gradients and patterns as a style, `drawImage`, text,
-  `getImageData`, `putImageData`, `toDataURL`, `Path2D` and `roundRect`. A
-  style is a colour for now.
+- A shape drawn again and again, an icon or a marker, is a `Path2D`, made once,
+  from SVG path data as well: `new Path2D('M 0 -8 L 6 6 L -6 6 Z')`, then
+  `ctx.fill(marker)` after a `translate` to where it goes.
+- Not there yet: patterns, `drawImage`, text, `getImageData`, `putImageData`
+  and `toDataURL`.
 
 ## 8. Speed
 

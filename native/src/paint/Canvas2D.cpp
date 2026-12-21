@@ -21,8 +21,6 @@
 namespace xgu::paint {
 namespace {
 
-constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
-
 float degrees(float radians) {
     return radians * 180.0f / std::numbers::pi_v<float>;
 }
@@ -75,24 +73,6 @@ bool touchesEverything(Canvas2D::Composite composite) {
 
 SkPathFillType fillTypeOf(Canvas2D::FillRule rule) {
     return rule == Canvas2D::FillRule::EvenOdd ? SkPathFillType::kEvenOdd : SkPathFillType::kWinding;
-}
-
-// The end angle of an arc as the spec draws it from `start`, which is already
-// in [0, 2π). A sweep of 2π or more is the whole ellipse.
-float adjustedEnd(float start, float end, bool counterclockwise) {
-    if (!counterclockwise && end - start >= kTwoPi) {
-        return start + kTwoPi;
-    }
-    if (counterclockwise && start - end >= kTwoPi) {
-        return start - kTwoPi;
-    }
-    if (!counterclockwise && start > end) {
-        return start + (kTwoPi - std::fmod(start - end, kTwoPi));
-    }
-    if (counterclockwise && start < end) {
-        return start - (kTwoPi - std::fmod(end - start, kTwoPi));
-    }
-    return end;
 }
 
 } // namespace
@@ -151,8 +131,7 @@ sk_sp<SkImage> Canvas2D::snapshot() {
 void Canvas2D::reset(dom::CanvasSize size) {
     const bool showed = drawn_;
     states_.assign(1, State());
-    path_.reset();
-    closed_ = false;
+    path_.clear();
     allocate(size);
     if (showed) {
         element_.markDirty(dom::kDirtyPaintSelf); // the picture it showed is gone
@@ -209,6 +188,15 @@ void Canvas2D::setTransform(float a, float b, float c, float d, float e, float f
 SkPaint Canvas2D::paintFor(const Style& style) const {
     SkPaint paint;
     paint.setAntiAlias(true);
+    if (style.gradient) {
+        if (sk_sp<SkShader> shader = style.gradient->shader()) {
+            paint.setShader(std::move(shader));
+            paint.setAlphaf(state().globalAlpha);
+        } else {
+            paint.setColor(SK_ColorTRANSPARENT); // a gradient that paints nothing
+        }
+        return paint;
+    }
     const css::Color color = style.color;
     paint.setColor(
         SkColorSetARGB(static_cast<U8CPU>(std::lround(color.a * state().globalAlpha)), color.r, color.g, color.b));
@@ -304,176 +292,61 @@ void Canvas2D::strokeRect(float x, float y, float width, float height) {
     draw(strokePaint(), [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawPath(path, paint); });
 }
 
-// --- the current path ---------------------------------------------------------
+// --- paths ------------------------------------------------------------------
 
-void Canvas2D::beginPath() {
-    path_.reset();
-    closed_ = false;
-}
-
-void Canvas2D::closePath() {
-    if (!path_.isEmpty()) {
-        path_.close();
-        closed_ = true;
-    }
-}
-
-std::optional<SkPoint> Canvas2D::currentPoint() const {
-    if (path_.isEmpty()) {
-        return std::nullopt;
-    }
-    return closed_ ? std::optional<SkPoint>(subpathStart_) : path_.getLastPt();
-}
-
-void Canvas2D::moveTo(float x, float y) {
-    const SkPoint point = state().transform.mapPoint({x, y});
-    path_.moveTo(point);
-    subpathStart_ = point;
-    closed_ = false;
-}
-
-// "Ensure there is a subpath for (x, y)": a path without one starts at the point.
-bool Canvas2D::ensureSubpath(float x, float y) {
-    if (!path_.isEmpty()) {
-        if (closed_) {
-            // What comes after closePath() starts at the start of that subpath.
-            path_.moveTo(subpathStart_);
-            closed_ = false;
-        }
-        return false;
-    }
-    moveTo(x, y);
-    return true;
-}
-
-void Canvas2D::lineTo(float x, float y) {
-    ensureSubpath(x, y);
-    path_.lineTo(state().transform.mapPoint({x, y}));
-}
-
-void Canvas2D::quadraticCurveTo(float cpx, float cpy, float x, float y) {
-    ensureSubpath(cpx, cpy);
-    const SkMatrix& matrix = state().transform;
-    path_.quadTo(matrix.mapPoint({cpx, cpy}), matrix.mapPoint({x, y}));
-}
-
-void Canvas2D::bezierCurveTo(float cp1x, float cp1y, float cp2x, float cp2y, float x, float y) {
-    ensureSubpath(cp1x, cp1y);
-    const SkMatrix& matrix = state().transform;
-    path_.cubicTo(matrix.mapPoint({cp1x, cp1y}), matrix.mapPoint({cp2x, cp2y}), matrix.mapPoint({x, y}));
-}
-
-void Canvas2D::extend(const SkPath& user, const SkMatrix& matrix) {
-    const bool wasEmpty = path_.isEmpty();
-    if (closed_) {
-        path_.moveTo(subpathStart_);
-        closed_ = false;
-    }
-    path_.addPath(user, matrix, SkPath::kExtend_AddPathMode);
-    if (wasEmpty && user.countPoints() > 0) {
-        subpathStart_ = matrix.mapPoint(user.points()[0]);
-    }
-}
-
-bool Canvas2D::arcTo(float x1, float y1, float x2, float y2, float radius) {
-    if (radius < 0.0f) {
-        return false;
-    }
-    if (ensureSubpath(x1, y1)) {
-        return true;
-    }
-    const SkMatrix& matrix = state().transform;
-    const std::optional<SkMatrix> inverse = matrix.invert();
-    const std::optional<SkPoint> last = currentPoint();
-    if (!inverse || !last) {
-        path_.lineTo(matrix.mapPoint({x1, y1}));
-        return true;
-    }
-    // Made where the user draws: the radius is in those units.
-    SkPathBuilder user;
-    user.moveTo(inverse->mapPoint(*last));
-    user.arcTo({x1, y1}, {x2, y2}, radius);
-    extend(user.detach(), matrix);
-    return true;
-}
-
-void Canvas2D::rect(float x, float y, float width, float height) {
-    const SkMatrix& matrix = state().transform;
-    path_.moveTo(matrix.mapPoint({x, y}));
-    path_.lineTo(matrix.mapPoint({x + width, y}));
-    path_.lineTo(matrix.mapPoint({x + width, y + height}));
-    path_.lineTo(matrix.mapPoint({x, y + height}));
-    path_.close();
-    subpathStart_ = matrix.mapPoint({x, y});
-    closed_ = true;
-}
-
-bool Canvas2D::arc(float x, float y, float radius, float startAngle, float endAngle, bool counterclockwise) {
-    return ellipse(x, y, radius, radius, 0.0f, startAngle, endAngle, counterclockwise);
-}
-
-bool Canvas2D::ellipse(float x, float y, float radiusX, float radiusY, float rotation, float startAngle, float endAngle,
-                       bool counterclockwise) {
-    if (radiusX < 0.0f || radiusY < 0.0f) {
-        return false;
-    }
-    // Start in [0, 2π), and the end moved with it.
-    float start = std::fmod(startAngle, kTwoPi);
-    if (start < 0.0f) {
-        start += kTwoPi;
-        if (start >= kTwoPi) {
-            start -= kTwoPi;
-        }
-    }
-    const float end = adjustedEnd(start, endAngle + (start - startAngle), counterclockwise);
-    const float sweep = end - start;
-    const SkRect oval = SkRect::MakeLTRB(-radiusX, -radiusY, radiusX, radiusY);
-    SkPathBuilder user;
-    if (std::fabs(sweep) >= kTwoPi - 1e-6f) {
-        // Skia draws nothing for a sweep of 360 degrees: two halves.
-        const float half = sweep > 0.0f ? 180.0f : -180.0f;
-        user.arcTo(oval, degrees(start), half, true);
-        user.arcTo(oval, degrees(start) + half, half, false);
-    } else {
-        user.arcTo(oval, degrees(start), degrees(sweep), true);
-    }
-    SkMatrix matrix = state().transform;
-    matrix.preTranslate(x, y);
-    matrix.preRotate(degrees(rotation));
-    extend(user.detach(), matrix);
-    return true;
-}
-
-void Canvas2D::fill(FillRule rule) {
-    const std::optional<SkMatrix> inverse = state().transform.invert();
-    if (!inverse || path_.isEmpty()) {
-        return;
-    }
-    // Back where the user draws, so that a gradient lies where it was given.
-    SkPath path = path_.snapshot(&*inverse);
+void Canvas2D::fillUserPath(SkPath path, FillRule rule) {
     path.setFillType(fillTypeOf(rule));
     draw(paintFor(state().fill), [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawPath(path, paint); });
 }
 
-void Canvas2D::stroke() {
-    const std::optional<SkMatrix> inverse = state().transform.invert();
-    if (!inverse || path_.isEmpty()) {
-        return;
-    }
-    // The width of the line and the dashes are in the units of the user.
-    const SkPath path = path_.snapshot(&*inverse);
+void Canvas2D::strokeUserPath(const SkPath& path) {
+    // The width of the line and the dashes are in the units of the page.
     draw(strokePaint(), [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawPath(path, paint); });
 }
 
-void Canvas2D::clip(FillRule rule) {
+void Canvas2D::fill(FillRule rule) {
+    // Back where the page draws, so that a gradient lies where it was given.
+    const std::optional<SkMatrix> inverse = state().transform.invert();
+    if (inverse && !path_.isEmpty()) {
+        fillUserPath(path_.snapshot(&*inverse), rule);
+    }
+}
+
+void Canvas2D::fill(const Path2D& path, FillRule rule) {
+    if (!path.path.isEmpty()) {
+        fillUserPath(path.path.snapshot(), rule);
+    }
+}
+
+void Canvas2D::stroke() {
+    const std::optional<SkMatrix> inverse = state().transform.invert();
+    if (inverse && !path_.isEmpty()) {
+        strokeUserPath(path_.snapshot(&*inverse));
+    }
+}
+
+void Canvas2D::stroke(const Path2D& path) {
+    if (!path.path.isEmpty()) {
+        strokeUserPath(path.path.snapshot());
+    }
+}
+
+void Canvas2D::clipDevicePath(SkPath path, FillRule rule) {
     if (!surface_) {
         return;
     }
-    SkPath path = path_.snapshot();
     path.setFillType(fillTypeOf(rule));
     SkCanvas& canvas = *surface_->getCanvas();
     canvas.resetMatrix();
     canvas.clipPath(path, SkClipOp::kIntersect, true);
+}
+
+void Canvas2D::clip(FillRule rule) {
+    clipDevicePath(path_.snapshot(), rule);
+}
+
+void Canvas2D::clip(const Path2D& path, FillRule rule) {
+    clipDevicePath(path.path.snapshot(&state().transform), rule);
 }
 
 bool Canvas2D::isPointInPath(float x, float y, FillRule rule) const {
@@ -482,13 +355,28 @@ bool Canvas2D::isPointInPath(float x, float y, FillRule rule) const {
     return path.contains(x, y);
 }
 
-bool Canvas2D::isPointInStroke(float x, float y) const {
+bool Canvas2D::isPointInPath(const Path2D& path, float x, float y, FillRule rule) const {
+    SkPath placed = path.path.snapshot(&state().transform);
+    placed.setFillType(fillTypeOf(rule));
+    return placed.contains(x, y);
+}
+
+bool Canvas2D::userStrokeContains(const SkPath& path, float x, float y) const {
     const std::optional<SkMatrix> inverse = state().transform.invert();
-    if (!inverse || path_.isEmpty()) {
+    if (!inverse || path.isEmpty()) {
         return false;
     }
-    const SkPath outline = skpathutils::FillPathWithPaint(path_.snapshot(&*inverse), strokePaint());
+    const SkPath outline = skpathutils::FillPathWithPaint(path, strokePaint());
     return outline.contains(inverse->mapPoint({x, y}));
+}
+
+bool Canvas2D::isPointInStroke(float x, float y) const {
+    const std::optional<SkMatrix> inverse = state().transform.invert();
+    return inverse && userStrokeContains(path_.snapshot(&*inverse), x, y);
+}
+
+bool Canvas2D::isPointInStroke(const Path2D& path, float x, float y) const {
+    return userStrokeContains(path.path.snapshot(), x, y);
 }
 
 } // namespace xgu::paint

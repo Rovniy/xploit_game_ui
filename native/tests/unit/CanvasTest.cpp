@@ -277,6 +277,87 @@ TEST_F(CanvasTest, StrokesFollowTheLineStyle) {
     EXPECT_PRED5(looksLike, pixel(15, 80), 255, 255, 255, 255) << "the gap of the dash";
 }
 
+TEST_F(CanvasTest, GradientsLieWhereTheyWereGiven) {
+    load("const g = ctx.createLinearGradient(0, 0, 100, 0);"
+         "g.addColorStop(0, '#000'); g.addColorStop(1, '#fff');"
+         "ctx.fillStyle = g; ctx.fillRect(0, 0, 100, 25);"
+         "ctx.save(); ctx.translate(0, 25); ctx.scale(0.5, 1); ctx.fillRect(0, 0, 200, 25); ctx.restore();"
+         "const later = ctx.createLinearGradient(0, 0, 100, 0); ctx.fillStyle = later;"
+         "later.addColorStop(0, '#f00'); later.addColorStop(1, '#f00'); ctx.fillRect(0, 50, 50, 25);"
+         "ctx.fillStyle = ctx.createLinearGradient(0, 0, 100, 0); ctx.fillRect(50, 50, 50, 25);"
+         "const r = ctx.createRadialGradient(25.5, 87.5, 0, 25.5, 87.5, 12); r.addColorStop(0, '#00f');"
+         "r.addColorStop(1, '#0f0'); ctx.fillStyle = r; ctx.fillRect(0, 75, 100, 25);");
+    capture();
+    EXPECT_PRED5(looksLike, pixel(25, 10), 65, 65, 65, 255) << pixel(25, 10);
+    EXPECT_PRED5(looksLike, pixel(25, 35), 130, 130, 130, 255) << "made under scale(0.5, 1), and drawn under it";
+    EXPECT_PRED5(looksLike, pixel(25, 60), 255, 0, 0, 255) << "stops added after it was set count";
+    EXPECT_PRED5(looksLike, pixel(75, 60), 255, 255, 255, 255) << "without stops it paints nothing";
+    EXPECT_PRED5(looksLike, pixel(25, 87), 0, 0, 255, 255) << pixel(25, 87);
+    EXPECT_PRED5(looksLike, pixel(75, 87), 0, 255, 0, 255) << "beyond the last circle, the last stop";
+    EXPECT_EQ(eval("[ctx.fillStyle === r, r instanceof CanvasGradient, String(r),"
+                   " (ctx.fillStyle = 'red', ctx.fillStyle)].join()"),
+              "true,true,[object CanvasGradient],#ff0000");
+}
+
+TEST_F(CanvasTest, GradientsCheckWhatTheyAreGiven) {
+    load("const g = ctx.createLinearGradient(0, 0, 1, 1);"
+         "const caught = f => { try { f(); return 'no error'; } catch (e) { return e.name; } };");
+    EXPECT_EQ(eval("[caught(() => g.addColorStop(1.5, 'red')), caught(() => g.addColorStop(-0.1, 'red')),"
+                   " caught(() => g.addColorStop(NaN, 'red')), caught(() => g.addColorStop(0.5, 'nope')),"
+                   " caught(() => g.addColorStop(0.5, 'currentcolor')), caught(() => g.addColorStop(0.5))].join()"),
+              "IndexSizeError,IndexSizeError,TypeError,SyntaxError,no error,TypeError");
+    EXPECT_EQ(eval("[caught(() => ctx.createRadialGradient(0, 0, -1, 0, 0, 1)),"
+                   " caught(() => ctx.createLinearGradient(0, 0, Infinity, 0)),"
+                   " caught(() => ctx.createConicGradient(0, 0)), caught(() => new CanvasGradient())].join()"),
+              "IndexSizeError,TypeError,TypeError,TypeError");
+}
+
+TEST_F(CanvasTest, APath2DIsMovedByTheTransformationItIsDrawnWith) {
+    load("const p = new Path2D(); p.rect(0, 0, 20, 20);"
+         "const copy = new Path2D(p); copy.rect(80, 80, 20, 20);"
+         "ctx.save(); ctx.translate(50, 0); ctx.fill(p); ctx.restore();"
+         "ctx.fillStyle = '#00f'; ctx.fill(new Path2D('M 0 50 h 20 v 20 h -20 Z'));"
+         "const twice = new Path2D(); twice.addPath(p, {e: 50, f: 50}); twice.addPath(p, {a: 0.5, d: 0.5, e: 55, f: "
+         "55});"
+         "ctx.fillStyle = '#f00'; ctx.fill(twice, 'evenodd');");
+    capture();
+    EXPECT_PRED5(looksLike, pixel(60, 10), 0, 0, 0, 255) << pixel(60, 10);
+    EXPECT_PRED5(looksLike, pixel(10, 10), 255, 255, 255, 255) << "the path itself did not move";
+    EXPECT_PRED5(looksLike, pixel(90, 90), 255, 255, 255, 255) << "a copy is a path of its own";
+    EXPECT_PRED5(looksLike, pixel(10, 60), 0, 0, 255, 255) << "SVG path data";
+    EXPECT_PRED5(looksLike, pixel(52, 52), 255, 0, 0, 255) << pixel(52, 52);
+    EXPECT_PRED5(looksLike, pixel(60, 60), 255, 255, 255, 255) << "evenodd cuts the smaller square out";
+    EXPECT_EQ(eval("(ctx.translate(50, 0), [ctx.isPointInPath(p, 60, 10), ctx.isPointInPath(p, 10, 10),"
+                   " ctx.isPointInPath(twice, 110, 60, 'evenodd'), ctx.isPointInStroke(p, 50, 10)].join())"),
+              "true,false,false,true")
+        << "the point is in the bitmap, and the path goes through the transformation";
+    EXPECT_EQ(eval("(new Path2D('M 0 0 L x'), new Path2D('M 0 0 L x'), 'made')"), "made");
+    EXPECT_EQ(count("has an error, so the path is empty"), 1u);
+    EXPECT_EQ(eval("(() => { try { Path2D(); } catch (e) { return e.name; } })()"), "TypeError");
+}
+
+TEST_F(CanvasTest, RoundRectCutsTheCornersAndChecksItsRadii) {
+    load("ctx.beginPath(); ctx.roundRect(10, 10, 80, 80, 30); ctx.fill();"
+         "const caught = f => { try { f(); return 'no error'; } catch (e) { return e.name; } };");
+    capture();
+    EXPECT_PRED5(looksLike, pixel(12, 12), 255, 255, 255, 255) << "the corner is cut";
+    EXPECT_PRED5(looksLike, pixel(50, 11), 0, 0, 0, 255) << "the edge is not";
+    EXPECT_PRED5(looksLike, pixel(50, 50), 0, 0, 0, 255);
+    EXPECT_EQ(
+        eval("[caught(() => ctx.roundRect(0, 0, 10, 10, [1, 2, 3, 4, 5])), caught(() => ctx.roundRect(0, 0, 10, 10, "
+             "[])),"
+             " caught(() => ctx.roundRect(0, 0, 10, 10, -1)), caught(() => ctx.roundRect(0, 0, 10, 10, {x: 1, y: -2})),"
+             " caught(() => ctx.roundRect(0, 0, 10, 10, [Infinity, -1])), caught(() => new Path2D().roundRect(0, 0, 1, "
+             "1))].join()"),
+        "RangeError,RangeError,RangeError,RangeError,no error,no error")
+        << "a radius that is not finite draws nothing, before the next is checked";
+    run("ctx.fillStyle = '#f00'; ctx.beginPath(); ctx.roundRect(100, 100, -80, -80, [0, 30]); ctx.fill();");
+    capture();
+    EXPECT_PRED5(looksLike, pixel(22, 22), 255, 0, 0, 255)
+        << "drawn from the bottom right, the top left is the corner of 0";
+    EXPECT_PRED5(looksLike, pixel(88, 22), 255, 255, 255, 255) << "and the top right of 30";
+}
+
 TEST_F(CanvasTest, ACanvasTooLargeStaysEmpty) {
     load("ctx.fillRect(0, 0, 10, 10);", "<canvas id=c width=20000 height=10></canvas>");
     EXPECT_EQ(count("larger than the engine draws"), 1u);

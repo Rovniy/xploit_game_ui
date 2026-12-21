@@ -188,3 +188,5 @@ TEST_F(GoldenImageTest, FlexHud) { check("flex-hud", 320, 120); }
 TEST_F(GoldenImageTest, GridInventory) { check("grid-inventory", 320, 200); }
 
 TEST_F(GoldenImageTest, Canvas) { check("canvas", 240, 200); }
+
+TEST_F(GoldenImageTest, CanvasPaths) { check("canvas-paths", 320, 220); }

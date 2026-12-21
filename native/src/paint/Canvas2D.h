@@ -7,11 +7,12 @@
 
 #include "css/CssValue.h"
 #include "dom/Canvas.h"
+#include "paint/CanvasPath.h"
+#include "paint/CanvasStyle.h"
 
 #include <include/core/SkMatrix.h>
 #include <include/core/SkPaint.h>
 #include <include/core/SkPath.h>
-#include <include/core/SkPathBuilder.h>
 #include <include/core/SkRefCnt.h>
 #include <include/core/SkSurface.h>
 
@@ -69,10 +70,7 @@ public:
     enum class LineJoin : uint8_t { Round, Bevel, Miter };
     enum class FillRule : uint8_t { NonZero, EvenOdd };
 
-    // fillStyle or strokeStyle.
-    struct Style {
-        css::Color color = css::Color::black();
-    };
+    using Style = CanvasStyle;
 
     // What save() keeps and restore() brings back, besides the clip, which the
     // SkCanvas of the bitmap keeps.
@@ -129,31 +127,24 @@ public:
     void fillRect(float x, float y, float width, float height);
     void strokeRect(float x, float y, float width, float height);
 
-    // --- the current path ------------------------------------------------------
-    // The points are put through the transformation when they are added, as the
-    // spec has it, so the path is kept in the coordinates of the bitmap.
-    void beginPath();
-    void closePath();
-    void moveTo(float x, float y);
-    void lineTo(float x, float y);
-    void quadraticCurveTo(float cpx, float cpy, float x, float y);
-    void bezierCurveTo(float cp1x, float cp1y, float cp2x, float cp2y, float x, float y);
-    // False for a negative radius, which a browser reports as an IndexSizeError.
-    bool arcTo(float x1, float y1, float x2, float y2, float radius);
-    void rect(float x, float y, float width, float height);
-    bool arc(float x, float y, float radius, float startAngle, float endAngle, bool counterclockwise);
-    bool ellipse(float x, float y, float radiusX, float radiusY, float rotation, float startAngle, float endAngle,
-                 bool counterclockwise);
+    // --- paths ---------------------------------------------------------------
+    // The current path, in the coordinates of the bitmap: its points are put
+    // through state().transform as they are added.
+    CanvasPath& currentPath() { return path_; }
+    void beginPath() { path_.clear(); }
 
+    // The current path, or a Path2D, which the transformation moves.
     void fill(FillRule rule);
+    void fill(const Path2D& path, FillRule rule);
     void stroke();
+    void stroke(const Path2D& path);
     void clip(FillRule rule);
+    void clip(const Path2D& path, FillRule rule);
     // The point is in the coordinates of the bitmap, untouched by the transformation.
     bool isPointInPath(float x, float y, FillRule rule) const;
+    bool isPointInPath(const Path2D& path, float x, float y, FillRule rule) const;
     bool isPointInStroke(float x, float y) const;
-
-    // The path as it is now, in the coordinates of the bitmap.
-    SkPath path() const { return path_.snapshot(); }
+    bool isPointInStroke(const Path2D& path, float x, float y) const;
 
 private:
     void allocate(dom::CanvasSize size);
@@ -163,19 +154,17 @@ private:
     // Draws through the layer that shadows and the composite operations that
     // touch the whole bitmap need, with the transformation set.
     template <typename Shape> void draw(SkPaint paint, Shape&& shape);
-    // Adds a path made in the coordinates of the user, continuing the subpath.
-    void extend(const SkPath& user, const SkMatrix& matrix);
-    // The last point of the path, where the next segment starts.
-    std::optional<SkPoint> currentPoint() const;
-    bool ensureSubpath(float x, float y);
+    // A path in the coordinates of the page, which the transformation moves.
+    void fillUserPath(SkPath path, FillRule rule);
+    void strokeUserPath(const SkPath& path);
+    void clipDevicePath(SkPath path, FillRule rule);
+    bool userStrokeContains(const SkPath& path, float x, float y) const;
 
     dom::Element& element_;
     dom::CanvasSize size_;
     sk_sp<SkSurface> surface_;
     std::vector<State> states_; // never empty; the last is the current one
-    SkPathBuilder path_;
-    SkPoint subpathStart_ = {0.0f, 0.0f};
-    bool closed_ = false;
+    CanvasPath path_;
     bool drawn_ = false;
     bool warnedTooLarge_ = false;
 };

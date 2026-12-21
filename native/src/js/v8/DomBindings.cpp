@@ -71,6 +71,8 @@ const InterfaceInfo& infoOf(DomBindings::Interface interface) {
         {"AnimationEvent", I::Event, kEventFieldCount},
         {"Storage", I::Count, kStorageFieldCount},
         {"CanvasRenderingContext2D", I::Count, kViewFieldCount},
+        {"CanvasGradient", I::Count, kObjectFieldCount},
+        {"Path2D", I::Count, kObjectFieldCount},
     };
     static_assert(std::size(kInfos) == static_cast<size_t>(I::Count));
     return kInfos[static_cast<size_t>(interface)];
@@ -630,6 +632,25 @@ v8::Local<v8::Map> DomBindings::listenersOf(v8::Local<v8::Context> context, dom:
 void DomBindings::attachEvent(v8::Local<v8::Object> wrapper, dom::Event& event) {
     setNative(wrapper, &event, kTagEvent);
     attach(wrapper, RefPtr<RefCounted>(&event), event.wrapperSlot());
+}
+
+v8::Local<v8::Value> DomBindings::wrapObject(v8::Local<v8::Context> context, Interface interface, void* native,
+                                             uintptr_t tag, RefPtr<RefCounted> owner, WrapperSlot& slot) {
+    v8::EscapableHandleScope scope(isolate_);
+    v8::Local<v8::Object> wrapper = existingWrapper(slot);
+    if (wrapper.IsEmpty()) {
+        if (!templateFor(interface)->InstanceTemplate()->NewInstance(context).ToLocal(&wrapper)) {
+            return scope.Escape(v8::Null(isolate_).As<v8::Value>());
+        }
+        adoptObject(wrapper, native, tag, std::move(owner), slot);
+    }
+    return scope.Escape(wrapper.As<v8::Value>());
+}
+
+void DomBindings::adoptObject(v8::Local<v8::Object> wrapper, void* native, uintptr_t tag, RefPtr<RefCounted> owner,
+                              WrapperSlot& slot) {
+    setNative(wrapper, native, tag);
+    attach(wrapper, std::move(owner), slot);
 }
 
 void DomBindings::unpinEvent(dom::Event& event) {

@@ -79,6 +79,8 @@ public:
         AnimationEvent,
         Storage,
         CanvasRenderingContext2D,
+        CanvasGradient,
+        Path2D,
         Count,
     };
 
@@ -114,6 +116,16 @@ public:
     static dom::Event* unwrapEvent(v8::Local<v8::Value> value);
     // Makes the object a constructor is building the wrapper of `event`.
     void attachEvent(v8::Local<v8::Object> wrapper, dom::Event& event);
+
+    // A native object of the bindings that is not a node, such as a
+    // CanvasGradient: the wrapper holds `owner`, and the object finds its wrapper
+    // again through `slot` while the wrapper lives. wrapObject makes a wrapper
+    // when there is none; adoptObject makes the object a constructor is building
+    // the wrapper.
+    v8::Local<v8::Value> wrapObject(v8::Local<v8::Context> context, Interface interface, void* native,
+                                    uintptr_t tag, RefPtr<RefCounted> owner, WrapperSlot& slot);
+    void adoptObject(v8::Local<v8::Object> wrapper, void* native, uintptr_t tag, RefPtr<RefCounted> owner,
+                     WrapperSlot& slot);
 
     // classList, style and dataset. Each element has one of each, made on first
     // use and kept on the wrapper.

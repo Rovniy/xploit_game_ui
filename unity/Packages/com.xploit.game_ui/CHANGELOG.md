@@ -20,7 +20,9 @@ minor release may contain a breaking change; those are called out explicitly.
 - `<canvas>` with the `2d` context, drawn by the CPU: rectangles, paths with lines, curves,
   arcs and ellipses, transformations, `save` and `restore`, clipping, `fill` with `nonzero`
   or `evenodd`, line widths, caps, joins and dashes, `globalAlpha`, every composite operation
-  and blend mode, shadows, `isPointInPath` and `isPointInStroke`. Styles are colours.
+  and blend mode, shadows, `isPointInPath` and `isPointInStroke`, `roundRect`. Styles are colours
+  and linear, radial and conic gradients. `Path2D`, also from SVG path data, is drawn, clipped
+  and hit-tested like the current path.
 - The other 115 named colours of CSS, `violet`, `slategray` and `rebeccapurple` among them.
   A declaration that named one was left out before.
 

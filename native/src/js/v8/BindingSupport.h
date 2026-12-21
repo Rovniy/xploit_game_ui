@@ -57,6 +57,9 @@ enum WrapperField : int {
     kStorageKindField = 2,
     kStorageFieldCount = 3,
 
+    // CanvasGradient and Path2D: the native object and the tag, nothing else.
+    kObjectFieldCount = 2,
+
     // ResizeObserver: its callback, and a Set of the elements it observes, which
     // keeps their wrappers as the page left them.
     kObserverCallbackField = 2,
@@ -80,6 +83,8 @@ constexpr uintptr_t kTagStorage = 8;
 constexpr uintptr_t kTagResizeObserver = 10;
 constexpr uintptr_t kTagResizeObserverEntry = 12;
 constexpr uintptr_t kTagCanvasContext = 14;
+constexpr uintptr_t kTagCanvasGradient = 16;
+constexpr uintptr_t kTagPath2D = 18;
 
 // The tag of a wrapper, or 0 for any other value.
 uintptr_t typeTagOf(v8::Local<v8::Value> value);
@@ -150,6 +155,7 @@ void defineGeometryMembers(Interface interface, const Members& members); // Geom
 void defineFormMembers(Interface interface, const Members& members);     // FormBindings.cpp
 void defineEventMembers(Interface interface, const Members& members);    // EventBindings.cpp
 void defineCanvasMembers(Interface interface, const Members& members);   // CanvasBindings.cpp
+void constructPath2D(const Args& info);                                  // CanvasBindings.cpp
 
 // What `new X()` does: builds an event or one of the few nodes, or throws.
 v8::FunctionCallback constructorOf(Interface interface);     // EventBindings.cpp
