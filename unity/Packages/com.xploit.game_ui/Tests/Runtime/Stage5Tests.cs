@@ -85,16 +85,9 @@ namespace Xploit.GameUI.Tests
             // The texture resource exists from view creation, so waiting on it alone
             // can read back a frame that predates the document. Interactive means
             // a painted frame has been published.
-            Texture texture = null;
-            for (int i = 0; i < 60; i++)
-            {
-                yield return null;
-                texture = view.Texture;
-                if (texture != null && view.State == ViewState.Interactive)
-                {
-                    break;
-                }
-            }
+            yield return TestFrames.Until(() => view.Texture != null && view.State == ViewState.Interactive &&
+                                                view.Texture.width == width && view.Texture.height == height);
+            Texture texture = view.Texture;
             Assert.IsNotNull(texture, "view texture never appeared");
             Assert.AreEqual(ViewState.Interactive, view.State, "no frame was painted");
             // Let the plugin render event run against the published frame.
@@ -138,6 +131,23 @@ namespace Xploit.GameUI.Tests
             {
                 onDone(((Texture2D)texture).GetPixels32());
             }
+        }
+
+        /// <summary>
+        /// Reads the texture back until the pixels pass <paramref name="check"/>, or
+        /// the time is up. A change from a script reaches the texture some frames
+        /// later, and how many depends on the machine.
+        /// </summary>
+        static IEnumerator ReadBackUntil(HtmlView view, int width, int height, System.Func<Color32[], bool> check,
+                                         System.Action<Color32[]> onDone, float seconds = 10f)
+        {
+            var until = Time.realtimeSinceStartup + seconds;
+            Color32[] pixels = null;
+            do
+            {
+                yield return ReadBack(view, width, height, result => pixels = result);
+            } while (!check(pixels) && Time.realtimeSinceStartup < until);
+            onDone(pixels);
         }
 
         // Top-down CSS coordinates over a bottom-up buffer.
@@ -189,13 +199,9 @@ namespace Xploit.GameUI.Tests
             Assert.Greater(PixelAt(pixels, Width, Height, 64, 64).r, 150, "starts red");
 
             view.ExecuteJS("document.getElementById('box').style.background = '#2020ff';");
-            for (int i = 0; i < 6; i++)
-            {
-                yield return null;
-            }
-
             pixels = null;
-            yield return ReadBack(view, Width, Height, result => pixels = result);
+            yield return ReadBackUntil(view, Width, Height, p => PixelAt(p, Width, Height, 64, 64).b > 150,
+                                       result => pixels = result);
             var repainted = PixelAt(pixels, Width, Height, 64, 64);
             Assert.Greater(repainted.b, 150, "the style change was repainted");
             Assert.Less(repainted.r, 100);
@@ -220,13 +226,10 @@ namespace Xploit.GameUI.Tests
             const int wideWidth = 200;
             const int wideHeight = 96;
             view.Size = new Vector2Int(wideWidth, wideHeight);
-            for (int i = 0; i < 8; i++)
-            {
-                yield return null;
-            }
-
             pixels = null;
-            yield return ReadBack(view, wideWidth, wideHeight, result => pixels = result);
+            yield return ReadBackUntil(view, wideWidth, wideHeight,
+                                       p => PixelAt(p, wideWidth, wideHeight, wideWidth - 4, wideHeight - 4).a > 200,
+                                       result => pixels = result);
             var farRight = PixelAt(pixels, wideWidth, wideHeight, wideWidth - 4, wideHeight - 4);
             Assert.Greater(farRight.a, 200, "a 100% wide box follows the new viewport");
             Assert.Greater(farRight.g, farRight.r, "and it is still green");

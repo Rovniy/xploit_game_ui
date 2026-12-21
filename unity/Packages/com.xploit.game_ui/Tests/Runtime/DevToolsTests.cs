@@ -52,10 +52,7 @@ namespace Xploit.GameUI.Tests
 
         static IEnumerator Await(Task<WebEvalResult> task)
         {
-            for (int i = 0; i < 300 && !task.IsCompleted; i++)
-            {
-                yield return null;
-            }
+            yield return TestFrames.Until(() => task.IsCompleted);
             Assert.IsTrue(task.IsCompleted, "no answer from the view");
         }
 

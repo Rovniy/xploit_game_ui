@@ -89,6 +89,12 @@ Every change needs a test, and the project has three kinds:
   Close the editor first — it holds `xploit_game_ui.dll` open and the build
   cannot replace it.
 
+  The page runs on a thread of its own, and in batch mode frames come a fraction
+  of a millisecond apart, so a test that waits a number of frames for it fails on
+  a busy machine. Wait for what the test expects: `TestFrames.Until(() => ...)`,
+  `TestFrames.UntilLogged(seconds, regex)`, or `TestFrames.Settle(frames)`, which
+  lets some real time pass as well, when the test checks that nothing happens.
+
 When you find yourself fixing a bug, write the failing test first. Several of
 the trickiest bugs in this engine's history were cases where the *test* was
 wrong and the engine was right; a test that fails for the stated reason is the

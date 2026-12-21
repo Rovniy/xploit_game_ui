@@ -24,6 +24,19 @@ namespace Xploit.GameUI.Tests
         }
 
         /// <summary>
+        /// Waits until <paramref name="done"/> holds, or the time is up. The caller
+        /// asserts what it waited for, so a timeout fails with its own message.
+        /// </summary>
+        public static IEnumerator Until(System.Func<bool> done, float seconds = 10f)
+        {
+            var until = Time.realtimeSinceStartup + seconds;
+            while (!done() && Time.realtimeSinceStartup < until)
+            {
+                yield return null;
+            }
+        }
+
+        /// <summary>
         /// Waits until every pattern has matched a line of the log, or the time is
         /// up. A view starts its isolate on the runtime thread, and how many frames
         /// that takes depends on the machine: waiting for what the test expects
