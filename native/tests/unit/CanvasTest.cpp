@@ -37,7 +37,8 @@ std::ostream& operator<<(std::ostream& out, const Pixel& p) {
 // Within a step or two of rounding, which antialiasing and premultiplying cost.
 // 4 by 2 pixels: the left half red, the right half blue.
 const std::string kPicture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAAXNSR0IArs"
-                             "4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAVSURBVBhXY/jPwPAfhKHUfzgLJgAABykP8UQIshQAAAAASUVORK5CYII=";
+                             "4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAVSURBVBhXY/"
+                             "jPwPAfhKHUfzgLJgAABykP8UQIshQAAAAASUVORK5CYII=";
 
 bool looksLike(const Pixel& p, int r, int g, int b, int a) {
     return std::abs(p.r - r) <= 2 && std::abs(p.g - g) <= 2 && std::abs(p.b - b) <= 2 && std::abs(p.a - a) <= 2;
@@ -604,6 +605,105 @@ TEST_F(CanvasTest, TextChecksItsArguments) {
               "TypeError,TypeError,TypeError,drew,drew,drew,true,object");
     EXPECT_EQ(eval("(() => { try { ctx.fillText('a', 0); } catch (e) { return e.message; } })()"),
               "Failed to execute 'fillText' on 'CanvasRenderingContext2D': 3 arguments required, but only 2 present.");
+}
+
+TEST_F(CanvasTest, ImageDataIsMadeAsInABrowser) {
+    load("const caught = f => { try { f(); return 'made'; } catch (e) { return e.name; } };"
+         "const message = f => { try { f(); return 'made'; } catch (e) { return e.message; } };");
+    EXPECT_EQ(eval("(d => [d.width, d.height, d.data.length, d.data === d.data, d.colorSpace, String(d),"
+                   " d instanceof ImageData, d.data.constructor.name, d.data.every(v => v === 0)].join())"
+                   "(new ImageData(2, 3))"),
+              "2,3,24,true,srgb,[object ImageData],true,Uint8ClampedArray,true");
+    EXPECT_EQ(eval("(() => { const a = new Uint8ClampedArray(8); const d = new ImageData(a, 1);"
+                   " return [d.width, d.height, d.data === a, new ImageData(1.7, 2.2).width].join(); })()"),
+              "1,2,true,1")
+        << "the array given is the data";
+    EXPECT_EQ(eval("[caught(() => new ImageData(0, 1)), caught(() => new ImageData(NaN, 1)),"
+                   " caught(() => new ImageData(-1, 1)), caught(() => new ImageData(100000, 100000)),"
+                   " caught(() => new ImageData(new Uint8ClampedArray(0), 1)),"
+                   " caught(() => new ImageData(new Uint8ClampedArray(6), 1)),"
+                   " caught(() => new ImageData(new Uint8ClampedArray(8), 3)),"
+                   " caught(() => new ImageData(new Uint8ClampedArray(8), 1, 3)),"
+                   " caught(() => new ImageData([1, 2, 3, 4], 1)), caught(() => new ImageData(1)),"
+                   " caught(() => ImageData(1, 1)),"
+                   " caught(() => Object.getOwnPropertyDescriptor(ImageData.prototype, 'width').get.call({}))].join()"),
+              "IndexSizeError,IndexSizeError,IndexSizeError,RangeError,InvalidStateError,InvalidStateError,"
+              "IndexSizeError,IndexSizeError,IndexSizeError,TypeError,TypeError,TypeError");
+    EXPECT_EQ(eval("message(() => new ImageData(new Uint8ClampedArray(8), 1, 3))"),
+              "Failed to construct 'ImageData': The input data length is not equal to (4 * width * height).");
+}
+
+// The numbers are those Edge gives for the same calls.
+TEST_F(CanvasTest, GetAndPutImageDataReadAndWriteThePixels) {
+    load("const caught = f => { try { f(); return 'done'; } catch (e) { return e.name; } };"
+         "ctx.fillStyle = 'rgba(255, 0, 0, 0.5)'; ctx.fillRect(0, 0, 2, 2);"
+         "ctx.fillStyle = 'rgb(0, 128, 255)'; ctx.fillRect(2, 0, 1, 1);");
+    EXPECT_EQ(eval("Array.from(ctx.getImageData(0, 0, 3, 1).data).join()"), "255,0,0,128,255,0,0,128,0,128,255,255");
+    EXPECT_EQ(eval("Array.from(ctx.getImageData(-1, -1, 2, 2).data).join()"), "0,0,0,0,0,0,0,0,0,0,0,0,255,0,0,128")
+        << "what lies outside the bitmap is transparent black";
+    EXPECT_EQ(eval("(d => [d.width, d.height, d.data[4 * 3 + 3]].join())(ctx.getImageData(2, 2, -2, -2))"), "2,2,128")
+        << "a negative size reaches back";
+    EXPECT_EQ(eval("(() => { ctx.putImageData(new ImageData(new Uint8ClampedArray([10, 20, 30, 40, 200, 100, 50, 1,"
+                   " 255, 255, 255, 0, 1, 2, 3, 255]), 4), 10, 10);"
+                   " return Array.from(ctx.getImageData(10, 10, 4, 1).data).join(); })()"),
+              "13,19,32,40,255,0,0,1,0,0,0,0,1,2,3,255")
+        << "the bitmap keeps its alpha premultiplied, as a browser's does";
+    EXPECT_EQ(eval("(() => { ctx.save(); ctx.translate(50, 50); ctx.globalAlpha = 0.1; ctx.beginPath();"
+                   " ctx.rect(0, 0, 1, 1); ctx.clip(); ctx.globalCompositeOperation = 'xor';"
+                   " ctx.putImageData(new ImageData(new Uint8ClampedArray([9, 8, 7, 255]), 1), 20, 20); ctx.restore();"
+                   " return Array.from(ctx.getImageData(20, 20, 1, 1).data).join(); })()"),
+              "9,8,7,255")
+        << "neither the transformation, the clip, the alpha nor the composite operation count";
+    EXPECT_EQ(
+        eval(
+            "(() => { const d = new ImageData(new Uint8ClampedArray(64).fill(200), 4);"
+            " ctx.putImageData(d, 30, 30, 1, 1, 2, 2); const e = new ImageData(new Uint8ClampedArray(64).fill(255), 4);"
+            " ctx.putImageData(e, 40, 40, 3, 3, -2, -2); const a = (x, y) => ctx.getImageData(x, y, 1, 1).data[3];"
+            " return [a(30, 30), a(31, 31), a(32, 32), a(33, 33), a(40, 40), a(41, 41), a(42, 42), a(43, 43)].join();"
+            " })()"),
+        "0,200,200,0,0,255,255,0")
+        << "only the dirty rectangle";
+    EXPECT_EQ(
+        eval("[caught(() => ctx.getImageData(0, 0, 0, 1)), caught(() => ctx.getImageData(0, 0, NaN, 1)),"
+             " caught(() => ctx.getImageData(0, 0, Infinity, 1)), caught(() => ctx.getImageData(0, 0, 1)),"
+             " caught(() => ctx.putImageData(null, 0, 0)), caught(() => ctx.putImageData(new ImageData(1, 1), 0)),"
+             " caught(() => ctx.putImageData(new ImageData(1, 1), 0, 0, 0, 0)),"
+             " caught(() => ctx.putImageData(new ImageData(1, 1), NaN, 0))].join()"),
+        "IndexSizeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError");
+    EXPECT_EQ(eval("[(d => d.width + 'x' + d.height)(ctx.createImageData(-2, 3)),"
+                   " (d => d.width + 'x' + d.height)(ctx.createImageData(new ImageData(5, 6))),"
+                   " caught(() => ctx.createImageData(0, 1)), caught(() => ctx.createImageData(5)),"
+                   " caught(() => ctx.createImageData())].join()"),
+              "2x3,5x6,IndexSizeError,TypeError,TypeError");
+}
+
+TEST_F(CanvasTest, ToDataUrlGivesAPictureOfTheBitmap) {
+    load("ctx.fillStyle = '#336699'; ctx.fillRect(0, 0, 50, 100); ctx.fillStyle = 'rgba(255, 128, 0, 0.5)';"
+         "ctx.fillRect(50, 0, 50, 100);"
+         "const copy = url => { const img = new Image(); img.src = url; const o = document.createElement('canvas');"
+         " o.width = img.naturalWidth; o.height = img.naturalHeight; const x = o.getContext('2d');"
+         " x.drawImage(img, 0, 0); return x; };");
+    EXPECT_EQ(
+        eval("(() => { const x = copy(c.toDataURL()); return [x.canvas.width, x.canvas.height,"
+             " Array.from(x.getImageData(10, 10, 1, 1).data), Array.from(x.getImageData(70, 10, 1, 1).data)].join();"
+             " })()"),
+        "100,100,51,102,153,255,255,128,0,128")
+        << "a PNG holds the pixels as they are";
+    EXPECT_EQ(eval("[c.toDataURL().slice(0, 22), c.toDataURL('image/jpeg').slice(0, 23),"
+                   " c.toDataURL('IMAGE/JPEG', 0.5).slice(0, 23), c.toDataURL('image/webp').slice(0, 23),"
+                   " c.toDataURL('image/gif').slice(0, 22)].join()"),
+              "data:image/png;base64,,data:image/jpeg;base64,,data:image/jpeg;base64,,data:image/webp;base64,,"
+              "data:image/png;base64,");
+    EXPECT_EQ(eval("(() => { const x = copy(c.toDataURL('image/jpeg')); const p = x.getImageData(10, 10, 1, 1).data;"
+                   " return Math.abs(p[0] - 51) < 6 && Math.abs(p[1] - 102) < 6 && Math.abs(p[2] - 153) < 6; })()"),
+              "true");
+    EXPECT_EQ(
+        eval("(() => { const e = document.createElement('canvas'); e.width = 0; const blank ="
+             " document.createElement('canvas'); blank.width = 2; blank.height = 1; const x = copy(blank.toDataURL());"
+             " return [e.toDataURL(), x.canvas.width, Array.from(x.getImageData(0, 0, 2, 1).data).join(' ')].join();"
+             " })()"),
+        "data:,,2,0 0 0 0 0 0 0 0")
+        << "a canvas without pixels, and one nobody drew on";
 }
 
 TEST_F(CanvasTest, ACanvasTooLargeStaysEmpty) {

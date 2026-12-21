@@ -696,6 +696,8 @@ v8::FunctionCallback constructorOf(Interface interface) {
         return constructEvent<dom::EventCategory::Animation>;
     case Interface::Path2D:
         return constructPath2D;
+    case Interface::ImageData:
+        return constructImageData;
     default:
         return illegalConstructor;
     }

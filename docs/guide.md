@@ -594,7 +594,11 @@ by `height` pixels, and the frame shows that bitmap in the box of the canvas.
   `measureText` gives the width and the box of the ink, to place a label or a
   frame around it. A line is shaped once and kept, so a label drawn again costs
   only its pixels.
-- Not there yet: `getImageData`, `putImageData` and `toDataURL`.
+- `getImageData` and `putImageData` read and write the pixels themselves, RGBA
+  without premultiplied alpha. The bitmap is in memory, so reading it costs a
+  copy, without the wait for a GPU that it can cost in a browser.
+  `canvas.toDataURL()` makes a PNG of the canvas, to keep or to show in an
+  `<img>`.
 
 ## 8. Speed
 

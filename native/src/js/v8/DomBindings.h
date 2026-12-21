@@ -81,6 +81,7 @@ public:
         CanvasRenderingContext2D,
         CanvasGradient,
         CanvasPattern,
+        ImageData,
         Path2D,
         Count,
     };

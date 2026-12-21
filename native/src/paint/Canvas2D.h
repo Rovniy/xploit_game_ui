@@ -169,6 +169,14 @@ public:
     // drawn smaller than it is, which takes mipmaps at `high` as well.
     SkSamplingOptions sampling(bool shrinks = false) const;
 
+    // --- pixels ------------------------------------------------------------------
+    // RGBA without premultiplied alpha, row by row, in the pixels of the bitmap.
+    // What lies outside it reads as transparent black and is not written. The
+    // transformation, the clip, globalAlpha and the composite operation do not
+    // count, as in a browser.
+    void readPixels(int64_t x, int64_t y, uint32_t width, uint32_t height, uint8_t* rgba) const;
+    void writePixels(const uint8_t* rgba, size_t rowBytes, uint32_t width, uint32_t height, int64_t x, int64_t y);
+
     // --- text --------------------------------------------------------------------
     // One line at (x, y), placed by textAlign and textBaseline; a line wider than
     // maxWidth is squeezed to it, and a maxWidth that is not above 0 draws nothing.

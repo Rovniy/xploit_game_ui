@@ -90,6 +90,7 @@ constexpr uintptr_t kTagCanvasContext = 14;
 constexpr uintptr_t kTagCanvasGradient = 16;
 constexpr uintptr_t kTagPath2D = 18;
 constexpr uintptr_t kTagCanvasPattern = 20;
+constexpr uintptr_t kTagImageData = 22;
 
 // The tag of a wrapper, or 0 for any other value.
 uintptr_t typeTagOf(v8::Local<v8::Value> value);
@@ -161,6 +162,7 @@ void defineFormMembers(Interface interface, const Members& members);     // Form
 void defineEventMembers(Interface interface, const Members& members);    // EventBindings.cpp
 void defineCanvasMembers(Interface interface, const Members& members);   // CanvasBindings.cpp
 void constructPath2D(const Args& info);                                  // CanvasBindings.cpp
+void constructImageData(const Args& info);                              // CanvasBindings.cpp
 
 // What the src of an <img> shows, decoded when it is first asked for; empty
 // without a src. pictureLoads: it can be shown, or it names a texture of the

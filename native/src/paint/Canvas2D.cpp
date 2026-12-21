@@ -9,10 +9,12 @@
 #include <include/core/SkColor.h>
 #include <include/core/SkImageInfo.h>
 #include <include/core/SkPathUtils.h>
+#include <include/core/SkPixmap.h>
 #include <include/core/SkRect.h>
 #include <include/effects/SkDashPathEffect.h>
 #include <include/effects/SkImageFilters.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
@@ -297,6 +299,53 @@ void Canvas2D::strokeRect(float x, float y, float width, float height) {
     }
     const SkPath path = outline.detach();
     draw(strokePaint(), [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawPath(path, paint); });
+}
+
+// --- pixels -------------------------------------------------------------------
+
+namespace {
+
+// The part of a rectangle at (x, y) that lies on a bitmap of `size`; empty when
+// none does.
+SkIRect onBitmap(int64_t x, int64_t y, uint32_t width, uint32_t height, dom::CanvasSize size) {
+    const int64_t left = std::max<int64_t>(x, 0);
+    const int64_t top = std::max<int64_t>(y, 0);
+    const int64_t right = std::min<int64_t>(x + width, size.width);
+    const int64_t bottom = std::min<int64_t>(y + height, size.height);
+    if (left >= right || top >= bottom) {
+        return SkIRect::MakeEmpty();
+    }
+    return SkIRect::MakeLTRB(static_cast<int>(left), static_cast<int>(top), static_cast<int>(right),
+                             static_cast<int>(bottom));
+}
+
+SkImageInfo unpremultipliedRgba(int width, int height) {
+    return SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
+}
+
+} // namespace
+
+void Canvas2D::readPixels(int64_t x, int64_t y, uint32_t width, uint32_t height, uint8_t* rgba) const {
+    const SkIRect part = onBitmap(x, y, width, height, size_);
+    if (!surface_ || part.isEmpty()) {
+        return;
+    }
+    const size_t rowBytes = size_t{width} * 4;
+    uint8_t* first = rgba + static_cast<size_t>(part.top() - y) * rowBytes + static_cast<size_t>(part.left() - x) * 4;
+    surface_->readPixels(unpremultipliedRgba(part.width(), part.height()), first, rowBytes, part.left(), part.top());
+}
+
+void Canvas2D::writePixels(const uint8_t* rgba, size_t rowBytes, uint32_t width, uint32_t height, int64_t x,
+                           int64_t y) {
+    const SkIRect part = onBitmap(x, y, width, height, size_);
+    if (!surface_ || part.isEmpty()) {
+        return;
+    }
+    const uint8_t* first =
+        rgba + static_cast<size_t>(part.top() - y) * rowBytes + static_cast<size_t>(part.left() - x) * 4;
+    surface_->writePixels(SkPixmap(unpremultipliedRgba(part.width(), part.height()), first, rowBytes), part.left(),
+                          part.top());
+    changed();
 }
 
 // --- text ---------------------------------------------------------------------

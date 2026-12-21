@@ -1,19 +1,30 @@
 // <canvas> and its CanvasRenderingContext2D.
 
+#include "core/HostTexture.h"
 #include "css/ComputedStyle.h"
 #include "css/StyleSheet.h"
-#include "core/HostTexture.h"
 #include "dom/Element.h"
-#include "layout/LayoutBox.h"
-#include "paint/ImageCache.h"
 #include "js/v8/BindingSupport.h"
+#include "layout/LayoutBox.h"
 #include "paint/Canvas2D.h"
 #include "paint/CanvasPath.h"
 #include "paint/CanvasStyle.h"
+#include "paint/ImageCache.h"
 
+#include <include/core/SkBitmap.h>
+#include <include/core/SkData.h>
+#include <include/core/SkImage.h>
+#include <include/core/SkPixmap.h>
+#include <include/core/SkStream.h>
+#include <include/encode/SkJpegEncoder.h>
+#include <include/encode/SkPngEncoder.h>
+#include <include/encode/SkWebpEncoder.h>
 #include <include/utils/SkParsePath.h>
 
+#include <algorithm>
 #include <array>
+#include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -622,8 +633,7 @@ css::LengthContext fontLengths(dom::Element& canvas) {
     return lengths;
 }
 
-template <paint::CanvasSpacing Canvas2D::State::*Field>
-void defineSpacing(const Members& members, const char* name) {
+template <paint::CanvasSpacing Canvas2D::State::* Field> void defineSpacing(const Members& members, const char* name) {
     members.property(
         name,
         [](const Args& info) {
@@ -645,8 +655,7 @@ void defineSpacing(const Members& members, const char* name) {
         });
 }
 
-template <bool Stroke>
-void drawTextCallback(const Args& info) {
+template <bool Stroke> void drawTextCallback(const Args& info) {
     const char* method = Stroke ? "strokeText" : "fillText";
     Canvas2D* canvas = receiverContext(info);
     if (!canvas || !enoughArguments(info, method, 3)) {
@@ -748,8 +757,8 @@ std::optional<sk_sp<SkImage>> imageArgument(const Args& info, const char* method
         dom::CanvasContext* context = element->canvasContext();
         return context ? context->snapshot() : sk_sp<SkImage>();
     }
-    throwTypeError(isolate, failure(info, method,
-                                    "The provided value is not of type '(HTMLCanvasElement or HTMLImageElement)'."));
+    throwTypeError(
+        isolate, failure(info, method, "The provided value is not of type '(HTMLCanvasElement or HTMLImageElement)'."));
     return std::nullopt;
 }
 
@@ -760,11 +769,12 @@ void drawImageCallback(const Args& info) {
     }
     const int count = info.Length();
     if (count != 3 && count != 5 && count != 9) {
-        throwTypeError(info.GetIsolate(),
-                       count < 3 ? failure(info, "drawImage",
-                                           "3 arguments required, but only " + std::to_string(count) + " present.")
-                                 : failure(info, "drawImage", "Valid arities are: [3, 5, 9], but " +
-                                                                  std::to_string(count) + " arguments provided."));
+        throwTypeError(
+            info.GetIsolate(),
+            count < 3
+                ? failure(info, "drawImage", "3 arguments required, but only " + std::to_string(count) + " present.")
+                : failure(info, "drawImage",
+                          "Valid arities are: [3, 5, 9], but " + std::to_string(count) + " arguments provided."));
         return;
     }
     const std::optional<sk_sp<SkImage>> image = imageArgument(info, "drawImage", 0);
@@ -832,14 +842,395 @@ void patternSetTransformCallback(const Args& info) {
         return;
     }
     double m[6] = {1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
-    if (info.Length() > 0 && info[0]->IsObject() &&
-        !matrixFromObject(info.GetIsolate(), info[0].As<v8::Object>(), m)) {
+    if (info.Length() > 0 && info[0]->IsObject() && !matrixFromObject(info.GetIsolate(), info[0].As<v8::Object>(), m)) {
         return;
     }
     if (allFinite(m, 6)) {
         pattern->setTransform(
             SkMatrix::MakeAll(f(m[0]), f(m[2]), f(m[4]), f(m[1]), f(m[3]), f(m[5]), 0.0f, 0.0f, 1.0f));
     }
+}
+
+// --- ImageData ----------------------------------------------------------------------------
+
+// As many pixels as a canvas may have; more would ask V8 for a buffer it may
+// not have, which ends the process.
+constexpr uint64_t kMaxImageDataPixels = uint64_t{8192} * 8192;
+
+// The size of an ImageData. Its pixels are a Uint8ClampedArray kept on the
+// wrapper, so that they live as long as it does and nothing native holds V8.
+class ImageDataSize final : public RefCounted {
+public:
+    ImageDataSize(uint32_t width, uint32_t height) : width(width), height(height) {}
+
+    const uint32_t width;
+    const uint32_t height;
+
+    WrapperSlot& wrapperSlot() { return wrapperSlot_; }
+
+private:
+    WrapperSlot wrapperSlot_;
+};
+
+v8::Local<v8::Private> pixelsKey(v8::Isolate* isolate) {
+    return v8::Private::ForApi(isolate, toV8(isolate, "xgu:ImageData.data"));
+}
+
+ImageDataSize* imageDataOf(v8::Local<v8::Value> value) {
+    return typeTagOf(value) == kTagImageData ? static_cast<ImageDataSize*>(nativeOf(value)) : nullptr;
+}
+
+// The pixels of an ImageData, or an empty handle after throwing when they are
+// not all there, as after the buffer was transferred.
+v8::Local<v8::Uint8ClampedArray> pixelsOf(v8::Isolate* isolate, v8::Local<v8::Value> imageData,
+                                          const std::string& prefix) {
+    const ImageDataSize* size = imageDataOf(imageData);
+    v8::Local<v8::Value> pixels;
+    if (!size ||
+        !imageData.As<v8::Object>()->GetPrivate(isolate->GetCurrentContext(), pixelsKey(isolate)).ToLocal(&pixels) ||
+        !pixels->IsUint8ClampedArray()) {
+        return {};
+    }
+    const v8::Local<v8::Uint8ClampedArray> array = pixels.As<v8::Uint8ClampedArray>();
+    if (array->ByteLength() < uint64_t{size->width} * size->height * 4) {
+        throwDomError(isolate, "InvalidStateError", prefix + "The source data has been detached.");
+        return {};
+    }
+    return array;
+}
+
+uint8_t* bytesOf(v8::Local<v8::Uint8ClampedArray> array) {
+    return static_cast<uint8_t*>(array->Buffer()->Data()) + array->ByteOffset();
+}
+
+// What a browser allows for width by height; throws otherwise.
+bool imageSizeAllowed(v8::Isolate* isolate, const std::string& prefix, uint64_t width, uint64_t height) {
+    if (width > INT32_MAX || height > INT32_MAX) {
+        throwDomError(isolate, "IndexSizeError", prefix + "The requested image size exceeds the supported range.");
+        return false;
+    }
+    if (width * height > kMaxImageDataPixels) {
+        throwRangeError(isolate, prefix + "Out of memory at ImageData creation.");
+        return false;
+    }
+    return true;
+}
+
+// An ImageData of width by height around `pixels`, or new transparent ones.
+v8::Local<v8::Value> makeImageData(v8::Isolate* isolate, uint32_t width, uint32_t height,
+                                   v8::Local<v8::Uint8ClampedArray> pixels = {}) {
+    DomBindings* bindings = bindingsOf(isolate);
+    if (!bindings) {
+        return {};
+    }
+    v8::Local<v8::Context> context = isolate->GetCurrentContext();
+    if (pixels.IsEmpty()) {
+        const size_t length = size_t{width} * height * 4;
+        pixels = v8::Uint8ClampedArray::New(v8::ArrayBuffer::New(isolate, length), 0, length);
+    }
+    const RefPtr<ImageDataSize> size = makeRef<ImageDataSize>(width, height);
+    const v8::Local<v8::Value> wrapper = bindings->wrapObject(context, Interface::ImageData, size.get(), kTagImageData,
+                                                              RefPtr<RefCounted>(size.get()), size->wrapperSlot());
+    if (wrapper.IsEmpty() || !wrapper->IsObject() ||
+        wrapper.As<v8::Object>()->SetPrivate(context, pixelsKey(isolate), pixels).IsNothing()) {
+        return {};
+    }
+    return wrapper;
+}
+
+// An unsigned long of WebIDL: NaN and the infinities are 0, the rest wraps.
+std::optional<uint32_t> unsignedLongArgument(const Args& info, int index) {
+    double value = 0.0;
+    if (!info[index]->NumberValue(info.GetIsolate()->GetCurrentContext()).To(&value)) {
+        return std::nullopt;
+    }
+    if (!std::isfinite(value)) {
+        return 0u;
+    }
+    double wrapped = std::fmod(std::trunc(value), 4294967296.0);
+    if (wrapped < 0.0) {
+        wrapped += 4294967296.0;
+    }
+    return static_cast<uint32_t>(wrapped);
+}
+
+// A long of WebIDL: as an unsigned long, read as signed.
+std::optional<int32_t> longArgument(const Args& info, int index) {
+    const std::optional<uint32_t> value = unsignedLongArgument(info, index);
+    return value ? std::optional<int32_t>(static_cast<int32_t>(*value)) : std::nullopt;
+}
+
+// A long that must be one, as getImageData and putImageData take them.
+std::optional<int32_t> enforcedLongArgument(const Args& info, const char* method, int index) {
+    double value = 0.0;
+    if (!info[index]->NumberValue(info.GetIsolate()->GetCurrentContext()).To(&value)) {
+        return std::nullopt;
+    }
+    const char* why = std::isnan(value)   ? "Value is not of type 'long'."
+                      : std::isinf(value) ? "Value is infinite and not of type 'long'."
+                      : std::trunc(value) < INT32_MIN || std::trunc(value) > INT32_MAX
+                          ? "Value is outside the 'long' value range."
+                          : nullptr;
+    if (why) {
+        throwTypeError(info.GetIsolate(), failure(info, method, why));
+        return std::nullopt;
+    }
+    return static_cast<int32_t>(std::trunc(value));
+}
+
+void getImageDataCallback(const Args& info) {
+    v8::Isolate* isolate = info.GetIsolate();
+    Canvas2D* canvas = receiverContext(info);
+    if (!canvas || !enoughArguments(info, "getImageData", 4)) {
+        return;
+    }
+    int32_t v[4];
+    for (int i = 0; i < 4; ++i) {
+        const std::optional<int32_t> value = enforcedLongArgument(info, "getImageData", i);
+        if (!value) {
+            return;
+        }
+        v[i] = *value;
+    }
+    if (v[2] == 0 || v[3] == 0) {
+        throwDomError(isolate, "IndexSizeError",
+                      failure(info, "getImageData", v[2] == 0 ? "The source width is 0." : "The source height is 0."));
+        return;
+    }
+    // A negative size reaches back from the corner.
+    int64_t x = v[0];
+    int64_t y = v[1];
+    int64_t width = v[2];
+    int64_t height = v[3];
+    if (width < 0) {
+        x += width;
+        width = -width;
+    }
+    if (height < 0) {
+        y += height;
+        height = -height;
+    }
+    if (!imageSizeAllowed(isolate, failure(info, "getImageData", ""), static_cast<uint64_t>(width),
+                          static_cast<uint64_t>(height))) {
+        return;
+    }
+    const v8::Local<v8::Value> result =
+        makeImageData(isolate, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+    if (result.IsEmpty()) {
+        return;
+    }
+    const v8::Local<v8::Uint8ClampedArray> pixels = pixelsOf(isolate, result, "");
+    if (!pixels.IsEmpty()) {
+        canvas->readPixels(x, y, static_cast<uint32_t>(width), static_cast<uint32_t>(height), bytesOf(pixels));
+    }
+    info.GetReturnValue().Set(result);
+}
+
+void putImageDataCallback(const Args& info) {
+    v8::Isolate* isolate = info.GetIsolate();
+    Canvas2D* canvas = receiverContext(info);
+    if (!canvas || !enoughArguments(info, "putImageData", 3)) {
+        return;
+    }
+    if (info.Length() != 3 && info.Length() < 7) {
+        throwTypeError(isolate, failure(info, "putImageData", "Overload resolution failed."));
+        return;
+    }
+    const ImageDataSize* size = imageDataOf(info[0]);
+    if (!size) {
+        throwTypeError(isolate, failure(info, "putImageData", "parameter 1 is not of type 'ImageData'."));
+        return;
+    }
+    const int count = info.Length() == 3 ? 2 : 6;
+    int64_t v[6] = {0, 0, 0, 0, size->width, size->height};
+    for (int i = 0; i < count; ++i) {
+        const std::optional<int32_t> value = enforcedLongArgument(info, "putImageData", i + 1);
+        if (!value) {
+            return;
+        }
+        v[i] = *value;
+    }
+    const v8::Local<v8::Uint8ClampedArray> pixels = pixelsOf(isolate, info[0], failure(info, "putImageData", ""));
+    if (pixels.IsEmpty()) {
+        return;
+    }
+    // The dirty rectangle, as the HTML standard cuts it to the picture.
+    int64_t dirtyX = v[2];
+    int64_t dirtyY = v[3];
+    int64_t dirtyWidth = v[4];
+    int64_t dirtyHeight = v[5];
+    if (dirtyWidth < 0) {
+        dirtyX += dirtyWidth;
+        dirtyWidth = -dirtyWidth;
+    }
+    if (dirtyHeight < 0) {
+        dirtyY += dirtyHeight;
+        dirtyHeight = -dirtyHeight;
+    }
+    if (dirtyX < 0) {
+        dirtyWidth += dirtyX;
+        dirtyX = 0;
+    }
+    if (dirtyY < 0) {
+        dirtyHeight += dirtyY;
+        dirtyY = 0;
+    }
+    dirtyWidth = std::min<int64_t>(dirtyWidth, int64_t{size->width} - dirtyX);
+    dirtyHeight = std::min<int64_t>(dirtyHeight, int64_t{size->height} - dirtyY);
+    if (dirtyWidth <= 0 || dirtyHeight <= 0) {
+        return;
+    }
+    const size_t rowBytes = size_t{size->width} * 4;
+    const uint8_t* first = bytesOf(pixels) + static_cast<size_t>(dirtyY) * rowBytes + static_cast<size_t>(dirtyX) * 4;
+    canvas->writePixels(first, rowBytes, static_cast<uint32_t>(dirtyWidth), static_cast<uint32_t>(dirtyHeight),
+                        v[0] + dirtyX, v[1] + dirtyY);
+}
+
+void createImageDataCallback(const Args& info) {
+    v8::Isolate* isolate = info.GetIsolate();
+    if (!receiverContext(info) || !enoughArguments(info, "createImageData", 1)) {
+        return;
+    }
+    if (info.Length() == 1) {
+        const ImageDataSize* size = imageDataOf(info[0]);
+        if (!size) {
+            throwTypeError(isolate, failure(info, "createImageData", "parameter 1 is not of type 'ImageData'."));
+            return;
+        }
+        info.GetReturnValue().Set(makeImageData(isolate, size->width, size->height));
+        return;
+    }
+    const std::optional<int32_t> width = longArgument(info, 0);
+    const std::optional<int32_t> height = width ? longArgument(info, 1) : std::nullopt;
+    if (!height) {
+        return;
+    }
+    if (*width == 0 || *height == 0) {
+        throwDomError(
+            isolate, "IndexSizeError",
+            failure(info, "createImageData",
+                    std::string(*width == 0 ? "The source width" : "The source height") + " is zero or not a number."));
+        return;
+    }
+    const uint64_t w = static_cast<uint64_t>(std::abs(int64_t{*width}));
+    const uint64_t h = static_cast<uint64_t>(std::abs(int64_t{*height}));
+    if (imageSizeAllowed(isolate, failure(info, "createImageData", ""), w, h)) {
+        info.GetReturnValue().Set(makeImageData(isolate, static_cast<uint32_t>(w), static_cast<uint32_t>(h)));
+    }
+}
+
+template <bool Width> void imageDataSizeGetter(const Args& info) {
+    if (const ImageDataSize* size = imageDataOf(info.This())) {
+        info.GetReturnValue().Set(Width ? size->width : size->height);
+    } else {
+        throwTypeError(info.GetIsolate(), "Illegal invocation");
+    }
+}
+
+void defineImageDataMembers(const Members& members) {
+    members.property("width", imageDataSizeGetter<true>);
+    members.property("height", imageDataSizeGetter<false>);
+    members.property("data", [](const Args& info) {
+        const v8::Local<v8::Uint8ClampedArray> pixels = imageDataOf(info.This())
+                                                            ? pixelsOf(info.GetIsolate(), info.This(), "")
+                                                            : v8::Local<v8::Uint8ClampedArray>();
+        if (!pixels.IsEmpty()) {
+            info.GetReturnValue().Set(pixels);
+        } else if (!imageDataOf(info.This())) {
+            throwTypeError(info.GetIsolate(), "Illegal invocation");
+        }
+    });
+    members.property("colorSpace", [](const Args& info) {
+        if (imageDataOf(info.This())) {
+            info.GetReturnValue().Set(toV8(info.GetIsolate(), "srgb"));
+        } else {
+            throwTypeError(info.GetIsolate(), "Illegal invocation");
+        }
+    });
+}
+
+// --- toDataURL ----------------------------------------------------------------------------
+
+std::string base64(const SkData& data) {
+    static constexpr char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const auto* bytes = static_cast<const uint8_t*>(data.data());
+    const size_t size = data.size();
+    std::string text;
+    text.reserve((size + 2) / 3 * 4);
+    for (size_t i = 0; i < size; i += 3) {
+        const uint32_t chunk = (uint32_t{bytes[i]} << 16) | (i + 1 < size ? uint32_t{bytes[i + 1]} << 8 : 0u) |
+                               (i + 2 < size ? uint32_t{bytes[i + 2]} : 0u);
+        text += kDigits[(chunk >> 18) & 63];
+        text += kDigits[(chunk >> 12) & 63];
+        text += i + 1 < size ? kDigits[(chunk >> 6) & 63] : '=';
+        text += i + 2 < size ? kDigits[chunk & 63] : '=';
+    }
+    return text;
+}
+
+// The bitmap as a data: URL: PNG, or JPEG or WebP when asked for, as in a
+// browser; "data:," for a canvas without pixels.
+void toDataUrlCallback(const Args& info) {
+    v8::Isolate* isolate = info.GetIsolate();
+    dom::Element* element = receiverElement(info);
+    if (!element) {
+        return;
+    }
+    std::string type = "image/png";
+    if (info.Length() > 0 && !info[0]->IsUndefined()) {
+        const std::optional<std::string> given = textArgument(info, 0);
+        if (!given) {
+            return;
+        }
+        type = *given;
+        std::transform(type.begin(), type.end(), type.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    }
+    double quality = -1.0;
+    if (info.Length() > 1 && info[1]->IsNumber()) {
+        quality = info[1].As<v8::Number>()->Value();
+    }
+    const dom::CanvasSize size = dom::canvasSize(*element);
+    if (size.width <= 0 || size.height <= 0 ||
+        static_cast<uint64_t>(size.width) * static_cast<uint64_t>(size.height) > kMaxImageDataPixels) {
+        info.GetReturnValue().Set(toV8(isolate, "data:,"));
+        return;
+    }
+    sk_sp<SkImage> image = element->canvasContext() ? element->canvasContext()->snapshot() : nullptr;
+    SkBitmap blank;
+    SkPixmap pixmap;
+    if (!image || !image->peekPixels(&pixmap)) {
+        // Nothing drawn yet: transparent.
+        if (!blank.tryAllocPixels(SkImageInfo::MakeN32Premul(size.width, size.height))) {
+            info.GetReturnValue().Set(toV8(isolate, "data:,"));
+            return;
+        }
+        blank.eraseColor(SK_ColorTRANSPARENT);
+        pixmap = blank.pixmap();
+    }
+    const bool usable = quality >= 0.0 && quality <= 1.0;
+    SkDynamicMemoryWStream stream;
+    bool encoded = false;
+    if (type == "image/jpeg") {
+        SkJpegEncoder::Options options;
+        options.fQuality = static_cast<int>(std::lround((usable ? quality : 0.92) * 100.0));
+        options.fAlphaOption = SkJpegEncoder::AlphaOption::kBlendOnBlack;
+        encoded = SkJpegEncoder::Encode(&stream, pixmap, options);
+    } else if (type == "image/webp") {
+        SkWebpEncoder::Options options;
+        options.fCompression = SkWebpEncoder::Compression::kLossy;
+        options.fQuality = static_cast<float>((usable ? quality : 0.8) * 100.0);
+        encoded = SkWebpEncoder::Encode(&stream, pixmap, options);
+    } else {
+        type = "image/png";
+        encoded = SkPngEncoder::Encode(&stream, pixmap, {});
+    }
+    const sk_sp<SkData> data = encoded ? stream.detachAsData() : nullptr;
+    if (!data) {
+        info.GetReturnValue().Set(toV8(isolate, "data:,"));
+        return;
+    }
+    info.GetReturnValue().Set(toV8(isolate, "data:" + type + ";base64," + base64(*data)));
 }
 
 // --- Path2D ---------------------------------------------------------------------------
@@ -1137,6 +1528,11 @@ void defineContextMembers(const Members& members) {
     defineEnum<Canvas2D::Smoothing, &Canvas2D::State::imageSmoothingQuality>(members, "imageSmoothingQuality",
                                                                              kSmoothing);
 
+    // --- pixels
+    members.method("getImageData", getImageDataCallback);
+    members.method("putImageData", putImageDataCallback);
+    members.method("createImageData", createImageDataCallback);
+
     // --- text
     members.method("fillText", drawTextCallback<false>);
     members.method("strokeText", drawTextCallback<true>);
@@ -1222,6 +1618,87 @@ void getContextCallback(const Args& info) {
 
 } // namespace
 
+void constructImageData(const Args& info) {
+    v8::Isolate* isolate = info.GetIsolate();
+    DomBindings* bindings = bindingsOf(isolate);
+    const std::string prefix = "Failed to construct 'ImageData': ";
+    if (!info.IsConstructCall() || !bindings) {
+        throwTypeError(isolate, prefix + "Please use the 'new' operator, this DOM object constructor cannot be called "
+                                         "as a function.");
+        return;
+    }
+    if (info.Length() < 2) {
+        throwTypeError(isolate,
+                       prefix + "2 arguments required, but only " + std::to_string(info.Length()) + " present.");
+        return;
+    }
+    uint32_t width = 0;
+    uint32_t height = 0;
+    v8::Local<v8::Uint8ClampedArray> pixels;
+    if (info[0]->IsUint8ClampedArray()) {
+        pixels = info[0].As<v8::Uint8ClampedArray>();
+        const size_t length = pixels->Length();
+        if (length == 0) {
+            throwDomError(isolate, "InvalidStateError", prefix + "The input data has zero elements.");
+            return;
+        }
+        if (length % 4 != 0) {
+            throwDomError(isolate, "InvalidStateError", prefix + "The input data length is not a multiple of 4.");
+            return;
+        }
+        const std::optional<uint32_t> given = unsignedLongArgument(info, 1);
+        if (!given) {
+            return;
+        }
+        width = *given;
+        if (width == 0) {
+            throwDomError(isolate, "IndexSizeError", prefix + "The source width is zero or not a number.");
+            return;
+        }
+        if ((length / 4) % width != 0) {
+            throwDomError(isolate, "IndexSizeError",
+                          prefix + "The input data length is not a multiple of (4 * width).");
+            return;
+        }
+        height = static_cast<uint32_t>(length / 4 / width);
+        if (info.Length() > 2 && !info[2]->IsUndefined()) {
+            const std::optional<uint32_t> stated = unsignedLongArgument(info, 2);
+            if (!stated) {
+                return;
+            }
+            if (*stated != height) {
+                throwDomError(isolate, "IndexSizeError",
+                              prefix + "The input data length is not equal to (4 * width * height).");
+                return;
+            }
+        }
+    } else {
+        const std::optional<uint32_t> givenWidth = unsignedLongArgument(info, 0);
+        const std::optional<uint32_t> givenHeight = givenWidth ? unsignedLongArgument(info, 1) : std::nullopt;
+        if (!givenHeight) {
+            return;
+        }
+        width = *givenWidth;
+        height = *givenHeight;
+        if (width == 0 || height == 0) {
+            throwDomError(isolate, "IndexSizeError",
+                          prefix + (width == 0 ? "The source width" : "The source height") +
+                              " is zero or not a number.");
+            return;
+        }
+    }
+    if (!imageSizeAllowed(isolate, prefix, width, height)) {
+        return;
+    }
+    if (pixels.IsEmpty()) {
+        const size_t length = size_t{width} * height * 4;
+        pixels = v8::Uint8ClampedArray::New(v8::ArrayBuffer::New(isolate, length), 0, length);
+    }
+    const RefPtr<ImageDataSize> size = makeRef<ImageDataSize>(width, height);
+    bindings->adoptObject(info.This(), size.get(), kTagImageData, RefPtr<RefCounted>(size.get()), size->wrapperSlot());
+    (void)info.This()->SetPrivate(isolate->GetCurrentContext(), pixelsKey(isolate), pixels);
+}
+
 void constructPath2D(const Args& info) {
     v8::Isolate* isolate = info.GetIsolate();
     DomBindings* bindings = bindingsOf(isolate);
@@ -1255,6 +1732,10 @@ void defineCanvasMembers(Interface interface, const Members& members) {
         members.method("addColorStop", addColorStopCallback);
         return;
     }
+    if (interface == Interface::ImageData) {
+        defineImageDataMembers(members);
+        return;
+    }
     if (interface == Interface::CanvasPattern) {
         members.method("setTransform", patternSetTransformCallback);
         return;
@@ -1268,6 +1749,7 @@ void defineCanvasMembers(Interface interface, const Members& members) {
         members.property("width", canvasSizeGetter<true>, canvasSizeSetter<true>);
         members.property("height", canvasSizeGetter<false>, canvasSizeSetter<false>);
         members.method("getContext", getContextCallback);
+        members.method("toDataURL", toDataUrlCallback);
     } else if (interface == Interface::CanvasRenderingContext2D) {
         defineContextMembers(members);
     }

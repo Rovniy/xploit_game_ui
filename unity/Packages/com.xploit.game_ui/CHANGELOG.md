@@ -27,6 +27,8 @@ minor release may contain a breaking change; those are called out explicitly.
   `fillText`, `strokeText` and `measureText` draw and measure a line of text in the `font` of
   the context, placed by `textAlign` and `textBaseline`, with `direction`, `letterSpacing`,
   `wordSpacing` and `maxWidth`; the metrics are those of Chromium on Windows.
+  `getImageData`, `putImageData`, `createImageData` and `ImageData` read and write the pixels,
+  and `toDataURL` gives the bitmap as a PNG, JPEG or WebP `data:` URL.
 - `<img>` fires `load` and `error`: after the script that set `src`, and for the pictures of the
   page before the `load` of the window. `complete`, `decode()` and `new Image()` are there,
   and `naturalWidth` and `width` of a picture that is not shown give its size.
