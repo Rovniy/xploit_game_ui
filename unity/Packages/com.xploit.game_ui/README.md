@@ -293,6 +293,15 @@ e.Args.Get<Dictionary<string, int>>(3);
 e.Args.TryGet<int>(0, out var n);   // false when the page sent something else
 ```
 
+### Pages in TypeScript and in a browser
+
+The package's `Web~` folder, which Unity does not show, has the types of the
+`Unity` object (`xploit-game-ui.d.ts`) and a stand-in for it that runs in a
+browser (`unity-mock.js`, typed by `unity-mock.d.ts`). *Window ▸ Xploit ▸ Copy Page
+Types and Browser Mock* copies them into a web project. With the mock, the page works
+in Chrome and `UnityMock.send`, `UnityMock.on` and `UnityMock.handle` play the game;
+in the game it does nothing.
+
 ### Logs
 
 Everything the page prints goes to the Unity Console by default. To route it into

@@ -300,6 +300,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/DevToolsTest.cpp
         tests/unit/DomApiTest.cpp
         tests/unit/ResizeObserverTest.cpp
+        tests/unit/UnityMockTest.cpp
         tests/unit/GcTest.cpp
         tests/unit/StressTest.cpp)
     target_compile_definitions(xgu_tests PRIVATE

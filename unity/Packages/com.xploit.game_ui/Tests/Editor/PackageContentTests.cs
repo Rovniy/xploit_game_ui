@@ -23,6 +23,30 @@ namespace Xploit.GameUI.EditorTests
         }
 
         [Test]
+        public void TheTypesAndTheMockForPagesAreCopied()
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "xgu-web-helpers-" + System.Guid.NewGuid().ToString("N"));
+            try
+            {
+                WebHelpers.CopyTo(folder);
+                foreach (var name in WebHelpers.Files)
+                {
+                    var copied = Path.Combine(folder, name);
+                    Assert.IsTrue(File.Exists(copied), name);
+                    Assert.AreEqual(File.ReadAllText(Path.Combine(WebHelpers.SourceFolder, name)), File.ReadAllText(copied), name);
+                }
+                StringAssert.Contains("declare var Unity: XploitUnity", File.ReadAllText(Path.Combine(folder, "xploit-game-ui.d.ts")));
+            }
+            finally
+            {
+                if (Directory.Exists(folder))
+                {
+                    Directory.Delete(folder, true);
+                }
+            }
+        }
+
+        [Test]
         public void TheIcuDataIsFound()
         {
             var path = RuntimeDataBuildProcessor.FindIcuData();

@@ -15,6 +15,10 @@ minor release may contain a breaking change; those are called out explicitly.
 - `HtmlViewManager.AnyTextInputFocusedChanged` and `HtmlView.TextInputFocusChanged`, raised
   when a text field gets or loses the caret, at most once a frame and also when a page closes
   with the caret in it. A game can switch its own controls off while the player types.
+- TypeScript types of the `Unity` object (`Web~/xploit-game-ui.d.ts`, with `Unity.call<T>()`) and
+  a stand-in for it in a browser (`Web~/unity-mock.js`), whose `UnityMock` plays the game from
+  the console. The values travel as JSON and the errors are those of the bridge. *Window ▸ Xploit ▸
+  Copy Page Types and Browser Mock* copies them into a web project.
 
 ## [0.15.0] — 2026-12-21
 

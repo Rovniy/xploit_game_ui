@@ -177,17 +177,27 @@ What to know about files:
 Vue needs nothing else. Its default compiler settings work: there is no need to
 turn off `hoistStatic`.
 
-**Working in Chrome.** `vite` with its dev server shows the page in Chrome, where
-there is no `Unity` object. Give the page a stand-in there before it starts:
+**Types and a browser mock.** The package carries three files for the web
+project: *Window ▸ Xploit ▸ Copy Page Types and Browser Mock* copies them.
+
+- `xploit-game-ui.d.ts` types the `Unity` object for TypeScript, with
+  `Unity.call<T>()` for the type of an answer. Name it in the `include` of
+  `tsconfig.json`.
+- `unity-mock.js` stands in for `Unity` in a browser, where there is no game,
+  and `unity-mock.d.ts` types it. Load it before the page's own script. In the
+  game it does nothing, so it can stay in the page.
+
+`vite` with its dev server then shows the page in Chrome, and the console plays
+the game:
 
 ```js
-window.Unity ??= {
-  emit: (name, ...args) => console.log('emit', name, ...args),
-  on() {},
-  off() {},
-  call: async (name, ...args) => console.log('call', name, ...args),
-}
+UnityMock.send('health', 75);                      // as view.Send("health", 75)
+UnityMock.on('inventory', () => console.log('!'));  // as view.On("inventory", ...)
+UnityMock.handle('getAmmo', () => 30);              // as view.RegisterFunction("getAmmo", ...)
 ```
+
+The mock lets the values travel as JSON and the messages arrive later, as the
+bridge does, so what works with it works in the game.
 
 Chrome is a browser and the engine is not. Look a CSS feature up in the
 [support matrix](css-support.md) before you rely on it, and look at the page in the
@@ -253,9 +263,11 @@ rest in the frames after it.
 - One message carries up to 4 MB.
 - Read what came with `e.Args.Get<T>(index)`, or walk it as a `WebValue`.
 
-**Errors.** An exception in a C# handler rejects the promise of `Unity.call` in
-the page, with `name`, `message` and `stack`. An error in the page appears in
-the Unity Console with its stack.
+**Errors.** An exception in a C# function rejects the promise of `Unity.call`
+with an `Error` whose `name` is the type of the exception and whose `message`
+is its message; the exception itself, with its stack, goes to the Unity Console.
+A call to a name that nothing is registered as rejects with a `ReferenceError`.
+An error in the page appears in the Unity Console with its stack.
 
 ## 5. Input
 
@@ -465,3 +477,4 @@ since. What to drop:
 | tells the game from the page that a text field has the focus | 0.11.0 | `HtmlViewManager.AnyTextInputFocused` |
 | reads the Input System itself and repeats held keys | 0.11.0 | `WebInput`, with key repeat |
 | polls `offsetHeight` or `getBoundingClientRect()` on a timer | 0.15.0 | `ResizeObserver` |
+| declares the type of `Unity` itself, or writes its own stand-in for Chrome | 0.16.0 | `xploit-game-ui.d.ts` and `unity-mock.js` of the package |
