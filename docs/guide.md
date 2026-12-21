@@ -101,6 +101,20 @@ that the shape of the screen gives. The texture keeps the size of the screen, so
 text stays sharp. Set the ratio again when the resolution changes. In a canvas
 with a `CanvasScaler`, **Scale With Canvas** does the same by following the canvas.
 
+With the height fixed, the width is what changes from one screen to the next, so
+`@media` on the shape of the screen adapts the layout:
+
+```css
+@media (max-aspect-ratio: 4/3) { .side-panel { display: none } }  /* 4:3 and narrower */
+@media (min-aspect-ratio: 21/9) { .map { width: 900px } }        /* 21:9 and wider */
+```
+
+A script asks the same with `matchMedia('(max-aspect-ratio: 4/3)')`, whose `change`
+event says when the answer changes. The view knows its size and nothing about the
+player: `(hover: hover)` and `(pointer: fine)` always match, and
+`prefers-reduced-motion` is always `no-preference`. A game played with a gamepad or
+on a touch screen sets a class on `<html>` for it.
+
 ## 3. Build the pages
 
 The engine runs classic scripts: inline `<script>` and `<script src>`. There are
@@ -435,7 +449,6 @@ work, so number a list from the script and put a picture in an `<img>`.
 | Missing | Instead |
 |---|---|
 | CSS grid | flexbox with `flex-wrap`, or rows of flex containers |
-| `@media` | classes that the game or a script sets, and `DevicePixelRatio` for the scale |
 | a percentage in `min()`, `max()` or `clamp()` | `width: 100%; max-width: 600px` for `min(100%, 600px)` |
 | several backgrounds on one element | nested elements |
 | `float` | flexbox |
@@ -541,6 +554,7 @@ since. What to drop:
 | builds a scrollbar of its own only to give it other colours | 0.16.0 | `scrollbar-color` and `scrollbar-width` |
 | adds an element only for a frame, a badge or an icon | 0.16.0 | `::before` and `::after` |
 | uses padding, flexbox or a nested element where `calc(100% - 20px)` would do, or sets a size from a script for `clamp()` | 0.16.0 | `calc()` with percentages, `min()`, `max()`, `clamp()` |
+| sets a class from a script, or from the game, for the size or the shape of the screen | 0.16.0 | `@media` and `matchMedia` |
 | writes a character itself in a CSS string, where `"\2022"` came out as `2022` | 0.16.0 | escapes in strings |
 | keeps every style sheet in the folder of its page, or writes the `url()` in a sheet relative to the page | 0.16.0 | a sheet anywhere, with paths relative to it |
 | sends its state again from `JsReady` after every load, or asks for it with `Unity.call` when the page starts | 0.16.0 | `SetState` and `Unity.watch` |

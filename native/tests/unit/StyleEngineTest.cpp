@@ -1002,11 +1002,13 @@ TEST_F(StyleEngineTest, AnUnchangedSheetIsNotReadAgain) {
 TEST_F(StyleEngineTest, DisabledAndMediaDecideWhetherASheetCounts) {
     loadPage("<head><style id='theme'>#d { color: #010101 }</style>"
              "<style media='print'>#d { color: #020202 }</style><style media='print, Screen'>#d { left: 1px }</style>"
-             "<style media='(min-width: 1px)'>#d { right: 1px }</style></head><body><div id='d'>x</div></body>");
+             "<style media='(min-width: 1px)'>#d { right: 1px }</style>"
+             "<style media='(min-width: 1px) and (bogus)'>#d { top: 1px }</style></head><body><div id='d'>x</div></body>");
     EXPECT_EQ(styleOf("d")->color, Color::rgba(1, 1, 1));
     EXPECT_FLOAT_EQ(styleOf("d")->inset[kLeft].value, 1.0f);
-    EXPECT_TRUE(styleOf("d")->inset[kRight].isAuto());
-    EXPECT_TRUE(warned("media queries are not supported"));
+    EXPECT_FLOAT_EQ(styleOf("d")->inset[kRight].value, 1.0f) << "a media query";
+    EXPECT_TRUE(styleOf("d")->inset[kTop].isAuto());
+    EXPECT_TRUE(warned("unknown media feature \"bogus\""));
     element("theme")->setAttribute(Atom("disabled"), "");
     recalc();
     EXPECT_NE(styleOf("d")->color, Color::rgba(1, 1, 1));

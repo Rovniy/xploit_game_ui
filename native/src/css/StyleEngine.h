@@ -111,8 +111,10 @@ public:
 
     // Recomputes styles for every element whose subtree is marked dirty.
     // `viewport` is in CSS pixels and resolves vw/vh; `timeSeconds` drives
-    // transitions and animations.
-    void recalcStyles(float viewportWidth, float viewportHeight, double timeSeconds = 0.0);
+    // transitions and animations. The size and the pixel ratio are what @media
+    // asks about.
+    void recalcStyles(float viewportWidth, float viewportHeight, double timeSeconds = 0.0,
+                      float devicePixelRatio = 1.0f);
 
     // True when a transition or an animation is still moving, so the next frame
     // has to restyle even if nothing else changed.
@@ -141,9 +143,13 @@ private:
     // Rules or keyframes are not what they were: everything has to be restyled.
     void sheetsChanged();
     void collectDocumentSheets();
-    // Whether the sheet of a <style> or <link> counts: it is not disabled, and
-    // its medium is the screen.
-    bool sheetApplies(const dom::Element& element);
+    // Whether the sheet of a <style> or <link> counts: it is not disabled.
+    bool sheetEnabled(const dom::Element& element) const;
+    // What its media attribute says, null when it has none.
+    std::shared_ptr<const MediaQueryList> sheetMedia(const dom::Element& element);
+    // Whether a media query list matches the view; a null one always does. The
+    // answer is kept, so that a resize can tell what changed.
+    bool mediaMatches(const std::shared_ptr<const MediaQueryList>& media);
     void loadFontFaces(const StyleSheet& sheet);
     // The text of `node`, or the node itself, changed inside a <style>.
     void styleTextChanged(const dom::Node& node);
@@ -210,6 +216,10 @@ private:
     // What each of them was made from, so that it can stay when others change.
     std::vector<std::string> documentSheetKeys_;
     std::unordered_set<std::string> reportedMedia_; // so that each is logged once
+    MediaEnvironment media_;
+    // Every media query list the rules and keyframes in force were chosen by,
+    // with its answer then.
+    std::vector<std::pair<std::shared_ptr<const MediaQueryList>, bool>> mediaResults_;
     std::vector<StyleSheet> addedSheets_;
     RuleIndex index_;
     SelectorMatcher matcher_;

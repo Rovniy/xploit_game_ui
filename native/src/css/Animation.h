@@ -11,6 +11,7 @@ namespace xgu::css {
 
 struct StyleValues;
 struct Declaration;
+class MediaQueryList;
 
 // --- timing ------------------------------------------------------------------
 
@@ -86,6 +87,8 @@ struct KeyframesRule {
     Atom name;
     // Sorted by offset.
     std::vector<KeyframeStep> steps;
+    // Of the @media it is in, if any.
+    std::shared_ptr<const MediaQueryList> media;
 };
 
 // --- interpolation -----------------------------------------------------------

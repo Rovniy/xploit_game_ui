@@ -129,6 +129,7 @@ add_library(xgu_dom STATIC
     src/css/Properties.cpp
     src/css/CssValue.cpp
     src/css/Tokenizer.cpp
+    src/css/MediaQuery.cpp
     src/css/Parser.cpp
     src/css/Animation.cpp
     src/css/Animator.cpp
@@ -179,9 +180,10 @@ add_library(xgu_devtools STATIC
     src/devtools/DevToolsServer.cpp)
 target_link_libraries(xgu_devtools PUBLIC xgu_core PRIVATE ws2_32)
 
-# The scripts every page gets before its own (URL, URLSearchParams), compiled into
+# The scripts every page gets before its own (URL, URLSearchParams, matchMedia), compiled into
 # the engine as byte arrays.
-set(XGU_BUILTIN_SCRIPTS ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/url.js)
+set(XGU_BUILTIN_SCRIPTS ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/url.js
+                        ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/media.js)
 set(XGU_BUILTINS_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/js/BuiltinScripts.h)
 add_custom_command(
     OUTPUT ${XGU_BUILTINS_HEADER}
@@ -316,6 +318,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/DevToolsTest.cpp
         tests/unit/DomApiTest.cpp
         tests/unit/ResizeObserverTest.cpp
+        tests/unit/MediaQueryTest.cpp
         tests/unit/UnityMockTest.cpp
         tests/unit/StateTest.cpp
         tests/unit/PageUrlTest.cpp

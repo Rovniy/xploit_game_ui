@@ -426,6 +426,9 @@ void V8Runtime::installDom(dom::Document& document) {
     v8::Local<v8::Context> context = context_.Get(isolate_);
     v8::Context::Scope contextScope(context);
     dom_->install(context, document);
+    // matchMedia listens to the resize of the window, which is here from now on.
+    evaluate(std::string_view(reinterpret_cast<const char*>(builtins::k_media), builtins::k_mediaSize),
+             "xgu://builtins/media.js");
 }
 
 void V8Runtime::dispose() {

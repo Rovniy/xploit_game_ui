@@ -187,7 +187,7 @@ bool View::updateStyleAndLayout() {
     const float cssHeight = static_cast<float>(laidOut_.height) / dpr;
 
     const auto styleStart = std::chrono::steady_clock::now();
-    styleEngine_->recalcStyles(cssWidth, cssHeight, frameTime_);
+    styleEngine_->recalcStyles(cssWidth, cssHeight, frameTime_, dpr);
     // Kept for the next frame: this may be running because a script asked for a
     // size, and no listener may run in the middle of that.
     std::vector<css::AnimationEvent> ended = styleEngine_->takeAnimationEvents();

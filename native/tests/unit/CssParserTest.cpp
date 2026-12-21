@@ -204,13 +204,40 @@ TEST(CssParser, ImportantAndCaseInsensitivity) {
 TEST(CssParser, StyleSheetRulesAndSelectors) {
     const StyleSheet sheet = parseStyleSheet(".a, #b > span { color: red; }\n"
                                               "div { width: 1px }\n"
-                                              "@media screen { p { color: blue } }\n"
+                                              "@supports (display: grid) { p { color: blue } }\n"
                                               "bad!!selector { color: red }\n");
     // Two selectors in the first rule plus the div rule.
     EXPECT_EQ(sheet.rules.size(), 3u);
     EXPECT_EQ(sheet.rules[0].order, 0u);
     EXPECT_EQ(sheet.rules[1].order, 1u);
-    EXPECT_FALSE(sheet.warnings.empty()) << "the at-rule and the bad selector are reported";
+    EXPECT_EQ(sheet.warnings.size(), 2u) << "the at-rule and the bad selector are reported";
+}
+
+TEST(CssParser, MediaRulesKeepTheirQueryAndTheirPlace) {
+    const StyleSheet sheet = parseStyleSheet("a { color: red }\n"
+                                              "@media (min-width: 600px) {\n"
+                                              "  b { color: blue }\n"
+                                              "  @media (orientation: portrait) { i { color: green } }\n"
+                                              "  @keyframes k { to { opacity: 0 } }\n"
+                                              "}\n"
+                                              "@media (min-width: 50%) { u { color: red } }\n"
+                                              "p { color: black }\n",
+                                              Origin::Author, 0, "menu.css");
+    ASSERT_EQ(sheet.rules.size(), 5u);
+    EXPECT_EQ(sheet.rules[0].media, nullptr);
+    ASSERT_NE(sheet.rules[1].media, nullptr);
+    EXPECT_EQ(sheet.rules[1].order, 1u) << "a rule in @media takes its place in the order of the sheet";
+    EXPECT_EQ(sheet.rules[4].order, 4u);
+    EXPECT_EQ(sheet.rules[4].media, nullptr);
+    EXPECT_TRUE(sheet.rules[1].media->matches({800.0f, 600.0f, 1.0f}));
+    EXPECT_FALSE(sheet.rules[2].media->matches({800.0f, 600.0f, 1.0f})) << "the nested one needs both";
+    EXPECT_TRUE(sheet.rules[2].media->matches({800.0f, 900.0f, 1.0f}));
+    EXPECT_FALSE(sheet.rules[3].media->matches({800.0f, 600.0f, 1.0f}));
+    ASSERT_EQ(sheet.keyframes.size(), 1u);
+    EXPECT_EQ(sheet.keyframes[0].media, sheet.rules[1].media);
+    ASSERT_EQ(sheet.warnings.size(), 1u);
+    EXPECT_NE(sheet.warnings[0].find("menu.css:7: media feature (min-width: 50%)"), std::string::npos)
+        << sheet.warnings[0];
 }
 
 TEST(CssParser, TransformFunctions) {

@@ -1275,14 +1275,36 @@ void StyleEngine::sheetsChanged() {
     forceFullRecalc_ = true;
     reportedVariables_.clear();
     substituted_.clear();
+    mediaResults_.clear();
 
     std::vector<KeyframesRule> keyframes;
     for (const std::vector<StyleSheet>* sheets : {&documentSheets_, &addedSheets_}) {
         for (const StyleSheet& sheet : *sheets) {
-            keyframes.insert(keyframes.end(), sheet.keyframes.begin(), sheet.keyframes.end());
+            if (!mediaMatches(sheet.media)) {
+                continue;
+            }
+            for (const KeyframesRule& rule : sheet.keyframes) {
+                if (mediaMatches(rule.media)) {
+                    keyframes.push_back(rule);
+                }
+            }
         }
     }
     animator_.setKeyframes(std::move(keyframes));
+}
+
+bool StyleEngine::mediaMatches(const std::shared_ptr<const MediaQueryList>& media) {
+    if (!media) {
+        return true;
+    }
+    for (const auto& [list, result] : mediaResults_) {
+        if (list == media) {
+            return result;
+        }
+    }
+    const bool result = media->matches(media_);
+    mediaResults_.emplace_back(media, result);
+    return result;
 }
 
 void StyleEngine::reloadStyleSheets() {
@@ -1292,33 +1314,25 @@ void StyleEngine::reloadStyleSheets() {
     collectDocumentSheets();
 }
 
-bool StyleEngine::sheetApplies(const dom::Element& element) {
+bool StyleEngine::sheetEnabled(const dom::Element& element) const {
     static const Atom disabledAttribute("disabled");
+    return !element.hasAttribute(disabledAttribute);
+}
+
+std::shared_ptr<const MediaQueryList> StyleEngine::sheetMedia(const dom::Element& element) {
     static const Atom mediaAttribute("media");
-    if (element.hasAttribute(disabledAttribute)) {
-        return false;
-    }
     const std::string media = element.getAttributeOrEmpty(mediaAttribute);
     if (media.find_first_not_of(" \t\r\n\f") == std::string::npos) {
-        return true;
+        return nullptr;
     }
-    for (size_t start = 0; start <= media.size();) {
-        const size_t comma = std::min(media.find(',', start), media.size());
-        const size_t first = media.find_first_not_of(" \t\r\n\f", start);
-        if (first < comma) {
-            const size_t last = media.find_last_not_of(" \t\r\n\f", comma - 1);
-            const Atom name(std::string_view(media).substr(first, last - first + 1));
-            if (name.equalsIgnoringCase("all") || name.equalsIgnoringCase("screen") ||
-                name.equalsIgnoringCase("only screen")) {
-                return true;
-            }
+    std::vector<std::string> problems;
+    std::shared_ptr<const MediaQueryList> list = MediaQueryList::parse(media, &problems);
+    if (!problems.empty() && reportedMedia_.insert(media).second) {
+        for (const std::string& problem : problems) {
+            warn("media=\"" + media + "\": " + problem);
         }
-        start = comma + 1;
     }
-    if (media.find('(') != std::string::npos && reportedMedia_.insert(media).second) {
-        warn("media queries are not supported; the style sheet for \"" + media + "\" is left out");
-    }
-    return false;
+    return list;
 }
 
 void StyleEngine::collectDocumentSheets() {
@@ -1387,7 +1401,7 @@ void StyleEngine::collectDocumentSheets() {
         std::string key;
         if (element.knownTag() == html::HtmlTag::Style) {
             ++styleCount;
-            if (!sheetApplies(element)) {
+            if (!sheetEnabled(element)) {
                 continue;
             }
             std::string text = element.textContent();
@@ -1395,16 +1409,18 @@ void StyleEngine::collectDocumentSheets() {
             if (!keep(key)) {
                 add(text, styleCount == 1 ? "<style>" : "<style #" + std::to_string(styleCount) + ">", nullptr);
             }
+            documentSheets_.back().media = sheetMedia(element);
         } else if (element.knownTag() == html::HtmlTag::Link &&
                    Atom(element.getAttributeOrEmpty(relAttribute)).equalsIgnoringCase("stylesheet")) {
             const std::string href = element.getAttributeOrEmpty(hrefAttribute);
-            if (href.empty() || !sheetApplies(element)) {
+            if (href.empty() || !sheetEnabled(element)) {
                 continue;
             }
             key = "<link>" + href;
             if (!keep(key) && !load(href)) {
                 documentSheets_.emplace_back(); // an empty one, so that the error is logged once
             }
+            documentSheets_.back().media = sheetMedia(element);
         } else {
             continue;
         }
@@ -1475,9 +1491,19 @@ void StyleEngine::rebuildIndex() {
     index_.clear();
     uint32_t order = 0;
     const auto add = [&](StyleSheet& sheet) {
+        const bool sheetMatches = mediaMatches(sheet.media);
+        // The rules of one @media share their list.
+        const MediaQueryList* last = nullptr;
+        bool lastMatches = true;
         for (StyleRule& rule : sheet.rules) {
             rule.order = order++;
-            index_.add(rule);
+            if (rule.media.get() != last) {
+                last = rule.media.get();
+                lastMatches = mediaMatches(rule.media);
+            }
+            if (sheetMatches && (!last || lastMatches)) {
+                index_.add(rule);
+            }
         }
     };
     add(userAgentSheet_);
@@ -2570,9 +2596,21 @@ void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& pare
     --depth_;
 }
 
-void StyleEngine::recalcStyles(float viewportWidth, float viewportHeight, double timeSeconds) {
+void StyleEngine::recalcStyles(float viewportWidth, float viewportHeight, double timeSeconds,
+                               float devicePixelRatio) {
     animator_.setTime(timeSeconds);
     animator_.dropEvents(); // nobody asked for the previous ones
+    if (const MediaEnvironment media{viewportWidth, viewportHeight, devicePixelRatio > 0.0f ? devicePixelRatio : 1.0f};
+        media != media_) {
+        media_ = media;
+        // Only a list whose answer changed makes other rules count.
+        for (const auto& [list, result] : mediaResults_) {
+            if (list->matches(media_) != result) {
+                sheetsChanged();
+                break;
+            }
+        }
+    }
     if (documentSheetsDirty_) {
         collectDocumentSheets();
     }

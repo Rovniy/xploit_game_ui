@@ -2,7 +2,9 @@
 
 #include "js/v8/BindingSupport.h"
 
+#include "core/Log.h"
 #include "core/View.h"
+#include "css/MediaQuery.h"
 #include "js/v8/V8Runtime.h"
 
 #include <cmath>
@@ -145,6 +147,34 @@ void innerSizeCallback(const Args& info) {
     }
 }
 
+// What the built-in media.js asks: [whether the query matches the view now, its
+// text]. With a true second argument, what is wrong with it is logged.
+void evaluateMediaCallback(const Args& info) {
+    const V8Runtime* runtime = V8Runtime::forScript(info.GetIsolate());
+    if (!runtime) {
+        return;
+    }
+    v8::Isolate* isolate = info.GetIsolate();
+    v8::Local<v8::Context> context = isolate->GetCurrentContext();
+    v8::String::Utf8Value text(isolate, info[0]);
+    const std::string_view query(*text ? *text : "", *text ? static_cast<size_t>(text.length()) : 0);
+    std::vector<std::string> problems;
+    const std::shared_ptr<const css::MediaQueryList> list = css::MediaQueryList::parse(query, &problems);
+    if (info[1]->IsTrue()) {
+        for (const std::string& problem : problems) {
+            XGU_LOG_WARNING("matchMedia(\"%s\"): %s", std::string(query).c_str(), problem.c_str());
+        }
+    }
+    const View& view = runtime->view();
+    const float ratio = view.devicePixelRatio() > 0.0f ? view.devicePixelRatio() : 1.0f;
+    const css::MediaEnvironment environment{static_cast<float>(view.width()) / ratio,
+                                            static_cast<float>(view.height()) / ratio, ratio};
+    v8::Local<v8::Array> result = v8::Array::New(isolate, 2);
+    (void)result->Set(context, 0, v8::Boolean::New(isolate, list->matches(environment)));
+    (void)result->Set(context, 1, toV8(isolate, list->text()));
+    info.GetReturnValue().Set(result);
+}
+
 void devicePixelRatioCallback(const Args& info) {
     if (const V8Runtime* runtime = V8Runtime::forScript(info.GetIsolate())) {
         info.GetReturnValue().Set(static_cast<double>(runtime->view().devicePixelRatio()));
@@ -280,7 +310,9 @@ void installWindow(DomBindings& bindings, v8::Local<v8::Context> context) {
     const std::pair<const char*, v8::FunctionCallback> methods[] = {
         {"getComputedStyle", getComputedStyleCallback},
         {"queueMicrotask", queueMicrotaskCallback},
-        {"structuredClone", structuredCloneCallback}};
+        {"structuredClone", structuredCloneCallback},
+        // Taken away by the built-in media.js, which makes matchMedia of it.
+        {"__xguMedia", evaluateMediaCallback}};
     for (const auto& [name, callback] : methods) {
         if (v8::Local<v8::Function> function = functionOf(callback, {}); !function.IsEmpty()) {
             define(global, name, function);

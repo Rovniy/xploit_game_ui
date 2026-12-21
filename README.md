@@ -160,7 +160,7 @@ System fonts plus your own `@font-face` files, `line-height`, `text-align`,
 keyboard events, focus and Tab order, checkboxes, radio buttons and labels, and editable
 `<input>` and `<textarea>` with selection, caret placement and password masking.
 
-**Styling** — custom properties and `var()`, `calc()`, `min()`, `max()`, `clamp()`, `:nth-child()`, `:not()`,
+**Styling** — custom properties and `var()`, `calc()`, `min()`, `max()`, `clamp()`, `@media`, `:nth-child()`, `:not()`,
 `:is()`, sibling and attribute selectors, styles added and edited at run time.
 
 **Animation** — `transition` and `@keyframes` with the standard easings and
@@ -187,8 +187,7 @@ Being explicit about this is more useful than a longer feature list.
   absolute paths, drive letters, UNC paths, URL schemes and `..` escapes are
   rejected. The only native surface reachable from the page is the `Unity`
   object, and a C# function is callable only after you register it.
-- **No CSS grid, float or `@media`** — grid is the first candidate for the next
-  round.
+- **No CSS grid or float** — grid is the first candidate for the next round.
 - **No `<table>`, `<select>`, `<canvas>`, `<video>` or `<iframe>`.**
 - **Chrome DevTools for JavaScript only.** Console, breakpoints, profiler and
   memory work through V8's inspector; there is no Elements or Styles panel.

@@ -2491,8 +2491,20 @@ void parseFontFace(std::string_view body, StyleSheet& sheet, const Reporter& rep
     sheet.fontFaces.push_back(std::move(rule));
 }
 
+// Where the rules being parsed go: the sheet's order and origin, and the
+// @media they are in.
+struct RuleContext {
+    const Reporter& report;
+    Origin origin;
+    uint32_t& order;
+    std::shared_ptr<const MediaQueryList> media;
+};
+
+void parseRules(std::string_view text, StyleSheet& sheet, const RuleContext& context);
+
 // Handles the at-rule that starts at `position` and returns where it ends.
-size_t parseAtRule(std::string_view text, size_t position, StyleSheet& sheet, const Reporter& report) {
+size_t parseAtRule(std::string_view text, size_t position, StyleSheet& sheet, const RuleContext& context) {
+    const Reporter& report = context.report;
     const size_t stop = findOutside(text, ";{", position, true);
     const std::string prelude = trim(text.substr(position, stop - position));
     const bool hasBlock = stop < text.size() && text[stop] == '{';
@@ -2502,7 +2514,20 @@ size_t parseAtRule(std::string_view text, size_t position, StyleSheet& sheet, co
     const size_t nameEnd = std::min(prelude.find_first_of(" \t\r\n\f\"'("), prelude.size());
     const std::string name = lowered(std::string_view(prelude).substr(0, nameEnd));
     if (hasBlock && name == "@keyframes") {
+        const size_t before = sheet.keyframes.size();
         parseKeyframes(trim(std::string_view(prelude).substr(nameEnd)), body, sheet, report);
+        if (sheet.keyframes.size() > before) {
+            sheet.keyframes.back().media = context.media;
+        }
+    } else if (hasBlock && name == "@media") {
+        std::vector<std::string> problems;
+        std::shared_ptr<const MediaQueryList> media =
+            MediaQueryList::parse(std::string_view(prelude).substr(nameEnd), &problems);
+        for (const std::string& problem : problems) {
+            report.add(text.data() + position, problem);
+        }
+        parseRules(body, sheet, RuleContext{report, context.origin, context.order,
+                                            MediaQueryList::both(context.media, std::move(media))});
     } else if (hasBlock && name == "@font-face") {
         parseFontFace(body, sheet, report);
     } else if (name != "@charset") {
@@ -2526,11 +2551,19 @@ StyleSheet parseStyleSheet(std::string_view css, Origin origin, uint32_t firstOr
     StyleSheet sheet;
     const Reporter report{&sheet.warnings, text, source};
     uint32_t order = firstOrder;
-    size_t position = 0;
+    parseRules(text, sheet, RuleContext{report, origin, order, nullptr});
+    return sheet;
+}
 
+namespace {
+
+// The rules of `text`, a part of the sheet the reporter has, and its at-rules.
+void parseRules(std::string_view text, StyleSheet& sheet, const RuleContext& context) {
+    const Reporter& report = context.report;
+    size_t position = 0;
     while ((position = text.find_first_not_of(" \t\r\n\f", position)) != std::string_view::npos) {
         if (text[position] == '@') {
-            position = parseAtRule(text, position, sheet, report);
+            position = parseAtRule(text, position, sheet, context);
             continue;
         }
         const char* start = text.data() + position;
@@ -2563,13 +2596,15 @@ StyleSheet parseStyleSheet(std::string_view css, Origin origin, uint32_t firstOr
             StyleRule rule;
             rule.selector = std::move(selector);
             rule.declarations = shared;
-            rule.order = order++;
-            rule.origin = origin;
+            rule.order = context.order++;
+            rule.origin = context.origin;
+            rule.media = context.media;
             sheet.rules.push_back(std::move(rule));
         }
     }
-    return sheet;
 }
+
+} // namespace
 
 namespace {
 

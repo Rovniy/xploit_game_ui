@@ -3,6 +3,7 @@
 #include "css/CssValue.h"
 #include "css/Properties.h"
 #include "css/Animation.h"
+#include "css/MediaQuery.h"
 #include "css/Selector.h"
 
 #include <functional>
@@ -35,6 +36,8 @@ struct StyleRule {
     std::shared_ptr<const DeclarationBlock> declarations;
     uint32_t order = 0; // position in the stylesheet, for the cascade tiebreak
     Origin origin = Origin::Author;
+    // Of the @media it is in, if any: the rule counts while that matches.
+    std::shared_ptr<const MediaQueryList> media;
 };
 
 // @font-face. Only files are looked at; local() names a system font, which is
@@ -52,6 +55,8 @@ struct StyleSheet {
     // @keyframes blocks, in source order. A later one with the same name wins.
     std::vector<KeyframesRule> keyframes;
     std::vector<FontFaceRule> fontFaces;
+    // The media attribute of the <style> or <link> it came from, if any.
+    std::shared_ptr<const MediaQueryList> media;
     // Diagnostics collected while parsing (unknown properties, bad values).
     std::vector<std::string> warnings;
 
