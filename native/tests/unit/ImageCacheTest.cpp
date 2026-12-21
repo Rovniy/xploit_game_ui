@@ -3,6 +3,7 @@
 #include "paint/ImageCache.h"
 #include "render/RenderSystem.h"
 
+#include "TestDirectory.h"
 #include "TestImages.h"
 
 #include <xploit_game_ui/xgu.h>
@@ -24,8 +25,7 @@ namespace {
 class ImageCacheTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        directory_ = std::filesystem::temp_directory_path() / "xgu_image_cache_test";
-        std::filesystem::remove_all(directory_);
+        directory_ = xgu::test::testDirectory("xgu_image_cache_test");
         for (const char* root : {"a", "b"}) {
             std::filesystem::create_directories(directory_ / root);
         }
@@ -37,8 +37,7 @@ protected:
     void TearDown() override {
         cache().setBudget(ImageCache::kDefaultBudgetBytes);
         cache().clear();
-        std::error_code ec;
-        std::filesystem::remove_all(directory_, ec);
+        xgu::test::removeTestDirectory(directory_);
     }
 
     static ImageCache& cache() { return ImageCache::instance(); }

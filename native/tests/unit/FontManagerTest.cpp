@@ -7,6 +7,8 @@
 #include <include/core/SkTypeface.h>
 #include <modules/skparagraph/include/FontCollection.h>
 
+#include "TestDirectory.h"
+
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -28,8 +30,7 @@ protected:
                 GTEST_SKIP() << file << " is not installed";
             }
         }
-        directory_ = std::filesystem::temp_directory_path() / "xgu_fonts_test";
-        std::filesystem::remove_all(directory_);
+        directory_ = xgu::test::testDirectory("xgu_fonts_test");
         std::filesystem::create_directories(directory_ / "a");
         std::filesystem::create_directories(directory_ / "b");
         std::filesystem::copy_file(kSystemFonts / "consola.ttf", directory_ / "a" / "consola.ttf");
@@ -38,8 +39,7 @@ protected:
     }
 
     void TearDown() override {
-        std::error_code ec;
-        std::filesystem::remove_all(directory_, ec);
+        xgu::test::removeTestDirectory(directory_);
     }
 
     static std::string bytesOf(const char* file) {

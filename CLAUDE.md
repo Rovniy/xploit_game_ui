@@ -20,7 +20,7 @@ commit format; follow it. What is below is what an agent tends to miss.
 ```powershell
 .\tools\build.ps1                      # configure, build, ctest, copy the DLLs into the package
 .\tools\build.ps1 -SkipTests -SkipCopy # just build
-ctest --preset x64-windows-release --output-on-failure
+ctest --preset x64-windows-release --output-on-failure -j   # about 5 s
 .\native\out\x64-windows-release\bin\xgu_cli.exe render page.html out.png --frames 30
 ```
 

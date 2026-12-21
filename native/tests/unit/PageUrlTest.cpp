@@ -8,6 +8,7 @@
 
 #include <xploit_game_ui/xgu.h>
 
+#include "TestDirectory.h"
 #include "TestImages.h"
 
 #include <include/core/SkBitmap.h>
@@ -39,8 +40,7 @@ protected:
             std::lock_guard lock(g_logMutex);
             g_logs.clear();
         }
-        root_ = std::filesystem::temp_directory_path() / "xgu_page_url_test";
-        std::filesystem::remove_all(root_);
+        root_ = xgu::test::testDirectory("xgu_page_url_test");
         std::filesystem::create_directories(root_ / "UI" / "Menu");
 
         xgu_init_desc init{};
@@ -68,8 +68,7 @@ protected:
     void TearDown() override {
         xgu_views_destroy_all();
         xgu_set_log_callback(nullptr, nullptr);
-        std::error_code ec;
-        std::filesystem::remove_all(root_, ec);
+        xgu::test::removeTestDirectory(root_);
     }
 
     void write(const std::string& relative, const std::string& contents) {

@@ -55,7 +55,8 @@ try {
 
     if (-not $SkipTests) {
         Write-Host "== tests =="
-        ctest --preset $preset --output-on-failure
+        # Every test runs in a process of its own and keeps its files apart.
+        ctest --preset $preset --output-on-failure --parallel ([Environment]::ProcessorCount)
         if ($LASTEXITCODE -ne 0) { throw "Native tests failed ($LASTEXITCODE)" }
     }
 }

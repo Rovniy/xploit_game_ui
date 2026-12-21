@@ -59,8 +59,14 @@ editor, which is the right place to debug a rendering problem.
 ## Tests
 
 ```powershell
-ctest --preset x64-windows-release --output-on-failure
+ctest --preset x64-windows-release --output-on-failure -j
 ```
+
+ctest starts every test in a process of its own, and `-j` runs as many at a
+time as there are processors: about 5 seconds instead of 50. A test that writes
+files puts them in `xgu::test::testDirectory("name")` (`TestDirectory.h`), a
+folder named after the test, and not in a fixed folder under `%TEMP%`, which
+another test running at the same time would empty.
 
 Every change needs a test, and the project has three kinds:
 

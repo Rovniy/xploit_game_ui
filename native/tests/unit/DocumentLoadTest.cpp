@@ -7,6 +7,8 @@
 
 #include <xploit_game_ui/xgu.h>
 
+#include "TestDirectory.h"
+
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -33,8 +35,7 @@ protected:
             std::lock_guard lock(g_logMutex);
             g_logs.clear();
         }
-        root_ = std::filesystem::temp_directory_path() / "xgu_doc_test";
-        std::filesystem::remove_all(root_);
+        root_ = xgu::test::testDirectory("xgu_doc_test");
         std::filesystem::create_directories(root_ / "UI" / "Menu");
 
         xgu_init_desc init{};
@@ -49,8 +50,7 @@ protected:
     void TearDown() override {
         xgu_views_destroy_all();
         xgu_set_log_callback(nullptr, nullptr);
-        std::error_code ec;
-        std::filesystem::remove_all(root_, ec);
+        xgu::test::removeTestDirectory(root_);
     }
 
     void write(const std::string& relative, const std::string& contents) {
@@ -164,9 +164,6 @@ TEST_F(DocumentLoadTest, ScriptsCannotEscapeTheUiRoot) {
     ASSERT_EQ(xgu_view_load(view, "UI/Menu/index.html"), XGU_OK);
     EXPECT_FALSE(logContains("should not run"));
     EXPECT_TRUE(errorContains("was rejected"));
-
-    std::error_code ec;
-    std::filesystem::remove(root_.parent_path() / "xgu_outside.js", ec);
 }
 
 TEST_F(DocumentLoadTest, ScriptsMayWalkUpInsideTheUiRoot) {

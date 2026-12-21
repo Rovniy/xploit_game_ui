@@ -1,5 +1,7 @@
 #include "core/AssetLoader.h"
 
+#include "TestDirectory.h"
+
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -12,8 +14,7 @@ namespace {
 class AssetLoaderTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        root_ = std::filesystem::temp_directory_path() / "xgu_assets_test";
-        std::filesystem::remove_all(root_);
+        root_ = xgu::test::testDirectory("xgu_assets_test");
         std::filesystem::create_directories(root_ / "UI" / "Menu" / "images");
         write("UI/Menu/index.html", "<div>hi</div>");
         write("UI/Menu/app.js", "console.log('x')");
@@ -24,8 +25,7 @@ protected:
 
     void TearDown() override {
         loader_.reset();
-        std::error_code ec;
-        std::filesystem::remove_all(root_, ec);
+        xgu::test::removeTestDirectory(root_);
     }
 
     void write(const std::string& relative, const std::string& contents) {
