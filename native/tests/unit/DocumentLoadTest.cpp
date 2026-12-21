@@ -121,7 +121,7 @@ TEST_F(DocumentLoadTest, LoadsHtmlAndRunsInlineScripts) {
     // Loading paints a frame, which promotes JsReady to Interactive.
     EXPECT_EQ(xgu_view_get_state(view), XGU_STATE_INTERACTIVE);
     EXPECT_TRUE(logContains("title=Menu"));
-    EXPECT_TRUE(logContains("url=UI/Menu/index.html"));
+    EXPECT_TRUE(logContains("url=file:///UI/Menu/index.html"));
     EXPECT_TRUE(logContains("greeting=Hello"));
     EXPECT_TRUE(logContains("body tag=BODY"));
 }
@@ -279,7 +279,7 @@ TEST_F(DocumentLoadTest, ReloadAfterLoadHtmlRunsThatHtmlAgain) {
               XGU_OK);
     ASSERT_EQ(xgu_view_reload(view), XGU_OK);
     EXPECT_EQ(countLogged("from the file"), 1);
-    EXPECT_EQ(countLogged("from memory UI/a.html"), 2);
+    EXPECT_EQ(countLogged("from memory file:///UI/a.html"), 2);
 }
 
 TEST_F(DocumentLoadTest, APageWithoutAJavaScriptRuntimeIsStillDrawn) {

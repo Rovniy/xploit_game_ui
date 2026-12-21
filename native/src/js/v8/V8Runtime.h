@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -69,6 +70,10 @@ public:
     // Exposes `document` (and the DOM interfaces) for this view's document.
     void installDom(dom::Document& document);
 
+    // `reference` as an absolute URL against the document, the way the URL of
+    // img.src or a.href reads; nullopt when it is not a URL.
+    std::optional<std::string> resolveUrl(v8::Local<v8::Context> context, std::string_view reference);
+
     // The runtime that owns `isolate`, or nullptr.
     static V8Runtime* fromIsolate(v8::Isolate* isolate);
 
@@ -91,6 +96,8 @@ private:
     void endScriptAgain();
     static size_t nearHeapLimitCallback(void* data, size_t currentLimit, size_t initialLimit);
     void installGlobals(v8::Local<v8::Context> context);
+    // URL and URLSearchParams, which are scripts of their own (builtins/*.js).
+    void runBuiltins();
     void reportException(v8::TryCatch& tryCatch, v8::Local<v8::Context> context);
     static void consoleCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void promiseRejectCallback(v8::PromiseRejectMessage message);
@@ -106,6 +113,7 @@ private:
     v8::Isolate* isolate_ = nullptr;
     v8::Global<v8::Context> context_;
     v8::Global<v8::Function> emptyFunction_; // calling it makes V8 notice a termination
+    v8::Global<v8::Function> urlConstructor_; // the built-in URL, for resolveUrl
     std::unique_ptr<DomBindings> dom_;
     std::unique_ptr<UnityBindings> unity_;
     std::unique_ptr<Timers> timers_;

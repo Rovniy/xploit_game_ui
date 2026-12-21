@@ -80,6 +80,11 @@ public:
     // Path of this document relative to the UI root ("UI/Menu/index.html").
     const std::string& url() const { return url_; }
     void setUrl(std::string url) { url_ = std::move(url); }
+
+    // The <script> whose code runs now, for document.currentScript; null between
+    // scripts and in code that the host runs.
+    Element* currentScript() const { return currentScript_.get(); }
+    void setCurrentScript(Element* script) { currentScript_ = RefPtr<Element>(script); }
     std::string title() const;
 
     IAssetLoader* assetLoader() const { return assetLoader_; }
@@ -159,6 +164,7 @@ private:
     Element* head_ = nullptr;
     Element* body_ = nullptr;
     std::string url_;
+    RefPtr<Element> currentScript_;
     IAssetLoader* assetLoader_ = nullptr;
     HostTextureNames* hostTextures_ = nullptr;
     MutationSink* sink_ = nullptr;

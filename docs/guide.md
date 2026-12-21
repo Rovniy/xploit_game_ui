@@ -165,14 +165,18 @@ What to know about files:
 - **In CSS**, `url(./img/frame.png)` works: Vite copies the picture and writes the
   URL relative to `style.css`.
 - **In templates and scripts**, a picture that Vite imports
-  (`<img src="./img/a.png">`, `import a from './a.png'`) turns into
-  `new URL(..., import.meta.url)`, and the engine has no `URL` yet. Keep such
-  pictures in `public/` and bind the path, which Vite leaves alone:
-  `<img :src="'img/a.png'">`.
+  (`<img src="./img/a.png">` in a template, `import a from './a.png'`) works:
+  Vite copies it and writes its URL relative to the script, which the engine
+  finds through `document.currentScript`.
+- **`new URL('./a.png', import.meta.url)`** written by hand does not work in an
+  `iife` build, in Chrome either: `import.meta` is empty there and Vite warns
+  about it. Import the picture instead.
 - **`assetsInlineLimit: 0`** keeps small files as files: the engine does not read
   `data:` URLs yet.
-- **A path from the root**, `/img/a.png`, is not found. Write every path relative
-  to the file that names it.
+- **A path from the root**, `/img/a.png`, starts at the UI root, which is
+  `StreamingAssets`, and not at the folder of the page. In Chrome it starts at
+  the root of the dev server. Write paths relative to the file that names them:
+  they mean the same in both.
 
 Vue needs nothing else. Its default compiler settings work: there is no need to
 turn off `hoistStatic`.
@@ -499,4 +503,6 @@ since. What to drop:
 | reads the Input System itself and repeats held keys | 0.11.0 | `WebInput`, with key repeat |
 | polls `offsetHeight` or `getBoundingClientRect()` on a timer | 0.15.0 | `ResizeObserver` |
 | declares the type of `Unity` itself, or writes its own stand-in for Chrome | 0.16.0 | `xploit-game-ui.d.ts` and `unity-mock.js` of the package |
+| binds the path of a picture in a Vue template (`:src="'img/a.png'"`) so that Vite leaves it alone, or keeps imported pictures in `public/` | 0.16.0 | `src="./img/a.png"` and `import` |
+| brings its own `URL` or `URLSearchParams` | 0.16.0 | the engine's |
 | sends its state again from `JsReady` after every load, or asks for it with `Unity.call` when the page starts | 0.16.0 | `SetState` and `Unity.watch` |

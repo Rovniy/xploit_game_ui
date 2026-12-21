@@ -3,6 +3,7 @@
 #include "js/v8/BindingSupport.h"
 
 #include "dom/FocusController.h"
+#include "js/v8/V8Runtime.h"
 #include "dom/FormControls.h"
 #include "dom/TextControl.h"
 #include "input/ElementGeometry.h"
@@ -17,7 +18,9 @@
 namespace xgu::js {
 namespace {
 
-enum class Kind : uint8_t { Text, Flag, Number };
+// Url reads as an absolute URL, as in a browser: img.src is "file:///UI/a.png"
+// for src="a.png" in UI/index.html.
+enum class Kind : uint8_t { Text, Flag, Number, Url };
 
 // element.title and the like: the property is the attribute under another name.
 struct Reflected {
@@ -49,17 +52,17 @@ constexpr Reflected kButton[] = {{"type", "type", Kind::Text, "submit"},
                                  {"name", "name"},
                                  {"value", "value"},
                                  {"disabled", "disabled", Kind::Flag}};
-constexpr Reflected kImage[] = {{"src", "src"}, {"alt", "alt"}};
-constexpr Reflected kAnchor[] = {{"href", "href"}, {"target", "target"}};
+constexpr Reflected kImage[] = {{"src", "src", Kind::Url}, {"alt", "alt"}};
+constexpr Reflected kAnchor[] = {{"href", "href", Kind::Url}, {"target", "target"}};
 constexpr Reflected kLabel[] = {{"htmlFor", "for"}};
-constexpr Reflected kLink[] = {{"href", "href"},
+constexpr Reflected kLink[] = {{"href", "href", Kind::Url},
                                {"rel", "rel"},
                                {"type", "type"},
                                {"media", "media"},
                                {"disabled", "disabled", Kind::Flag}};
 constexpr Reflected kStyle[] = {
     {"type", "type"}, {"media", "media"}, {"disabled", "disabled", Kind::Flag}};
-constexpr Reflected kScript[] = {{"src", "src"},
+constexpr Reflected kScript[] = {{"src", "src", Kind::Url},
                                  {"type", "type"},
                                  {"async", "async", Kind::Flag},
                                  {"defer", "defer", Kind::Flag}};
@@ -94,6 +97,17 @@ void getReflected(const Args& info) {
     case Kind::Number:
         info.GetReturnValue().Set(toNumber(value, reflected.missing));
         break;
+    case Kind::Url: {
+        if (!value) {
+            info.GetReturnValue().Set(toV8(info.GetIsolate(), ""));
+            break;
+        }
+        V8Runtime* runtime = V8Runtime::fromIsolate(info.GetIsolate());
+        const std::optional<std::string> url =
+            runtime ? runtime->resolveUrl(info.GetIsolate()->GetCurrentContext(), *value) : std::nullopt;
+        info.GetReturnValue().Set(toV8(info.GetIsolate(), url ? std::string_view(*url) : std::string_view(*value)));
+        break;
+    }
     }
 }
 

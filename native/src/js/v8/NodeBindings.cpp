@@ -3,6 +3,7 @@
 
 #include "js/v8/BindingSupport.h"
 
+#include "core/AssetLoader.h"
 #include "css/Selector.h"
 #include "css/SelectorMatcher.h"
 #include "dom/FocusController.h"
@@ -821,6 +822,13 @@ void defineNode(const Members& members) {
             returnNode(info, node->isDocument() ? nullptr : node->document());
         }
     });
+    members.property("baseURI", [](const Args& info) {
+        if (const dom::Node* node = receiverNode(info)) {
+            const dom::Document* document =
+                node->isDocument() ? static_cast<const dom::Document*>(node) : node->document();
+            returnText(info, FileAssetLoader::toFileUrl(document ? document->url() : std::string()));
+        }
+    });
     members.property("nodeValue", nodeValueCallback, setNodeValueCallback);
     members.property("textContent", textContentCallback, setTextContentCallback);
     members.property("childNodes", childListCallback<false>);
@@ -972,9 +980,18 @@ void defineDocument(const Members& members) {
             }
         },
         setTitleCallback);
-    members.property("URL", [](const Args& info) {
+    // The URLs of the document start at the UI root: file:///UI/Menu/index.html.
+    // There is no <base>, so the base URL is the URL of the document.
+    for (const char* name : {"URL", "documentURI"}) {
+        members.property(name, [](const Args& info) {
+            if (const dom::Document* document = receiverDocument(info)) {
+                returnText(info, FileAssetLoader::toFileUrl(document->url()));
+            }
+        });
+    }
+    members.property("currentScript", [](const Args& info) {
         if (const dom::Document* document = receiverDocument(info)) {
-            returnText(info, document->url());
+            returnNode(info, document->currentScript());
         }
     });
     members.property("readyState", readyStateCallback);

@@ -569,7 +569,10 @@ bool View::runInsertedScripts() {
 
     for (const PendingScript& script : scripts) {
         if (script.source) {
+            const RefPtr<dom::Element> previous(document->currentScript());
+            document->setCurrentScript(script.element);
             js_->evaluate(*script.source, script.origin);
+            document->setCurrentScript(previous.get());
         }
         if (script.external) {
             RefPtr<dom::Event> event = makeRef<dom::Event>(script.source ? dom::eventNames::load() : errorEvent,

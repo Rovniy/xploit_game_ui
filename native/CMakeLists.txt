@@ -178,7 +178,20 @@ add_library(xgu_devtools STATIC
     src/devtools/DevToolsServer.cpp)
 target_link_libraries(xgu_devtools PUBLIC xgu_core PRIVATE ws2_32)
 
+# The scripts every page gets before its own (URL, URLSearchParams), compiled into
+# the engine as byte arrays.
+set(XGU_BUILTIN_SCRIPTS ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/url.js)
+set(XGU_BUILTINS_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/js/BuiltinScripts.h)
+add_custom_command(
+    OUTPUT ${XGU_BUILTINS_HEADER}
+    COMMAND ${CMAKE_COMMAND} -DOUTPUT=${XGU_BUILTINS_HEADER} "-DINPUTS=${XGU_BUILTIN_SCRIPTS}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedScripts.cmake
+    DEPENDS ${XGU_BUILTIN_SCRIPTS} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedScripts.cmake
+    COMMENT "Embedding the built-in page scripts"
+    VERBATIM)
+
 add_library(xgu_js STATIC
+    ${XGU_BUILTINS_HEADER}
     src/js/v8/V8Platform.cpp
     src/js/v8/Inspector.cpp
     src/js/v8/V8Runtime.cpp
@@ -197,6 +210,7 @@ add_library(xgu_js STATIC
 # The DOM bindings read box geometry for getBoundingClientRect and the scroll
 # properties, so they need the layout tree.
 target_link_libraries(xgu_js PUBLIC xgu_core xgu_dom xgu_layout xgu_devtools xgu_v8)
+target_include_directories(xgu_js PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
 # ---------------------------------------------------------------------------
 # Runtime aggregate (process singleton wiring core + render + js)
@@ -303,6 +317,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/ResizeObserverTest.cpp
         tests/unit/UnityMockTest.cpp
         tests/unit/StateTest.cpp
+        tests/unit/PageUrlTest.cpp
         tests/unit/GcTest.cpp
         tests/unit/StressTest.cpp)
     target_compile_definitions(xgu_tests PRIVATE

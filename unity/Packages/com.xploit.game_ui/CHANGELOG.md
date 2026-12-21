@@ -25,6 +25,17 @@ minor release may contain a breaking change; those are called out explicitly.
   once a frame at most after it changed. The values are frozen. `xgu_view_set_state` in the C ABI.
   The types declare it, with `XploitUnityState` for typed keys, and the mock has
   `UnityMock.setState`.
+- `URL` and `URLSearchParams`, as the URL standard has them, and `document.currentScript`,
+  `document.baseURI`, `document.documentURI` and `Node.baseURI`. A picture that Vite imports, in a
+  template (`<img src="./img/a.png">`) or in a script, now loads in an `iife` build.
+
+### Changed
+
+- **Breaking:** the URLs of a page start at the UI root. `document.URL` is
+  `file:///UI/Menu/index.html`, where it was `UI/Menu/index.html`, and `img.src`, `script.src`,
+  `a.href` and `link.href` read as absolute URLs, as in a browser; `getAttribute` gives what the
+  page wrote. A path from the root (`/img/a.png`) and a `file:///` URL of the root load a file of
+  the UI root, where they were refused. Nothing outside the root is read, as before.
 
 ## [0.15.0] — 2026-12-21
 

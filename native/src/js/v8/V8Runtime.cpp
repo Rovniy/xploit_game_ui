@@ -1,5 +1,6 @@
 #include "js/v8/V8Runtime.h"
 
+#include "core/AssetLoader.h"
 #include "core/Log.h"
 #include "core/View.h"
 #include "dom/Document.h"
@@ -9,6 +10,7 @@
 #include "js/v8/Timers.h"
 #include "js/v8/UnityBindings.h"
 #include "js/v8/V8Platform.h"
+#include "js/BuiltinScripts.h"
 
 #include <libplatform/libplatform.h>
 
@@ -127,6 +129,7 @@ bool V8Runtime::initialize() {
         timers_->install(context);
         inspector_->contextCreated(context);
     }
+    runBuiltins();
     XGU_LOG_DEBUG("view \"%s\": V8 isolate created", view_.desc().name.c_str());
     return true;
 }
@@ -237,6 +240,55 @@ void V8Runtime::deliverBridgeMessage(const BridgeMessage& message) {
     if (unity_ && !terminated_) {
         unity_->deliver(message);
     }
+}
+
+void V8Runtime::runBuiltins() {
+    struct Builtin {
+        const char* origin;
+        const unsigned char* source;
+        size_t size;
+    };
+    static constexpr Builtin kBuiltins[] = {{"xgu://builtins/url.js", builtins::k_url, builtins::k_urlSize}};
+    for (const Builtin& builtin : kBuiltins) {
+        evaluate(std::string_view(reinterpret_cast<const char*>(builtin.source), builtin.size), builtin.origin);
+    }
+    // URL as the engine made it, for element.src, whatever a page does to the global.
+    v8::HandleScope handleScope(isolate_);
+    v8::Local<v8::Context> context = context_.Get(isolate_);
+    v8::Local<v8::Value> url;
+    if (context->Global()->Get(context, v8::String::NewFromUtf8Literal(isolate_, "URL")).ToLocal(&url) &&
+        url->IsFunction()) {
+        urlConstructor_.Reset(isolate_, url.As<v8::Function>());
+    } else {
+        XGU_LOG_ERROR("V8: the built-in URL did not install");
+    }
+}
+
+std::optional<std::string> V8Runtime::resolveUrl(v8::Local<v8::Context> context, std::string_view reference) {
+    if (urlConstructor_.IsEmpty()) {
+        return std::nullopt;
+    }
+    const dom::Document* document = view_.documentOrNull();
+    const std::string base = FileAssetLoader::toFileUrl(document ? document->url() : std::string());
+    v8::Local<v8::String> referenceString;
+    v8::Local<v8::String> baseString;
+    if (!v8::String::NewFromUtf8(isolate_, reference.data(), v8::NewStringType::kNormal,
+                                 static_cast<int>(reference.size()))
+             .ToLocal(&referenceString) ||
+        !v8::String::NewFromUtf8(isolate_, base.data(), v8::NewStringType::kNormal, static_cast<int>(base.size()))
+             .ToLocal(&baseString)) {
+        return std::nullopt;
+    }
+    v8::TryCatch tryCatch(isolate_); // a reference that is not a URL is not an error of the page
+    v8::Local<v8::Value> argv[] = {referenceString, baseString};
+    v8::Local<v8::Object> url;
+    v8::Local<v8::Value> href;
+    if (!urlConstructor_.Get(isolate_)->NewInstance(context, 2, argv).ToLocal(&url) ||
+        !url->Get(context, v8::String::NewFromUtf8Literal(isolate_, "href")).ToLocal(&href) || !href->IsString()) {
+        return std::nullopt;
+    }
+    v8::String::Utf8Value text(isolate_, href);
+    return std::string(*text, static_cast<size_t>(text.length()));
 }
 
 void V8Runtime::evaluate(std::string_view source, std::string_view originName) {
@@ -404,6 +456,7 @@ void V8Runtime::dispose() {
         }
         pendingRejections_.clear();
         emptyFunction_.Reset();
+        urlConstructor_.Reset();
         context_.Reset();
     }
     timers_.reset();

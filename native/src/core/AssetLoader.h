@@ -17,8 +17,10 @@ public:
     // Resolves `reference` (e.g. "./images/x.png") against `baseRelative` (the
     // document's path relative to the root, e.g. "UI/Menu/index.html").
     // Returns the resolved root-relative path with forward slashes, or nullopt
-    // when the reference escapes the root or is not a plain relative path.
+    // when the reference escapes the root or is not a path of it.
     // A reference is a URL, so "my%20icon.png?v=2" names the file "my icon.png".
+    // A path from the root ("/img/x.png") and a URL of the root, which is what
+    // a page's URLs are ("file:///img/x.png"), start at the root.
     virtual std::optional<std::string> resolve(std::string_view baseRelative, std::string_view reference) const = 0;
 
     // Reads a root-relative path. Returns nullopt when missing or unreadable.
@@ -52,6 +54,9 @@ public:
     static std::string toReference(std::string_view path);
     // "my%20icon" -> "my icon". A % that starts no escape stays as it is.
     static std::string decodePercent(std::string_view text);
+    // The URL a page sees for a root-relative path: "UI/My Menu/index.html" ->
+    // "file:///UI/My%20Menu/index.html". The root is the root of the URLs.
+    static std::string toFileUrl(std::string_view relativePath);
 
 private:
     std::string root_;

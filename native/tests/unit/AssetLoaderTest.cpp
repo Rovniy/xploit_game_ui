@@ -51,13 +51,33 @@ TEST_F(AssetLoaderTest, ResolvesRelativeReferences) {
 
 TEST_F(AssetLoaderTest, RejectsEscapesAndAbsolutePaths) {
     EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "../../../secret.txt").has_value());
-    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "/etc/passwd").has_value());
     EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "C:/Windows/system.ini").has_value());
     EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "\\\\server\\share\\file").has_value());
-    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "file:///etc/passwd").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "//server/share/file").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "/C:/Windows/system.ini").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "/../secret.txt").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "file:///C:/Windows/system.ini").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "file:///../secret.txt").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "file:////server/share/file").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "file://server/share/file").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "file://localhost.example/x").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "file:x.png").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "file:///").has_value());
     EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "https://example.com/x.js").has_value());
     EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "javascript:alert(1)").has_value());
     EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "").has_value());
+}
+
+// The URLs of a page start at the UI root, so a path from the root, and a file URL
+// of the root, name a file in it and nothing outside.
+TEST_F(AssetLoaderTest, PathsFromTheRootAndFileUrlsStayInTheRoot) {
+    EXPECT_EQ(loader_->resolve("UI/Menu/index.html", "/etc/passwd"), "etc/passwd");
+    EXPECT_EQ(loader_->resolve("UI/Menu/index.html", "/img/../a.png"), "a.png");
+    EXPECT_EQ(loader_->resolve("UI/Menu/index.html", "\\img\\a.png"), "img/a.png");
+    EXPECT_EQ(loader_->resolve("UI/Menu/index.html", "file:///UI/Menu/a%20b.png?v=2"), "UI/Menu/a b.png");
+    EXPECT_EQ(loader_->resolve("UI/Menu/index.html", "FILE://LocalHost/x.png"), "x.png");
+    EXPECT_EQ(xgu::FileAssetLoader::toFileUrl("UI/My Menu/100% #1?.png"), "file:///UI/My%20Menu/100%25%20%231%3F.png");
+    EXPECT_EQ(xgu::FileAssetLoader::toFileUrl(""), "file:///");
 }
 
 TEST_F(AssetLoaderTest, ReferencesAreUrls) {

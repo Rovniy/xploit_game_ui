@@ -146,12 +146,87 @@ std::optional<std::string> FileAssetLoader::normalize(std::string_view path) {
     return result;
 }
 
-std::optional<std::string> FileAssetLoader::resolve(std::string_view baseRelative, std::string_view reference) const {
-    // Without the query and the fragment, and decoded first, so that an escaped
-    // "%2e%2e/" or "C%3A/" meets the same checks.
-    const std::string path = decodePercent(reference.substr(0, reference.find_first_of("?#")));
-    if (path.empty()) {
+std::string FileAssetLoader::toFileUrl(std::string_view relativePath) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out = "file:///";
+    for (const char c : toForwardSlashes(relativePath)) {
+        const auto byte = static_cast<unsigned char>(c);
+        // The path percent-encode set of the URL standard, and % itself: this is a
+        // file name, in which a % is a character and not an escape.
+        if (byte <= 0x20 || byte >= 0x7F || c == '"' || c == '#' || c == '%' || c == '<' || c == '>' || c == '?' ||
+            c == '`' || c == '{' || c == '}') {
+            out += '%';
+            out += kHex[byte >> 4];
+            out += kHex[byte & 15];
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+
+namespace {
+
+bool startsWithIgnoringCase(std::string_view text, std::string_view prefix) {
+    if (text.size() < prefix.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < prefix.size(); ++i) {
+        const char a = text[i] >= 'A' && text[i] <= 'Z' ? static_cast<char>(text[i] - 'A' + 'a') : text[i];
+        if (a != prefix[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// "file:///UI/x.png" and "file://localhost/UI/x.png" -> "UI/x.png". Nullopt for
+// a file URL of another host, or one without a path.
+std::optional<std::string> pathOfFileUrl(std::string_view url) {
+    std::string_view rest = url.substr(5); // after "file:"
+    if (rest.substr(0, 2) != "//") {
         return std::nullopt;
+    }
+    rest.remove_prefix(2);
+    const size_t slash = rest.find('/');
+    if (slash == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const std::string_view host = rest.substr(0, slash);
+    if (!host.empty() && !(host.size() == 9 && startsWithIgnoringCase(host, "localhost"))) {
+        return std::nullopt;
+    }
+    return std::string(rest.substr(slash + 1));
+}
+
+} // namespace
+
+std::optional<std::string> FileAssetLoader::resolve(std::string_view baseRelative, std::string_view reference) const {
+    // Without the query and the fragment. The URLs of a page have the root as
+    // theirs, and so does a path from the root. One slash goes: "//server/share"
+    // and "file:////server" stay what they are, and the checks below turn them
+    // down. What is left is decoded before the checks, so that an escaped
+    // "%2e%2e/", "%2F" or "C%3A/" meets them too.
+    const std::string raw = toForwardSlashes(reference.substr(0, reference.find_first_of("?#")));
+    bool fromRoot = false;
+    std::string path;
+    if (startsWithIgnoringCase(raw, "file:")) {
+        const std::optional<std::string> inRoot = pathOfFileUrl(raw);
+        if (!inRoot) {
+            XGU_LOG_WARNING("asset loader: rejected \"%.*s\", which is not a file of the UI root",
+                            static_cast<int>(reference.size()), reference.data());
+            return std::nullopt;
+        }
+        path = toForwardSlashes(decodePercent(*inRoot));
+        fromRoot = true;
+    } else if (!raw.empty() && raw[0] == '/') {
+        path = toForwardSlashes(decodePercent(std::string_view(raw).substr(1)));
+        fromRoot = true;
+    } else {
+        path = toForwardSlashes(decodePercent(raw));
+    }
+    if (path.empty()) {
+        return std::nullopt; // the root itself
     }
     if (isNonRelative(path) || path.find('\0') != std::string::npos) {
         XGU_LOG_WARNING("asset loader: rejected non-relative reference \"%.*s\"", static_cast<int>(reference.size()),
@@ -159,7 +234,7 @@ std::optional<std::string> FileAssetLoader::resolve(std::string_view baseRelativ
         return std::nullopt;
     }
     // Directory of the base document, if any.
-    std::string base = toForwardSlashes(baseRelative);
+    std::string base = fromRoot ? std::string() : toForwardSlashes(baseRelative);
     const size_t lastSlash = base.rfind('/');
     base = lastSlash == std::string::npos ? std::string() : base.substr(0, lastSlash);
 
