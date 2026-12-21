@@ -51,6 +51,8 @@ struct Gradient {
 };
 enum class Visibility : uint8_t { Visible, Hidden, Collapse };
 enum class ScrollbarWidth : uint8_t { Auto, Thin, None };
+// content: normal and none show nothing; Text is a string, an empty one too.
+enum class ContentKind : uint8_t { Normal, None, Text };
 // Auto is for outline-style only, and drawn solid.
 enum class BorderStyle : uint8_t { None, Hidden, Solid, Dashed, Dotted, Double, Auto };
 enum class FlexDirection : uint8_t { Row, RowReverse, Column, ColumnReverse };
@@ -318,6 +320,13 @@ struct StyleValues {
     bool scrollbarColorAuto = true;
     Color scrollbarThumbColor = Color::transparent();
     Color scrollbarTrackColor = Color::transparent();
+    // What a ::before or ::after shows, with attr() already read from its
+    // element. An element ignores its own content.
+    ContentKind content = ContentKind::Normal;
+    std::string contentText;
+    bool contentUsesAttr = false;
+    // A ::before or ::after with this style has a box.
+    bool generatesPseudoBox() const { return content == ContentKind::Text && display != Display::None; }
 
     // --- animation ---
     // Usually empty, so the vector costs nothing for most elements.

@@ -59,7 +59,8 @@ struct Tester {
 
 bool Tester::record(LayoutBox& box, dom::Element& element, float px, float py) {
     result.box = &box;
-    result.element = &element;
+    // A ::before or ::after is its element as far as events and :hover go.
+    result.element = element.isPseudoElement() && element.pseudoHost() ? element.pseudoHost() : &element;
     result.localX = px;
     result.localY = py;
     return true;

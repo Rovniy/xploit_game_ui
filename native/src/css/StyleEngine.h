@@ -164,8 +164,20 @@ private:
     // Drops the styles and the running animations below an element that stopped
     // being displayed.
     void dropStylesBelow(dom::Element& element);
+    // With `pseudo`, the style of that pseudo-element of `element`, whose own
+    // style `parentStyle` then is.
     RefPtr<ComputedStyle> computeStyle(dom::Element& element, const ComputedStyle& parentStyle,
-                                      const DeclarationBlock* extra = nullptr);
+                                      const DeclarationBlock* extra = nullptr,
+                                      PseudoElement pseudo = PseudoElement::None);
+    // Marks what going from one style of an element to the next invalidates.
+    // True when the children have to compute theirs again.
+    bool noteStyleChange(dom::Element& element, const ComputedStyle& previous, const ComputedStyle& next);
+    // Styles the ::before and ::after of an element: all of them when its own
+    // style was computed again, of which `withContent` tells those a rule gives
+    // content, and otherwise those that are dirty, as an animation makes them.
+    void recalcPseudoElements(dom::Element& element, bool restyled, uint8_t withContent);
+    void hidePseudoElement(dom::Element& element, dom::Element* pseudo);
+    void dropPseudoElements(dom::Element& element);
 
     // What a cascade contains, so that a page without custom properties does
     // not look for them twice.
@@ -175,7 +187,8 @@ private:
     };
     // Fills cascade_ with the declarations that apply to the element, the
     // strongest last. `extra` goes on top of the style attribute.
-    CascadeContents collectCascade(const dom::Element& element, const DeclarationBlock* extra);
+    // With `pseudo`, the rules of that pseudo-element of the element.
+    CascadeContents collectCascade(const dom::Element& element, const DeclarationBlock* extra, PseudoElement pseudo);
     // Puts the values of the custom properties in place of every var().
     void substituteCascade(const ComputedStyle& style, std::vector<std::shared_ptr<const DeclarationBlock>>& storage);
     // What a declaration is once its variables are written out. Elements that share
@@ -217,6 +230,9 @@ private:
     // Some element takes a property that does not normally inherit from its
     // parent with an explicit `inherit`.
     bool explicitInherit_ = false;
+    // The pseudo-elements of the element of the last cascade that a rule gives
+    // content, as bits 1 << PseudoElement. Only those get a style of their own.
+    uint8_t pseudoContent_ = 0;
     // Style, layout and paint call themselves for every level, and a script can
     // nest without end. Deeper elements count as hidden, so all three stop there.
     static constexpr unsigned kMaxDepth = 1024;

@@ -353,6 +353,31 @@ TEST_F(DomApiTest, ATransitionReportsItsEnd) {
     EXPECT_TRUE(logged("handler true"));
 }
 
+TEST_F(DomApiTest, BeforeAndAfterStayOutOfTheDom) {
+    load(R"html(<style>
+        #d::before { content: "<" attr(data-n) } #d::after { content: ">"; transition: opacity 100ms linear }
+        #d.dim::after { opacity: 0 } #t::before { content: "ab" }
+      </style><div id="d" data-n="1">x</div><span id="s">ab</span><br><span id="t">ab</span><script>
+        const d = document.getElementById('d');
+        d.addEventListener('transitionend', e => console.log('ended ' + e.target.id + ' ' + e.pseudoElement));
+      </script>)html");
+    EXPECT_EQ(eval("[d.childNodes.length, d.textContent, d.innerHTML, document.querySelectorAll('#d::before').length,"
+                   " d.matches('#d::before')].join()"),
+              "1,x,x,0,false");
+    EXPECT_EQ(eval("getComputedStyle(d, '::before').content + getComputedStyle(d, ':after').content +"
+                   " getComputedStyle(d).content"),
+              "\"<1\"\">\"normal");
+    EXPECT_EQ(eval("(d.setAttribute('data-n', '2'), getComputedStyle(d, '::before').content)"), "\"<2\"");
+    EXPECT_EQ(eval("(w => Math.round(w('t') / w('s')))(id => document.getElementById(id).getBoundingClientRect().width)"),
+              "2");
+    xgu_tick(0.1);
+    run("d.className = 'dim';");
+    for (int i = 2; i < 10; ++i) {
+        xgu_tick(0.1 * i);
+    }
+    EXPECT_TRUE(logged("ended d ::after")) << transcript();
+}
+
 TEST_F(DomApiTest, DispatchEventSaysWhetherTheDefaultIsPrevented) {
     load(R"html(<div id="d"></div><script>
         const d = document.getElementById('d');

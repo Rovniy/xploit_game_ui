@@ -26,8 +26,13 @@ class SelectorMatcher {
 public:
     explicit SelectorMatcher(const ElementStateProvider* state = nullptr) : state_(state) {}
 
+    // An element never matches a selector that ends in a pseudo-element, as in
+    // querySelector and matches().
     bool matches(const dom::Element& element, const Selector& selector) const;
     bool matches(const dom::Element& element, const SelectorList& list) const;
+    // Whether the compounds match the element, whatever pseudo-element ends the
+    // selector: the cascade of ::before and ::after asks this of their element.
+    bool matchesOriginatingElement(const dom::Element& element, const Selector& selector) const;
 
     // Elements of `root`'s subtree (excluding `root` itself for querySelector
     // semantics on a document, including descendants only) in tree order.

@@ -128,6 +128,10 @@ protected:
     virtual void didConnect() {}
     virtual void didDisconnect() {}
 
+    // For a ::before or ::after: its parent is its element, which does not have
+    // it among its children.
+    void setPseudoParent(Node* element) { parent_ = element; }
+
 private:
     void setConnectedRecursive(bool connected);
     void reindexFrom(size_t index);

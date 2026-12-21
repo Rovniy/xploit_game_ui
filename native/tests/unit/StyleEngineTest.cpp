@@ -639,6 +639,34 @@ TEST_F(StyleEngineTest, ScrollbarColourIsInheritedAndItsWidthIsNot) {
     EXPECT_TRUE(styleOf("o")->scrollbarColorAuto);
 }
 
+TEST_F(StyleEngineTest, BeforeAndAfterGetAStyleWhenTheyHaveContent) {
+    load("<div id=\"d\" data-n=\"5\">x</div><div id=\"e\">y</div>",
+         "*, *::before, *::after { box-sizing: border-box }"
+         "#d::before { content: \"a\" attr(data-n) \"\\2022\"; color: #010203 }"
+         "#d::after { color: #040506 } #d { color: #070809 }");
+    const dom::Element* before = element("d")->shownPseudoElement(PseudoElement::Before);
+    ASSERT_NE(before, nullptr);
+    EXPECT_EQ(before->computedStyle()->contentText, "a5\xE2\x80\xA2") << "attr() and an escape";
+    EXPECT_EQ(before->computedStyle()->color, Color::rgba(1, 2, 3));
+    EXPECT_EQ(before->computedStyle()->boxSizing, BoxSizing::BorderBox);
+    EXPECT_EQ(before->pseudoHost(), element("d"));
+    EXPECT_EQ(element("d")->shownPseudoElement(PseudoElement::After), nullptr) << "no content, no box";
+    EXPECT_EQ(element("e")->pseudoElement(PseudoElement::Before), nullptr) << "box-sizing alone makes none";
+    EXPECT_EQ(element("d")->boxChildCount(), 2u);
+    EXPECT_EQ(element("d")->boxChildAt(0), before);
+    EXPECT_EQ(element("d")->childCount(), 1u) << "and the DOM does not know";
+
+    element("d")->setAttribute(Atom("data-n"), "7");
+    recalc();
+    EXPECT_EQ(before->computedStyle()->contentText, "a7\xE2\x80\xA2");
+    element("d")->setAttribute(Atom("style"), "display: none");
+    recalc();
+    EXPECT_EQ(element("d")->shownPseudoElement(PseudoElement::Before), nullptr);
+    element("d")->removeAttribute(Atom("style"));
+    recalc();
+    EXPECT_NE(element("d")->shownPseudoElement(PseudoElement::Before), nullptr) << "shown again with its element";
+}
+
 TEST_F(StyleEngineTest, AnOutlineWithoutAStyleHasNoWidth) {
     load("<div id=\"d\">x</div><div id=\"e\">y</div>",
          "div { color: #010203; outline-width: 5px } #e { outline: 2em solid; outline-offset: 1em }");
@@ -899,11 +927,11 @@ TEST_F(StyleEngineTest, AStateReachesOnlyWhatARuleMentions) {
 }
 
 TEST_F(StyleEngineTest, AnUnknownSelectorDoesNotTakeTheRuleWithIt) {
-    load("<div id='d'>x</div>", "*, *::before, *:is(a, b)::after { box-sizing: border-box }"
+    load("<div id='d'>x</div>", "*, *::marker, *:is(a, b)::placeholder { box-sizing: border-box }"
                                 "::selection { color: #010101 } #d { color: #020202 }");
     EXPECT_EQ(styleOf("d")->boxSizing, BoxSizing::BorderBox);
     EXPECT_EQ(styleOf("d")->color, Color::rgba(2, 2, 2));
-    EXPECT_TRUE(warned("left out of the rule: bad selector \"*::before\""));
+    EXPECT_TRUE(warned("left out of the rule: bad selector \"*::marker\""));
     EXPECT_TRUE(warned("rule skipped, bad selector \"::selection\""));
 }
 

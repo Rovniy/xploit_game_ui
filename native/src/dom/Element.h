@@ -25,6 +25,7 @@ struct Attribute {
 class Element : public Node {
 public:
     Element(Document* document, Atom tagName);
+    ~Element() override;
 
     const Atom& tagName() const { return tagName_; }
     html::HtmlTag knownTag() const { return knownTag_; }
@@ -85,6 +86,27 @@ public:
     // For whoever has to keep the style after the element moves on to another one.
     const RefPtr<css::ComputedStyle>& computedStyleRef() const { return computedStyle_; }
     void setComputedStyle(RefPtr<css::ComputedStyle> style) { computedStyle_ = std::move(style); }
+
+    // --- ::before and ::after -------------------------------------------------
+    // The style engine makes them for an element whose ::before or ::after has
+    // content. They are no part of the DOM: no script or selector finds them,
+    // and they have no document. Their parent is their element, so they inherit
+    // from it, and layout and paint take them for its first and last child.
+    Element* pseudoElement(css::PseudoElement which) const;
+    Element& ensurePseudoElement(css::PseudoElement which);
+    // The one that is shown: it has a style. Null otherwise.
+    Element* shownPseudoElement(css::PseudoElement which) const;
+    bool isPseudoElement() const { return pseudoKind_ != css::PseudoElement::None; }
+    css::PseudoElement pseudoKind() const { return pseudoKind_; }
+    // The element of a ::before or ::after; null for any other element, and once
+    // the element has gone.
+    Element* pseudoHost() const { return isPseudoElement() ? parentElement() : nullptr; }
+    // What a ::before or ::after shows, as one text child.
+    void setGeneratedText(std::string_view text);
+    // The children the boxes are made of: ::before when it is shown, the
+    // children in the DOM, and ::after.
+    size_t boxChildCount() const;
+    Node* boxChildAt(size_t index) const;
 
     // --- layout --------------------------------------------------------------
     // The box this element generated, or null when it has none. Owned by the
@@ -158,6 +180,13 @@ private:
     std::unique_ptr<TextControl> textControl_;
     RefPtr<DocumentFragment> templateContent_;
     RefPtr<css::ComputedStyle> computedStyle_;
+    // ::before and ::after, once there has been one.
+    struct PseudoElements {
+        RefPtr<Element> before;
+        RefPtr<Element> after;
+    };
+    std::unique_ptr<PseudoElements> pseudoElements_;
+    css::PseudoElement pseudoKind_ = css::PseudoElement::None;
     layout::LayoutBox* layoutBox_ = nullptr;
     float scrollLeft_ = 0.0f;
     float scrollTop_ = 0.0f;

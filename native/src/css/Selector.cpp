@@ -141,6 +141,7 @@ public:
 private:
     std::optional<Selector> parseComplex(char terminator) {
         Selector selector;
+        pseudoElement_ = PseudoElement::None;
         Combinator pending = Combinator::None;
         bool expectCompound = false;
         for (;;) {
@@ -170,6 +171,9 @@ private:
                 position_ = before;
                 break;
             }
+            if (pseudoElement_ != PseudoElement::None) {
+                return fail("a pseudo-element must end the selector");
+            }
             if (peek() == '>') {
                 pending = Combinator::Child;
                 expectCompound = true;
@@ -191,6 +195,7 @@ private:
         if (selector.compounds.empty()) {
             return fail("empty selector");
         }
+        selector.pseudoElement = pseudoElement_;
         return selector;
     }
 
@@ -230,6 +235,18 @@ private:
                 compound.attributes.push_back(std::move(*attribute));
                 any = true;
             } else if (c == ':') {
+                const std::optional<PseudoElement> element = parsePseudoElement();
+                if (!element) {
+                    return std::nullopt;
+                }
+                if (*element != PseudoElement::None) {
+                    pseudoElement_ = *element;
+                    any = true;
+                    if (!atEnd() && !isSpace(peek()) && peek() != ',' && peek() != terminator) {
+                        return fail("a pseudo-element must end the selector");
+                    }
+                    break;
+                }
                 std::optional<PseudoSelector> pseudo = parsePseudo();
                 if (!pseudo) {
                     return std::nullopt;
@@ -352,11 +369,36 @@ private:
         return value;
     }
 
+    // ::before and ::after, also with one colon as CSS 2 wrote them. None, and the
+    // position left where it was, for a pseudo-class.
+    std::optional<PseudoElement> parsePseudoElement() {
+        const size_t start = position_;
+        ++position_; // ':'
+        const bool doubled = !atEnd() && peek() == ':';
+        if (doubled) {
+            ++position_;
+        }
+        std::string name = parseIdent();
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const PseudoElement kind = name == "before"  ? PseudoElement::Before
+                                   : name == "after" ? PseudoElement::After
+                                                     : PseudoElement::None;
+        if (kind == PseudoElement::None) {
+            if (doubled) {
+                return fail("unsupported pseudo-element '::" + name + "'");
+            }
+            position_ = start;
+            return kind;
+        }
+        if (nested_) {
+            return fail("a pseudo-element cannot be inside a pseudo-class");
+        }
+        return kind;
+    }
+
     std::optional<PseudoSelector> parsePseudo() {
         ++position_; // ':'
-        if (!atEnd() && peek() == ':') {
-            return fail("pseudo-elements are not supported");
-        }
         const std::string name = parseIdent();
         if (name.empty()) {
             return fail("expected a pseudo-class name");
@@ -384,6 +426,7 @@ private:
             }
             ++position_;
             Parser inner(text_.substr(position_), error_);
+            inner.nested_ = true;
             std::optional<SelectorList> nested = inner.parseList(')');
             if (!nested) {
                 return std::nullopt;
@@ -460,6 +503,9 @@ private:
 
     std::string_view text_;
     std::string* error_;
+    // Inside :not(), :is() or :where(), where a pseudo-element cannot be.
+    bool nested_ = false;
+    PseudoElement pseudoElement_ = PseudoElement::None;
     size_t position_ = 0;
 };
 
@@ -494,6 +540,9 @@ uint32_t computeSpecificity(const Selector& selector) {
         if (!compound.tagName.empty()) {
             ++types;
         }
+    }
+    if (selector.pseudoElement != PseudoElement::None) {
+        ++types; // a pseudo-element weighs what a type does
     }
     ids = std::min<uint32_t>(ids, 0x3FF);
     classes = std::min<uint32_t>(classes, 0x3FF);

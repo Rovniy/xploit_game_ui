@@ -158,8 +158,19 @@ void getComputedStyleCallback(const Args& info) {
         throwTypeError(info.GetIsolate(), "getComputedStyle expects an element");
         return;
     }
-    info.GetReturnValue().Set(
-        bindings->computedStyleOf(info.GetIsolate()->GetCurrentContext(), static_cast<dom::Element&>(*node)));
+    auto& element = static_cast<dom::Element&>(*node);
+    // The second argument names a pseudo-element; ::before and ::after are the ones there are.
+    css::PseudoElement pseudo = css::PseudoElement::None;
+    if (info.Length() > 1 && info[1]->IsString()) {
+        const std::string name = toUtf8(info.GetIsolate(), info[1]);
+        if (name == "::before" || name == ":before") {
+            pseudo = css::PseudoElement::Before;
+        } else if (name == "::after" || name == ":after") {
+            pseudo = css::PseudoElement::After;
+        }
+    }
+    dom::Element& target = pseudo == css::PseudoElement::None ? element : element.ensurePseudoElement(pseudo);
+    info.GetReturnValue().Set(bindings->computedStyleOf(info.GetIsolate()->GetCurrentContext(), target));
 }
 
 void queueMicrotaskCallback(const Args& info) {

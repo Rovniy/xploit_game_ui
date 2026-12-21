@@ -533,6 +533,11 @@ void copyProperty(PropertyId property, const StyleValues& from, StyleValues& out
     case PropertyId::ScrollbarWidth:
         out.scrollbarWidth = from.scrollbarWidth;
         break;
+    case PropertyId::Content:
+        out.content = from.content;
+        out.contentText = from.contentText;
+        out.contentUsesAttr = from.contentUsesAttr;
+        break;
     case PropertyId::ScrollbarColor:
         out.scrollbarColorAuto = from.scrollbarColorAuto;
         out.scrollbarThumbColor = from.scrollbarThumbColor;

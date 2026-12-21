@@ -147,7 +147,8 @@ relative / absolute / fixed, `z-index` with real CSS 2.1 stacking contexts,
 **Painting** — backgrounds, images (PNG/JPEG/WebP, also as `data:` URLs), live Unity textures and sprites
 ([`<img src="unity:minimap">`](unity/Packages/com.xploit.game_ui/README.md#textures-of-the-game-in-a-page)),
 linear, radial and conic gradients, borders, `border-radius`, `box-shadow`, `outline`, `opacity`,
-`transform`, `filter`, `mask`, `clip-path`, `overflow` with clipping and wheel scrolling.
+`transform`, `filter`, `mask`, `clip-path`, `overflow` with clipping and wheel scrolling,
+`::before` and `::after`.
 `backdrop-filter` works on what the page itself paints.
 
 **Text** — real shaping through HarfBuzz and ICU, so scripts that need it get it.
@@ -188,7 +189,6 @@ Being explicit about this is more useful than a longer feature list.
   object, and a C# function is callable only after you register it.
 - **No CSS grid, float or `@media`** — grid is the first candidate for the next
   round.
-- **No `::before`/`::after`.**
 - **No `<table>`, `<select>`, `<canvas>`, `<video>` or `<iframe>`.**
 - **Chrome DevTools for JavaScript only.** Console, breakpoints, profiler and
   memory work through V8's inspector; there is no Elements or Styles panel.

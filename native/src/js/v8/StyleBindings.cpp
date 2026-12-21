@@ -390,7 +390,12 @@ v8::Intercepted styleSetter(v8::Local<v8::Name> name, v8::Local<v8::Value> value
 // --- getComputedStyle ---------------------------------------------------------------------
 
 std::string readComputed(dom::Element& element, const std::string& name) {
-    element.document()->updateLayout();
+    // A ::before or ::after has no document of its own.
+    dom::Element* owner = element.isPseudoElement() ? element.pseudoHost() : &element;
+    if (!owner || !owner->document()) {
+        return {};
+    }
+    owner->document()->updateLayout();
     return computedStyleText(element, name);
 }
 

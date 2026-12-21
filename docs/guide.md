@@ -416,12 +416,25 @@ the thumb and the track. `::-webkit-scrollbar` is not read; Chrome ignores it to
 where these two are set. The thumb cannot be dragged: for a scrollbar the player
 drags, set `scrollbar-width: none` and drive `scrollTop` from elements of your own.
 
+**Decorations.** `::before` and `::after` draw a frame, a badge or an icon
+without an element of their own:
+
+```css
+.slot { position: relative; }
+.slot::after { content: attr(data-count); position: absolute; right: 2px; bottom: 0; }
+.icon::before { content: "\f101"; font-family: "Game Icons"; }
+```
+
+They take part in layout and `:hover` as the first and the last child of their
+element, and they animate, but no script finds them: a click on one goes to the
+element. `content` takes strings and `attr()`; `counter()` and `url()` do not
+work, so number a list from the script and put a picture in an `<img>`.
+
 **What is not there yet**, and what to use instead:
 
 | Missing | Instead |
 |---|---|
 | CSS grid | flexbox with `flex-wrap`, or rows of flex containers |
-| `::before`, `::after` | an element |
 | `@media` | classes that the game or a script sets, and `DevicePixelRatio` for the scale |
 | `calc()` that mixes per cents with lengths, `min()`, `max()`, `clamp()` | flexbox, padding, or `left` and `right` together |
 | several backgrounds on one element | nested elements |
@@ -526,5 +539,7 @@ since. What to drop:
 | sets `assetsInlineLimit: 0` in Vite | 0.16.0 | nothing: `data:` URLs work |
 | draws the focus ring with `box-shadow`, or sets a class of its own to tell the keyboard focus from a click | 0.16.0 | `outline` and `:focus-visible` |
 | builds a scrollbar of its own only to give it other colours | 0.16.0 | `scrollbar-color` and `scrollbar-width` |
+| adds an element only for a frame, a badge or an icon | 0.16.0 | `::before` and `::after` |
+| writes a character itself in a CSS string, where `"\2022"` came out as `2022` | 0.16.0 | escapes in strings |
 | keeps every style sheet in the folder of its page, or writes the `url()` in a sheet relative to the page | 0.16.0 | a sheet anywhere, with paths relative to it |
 | sends its state again from `JsReady` after every load, or asks for it with `Unity.call` when the page starts | 0.16.0 | `SetState` and `Unity.watch` |

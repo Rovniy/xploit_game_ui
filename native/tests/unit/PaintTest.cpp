@@ -397,6 +397,17 @@ TEST_F(PaintTest, AnOutlineFollowsRoundCornersAndMayGoInside) {
     EXPECT_EQ(frame.at(119, 80), kTransparent) << "and clipped by the box around it";
 }
 
+TEST_F(PaintTest, BeforeAndAfterArePaintedLikeChildren) {
+    const Frame frame = paint(
+        "<style>#b::before { content: ''; position: absolute; left: 40px; top: 0; width: 20px; height: 20px;"
+        " background: green } #b::after { content: ''; display: block; width: 30px; height: 10px;"
+        " background: #ff0000 }</style>"
+        "<div id='b' style='position:absolute;left:0;top:0;width:100px;height:50px'></div>");
+    EXPECT_EQ(frame.at(45, 10), kGreen);
+    EXPECT_EQ(frame.at(5, 5), kRed);
+    EXPECT_EQ(frame.at(5, 15), kTransparent);
+}
+
 TEST_F(PaintTest, ScrollbarsTakeTheirWidthAndColoursFromCss) {
     const std::string scroller = "position:absolute;top:0;width:40px;height:100px;overflow:auto;";
     const std::string content = "<div style='height:300px'></div></div>";

@@ -155,12 +155,17 @@ std::string filterText(const std::vector<css::FilterOperation>& filter) {
 }
 
 // Turns the typed values of one element into text.
+// The document of an element, or of the element of a ::before or ::after.
+const dom::Document& documentOf(const dom::Element& element) {
+    return *(element.isPseudoElement() ? element.pseudoHost() : &element)->document();
+}
+
 class Reader {
 public:
     Reader(const dom::Element& element, const css::ComputedStyle& style)
-        : style_(style), box_(element.layoutBox()) {
+        : style_(style), box_(element.layoutBox()), pseudo_(element.isPseudoElement()) {
         lengths_.fontSize = style.fontSize;
-        const dom::Element* root = element.document()->documentElement();
+        const dom::Element* root = documentOf(element).documentElement();
         if (root && root->computedStyle()) {
             lengths_.rootFontSize = root->computedStyle()->fontSize;
         }
@@ -296,6 +301,7 @@ private:
     const css::ComputedStyle& style_;
     const layout::LayoutBox* box_;
     css::LengthContext lengths_;
+    bool pseudo_ = false; // the style of a ::before or ::after
 };
 
 std::string transitionTarget(const css::TransitionSpec& spec) {
@@ -479,6 +485,20 @@ std::string Reader::property(PropertyId id) const {
         return s.pointerEvents == css::PointerEvents::None ? "none" : "auto";
     case PropertyId::Cursor:
         return s.cursor.empty() ? "auto" : s.cursor.string();
+    case PropertyId::Content: {
+        if (s.content != css::ContentKind::Text) {
+            // normal is none for a ::before or ::after, and browsers say so.
+            return s.content == css::ContentKind::None || pseudo_ ? "none" : "normal";
+        }
+        std::string text = "\"";
+        for (const char c : s.contentText) {
+            if (c == '"' || c == '\\') {
+                text += '\\';
+            }
+            text += c;
+        }
+        return text + '"';
+    }
     case PropertyId::ScrollbarWidth: {
         static const char* const kNames[] = {"auto", "thin", "none"};
         return nameOf(kNames, s.scrollbarWidth);
@@ -577,10 +597,12 @@ std::string Reader::shorthand(std::string_view name) const {
 } // namespace
 
 std::string computedStyleText(const dom::Element& element, std::string_view name) {
-    if (!element.isConnected()) {
+    // A ::before or ::after is in the document when its element is.
+    const dom::Element* owner = element.isPseudoElement() ? element.pseudoHost() : &element;
+    if (!owner || !owner->isConnected()) {
         return {}; // as in a browser, an element outside of the document has none
     }
-    dom::MutationSink* engine = element.document()->mutationSink();
+    dom::MutationSink* engine = owner->document()->mutationSink();
     const RefPtr<css::ComputedStyle> style =
         engine ? engine->styleOnDemand(const_cast<dom::Element&>(element)) : element.computedStyleRef();
     if (!style) {

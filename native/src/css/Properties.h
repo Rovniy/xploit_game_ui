@@ -100,6 +100,7 @@ enum class PropertyId : uint8_t {
     Cursor,
     ScrollbarWidth,
     ScrollbarColor,
+    Content,
 
     // text (inherited)
     FontFamily,

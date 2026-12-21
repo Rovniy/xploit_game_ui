@@ -778,7 +778,8 @@ void defineEventMembers(Interface interface, const Members& members) {
         members.property(interface == Interface::TransitionEvent ? "propertyName" : "animationName",
                          eventCallback<[](E e) -> const std::string& { return e.animationName; }>);
         members.property("elapsedTime", eventCallback<[](E e) { return e.elapsedTime; }>);
-        members.property("pseudoElement", [](const Args& info) { info.GetReturnValue().SetEmptyString(); });
+        members.property("pseudoElement",
+                         eventCallback<[](E e) -> const std::string& { return e.pseudoElement; }>);
         break;
     case Interface::CustomEvent:
         members.method("initCustomEvent", initEventCallback<true>);

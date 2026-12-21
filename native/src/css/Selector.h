@@ -83,10 +83,15 @@ struct CompoundSelector {
     Combinator combinatorToLeft = Combinator::None;
 };
 
+// ::before and ::after, and the :before and :after of CSS 2. A selector that
+// ends in one styles that pseudo-element of the element its compounds match.
+enum class PseudoElement : uint8_t { None, Before, After };
+
 // A complex selector, stored left to right; the rightmost compound is last.
 struct Selector {
     std::vector<CompoundSelector> compounds;
     uint32_t specificity = 0;
+    PseudoElement pseudoElement = PseudoElement::None;
 
     const CompoundSelector& rightmost() const { return compounds.back(); }
     bool empty() const { return compounds.empty(); }

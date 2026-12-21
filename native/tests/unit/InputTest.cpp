@@ -260,6 +260,22 @@ TEST_F(InputTest, ClickOnAButtonCallsTheListener) {
     EXPECT_TRUE(logged("clicked id=button button=0 detail=1"));
 }
 
+TEST_F(InputTest, AClickOnABeforeOrAfterGoesToItsElement) {
+    const xgu_view_id view = load(R"html(<style>
+        #b { position: absolute; left: 0; top: 0; width: 50px; height: 20px }
+        #b::after { content: "x"; position: absolute; left: 100px; top: 0; width: 40px; height: 20px }
+        #b:hover::after { color: #010203 }
+      </style><div id="b"></div><script>
+        const b = document.getElementById('b');
+        b.addEventListener('click', e => console.log('click on ' + e.target.id));
+      </script>)html");
+    mouseMove(view, 120.0f, 10.0f);
+    click(view, 120.0f, 10.0f);
+    run(view, "console.log('hover ' + b.matches(':hover') + ' ' + getComputedStyle(b, '::after').color);");
+    EXPECT_TRUE(logged("click on b"));
+    EXPECT_TRUE(logged("hover true rgb(1, 2, 3)"));
+}
+
 TEST_F(InputTest, ClickOutsideTheButtonDoesNotReachIt) {
     const xgu_view_id view = load(R"html(
       <button id="button" style="position:absolute;left:20px;top:20px;width:100px;height:40px">CLICK</button>

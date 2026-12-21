@@ -15,6 +15,32 @@ bool isNameChar(char c) { return isNameStart(c) || isDigit(c) || c == '-'; }
 
 char lower(char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; }
 
+int hexValue(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    const char l = lower(c);
+    return l >= 'a' && l <= 'f' ? l - 'a' + 10 : -1;
+}
+
+void appendUtf8(std::string& out, uint32_t code) {
+    if (code < 0x80) {
+        out.push_back(static_cast<char>(code));
+    } else if (code < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (code >> 6)));
+        out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    } else if (code < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (code >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (code >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    }
+}
+
 } // namespace
 
 bool Token::isIdent(std::string_view name) const {
@@ -129,8 +155,31 @@ Token Tokenizer::consumeString(char quote) {
         }
         if (c == '\\' && position_ + 1 < source_.size()) {
             ++position_;
-            text.push_back(source_[position_]);
-            ++position_;
+            const char next = source_[position_];
+            if (next == '\n' || next == '\r' || next == '\f') {
+                // A backslash at the end of a line carries the string on to the next.
+                position_ += next == '\r' && peek(1) == '\n' ? 2 : 1;
+                continue;
+            }
+            if (hexValue(next) < 0) {
+                text.push_back(next);
+                ++position_;
+                continue;
+            }
+            // Up to six hex digits name a code point: content: "\2022" or "\f101".
+            uint32_t code = 0;
+            for (int digits = 0; digits < 6 && position_ < source_.size() && hexValue(source_[position_]) >= 0;
+                 ++digits) {
+                code = code * 16 + static_cast<uint32_t>(hexValue(source_[position_]));
+                ++position_;
+            }
+            if (position_ < source_.size() && isSpace(source_[position_])) {
+                position_ += source_[position_] == '\r' && peek(1) == '\n' ? 2 : 1; // ends the escape
+            }
+            if (code == 0 || (code >= 0xD800 && code <= 0xDFFF) || code > 0x10FFFF) {
+                code = 0xFFFD;
+            }
+            appendUtf8(text, code);
             continue;
         }
         text.push_back(c);

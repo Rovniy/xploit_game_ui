@@ -56,7 +56,7 @@ TEST(Selector, ParsesTheSupportedForms) {
 TEST(Selector, RejectsUnsupportedSyntax) {
     std::string error;
     EXPECT_FALSE(SelectorList::parse("", &error).has_value());
-    EXPECT_FALSE(SelectorList::parse("div::before").has_value());
+    EXPECT_FALSE(SelectorList::parse("div::marker").has_value());
     EXPECT_FALSE(SelectorList::parse(":nth-child()").has_value());
     EXPECT_FALSE(SelectorList::parse(":nth-child(2n + )").has_value());
     EXPECT_FALSE(SelectorList::parse(":nth-child(wobbly)").has_value());
@@ -64,6 +64,20 @@ TEST(Selector, RejectsUnsupportedSyntax) {
     EXPECT_FALSE(SelectorList::parse("div >", nullptr).has_value());
     EXPECT_FALSE(SelectorList::parse("#", nullptr).has_value());
     EXPECT_FALSE(SelectorList::parse("[unclosed", nullptr).has_value());
+}
+
+TEST(Selector, BeforeAndAfterEndASelector) {
+    const auto list = SelectorList::parse("a:hover::before, p:after, li::AFTER, *::before");
+    ASSERT_TRUE(list.has_value());
+    ASSERT_EQ(list->selectors.size(), 4u);
+    EXPECT_EQ(list->selectors[0].pseudoElement, PseudoElement::Before);
+    EXPECT_EQ(list->selectors[1].pseudoElement, PseudoElement::After) << "the one colon of CSS 2";
+    EXPECT_EQ(list->selectors[2].pseudoElement, PseudoElement::After);
+    EXPECT_EQ(list->selectors[1].specificity, 2u) << "a pseudo-element weighs a type";
+    EXPECT_FALSE(SelectorList::parse("div::before span").has_value());
+    EXPECT_FALSE(SelectorList::parse("div::before.x").has_value());
+    EXPECT_FALSE(SelectorList::parse(":not(::before)").has_value());
+    EXPECT_FALSE(SelectorList::parse("div::selection").has_value());
 }
 
 TEST(Selector, Specificity) {

@@ -57,6 +57,87 @@ Element::Element(Document* document, Atom tagName)
     markDirty(kDirtyStyleSelf);
 }
 
+Element::~Element() {
+    // A script may still hold the computed style of one.
+    if (pseudoElements_) {
+        for (Element* pseudo : {pseudoElements_->before.get(), pseudoElements_->after.get()}) {
+            if (pseudo) {
+                pseudo->setPseudoParent(nullptr);
+            }
+        }
+    }
+}
+
+Element* Element::pseudoElement(css::PseudoElement which) const {
+    if (!pseudoElements_) {
+        return nullptr;
+    }
+    switch (which) {
+    case css::PseudoElement::Before:
+        return pseudoElements_->before.get();
+    case css::PseudoElement::After:
+        return pseudoElements_->after.get();
+    default:
+        return nullptr;
+    }
+}
+
+Element& Element::ensurePseudoElement(css::PseudoElement which) {
+    if (Element* existing = pseudoElement(which)) {
+        return *existing;
+    }
+    if (!pseudoElements_) {
+        pseudoElements_ = std::make_unique<PseudoElements>();
+    }
+    RefPtr<Element> pseudo =
+        makeRef<Element>(nullptr, Atom(which == css::PseudoElement::Before ? "::before" : "::after"));
+    pseudo->pseudoKind_ = which;
+    // The text goes in before the pseudo-element has a parent, so that no flag
+    // reaches the elements above.
+    RefPtr<Text> text = makeRef<Text>(nullptr, "");
+    pseudo->appendChild(*text);
+    pseudo->clearDirty(0xFFFF);
+    pseudo->setPseudoParent(this);
+    Element& result = *pseudo;
+    (which == css::PseudoElement::Before ? pseudoElements_->before : pseudoElements_->after) = std::move(pseudo);
+    return result;
+}
+
+Element* Element::shownPseudoElement(css::PseudoElement which) const {
+    Element* pseudo = pseudoElement(which);
+    return pseudo && pseudo->computedStyle() ? pseudo : nullptr;
+}
+
+void Element::setGeneratedText(std::string_view text) {
+    if (Node* child = firstChild(); child && child->isText()) {
+        static_cast<Text*>(child)->setData(text);
+    }
+}
+
+size_t Element::boxChildCount() const {
+    if (!pseudoElements_) {
+        return childCount();
+    }
+    return childCount() + (shownPseudoElement(css::PseudoElement::Before) ? 1 : 0) +
+           (shownPseudoElement(css::PseudoElement::After) ? 1 : 0);
+}
+
+Node* Element::boxChildAt(size_t index) const {
+    if (!pseudoElements_) {
+        return childAt(index);
+    }
+    if (Element* before = shownPseudoElement(css::PseudoElement::Before)) {
+        if (index == 0) {
+            return before;
+        }
+        --index;
+    }
+    if (index < childCount()) {
+        return childAt(index);
+    }
+    return index == childCount() ? shownPseudoElement(css::PseudoElement::After) : nullptr;
+}
+
 std::string Element::nodeName() const {
     std::string upper = tagName_.string();
     for (char& c : upper) {

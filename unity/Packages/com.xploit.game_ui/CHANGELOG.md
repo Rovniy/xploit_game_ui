@@ -37,6 +37,10 @@ minor release may contain a breaking change; those are called out explicitly.
   focus with `HtmlView.SetFocus`, but not after a click. The engine draws no focus ring of its own.
 - `scrollbar-width` (`auto`, `thin`, `none`) and `scrollbar-color`, the colours of the thumb and
   the track.
+- `::before` and `::after` (also `:before` and `:after`) with `content`: strings and `attr()`. They
+  lay out, paint, take `:hover` and animate as the first and last child of their element; no script
+  sees them, and their events go to the element. `getComputedStyle(element, '::before')` reads their
+  style, and `pseudoElement` of `transitionend` and `animationend` says which one ran it.
 
 ### Changed
 
@@ -51,6 +55,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - A `url()` in a style sheet from a file is relative to that sheet, as in a browser, and no longer
   to the page: a sheet in another folder than its page found none of its pictures and fonts.
   `getComputedStyle` gives such a URL as the `file:///` URL it points to.
+- An escape in a CSS string gives its character: `"\2022"` is a bullet, where it was the text
+  `2022`, and a backslash at the end of a line carries the string on.
 
 ## [0.15.0] — 2026-12-21
 

@@ -61,6 +61,7 @@ lays out and paints.
 | `overflow` | done | visible, hidden, scroll, auto; clipped to the rounded padding box, wheel scrolling chains to the ancestor |
 | `box-sizing`, `visibility`, `pointer-events`, `cursor` | done | |
 | `scrollbar-width`, `scrollbar-color` | done | `auto` is a thumb 4px wide, `thin` 2px, `none` draws none; the colours of the thumb and the track, inherited; see [deviation 25](#documented-deviations-from-browsers) |
+| `content` | done | for `::before` and `::after`: strings and `attr()`, one after another, `normal` and `none`; `counter()`, `url()` and the quotes are not supported |
 | `transition`, `@keyframes` and `animation`, with their longhands | done | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier()`; direction, iteration count, `forwards`/`backwards`/`both` |
 | custom properties (`--name`) and `var(--name, fallback)` | done | inherited; in any property, in shorthands and in keyframes; a value that turns out invalid leaves the property unset and logs a warning |
 | `grid-*`, `float`, `clear` | later | grid is the first candidate |
@@ -79,7 +80,8 @@ lays out and paints.
 | `:first-of-type`, `:last-of-type`, `:nth-of-type()` | done |
 | `:not()`, `:is()`, `:where()` | done; an entry of `:is()` and `:where()` that is not supported is left out, and the rest of the list still counts |
 | escapes in names (`.w-1\/2`, `.md\:flex`, `#\31 0`) | done |
-| `::before`, `::after` | later |
+| `::before`, `::after`, also `:before` and `:after` | done; at the end of a selector, see [deviation 46](#documented-deviations-from-browsers) |
+| other pseudo-elements (`::placeholder`, `::marker`, `::selection`, `::first-line`) | not supported; a selector that names one is left out of its rule |
 
 ## Units and values
 
@@ -87,6 +89,7 @@ lays out and paints.
 |---|---|
 | Lengths | `px`, `%`, `em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, `auto`, `none`, a unitless `0`; `pt/pc/in/cm/mm` convert to px |
 | `calc()` | `+`, `-`, `*`, `/`, parentheses and nesting, over lengths, over numbers or over percentages; percentages do not mix with lengths |
+| Strings | `"..."` and `'...'`, with escapes: `"\2022"` is a bullet, `"\f101"` a glyph of an icon font |
 | Colours | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `currentcolor`, `transparent`, and 30+ named colours |
 | Numbers | `line-height`, `flex-grow`, `flex-shrink`, `opacity` (and `%`), `z-index`, `font-weight` |
 | Angles | `deg`, `rad`, `grad`, `turn`, in `transform` functions, gradients and `hue-rotate()` |
@@ -220,3 +223,4 @@ works as long as it is one file and not an ES module.
 43. `ResizeObserver` knows horizontal writing only: `inlineSize` is the width, `blockSize` the height, and each list of sizes has one entry. The sizes are those of layout, which puts boxes on whole device pixels. `contentRect` is a plain frozen object, like the rectangles of `getBoundingClientRect`. When callbacks keep resizing what they observe, or something above it, the rest waits for the next frame as in a browser, but there is no `error` event on `window`: the log gets a warning, once per page. An observer that observes something lives on without a reference from the page and keeps the elements it observes, also once they are out of the document, so call `disconnect` when the component that made it goes away.
 44. The URLs of a page start at the UI root: the document `UI/Menu/index.html` has the URL `file:///UI/Menu/index.html`, a path from the root (`/img/a.png`) names a file of the UI root, and so does `file:///img/a.png`. No file outside the root is read, and no file of another host: `file://server/...`, a drive letter and `..` past the root are refused, as before. In Chrome, with a dev server, a path from the root starts at the root of the server, so a path relative to the file that names it is the one that means the same in both. `getComputedStyle` gives a `url()` of a style sheet file as the `file:///` URL it points to, as a browser does, but one of a `<style>` or a `style` attribute as it was written.
 45. `:focus-visible` matches as browsers guess it: after a key other than a modifier, before any input, in a text field, and when the game moves the focus with `SetFocus` (`xgu_view_set_focus`), but not after a press of the pointer; a script that focuses follows the last input. There is no focus ring of the engine's own, where a browser draws one for `:focus-visible`: a game UI draws its own, so style `:focus-visible`. The `focusVisible` option of `focus()` is not supported.
+46. `::before` and `::after` are boxes, not nodes. Layout and paint take them for the first and the last child of their element, and they inherit from it, but no script finds them: they are not in `childNodes`, `textContent` or `querySelector`, and an event over one goes to the element, as in a browser. `getComputedStyle(element, '::before')` reads the style of one, and a `transitionend` or `animationend` it ran says which in `pseudoElement`. An element without children of its own in the layout, `<input>`, `<textarea>` and `<img>`, shows no `::before` or `::after`, as in a browser.

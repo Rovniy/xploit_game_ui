@@ -264,6 +264,10 @@ bool SelectorMatcher::matchesFrom(const dom::Element& element, const Selector& s
 }
 
 bool SelectorMatcher::matches(const dom::Element& element, const Selector& selector) const {
+    return selector.pseudoElement == PseudoElement::None && matchesOriginatingElement(element, selector);
+}
+
+bool SelectorMatcher::matchesOriginatingElement(const dom::Element& element, const Selector& selector) const {
     if (selector.empty()) {
         return false;
     }

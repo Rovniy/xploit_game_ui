@@ -129,6 +129,8 @@ public:
     // and how many seconds it ran.
     std::string animationName;
     double elapsedTime = 0.0;
+    // "::before" or "::after" when it was one of those that ran it.
+    std::string pseudoElement;
 
     Modifiers modifiers;
 

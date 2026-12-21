@@ -1458,7 +1458,14 @@ void StyleEngine::loadFontFaces(const StyleSheet& sheet) {
     }
     // Text that is already shaped used a fallback for the new family.
     if (dom::Element* root = document_.documentElement(); added && root && root->computedStyle()) {
-        dom::forEachElement(*root, [](dom::Element& element) { element.markDirty(dom::kDirtyText); });
+        dom::forEachElement(*root, [](dom::Element& element) {
+            element.markDirty(dom::kDirtyText);
+            for (const PseudoElement which : {PseudoElement::Before, PseudoElement::After}) {
+                if (dom::Element* pseudo = element.shownPseudoElement(which)) {
+                    pseudo->markDirty(dom::kDirtyText);
+                }
+            }
+        });
     }
 }
 
@@ -1616,7 +1623,14 @@ void StyleEngine::onNodeInserted(dom::Node& node) {
 
 void StyleEngine::onNodeRemoved(dom::Node& node, dom::Node& formerParent, dom::Node* formerNext) {
     // The whole subtree left, and the animator must not keep pointers into it.
-    dom::forEachElement(node, [this](dom::Element& element) { animator_.forget(element); });
+    dom::forEachElement(node, [this](dom::Element& element) {
+        animator_.forget(element);
+        for (const PseudoElement which : {PseudoElement::Before, PseudoElement::After}) {
+            if (dom::Element* pseudo = element.pseudoElement(which)) {
+                animator_.forget(*pseudo);
+            }
+        }
+    });
     if (node.isElement()) {
         placesChanged(formerParent, formerNext ? formerNext->previousSibling() : formerParent.lastChild(),
                       formerNext);
@@ -1648,6 +1662,13 @@ void StyleEngine::onAttributeChanged(dom::Element& element, const dom::Attribute
     }
     if (index_.onAncestors().reacts(element, change)) {
         element.markDirty(dom::kDirtyStyleSubtree);
+    }
+    // A ::before or ::after that shows an attribute with attr().
+    for (const PseudoElement which : {PseudoElement::Before, PseudoElement::After}) {
+        if (const dom::Element* pseudo = element.shownPseudoElement(which);
+            pseudo && pseudo->computedStyle()->contentUsesAttr) {
+            element.markDirty(dom::kDirtyStyleSelf);
+        }
     }
     if (index_.onSiblings().reacts(element, change)) {
         for (dom::Element* next = element.nextElementSibling(); next; next = next->nextElementSibling()) {
@@ -1711,6 +1732,11 @@ std::optional<Length> parseDimension(std::string_view text) {
     return isPercent ? Length::percent(value) : Length::px(value);
 }
 
+bool setsContent(const DeclarationBlock& block) {
+    return std::any_of(block.begin(), block.end(),
+                       [](const Declaration& declaration) { return declaration.property == PropertyId::Content; });
+}
+
 // The size an <img> has been given in the markup, as declarations.
 void addDimensions(const dom::Element& element, DeclarationBlock& out) {
     static const std::pair<PropertyId, Atom> attributes[] = {{PropertyId::Width, Atom("width")},
@@ -1725,15 +1751,31 @@ void addDimensions(const dom::Element& element, DeclarationBlock& out) {
 
 } // namespace
 
-StyleEngine::CascadeContents StyleEngine::collectCascade(const dom::Element& element, const DeclarationBlock* extra) {
+StyleEngine::CascadeContents StyleEngine::collectCascade(const dom::Element& element, const DeclarationBlock* extra,
+                                                        PseudoElement pseudo) {
     candidates_.clear();
     matches_.clear();
     cascade_.clear();
     attributes_.clear();
+    if (pseudo == PseudoElement::None) {
+        pseudoContent_ = 0;
+    }
 
     index_.collect(element, candidates_);
     for (const StyleRule* rule : candidates_) {
-        if (matcher_.matches(element, rule->selector)) {
+        const PseudoElement target = rule->selector.pseudoElement;
+        if (target != pseudo) {
+            // The element's own cascade finds out which of its pseudo-elements a
+            // rule gives content: `*::before { box-sizing: border-box }` alone
+            // makes none, and is in nearly every page.
+            const auto bit = static_cast<uint8_t>(1u << static_cast<unsigned>(target));
+            if (pseudo == PseudoElement::None && (pseudoContent_ & bit) == 0 && setsContent(*rule->declarations) &&
+                matcher_.matchesOriginatingElement(element, rule->selector)) {
+                pseudoContent_ |= bit;
+            }
+            continue;
+        }
+        if (matcher_.matchesOriginatingElement(element, rule->selector)) {
             const uint64_t author = rule->origin == Origin::UserAgent ? 0 : 1;
             matches_.push_back(Match{(author << 62) | (static_cast<uint64_t>(rule->selector.specificity) << 32) |
                                          rule->order,
@@ -1769,9 +1811,9 @@ StyleEngine::CascadeContents StyleEngine::collectCascade(const dom::Element& ele
             }
         }
     };
-    const DeclarationBlock* inlineStyle = element.inlineStyle();
+    const DeclarationBlock* inlineStyle = pseudo == PseudoElement::None ? element.inlineStyle() : nullptr;
 
-    if (element.knownTag() == html::HtmlTag::Img) {
+    if (element.knownTag() == html::HtmlTag::Img && pseudo == PseudoElement::None) {
         addDimensions(element, attributes_);
     }
     const auto author = std::find_if(matches_.begin(), matches_.end(), [](const Match& match) {
@@ -1885,13 +1927,13 @@ void StyleEngine::substituteCascade(const ComputedStyle& style,
 }
 
 RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const ComputedStyle& parentStyle,
-                                                const DeclarationBlock* extra) {
+                                                const DeclarationBlock* extra, PseudoElement pseudo) {
     // 1. Everything starts at its initial value, except what is inherited.
     RefPtr<ComputedStyle> style = makeRef<ComputedStyle>();
     style->inheritFrom(parentStyle);
 
     // 2. The declarations that apply, in the order they win.
-    const CascadeContents contents = collectCascade(element, extra);
+    const CascadeContents contents = collectCascade(element, extra, pseudo);
     std::vector<std::shared_ptr<const DeclarationBlock>> substituted; // keeps what cascade_ points to
     if (contents.custom) {
         style->customProperties = CustomPropertyResolver(cascade_, style->customProperties).resolve();
@@ -2206,6 +2248,26 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
         case PropertyId::Cursor:
             style->cursor = value.keyword;
             break;
+        case PropertyId::Content:
+            style->contentText.clear();
+            style->contentUsesAttr = false;
+            if (value.type != ValueType::List) {
+                style->content = keywordIs(value, "none") ? ContentKind::None : ContentKind::Normal;
+                break;
+            }
+            style->content = ContentKind::Text;
+            for (const CssValue& item : value.items) {
+                if (item.type == ValueType::String) {
+                    style->contentText += item.text;
+                    continue;
+                }
+                // attr(): computeStyle gets the element of a pseudo-element.
+                style->contentUsesAttr = true;
+                if (const std::string* text = element.getAttribute(item.items.front().keyword)) {
+                    style->contentText += *text;
+                }
+            }
+            break;
         case PropertyId::ScrollbarWidth:
             style->scrollbarWidth = keywordIs(value, "none")   ? ScrollbarWidth::None
                                     : keywordIs(value, "thin") ? ScrollbarWidth::Thin
@@ -2325,12 +2387,109 @@ RefPtr<ComputedStyle> StyleEngine::styleOnDemand(dom::Element& element) {
     if (element.computedStyle()) {
         return element.computedStyleRef();
     }
+    if (element.isPseudoElement()) {
+        // One that shows nothing: getComputedStyle(element, "::before") still has an answer.
+        dom::Element* host = element.pseudoHost();
+        if (!host) {
+            return nullptr;
+        }
+        const RefPtr<ComputedStyle> above = styleOnDemand(*host);
+        return computeStyle(*host, above ? *above : ComputedStyle::initial(), nullptr, element.pseudoKind());
+    }
     dom::Element* parent = element.parentElement();
     const RefPtr<ComputedStyle> above = parent ? styleOnDemand(*parent) : nullptr;
     return computeStyle(element, above ? *above : ComputedStyle::initial());
 }
 
+bool StyleEngine::noteStyleChange(dom::Element& element, const ComputedStyle& previous, const ComputedStyle& next) {
+    const ComputedStyle::Diff difference = ComputedStyle::diff(previous, next);
+    uint16_t bits = dom::kDirtyNone;
+    if (difference.boxes) {
+        // Whether and how the element takes part in its parent's layout
+        // changed, so it is the parent's boxes that are out of date.
+        if (dom::Node* parent = element.parentNode()) {
+            parent->markDirty(dom::kDirtyLayoutTree);
+        }
+    }
+    if (difference.layout) {
+        bits |= dom::kDirtyLayout;
+    }
+    if (difference.text) {
+        bits |= dom::kDirtyText;
+    }
+    if (difference.paint) {
+        bits |= dom::kDirtyPaintSelf;
+    }
+    if (difference.paintSubtree) {
+        bits |= dom::kDirtyPaintChildren;
+    }
+    if (bits != dom::kDirtyNone) {
+        element.markDirty(bits);
+    }
+    return difference.inheritedChanged || (explicitInherit_ && difference.any());
+}
+
+void StyleEngine::recalcPseudoElements(dom::Element& element, bool restyled, uint8_t withContent) {
+    for (const PseudoElement which : {PseudoElement::Before, PseudoElement::After}) {
+        dom::Element* pseudo = element.pseudoElement(which);
+        const bool dirty = pseudo && (pseudo->dirtyBits() & dom::kDirtyStyleMask) != 0;
+        if (!restyled && !dirty) {
+            continue;
+        }
+        if (pseudo) {
+            pseudo->clearDirty(dom::kDirtyStyleMask);
+        }
+        const bool hasContent = restyled ? (withContent & (1u << static_cast<unsigned>(which))) != 0
+                                         : pseudo->computedStyle() != nullptr;
+        if (!hasContent) {
+            hidePseudoElement(element, pseudo);
+            continue;
+        }
+        const ComputedStyle& elementStyle = *element.computedStyle();
+        RefPtr<ComputedStyle> computed = computeStyle(element, elementStyle, nullptr, which);
+        if (computed->generatesPseudoBox()) {
+            dom::Element& target = element.ensurePseudoElement(which);
+            computed = animator_.apply(target, std::move(computed),
+                                       [this, &element, &elementStyle, which](const DeclarationBlock* extra) {
+                                           return computeStyle(element, elementStyle, extra, which);
+                                       });
+        }
+        pseudo = element.pseudoElement(which);
+        if (!computed->generatesPseudoBox()) {
+            hidePseudoElement(element, pseudo);
+            continue;
+        }
+        if (const ComputedStyle* previous = pseudo->computedStyle()) {
+            noteStyleChange(*pseudo, *previous, *computed);
+        } else {
+            element.markDirty(dom::kDirtyLayoutTree); // it has a box from now on
+        }
+        pseudo->setGeneratedText(computed->contentText);
+        pseudo->setComputedStyle(std::move(computed));
+    }
+}
+
+void StyleEngine::hidePseudoElement(dom::Element& element, dom::Element* pseudo) {
+    if (!pseudo || !pseudo->computedStyle()) {
+        return;
+    }
+    animator_.forget(*pseudo);
+    pseudo->setComputedStyle(nullptr);
+    element.markDirty(dom::kDirtyLayoutTree);
+}
+
+void StyleEngine::dropPseudoElements(dom::Element& element) {
+    for (const PseudoElement which : {PseudoElement::Before, PseudoElement::After}) {
+        if (dom::Element* pseudo = element.pseudoElement(which)) {
+            pseudo->clearDirty(dom::kDirtyStyleMask);
+            animator_.forget(*pseudo);
+            pseudo->setComputedStyle(nullptr);
+        }
+    }
+}
+
 void StyleEngine::dropStylesBelow(dom::Element& element) {
+    dropPseudoElements(element);
     for (dom::Node* child = element.firstChild(); child; child = child->nextSibling()) {
         if (!child->isElement()) {
             continue;
@@ -2357,6 +2516,7 @@ void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& pare
     element.clearDirty(dom::kDirtyStyleMask);
 
     Recalc forChildren = subtree ? Recalc::Subtree : Recalc::IfDirty;
+    uint8_t withContent = 0;
     if (self) {
         RefPtr<ComputedStyle> computed = computeStyle(element, parentStyle);
         if (depth_ > kMaxDepth && !computed->isDisplayNone()) {
@@ -2378,33 +2538,9 @@ void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& pare
                                            return computeStyle(element, parentStyle, extra);
                                        });
         }
+        withContent = pseudoContent_;
         if (const ComputedStyle* previous = element.computedStyle()) {
-            const ComputedStyle::Diff difference = ComputedStyle::diff(*previous, *computed);
-            uint16_t bits = dom::kDirtyNone;
-            if (difference.boxes) {
-                // Whether and how the element takes part in its parent's layout
-                // changed, so it is the parent's boxes that are out of date.
-                if (dom::Node* parent = element.parentNode()) {
-                    parent->markDirty(dom::kDirtyLayoutTree);
-                }
-            }
-            if (difference.layout) {
-                bits |= dom::kDirtyLayout;
-            }
-            if (difference.text) {
-                bits |= dom::kDirtyText;
-            }
-            if (difference.paint) {
-                bits |= dom::kDirtyPaintSelf;
-            }
-            if (difference.paintSubtree) {
-                bits |= dom::kDirtyPaintChildren;
-            }
-            if (bits != dom::kDirtyNone) {
-                element.markDirty(bits);
-            }
-            if (forChildren == Recalc::IfDirty &&
-                (difference.inheritedChanged || (explicitInherit_ && difference.any()))) {
+            if (noteStyleChange(element, *previous, *computed) && forChildren == Recalc::IfDirty) {
                 forChildren = Recalc::Self;
             }
         }
@@ -2418,6 +2554,7 @@ void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& pare
         dropStylesBelow(element);
         return;
     }
+    recalcPseudoElements(element, self, withContent);
     const ComputedStyle& style = *element.computedStyle();
     ++depth_;
     for (dom::Node* child = element.firstChild(); child; child = child->nextSibling()) {

@@ -512,7 +512,10 @@ std::string DomBindings::describe(v8::Local<v8::Value> value) {
 v8::Local<v8::Object> DomBindings::createView(v8::Local<v8::Context> context, dom::Element& element,
                                               Interface interface) {
     v8::EscapableHandleScope scope(isolate_);
-    v8::Local<v8::Object> owner = wrapperOf(context, element);
+    // The style of a ::before or ::after keeps its element alive, which owns it;
+    // the pseudo-element itself never gets a wrapper.
+    dom::Element& kept = element.isPseudoElement() && element.pseudoHost() ? *element.pseudoHost() : element;
+    v8::Local<v8::Object> owner = wrapperOf(context, kept);
     v8::Local<v8::Object> view;
     if (owner.IsEmpty() || !templateFor(interface)->InstanceTemplate()->NewInstance(context).ToLocal(&view)) {
         return {};

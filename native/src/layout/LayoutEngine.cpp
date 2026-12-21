@@ -599,8 +599,10 @@ void LayoutEngine::buildChildren(dom::Element& element, LayoutBox& box) {
             runBegin = kNone;
         }
     };
-    for (size_t i = 0; i < element.childCount(); ++i) {
-        dom::Node* node = element.childAt(i);
+    // ::before and ::after count as the first and the last child.
+    const size_t count = element.boxChildCount();
+    for (size_t i = 0; i < count; ++i) {
+        dom::Node* node = element.boxChildAt(i);
         if (node->isText()) {
             runBegin = runBegin == kNone ? i : runBegin;
             continue;
@@ -633,7 +635,7 @@ void LayoutEngine::buildChildren(dom::Element& element, LayoutBox& box) {
         closeRun(i);
         addChildBox(child, box);
     }
-    closeRun(element.childCount());
+    closeRun(count);
 }
 
 void LayoutEngine::buildInlineRun(dom::Element& container, size_t begin, size_t end, LayoutBox& parent) {
@@ -792,6 +794,14 @@ void LayoutEngine::collectDirty(dom::Node& node) {
     // New nodes arrive with their own flags, below a parent that only says its
     // boxes are out of date.
     if (dirty & (dom::kDirtyLayoutChildren | dom::kDirtyLayoutTree)) {
+        if (node.isElement()) {
+            const auto& element = static_cast<const dom::Element&>(node);
+            const size_t count = element.boxChildCount(); // with ::before and ::after
+            for (size_t i = 0; i < count; ++i) {
+                collectDirty(*element.boxChildAt(i));
+            }
+            return;
+        }
         for (dom::Node* child = node.firstChild(); child; child = child->nextSibling()) {
             collectDirty(*child);
         }

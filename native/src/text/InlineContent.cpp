@@ -269,8 +269,10 @@ void InlineContent::addEdge(dom::Element& source, float width) {
 void InlineContent::collect(dom::Element& parent, size_t begin, size_t end, const css::LengthContext& context,
                             const Delegate& delegate, bool& lastWasSpace) {
     const css::ComputedStyle& style = *parent.computedStyle();
-    for (size_t i = begin; i < end && i < parent.childCount(); ++i) {
-        dom::Node* child = parent.childAt(i);
+    // The children boxes are made of: ::before and ::after are the first and last.
+    const size_t count = parent.boxChildCount();
+    for (size_t i = begin; i < end && i < count; ++i) {
+        dom::Node* child = parent.boxChildAt(i);
         if (child->isText()) {
             const auto& data = static_cast<const dom::CharacterData*>(child)->data();
             std::string piece = applyTextTransform(data, style.textTransform);
@@ -338,7 +340,7 @@ void InlineContent::collect(dom::Element& parent, size_t begin, size_t end, cons
                 entry.hasEdgeBefore = true;
                 addEdge(element, before);
             }
-            collect(element, 0, element.childCount(), context, delegate, lastWasSpace);
+            collect(element, 0, element.boxChildCount(), context, delegate, lastWasSpace);
             if (after > 0.0f) {
                 entry.hasEdgeAfter = true;
                 addEdge(element, after);

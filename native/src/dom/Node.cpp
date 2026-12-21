@@ -36,15 +36,15 @@ Element* Node::parentElement() const {
 }
 
 Node* Node::nextSibling() const {
-    if (!parent_) {
-        return nullptr;
+    if (!parent_ || parent_->childAt(indexInParent_) != this) {
+        return nullptr; // also a ::before or ::after, which has no siblings
     }
     const size_t next = indexInParent_ + 1;
     return next < parent_->children_.size() ? parent_->children_[next].get() : nullptr;
 }
 
 Node* Node::previousSibling() const {
-    if (!parent_ || indexInParent_ == 0) {
+    if (!parent_ || indexInParent_ == 0 || parent_->childAt(indexInParent_) != this) {
         return nullptr;
     }
     return parent_->children_[indexInParent_ - 1].get();

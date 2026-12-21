@@ -311,7 +311,9 @@ void View::fireAnimationEvents() {
     // A listener may end up in here again, with new ones.
     const std::vector<css::AnimationEvent> events = std::exchange(animationEvents_, {});
     for (const css::AnimationEvent& ended : events) {
-        if (!ended.target->isConnected()) {
+        // What a ::before or ::after ran goes to its element, as in a browser.
+        dom::Element* target = ended.target->isPseudoElement() ? ended.target->pseudoHost() : ended.target.get();
+        if (!target || !target->isConnected()) {
             continue; // removed since, perhaps by a listener before this one
         }
         RefPtr<dom::Event> event = makeRef<dom::Event>(
@@ -319,7 +321,10 @@ void View::fireAnimationEvents() {
             ended.type == transitionEnd ? dom::EventCategory::Transition : dom::EventCategory::Animation, true, false);
         event->animationName = ended.name;
         event->elapsedTime = ended.elapsedSeconds;
-        dom::dispatchEvent(*ended.target, *event);
+        if (ended.target->isPseudoElement()) {
+            event->pseudoElement = ended.target->pseudoKind() == css::PseudoElement::Before ? "::before" : "::after";
+        }
+        dom::dispatchEvent(*target, *event);
     }
 }
 

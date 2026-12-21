@@ -1016,6 +1016,22 @@ bool normalizeValue(PropertyId property, const Group& components, CssValue& out)
         return single && first.isKeyword() && (out = first, true);
     case PropertyId::ScrollbarWidth:
         return single && isKeywordIn(first, {"auto", "thin", "none"}) && (out = first, true);
+    case PropertyId::Content: {
+        // normal, none, or strings and attr() one after the other.
+        if (single && isKeywordIn(first, {"normal", "none"})) {
+            out = first;
+            return true;
+        }
+        for (const CssValue& component : components) {
+            const bool isAttr = component.type == ValueType::Function && component.keyword.view() == "attr" &&
+                                component.items.size() == 1 && component.items.front().isKeyword();
+            if (component.type != ValueType::String && !isAttr) {
+                return false;
+            }
+        }
+        out = CssValue::makeList(components);
+        return true;
+    }
     case PropertyId::ScrollbarColor: {
         // auto, or the colour of the thumb and that of the track.
         if (single && first.isKeyword("auto")) {
