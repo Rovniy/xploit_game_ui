@@ -7,6 +7,10 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-21
+
+`ResizeObserver`, timed as in a browser: what a callback changes shows in the same frame.
+
 ### Added
 
 - `ResizeObserver` with the `box` option (`content-box`, `border-box`,
@@ -485,7 +489,8 @@ The first public release.
 - The first slice: creating a view, a Skia texture on D3D12 plus the software
   provider, and `HtmlViewManager`.
 
-[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.14.2...HEAD
+[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.15.0
 [0.14.2]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.14.2
 [0.14.1]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.14.1
 [0.14.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.14.0
