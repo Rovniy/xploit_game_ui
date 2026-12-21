@@ -657,3 +657,4 @@ since. What to drop:
 | leaves Play Mode, or presses **Reload**, after every build of the page | 0.16.0 | nothing: in Play Mode a page loads again when its files change |
 | builds a grid of slots from `flex-wrap` and widths that a script computes, or nests rows of flex containers for a screen of areas | 0.16.0 | `display: grid` |
 | keeps what the page remembers for itself in the game, through `Unity.call` or a message, because `localStorage` was empty after a reload | 0.17.0 | `localStorage` |
+| writes `#ee82ee` for `violet`, or the hex of another colour name, because a declaration with the name was left out | 0.17.0 | the name |

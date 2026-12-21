@@ -99,7 +99,7 @@ lays out and paints.
 | `calc()` | `+`, `-`, `*`, `/`, parentheses and nesting, over lengths, numbers and percentages, mixed too: `calc(100% - 20px)`; see [deviation 11](#documented-deviations-from-browsers) |
 | `min()`, `max()`, `clamp()` | over lengths or numbers, `calc()` and one another, without percentages: `clamp(12px, 2vw, 20px)`; see [deviation 11](#documented-deviations-from-browsers) |
 | Strings | `"..."` and `'...'`, with escapes: `"\2022"` is a bullet, `"\f101"` a glyph of an icon font |
-| Colours | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `currentcolor`, `transparent`, and 30+ named colours |
+| Colours | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `currentcolor`, `transparent`, and the 148 named colours |
 | Numbers | `line-height`, `flex-grow`, `flex-shrink`, `opacity` (and `%`), `z-index`, `font-weight` |
 | Angles | `deg`, `rad`, `grad`, `turn`, in `transform` functions, gradients and `hue-rotate()` |
 | `transform` functions | `translate/translateX/translateY`, `scale/scaleX/scaleY`, `rotate`, `skew/skewX/skewY`, `matrix`; no 3D and no `perspective` |

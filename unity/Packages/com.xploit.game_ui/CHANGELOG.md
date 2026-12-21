@@ -21,6 +21,8 @@ minor release may contain a breaking change; those are called out explicitly.
   arcs and ellipses, transformations, `save` and `restore`, clipping, `fill` with `nonzero`
   or `evenodd`, line widths, caps, joins and dashes, `globalAlpha`, every composite operation
   and blend mode, shadows, `isPointInPath` and `isPointInStroke`. Styles are colours.
+- The other 115 named colours of CSS, `violet`, `slategray` and `rebeccapurple` among them.
+  A declaration that named one was left out before.
 
 ### Changed
 

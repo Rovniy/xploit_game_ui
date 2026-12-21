@@ -125,6 +125,23 @@ TEST(CssParser, Colors) {
     EXPECT_EQ(find(hsl, PropertyId::Color)->value.color, Color::rgba(255, 0, 0));
 }
 
+TEST(CssParser, EveryNamedColourOfCss) {
+    const auto colourOf = [](const char* name) {
+        const DeclarationBlock block = parse(std::string("color: ") + name);
+        return block.empty() ? Color::rgba(1, 2, 3, 4) : find(block, PropertyId::Color)->value.color;
+    };
+    EXPECT_EQ(colourOf("aliceblue"), Color::rgba(240, 248, 255)) << "the first";
+    EXPECT_EQ(colourOf("yellowgreen"), Color::rgba(154, 205, 50)) << "the last";
+    EXPECT_EQ(colourOf("violet"), Color::rgba(238, 130, 238));
+    EXPECT_EQ(colourOf("rebeccapurple"), Color::rgba(102, 51, 153));
+    EXPECT_EQ(colourOf("darkseagreen"), Color::rgba(143, 188, 143));
+    EXPECT_EQ(colourOf("LightGoldenRodYellow"), Color::rgba(250, 250, 210)) << "in any case";
+    EXPECT_EQ(colourOf("slategrey"), colourOf("slategray"));
+    EXPECT_TRUE(colourOf("transparent").isTransparent());
+    EXPECT_EQ(colourOf("violets"), Color::rgba(1, 2, 3, 4)) << "no colour";
+    EXPECT_EQ(colourOf("light-blue"), Color::rgba(1, 2, 3, 4)) << "no colour";
+}
+
 TEST(CssParser, ExpandsBoxShorthands) {
     const DeclarationBlock one = parse("margin: 5px");
     EXPECT_FLOAT_EQ(lengthPx(one, PropertyId::MarginTop), 5.0f);
