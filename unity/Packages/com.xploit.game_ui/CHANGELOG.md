@@ -7,6 +7,12 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-21
+
+CSS grid, `@media`, `::before` and `::after`, `calc()` with percentages, state that the game
+keeps for a page, TypeScript types of the bridge, and a guide to building a game UI. One breaking
+change: the URLs of a page start at the UI root.
+
 ### Added
 
 - A guide, [Building a game UI](https://github.com/Rovniy/xploit_game_ui/blob/main/docs/guide.md):
@@ -570,7 +576,8 @@ The first public release.
 - The first slice: creating a view, a Skia texture on D3D12 plus the software
   provider, and `HtmlViewManager`.
 
-[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.16.0
 [0.15.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.15.0
 [0.14.2]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.14.2
 [0.14.1]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.14.1
