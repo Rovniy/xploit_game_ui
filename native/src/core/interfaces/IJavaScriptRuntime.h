@@ -39,6 +39,11 @@ public:
     // is up to date.
     virtual bool resizeObservationsDue() const { return false; }
 
+    // Fires the `load` or `error` of the pictures whose src was set since the
+    // last frame. The view asks before the `load` of the window, which waits for
+    // them as in a browser.
+    virtual void deliverImageEvents() {}
+
     // Hands the page one message the host queued: a Send to deliver to the
     // Unity.on listeners, or a Reply that settles a Unity.call promise.
     virtual void deliverBridgeMessage(const BridgeMessage& message) = 0;

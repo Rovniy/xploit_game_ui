@@ -521,7 +521,9 @@ work, so number a list from the script and put a picture in an `<img>`.
 
 **Pictures** are PNG, JPEG or WebP, in a file or in a `data:` URL. Their paths are
 relative to the document, or to the style sheet file that names them, as in a
-browser. There is no SVG.
+browser. There is no SVG. An `<img>` fires `load` or `error` after the script
+that set its `src`, and `new Image()` makes one that is not shown, as in a
+browser.
 A picture that is drawn smaller than it is uses mipmaps, and decoded pictures are
 kept up to 256 MB.
 
@@ -659,4 +661,5 @@ since. What to drop:
 | leaves Play Mode, or presses **Reload**, after every build of the page | 0.16.0 | nothing: in Play Mode a page loads again when its files change |
 | builds a grid of slots from `flex-wrap` and widths that a script computes, or nests rows of flex containers for a screen of areas | 0.16.0 | `display: grid` |
 | keeps what the page remembers for itself in the game, through `Unity.call` or a message, because `localStorage` was empty after a reload | 0.17.0 | `localStorage` |
+| waits for a picture with a timer, or reads `naturalWidth` again and again, because an `<img>` fired no `load` | 0.17.0 | `onload`, or `await img.decode()` |
 | writes `#ee82ee` for `violet`, or the hex of another colour name, because a declaration with the name was left out | 0.17.0 | the name |

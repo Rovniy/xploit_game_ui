@@ -188,11 +188,12 @@ add_library(xgu_devtools STATIC
     src/devtools/DevToolsServer.cpp)
 target_link_libraries(xgu_devtools PUBLIC xgu_core PRIVATE ws2_32)
 
-# The scripts every page gets before its own (URL, URLSearchParams, matchMedia, StorageEvent),
-# compiled into the engine as byte arrays.
+# The scripts every page gets before its own (URL, URLSearchParams, matchMedia, StorageEvent,
+# Image), compiled into the engine as byte arrays.
 set(XGU_BUILTIN_SCRIPTS ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/url.js
                         ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/media.js
-                        ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/storage.js)
+                        ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/storage.js
+                        ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/image.js)
 set(XGU_BUILTINS_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/js/BuiltinScripts.h)
 add_custom_command(
     OUTPUT ${XGU_BUILTINS_HEADER}
@@ -307,6 +308,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/GridTest.cpp
     tests/unit/StorageTest.cpp
     tests/unit/CanvasTest.cpp
+    tests/unit/ImageEventsTest.cpp
         tests/unit/StyleLayoutPipelineTest.cpp
         tests/unit/PaintTest.cpp
         tests/unit/GoldenImageTest.cpp

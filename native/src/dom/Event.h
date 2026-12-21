@@ -180,6 +180,7 @@ const Atom& focusin();
 const Atom& focusout();
 const Atom& domContentLoaded();
 const Atom& load();
+const Atom& error();
 const Atom& resize();
 const Atom& storage();
 } // namespace eventNames

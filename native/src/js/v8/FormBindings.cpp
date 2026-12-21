@@ -2,12 +2,16 @@
 
 #include "js/v8/BindingSupport.h"
 
+#include "core/HostTexture.h"
+#include "dom/Document.h"
 #include "dom/FocusController.h"
+#include "js/v8/DomBindings.h"
 #include "js/v8/V8Runtime.h"
 #include "dom/FormControls.h"
 #include "dom/TextControl.h"
 #include "input/ElementGeometry.h"
 #include "layout/LayoutBox.h"
+#include "paint/ImageCache.h"
 
 #include <algorithm>
 #include <charconv>
@@ -291,18 +295,25 @@ void tabIndexCallback(const Args& info) {
 
 // --- images and labels -------------------------------------------------------------------------
 
+// The size of the picture itself. One that nothing lays out, such as a new
+// Image(), is decoded to tell.
+template <bool Width>
+double naturalSize(dom::Element& element) {
+    if (element.document()) {
+        element.document()->updateLayout();
+    }
+    if (const layout::LayoutBox* box = element.layoutBox()) {
+        return std::round(Width ? box->intrinsicWidth() : box->intrinsicHeight());
+    }
+    const paint::ImageSource source = pictureOf(element);
+    return !source.image ? 0.0 : Width ? source.image->width() : source.image->height();
+}
+
 template <bool Width>
 void naturalSizeCallback(const Args& info) {
-    dom::Element* element = receiverElement(info);
-    if (!element) {
-        return;
+    if (dom::Element* element = receiverElement(info)) {
+        info.GetReturnValue().Set(naturalSize<Width>(*element));
     }
-    if (element->document()) {
-        element->document()->updateLayout();
-    }
-    const layout::LayoutBox* box = element->layoutBox();
-    const float size = !box ? 0.0f : Width ? box->intrinsicWidth() : box->intrinsicHeight();
-    info.GetReturnValue().Set(static_cast<double>(std::round(size)));
 }
 
 // The size it is shown at; assigning sets the attribute.
@@ -317,7 +328,13 @@ void shownSizeCallback(const Args& info) {
     }
     const layout::LayoutBox* box = element->layoutBox();
     if (!box) {
-        info.GetReturnValue().Set(toNumber(element->getAttribute(Atom(Width ? "width" : "height")), "0"));
+        // Not shown: the attribute, or else the size of the picture.
+        const std::string* attribute = element->getAttribute(Atom(Width ? "width" : "height"));
+        if (attribute || element->knownTag() != html::HtmlTag::Img) {
+            info.GetReturnValue().Set(toNumber(attribute, "0"));
+        } else {
+            info.GetReturnValue().Set(naturalSize<Width>(*element));
+        }
         return;
     }
     info.GetReturnValue().Set(
@@ -333,6 +350,25 @@ void setShownSizeCallback(const Args& info) {
 }
 
 } // namespace
+
+paint::ImageSource pictureOf(const dom::Element& image) {
+    static const Atom srcAttribute("src");
+    const std::string* src = image.getAttribute(srcAttribute);
+    if (!src || src->empty() || !image.document()) {
+        return {};
+    }
+    return paint::findImage(*image.document(), *src);
+}
+
+bool pictureLoads(const dom::Element& image) {
+    static const Atom srcAttribute("src");
+    const std::string* src = image.getAttribute(srcAttribute);
+    if (!src || src->empty()) {
+        return false;
+    }
+    // A texture of the game is shown whenever the game sets it.
+    return HostTextureNames::nameIn(*src) || pictureOf(image).image;
+}
 
 void defineFormMembers(Interface interface, const Members& members) {
     switch (interface) {
@@ -393,6 +429,30 @@ void defineFormMembers(Interface interface, const Members& members) {
         members.property("naturalHeight", naturalSizeCallback<false>);
         members.property("width", shownSizeCallback<true>, setShownSizeCallback<true>);
         members.property("height", shownSizeCallback<false>, setShownSizeCallback<false>);
+        members.property("complete", [](const Args& info) {
+            const dom::Element* element = receiverElement(info);
+            DomBindings* bindings = bindingsOf(info.GetIsolate());
+            if (element && bindings) {
+                info.GetReturnValue().Set(!bindings->imagePending(*element));
+            }
+        });
+        members.method("decode", [](const Args& info) {
+            dom::Element* element = receiverElement(info);
+            v8::Isolate* isolate = info.GetIsolate();
+            v8::Local<v8::Context> context = isolate->GetCurrentContext();
+            v8::Local<v8::Promise::Resolver> resolver;
+            if (!element || !v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+                return;
+            }
+            if (pictureLoads(*element)) {
+                (void)resolver->Resolve(context, v8::Undefined(isolate));
+            } else {
+                v8::Local<v8::Value> error = v8::Exception::Error(toV8(isolate, "The source image cannot be decoded."));
+                (void)error.As<v8::Object>()->Set(context, toV8(isolate, "name"), toV8(isolate, "EncodingError"));
+                (void)resolver->Reject(context, error);
+            }
+            info.GetReturnValue().Set(resolver->GetPromise());
+        });
         break;
     case Interface::HTMLAnchorElement:
         reflect(members, kAnchor);

@@ -289,6 +289,10 @@ bool View::openDocument(std::string_view html, std::string_view baseRelative) {
     // for ever, should they never end.
     for (int round = 0; scripted && round < 64 && runInsertedScripts(); ++round) {
     }
+    // And for the pictures: their `load` and `error` come first.
+    if (scripted && js_) {
+        js_->deliverImageEvents();
+    }
     // Scripts may have changed the DOM, and `load` promises measurable boxes.
     updateStyleAndLayout();
     document.setReadyState(dom::ReadyState::Complete);

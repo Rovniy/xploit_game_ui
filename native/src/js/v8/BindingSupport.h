@@ -10,6 +10,10 @@
 #include <string>
 #include <string_view>
 
+namespace xgu::paint {
+struct ImageSource;
+}
+
 // What the files that make up the DOM bindings share. Not for anyone else.
 //
 // Calls into V8 can fail at any point, because the watchdog may end a script
@@ -156,6 +160,12 @@ void defineFormMembers(Interface interface, const Members& members);     // Form
 void defineEventMembers(Interface interface, const Members& members);    // EventBindings.cpp
 void defineCanvasMembers(Interface interface, const Members& members);   // CanvasBindings.cpp
 void constructPath2D(const Args& info);                                  // CanvasBindings.cpp
+
+// What the src of an <img> shows, decoded when it is first asked for; empty
+// without a src. pictureLoads: it can be shown, or it names a texture of the
+// game, which shows whenever the game sets it. In FormBindings.cpp.
+paint::ImageSource pictureOf(const dom::Element& image);
+bool pictureLoads(const dom::Element& image);
 
 // What `new X()` does: builds an event or one of the few nodes, or throws.
 v8::FunctionCallback constructorOf(Interface interface);     // EventBindings.cpp

@@ -197,6 +197,8 @@ public:
     void onAttributeChanged(dom::Element& element, const dom::AttributeChange& change) override {
         if (change.name.view().starts_with("on")) {
             eventAttributeChanged(bindings_, element, change.name);
+        } else if (change.name.view() == "src" && element.knownTag() == html::HtmlTag::Img) {
+            bindings_.queueImage(element);
         }
         if (next_) {
             next_->onAttributeChanged(element, change);
@@ -252,6 +254,7 @@ void DomBindings::dispose() {
         data->slot->data = nullptr;
     }
     scrolled_.clear();
+    pendingImages_.clear();
     selectors_.clear();
     document_ = nullptr;
     release(std::exchange(wrappers_, nullptr));
@@ -700,7 +703,50 @@ void DomBindings::queueScroll(dom::Element& element) {
     }
 }
 
+void DomBindings::queueImage(dom::Element& image) {
+    if (imagePending(image)) {
+        return; // one event, for the src it has when it comes
+    }
+    PendingImage pending{RefPtr<dom::Element>(&image), {}};
+    v8::Isolate::Scope isolateScope(isolate_);
+    v8::HandleScope scope(isolate_);
+    const v8::Local<v8::Object> wrapper = existingWrapper(image.wrapperSlot());
+    if (!wrapper.IsEmpty()) {
+        pending.wrapper.Reset(isolate_, wrapper);
+    }
+    pendingImages_.push_back(std::move(pending));
+}
+
+bool DomBindings::imagePending(const dom::Element& image) const {
+    return std::any_of(pendingImages_.begin(), pendingImages_.end(),
+                       [&image](const PendingImage& pending) { return pending.element.get() == &image; });
+}
+
+void DomBindings::deliverImageEvents() {
+    if (!document_ || pendingImages_.empty()) {
+        return;
+    }
+    static const Atom srcAttribute("src");
+    RefPtr<dom::Document> document(document_);
+    for (PendingImage& pending : std::exchange(pendingImages_, {})) {
+        if (document_ != document.get()) {
+            return; // the page was replaced
+        }
+        dom::Element& image = *pending.element;
+        if (!image.getAttribute(srcAttribute)) {
+            continue; // removed again: nothing was asked for
+        }
+        const Atom& type = pictureLoads(image) ? dom::eventNames::load() : dom::eventNames::error();
+        RefPtr<dom::Event> event = makeRef<dom::Event>(type, dom::EventCategory::Plain, false, false);
+        dom::dispatchEvent(image, *event);
+    }
+}
+
 void DomBindings::beginFrame() {
+    if (!document_) {
+        return;
+    }
+    deliverImageEvents();
     if (!document_) {
         return;
     }
@@ -821,6 +867,8 @@ void DomBindings::install(v8::Local<v8::Context> context, dom::Document& documen
         for (const dom::Attribute& attribute : element.attributes()) {
             if (attribute.name.view().starts_with("on")) {
                 eventAttributeChanged(*this, element, attribute.name);
+            } else if (attribute.name.view() == "src" && element.knownTag() == html::HtmlTag::Img) {
+                queueImage(element);
             }
         }
     });

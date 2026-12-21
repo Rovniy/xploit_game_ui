@@ -154,6 +154,13 @@ public:
     // `element` was scrolled by the script; its event comes with the next frame.
     void queueScroll(dom::Element& element);
 
+    // An <img> whose src was set or changed: its `load` or `error` comes at the
+    // start of the next frame, or before the `load` of the window, whichever is
+    // first. Until then it is pending, and `complete` is false.
+    void queueImage(dom::Element& image);
+    bool imagePending(const dom::Element& image) const;
+    void deliverImageEvents();
+
     // Logs a warning the first time it comes up in this page.
     void warnOnce(const std::string& message);
 
@@ -223,6 +230,13 @@ private:
     std::unordered_map<std::string, css::SelectorList> selectors_;
     std::unordered_set<std::string> warnings_;
     std::vector<RefPtr<dom::Element>> scrolled_;
+    // Pictures whose event is due. The wrapper holds the listeners, and is kept
+    // for a picture that is not in the document, such as a new Image().
+    struct PendingImage {
+        RefPtr<dom::Element> element;
+        v8::Global<v8::Object> wrapper;
+    };
+    std::vector<PendingImage> pendingImages_;
     // The size of the view the page was last told about.
     uint32_t width_ = 0;
     uint32_t height_ = 0;

@@ -23,6 +23,9 @@ minor release may contain a breaking change; those are called out explicitly.
   and blend mode, shadows, `isPointInPath` and `isPointInStroke`, `roundRect`. Styles are colours
   and linear, radial and conic gradients. `Path2D`, also from SVG path data, is drawn, clipped
   and hit-tested like the current path.
+- `<img>` fires `load` and `error`: after the script that set `src`, and for the pictures of the
+  page before the `load` of the window. `complete`, `decode()` and `new Image()` are there,
+  and `naturalWidth` and `width` of a picture that is not shown give its size.
 - The other 115 named colours of CSS, `violet`, `slategray` and `rebeccapurple` among them.
   A declaration that named one was left out before.
 

@@ -383,6 +383,14 @@ bool V8Runtime::deliverResizeObservations() {
     return observers->deliver();
 }
 
+void V8Runtime::deliverImageEvents() {
+    if (!isolate_ || terminated_ || !dom_) {
+        return;
+    }
+    const LogViewScope logScope(view_.id());
+    dom_->deliverImageEvents();
+}
+
 bool V8Runtime::resizeObservationsDue() const {
     const ResizeObservers* observers = isolate_ && !terminated_ && dom_ ? dom_->resizeObservers() : nullptr;
     return observers && observers->due();
@@ -432,6 +440,9 @@ void V8Runtime::installDom(dom::Document& document) {
     // StorageEvent, and the `storage` event when another view changes localStorage.
     evaluate(std::string_view(reinterpret_cast<const char*>(builtins::k_storage), builtins::k_storageSize),
              "xgu://builtins/storage.js");
+    // new Image().
+    evaluate(std::string_view(reinterpret_cast<const char*>(builtins::k_image), builtins::k_imageSize),
+             "xgu://builtins/image.js");
 }
 
 void V8Runtime::dispose() {
