@@ -274,6 +274,17 @@ void Update()
 }
 ```
 
+A game that reads the Input System through actions can switch them instead.
+`AnyTextInputFocusedChanged` comes at most once a frame, also when a page closes
+with the caret in it:
+
+```csharp
+HtmlViewManager.AnyTextInputFocusedChanged += typing =>
+{
+    if (typing) gameplayActions.Disable(); else gameplayActions.Enable();
+};
+```
+
 **The pointer is over the interface.** The empty parts of a page let the pointer
 through to the world and to uGUI behind the view (**Pass Through Empty Areas** on
 `WebInput`, on by default). `EventSystem.current.IsPointerOverGameObject()` is

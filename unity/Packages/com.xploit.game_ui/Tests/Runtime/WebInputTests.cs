@@ -269,6 +269,47 @@ namespace Xploit.GameUI.Tests
         }
 
         [UnityTest]
+        public IEnumerator EachChangeOfTheTextFocusIsReportedOnce()
+        {
+            var client = Create("view");
+            var seen = new List<bool>();
+            var any = new List<bool>();
+            client.View.TextInputFocusChanged += (view, focused) =>
+            {
+                Assert.AreSame(client.View, view);
+                seen.Add(focused);
+            };
+            System.Action<bool> onAny = focused => any.Add(focused);
+            HtmlViewManager.AnyTextInputFocusedChanged += onAny;
+            try
+            {
+                yield return Settle();
+                CollectionAssert.IsEmpty(seen, "nothing has the caret yet");
+
+                Click(client, 10f, 10f);
+                yield return Settle();
+                CollectionAssert.AreEqual(new[] { true }, seen, "the field got the caret");
+                CollectionAssert.AreEqual(new[] { true }, any);
+
+                client.View.ExecuteJS("document.activeElement.blur()");
+                yield return Settle();
+                CollectionAssert.AreEqual(new[] { true, false }, seen, "the page took it away");
+                CollectionAssert.AreEqual(new[] { true, false }, any);
+
+                Click(client, 10f, 10f);
+                yield return Settle();
+                client.View.gameObject.SetActive(false);
+                yield return Settle();
+                CollectionAssert.AreEqual(new[] { true, false, true, false }, seen, "the page closed with the caret in it");
+                CollectionAssert.AreEqual(new[] { true, false, true, false }, any);
+            }
+            finally
+            {
+                HtmlViewManager.AnyTextInputFocusedChanged -= onAny;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator SetFocusGivesTheViewTheKeyboard()
         {
             var first = Create("first");

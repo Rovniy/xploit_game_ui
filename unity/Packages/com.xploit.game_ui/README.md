@@ -161,6 +161,17 @@ if (!HtmlViewManager.AnyTextInputFocused)
 }
 ```
 
+Or switch the game's controls when it changes. `AnyTextInputFocusedChanged` comes at
+most once a frame, also when a page closes with the caret in it; `view.TextInputFocusChanged`
+is the same for one view:
+
+```csharp
+HtmlViewManager.AnyTextInputFocusedChanged += typing =>
+{
+    if (typing) gameplayActions.Disable(); else gameplayActions.Enable();
+};
+```
+
 **The empty part of a page lets the pointer through**, to UI behind it and, by
 way of `EventSystem.current.IsPointerOverGameObject()`, to the game. What counts is
 an element that is visible and not `pointer-events: none`; `body` and `html` count
@@ -243,6 +254,7 @@ view.SendInput(WebInputEvent.Mouse(WebInputType.MouseDown, point));
 view.SetFocus("search");                // also gives the view the keyboard
 view.Resize(1280, 720);
 view.IsTextInputFocused                 // a text field has the caret
+view.TextInputFocusChanged += (v, focused) => { };   // ...and when that changes
 view.IsPointerOverContent               // the pointer is over something the page shows
 
 view.DomReady    += v => { };   // the DOM is built, no script has run yet

@@ -230,6 +230,7 @@ namespace Xploit.GameUI
                 m_manager.Unregister(this);
             }
             ReleaseNativeView();
+            ReportTextInputFocus(false); // the page has closed, and its field with it
             if (m_manager != null)
             {
                 m_manager.IssueGc();
@@ -967,6 +968,38 @@ namespace Xploit.GameUI
         /// <see cref="HtmlViewManager.AnyTextInputFocused"/> asks every view at once.
         /// </summary>
         public bool IsTextInputFocused => Native.IsTextInputFocused(m_handle);
+
+        /// <summary>
+        /// Raised when <see cref="IsTextInputFocused"/> changes: true when a text field
+        /// of the page gets the caret, false when it loses it, also because the page
+        /// was closed or another one loaded. It comes at most once a frame, after the
+        /// pages have had their frame. <see cref="HtmlViewManager.AnyTextInputFocusedChanged"/>
+        /// does the same for all the views together.
+        /// </summary>
+        public event Action<HtmlView, bool> TextInputFocusChanged;
+
+        bool m_textInputFocused; // as last reported
+
+        // Called by the manager once a frame. Returns whether a text field has the caret.
+        internal bool UpdateTextInputFocus() => ReportTextInputFocus(isActiveAndEnabled && IsTextInputFocused);
+
+        bool ReportTextInputFocus(bool focused)
+        {
+            if (focused == m_textInputFocused)
+            {
+                return focused;
+            }
+            m_textInputFocused = focused;
+            try
+            {
+                TextInputFocusChanged?.Invoke(this, focused);
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error, this);
+            }
+            return focused;
+        }
 
         /// <summary>
         /// Whether the page has something at this point (CSS pixels from the

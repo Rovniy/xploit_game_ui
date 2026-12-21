@@ -215,6 +215,45 @@ namespace Xploit.GameUI
             }
         }
 
+        /// <summary>
+        /// Raised when <see cref="AnyTextInputFocused"/> changes, at most once a frame,
+        /// after the pages have had their frame: a place to switch the game's own
+        /// controls off while the player types, and on again after.
+        /// </summary>
+        public static event Action<bool> AnyTextInputFocusedChanged;
+
+        [NonSerialized] bool m_anyTextInputFocused; // as last reported
+        static readonly List<HtmlView> s_focusScratch = new List<HtmlView>();
+
+        // A handler may disable a view, which takes it out of m_views.
+        void ReportTextInputFocus()
+        {
+            s_focusScratch.Clear();
+            s_focusScratch.AddRange(m_views);
+            var any = false;
+            foreach (var view in s_focusScratch)
+            {
+                if (view != null && view.UpdateTextInputFocus())
+                {
+                    any = true;
+                }
+            }
+            s_focusScratch.Clear();
+            if (any == m_anyTextInputFocused)
+            {
+                return;
+            }
+            m_anyTextInputFocused = any;
+            try
+            {
+                AnyTextInputFocusedChanged?.Invoke(any);
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error);
+            }
+        }
+
         HtmlView FindView(ulong handle)
         {
             if (handle == Native.InvalidView)
@@ -282,6 +321,7 @@ namespace Xploit.GameUI
                     Debug.LogException(error, view);
                 }
             }
+            ReportTextInputFocus();
             // One event right after a view closed comes too early: the GPU still uses
             // its texture. With nothing left to paint no other event would follow.
             if (Native.HasPendingGarbage())

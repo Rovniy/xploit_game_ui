@@ -12,6 +12,9 @@ minor release may contain a breaking change; those are called out explicitly.
 - A guide, [Building a game UI](https://github.com/Rovniy/xploit_game_ui/blob/main/docs/guide.md):
   how to divide the screen into views, build the pages with Vite, talk to the game, handle input,
   lay pages out and keep them fast, and which workarounds of older versions can go.
+- `HtmlViewManager.AnyTextInputFocusedChanged` and `HtmlView.TextInputFocusChanged`, raised
+  when a text field gets or loses the caret, at most once a frame and also when a page closes
+  with the caret in it. A game can switch its own controls off while the player types.
 
 ## [0.15.0] — 2026-12-21
 
