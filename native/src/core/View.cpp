@@ -391,7 +391,10 @@ bool View::updateAndPaint() {
     // Taken before the size is read: a resize that lands after this sets the flag
     // again, and the next frame picks the new size up.
     const bool invalid = frameInvalid_.exchange(false, std::memory_order_acq_rel);
-    if (!invalid && !document_->dirty() && !animating && !hostTextures_.changed()) {
+    const bool unchanged = !invalid && !document_->dirty() && !animating && !hostTextures_.changed();
+    // Layout is up to date when nothing has changed, so the observed sizes can be
+    // compared: one that was not reported yet still needs this frame.
+    if (unchanged && !(js_ && js_->resizeObservationsDue())) {
         ++stats_.skipped;
         return false;
     }
@@ -410,11 +413,21 @@ bool View::updateAndPaint() {
     }
     // What has gone from the screen gives up the focus, and what moved may have left
     // the pointer over something else. Both may look different or run a listener.
-    if (inputRouter_->refreshFocus()) {
-        updateStyleAndLayout();
-    }
-    if (inputRouter_->refreshHover()) {
-        updateStyleAndLayout();
+    const auto refreshInput = [this] {
+        if (inputRouter_->refreshFocus()) {
+            updateStyleAndLayout();
+        }
+        if (inputRouter_->refreshHover()) {
+            updateStyleAndLayout();
+        }
+    };
+    refreshInput();
+    // Last before paint, as in a browser: a callback that places what it measured
+    // is laid out again and shows in this frame, not a frame later. What the
+    // callbacks moved is looked at again; a size that changes with that is reported
+    // in the next frame.
+    if (js_ && js_->deliverResizeObservations()) {
+        refreshInput();
     }
     hitMap_.rebuild(layoutEngine_->root());
 

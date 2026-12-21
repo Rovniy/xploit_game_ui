@@ -23,6 +23,7 @@ class Node;
 
 namespace xgu::js {
 
+class ResizeObservers;
 class V8Runtime;
 
 // Exposes the DOM to JavaScript: `document`, the wrappers of nodes and events,
@@ -158,6 +159,8 @@ public:
     v8::Isolate* isolate() const { return isolate_; }
     V8Runtime& runtime() const { return runtime_; }
     dom::Document* document() const { return document_; }
+    // Null before install() and after dispose().
+    ResizeObservers* resizeObservers() const { return resizeObservers_.get(); }
 
 private:
     struct WrapperData;
@@ -187,6 +190,7 @@ private:
     v8::Isolate* isolate_;
     dom::Document* document_ = nullptr;
     std::unique_ptr<TreeObserver> observer_;
+    std::unique_ptr<ResizeObservers> resizeObservers_;
     v8::Global<v8::Object> documentWrapper_; // strong: the root of the mirrored tree
     v8::Global<v8::Object> listPrototype_;
     v8::Global<v8::Function> handlerCaller_;

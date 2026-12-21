@@ -266,3 +266,51 @@ TEST_F(GcTest, APageGoesWhileItsObjectsAreInUse) {
     }
     EXPECT_EQ(count("page ran"), 5) << transcript();
 }
+
+TEST_F(GcTest, AResizeObserverThatWatchesSomethingOutlivesItsLastReference) {
+    load(R"html(<div id="box" style="width: 10px; height: 10px"></div>
+      <script>
+        const box = document.getElementById('box');
+        let calls = 0;
+        new ResizeObserver(() => ++calls).observe(box);
+      </script>)html");
+    xgu_tick(0.0);
+    collect();
+    run("box.style.width = '20px';");
+    xgu_tick(0.1);
+    run("console.log('calls=' + calls);");
+    EXPECT_TRUE(logged("calls=2")) << transcript();
+}
+
+TEST_F(GcTest, AResizeObserverThatWatchesNothingGoes) {
+    load(R"html(<div id="box"></div>
+      <script>
+        const box = document.getElementById('box');
+        const refs = [];
+        { const idle = new ResizeObserver(() => idle); refs.push(new WeakRef(idle)); }
+        { const done = new ResizeObserver(() => {}); done.observe(box); done.disconnect(); refs.push(new WeakRef(done)); }
+        { const left = new ResizeObserver(() => {}); left.observe(box); left.unobserve(box); refs.push(new WeakRef(left)); }
+        { const kept = new ResizeObserver(() => {}); kept.observe(box); refs.push(new WeakRef(kept)); }
+      </script>)html");
+    collect();
+    run("console.log('alive=' + refs.map((ref) => ref.deref() !== undefined).join());");
+    EXPECT_TRUE(logged("alive=false,false,false,true")) << transcript();
+}
+
+TEST_F(GcTest, AnObservedElementKeepsItsWrapperOutsideTheDocument) {
+    load(R"html(<div id="box" style="width: 10px; height: 10px"></div>
+      <script>
+        let seen = '';
+        new ResizeObserver((entries) => {
+          seen = entries.map((e) => e.target.mark + ':' + e.contentRect.width).join();
+        }).observe(document.getElementById('box'));
+        document.getElementById('box').mark = 'kept';
+      </script>)html");
+    xgu_tick(0.0);
+    run("console.log('first=' + seen); document.getElementById('box').remove();");
+    collect();
+    xgu_tick(0.1);
+    run("console.log('then=' + seen);");
+    EXPECT_TRUE(logged("first=kept:10")) << transcript();
+    EXPECT_TRUE(logged("then=kept:0")) << transcript();
+}

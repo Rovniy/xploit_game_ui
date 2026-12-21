@@ -30,6 +30,15 @@ public:
     // engine's message loop and dispatching timers and animation frames.
     virtual void tick(double timeSeconds) = 0;
 
+    // After the frame is laid out and before it is painted: tells the page's
+    // ResizeObservers what changed size. What their callbacks change is laid out
+    // again before this returns. True when a callback ran.
+    virtual bool deliverResizeObservations() { return false; }
+    // True when an observed element has a size it has not reported yet, so a frame
+    // has to come although the document has not changed. Asked only while layout
+    // is up to date.
+    virtual bool resizeObservationsDue() const { return false; }
+
     // Hands the page one message the host queued: a Send to deliver to the
     // Unity.on listeners, or a Reply that settles a Unity.call promise.
     virtual void deliverBridgeMessage(const BridgeMessage& message) = 0;

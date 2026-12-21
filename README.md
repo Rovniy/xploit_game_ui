@@ -164,7 +164,7 @@ keyboard events, focus and Tab order, checkboxes, radio buttons and labels, and 
 
 **Script** — V8, with the DOM API you would expect (`querySelector`,
 `classList`, `style`, `<template>`, `addEventListener`, `getBoundingClientRect`,
-`scrollTop`), `setTimeout`, `requestAnimationFrame`, and `console.*` wired into the
+`scrollTop`, `ResizeObserver`), `setTimeout`, `requestAnimationFrame`, and `console.*` wired into the
 Unity Console. Vue, petite-vue and Preact [run on it](docs/css-support.md#libraries).
 
 **The bridge** — `Unity.emit` / `Unity.on` from the page, `view.On` / `view.Send`

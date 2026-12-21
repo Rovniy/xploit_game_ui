@@ -54,6 +54,20 @@ enum WrapperField : int {
     // localStorage and sessionStorage: the Map with the entries.
     kStorageMapField = 2,
     kStorageFieldCount = 3,
+
+    // ResizeObserver: its callback, and a Set of the elements it observes, which
+    // keeps their wrappers as the page left them.
+    kObserverCallbackField = 2,
+    kObserverTargetsField = 3,
+    kObserverFieldCount = 4,
+
+    // ResizeObserverEntry: what its getters return.
+    kEntryTargetField = 2,
+    kEntryContentRectField = 3,
+    kEntryBorderBoxSizeField = 4,
+    kEntryContentBoxSizeField = 5,
+    kEntryDevicePixelContentBoxSizeField = 6,
+    kEntryFieldCount = 7,
 };
 
 // Stored as aligned pointers, so the values have to be even.
@@ -61,6 +75,8 @@ constexpr uintptr_t kTagNode = 2;
 constexpr uintptr_t kTagElementView = 4;
 constexpr uintptr_t kTagEvent = 6;
 constexpr uintptr_t kTagStorage = 8;
+constexpr uintptr_t kTagResizeObserver = 10;
+constexpr uintptr_t kTagResizeObserverEntry = 12;
 
 // The tag of a wrapper, or 0 for any other value.
 uintptr_t typeTagOf(v8::Local<v8::Value> value);

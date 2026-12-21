@@ -5,6 +5,7 @@
 #include "dom/Document.h"
 #include "js/v8/DomBindings.h"
 #include "js/v8/Inspector.h"
+#include "js/v8/ResizeObservers.h"
 #include "js/v8/Timers.h"
 #include "js/v8/UnityBindings.h"
 #include "js/v8/V8Platform.h"
@@ -310,6 +311,24 @@ void V8Runtime::tick(double timeSeconds) {
     if (timers_) {
         timers_->runCallbacks();
     }
+}
+
+bool V8Runtime::deliverResizeObservations() {
+    // Never from inside a script: the callbacks are part of the frame.
+    if (!isolate_ || terminated_ || callDepth_ > 0 || !dom_) {
+        return false;
+    }
+    ResizeObservers* observers = dom_->resizeObservers();
+    if (!observers) {
+        return false;
+    }
+    const LogViewScope logScope(view_.id());
+    return observers->deliver();
+}
+
+bool V8Runtime::resizeObservationsDue() const {
+    const ResizeObservers* observers = isolate_ && !terminated_ && dom_ ? dom_->resizeObservers() : nullptr;
+    return observers && observers->due();
 }
 
 V8Runtime* V8Runtime::fromIsolate(v8::Isolate* isolate) {

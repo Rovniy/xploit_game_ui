@@ -36,6 +36,8 @@ public:
     bool ready() const override { return isolate_ != nullptr; }
     void evaluate(std::string_view source, std::string_view origin) override;
     void tick(double timeSeconds) override;
+    bool deliverResizeObservations() override;
+    bool resizeObservationsDue() const override;
     void deliverBridgeMessage(const BridgeMessage& message) override;
     void terminate() override;
     void dispose() override;

@@ -124,7 +124,8 @@ their names with `-webkit-`.
 | `element.focus()` (with `preventScroll`), `element.blur()`, `element.click()`, `document.activeElement` | done; a dispatched `click` event switches a checkbox and follows a label like a real one |
 | `input`/`textarea`: `value`, `defaultValue`, `checked`, `selectionStart`, `selectionEnd`, `setSelectionRange`, `select()` | done |
 | `Unity.emit`, `Unity.on`, `Unity.off`, `Unity.call` (returns a Promise) | done |
-| `MutationObserver`, `ResizeObserver`, `IntersectionObserver`, custom elements | later |
+| `ResizeObserver` (`observe` with the `box` option, `unobserve`, `disconnect`) and `ResizeObserverEntry` (`target`, `contentRect`, `contentBoxSize`, `borderBoxSize`, `devicePixelContentBoxSize`) | done; the sizes are compared after layout and before paint, and what a callback changes is laid out again and painted in the same frame |
+| `MutationObserver`, `IntersectionObserver`, custom elements | later |
 | `fetch`, `XMLHttpRequest`, `WebSocket`, `history`, `location`, ES modules | not planned; the globals are `undefined`, and the first use logs a warning |
 
 ## Events and input
@@ -212,3 +213,4 @@ works as long as it is one file and not an ES module.
 40. `mask` takes one layer, and of a list the first. Its alpha counts, never its luminance, and `mask-mode`, `mask-clip`, `mask-origin` and `mask-composite` are not supported: the mask is laid out in the border box and cuts off what is outside of it, shadows included. SVG is not supported, so there is no `url(#id)` in `mask`, `filter` or `clip-path`. A mask whose image is missing hides the element, as in a browser.
 41. `clip-path` is measured by the border box only. Elliptical corners in `inset(… round a / b)` use the first radii, with a warning.
 42. The background of `<html>` or `<body>` that fills the view (see 10) stays as it is when these elements have a `filter`, a `mask` or a `clip-path`. An inline element without a box of its own, such as a `<span>`, takes none of the effects, as with `opacity`: give it `display: inline-block`.
+43. `ResizeObserver` knows horizontal writing only: `inlineSize` is the width, `blockSize` the height, and each list of sizes has one entry. The sizes are those of layout, which puts boxes on whole device pixels. `contentRect` is a plain frozen object, like the rectangles of `getBoundingClientRect`. When callbacks keep resizing what they observe, or something above it, the rest waits for the next frame as in a browser, but there is no `error` event on `window`: the log gets a warning, once per page. An observer that observes something lives on without a reference from the page and keeps the elements it observes, also once they are out of the document, so call `disconnect` when the component that made it goes away.

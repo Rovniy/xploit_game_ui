@@ -187,6 +187,7 @@ add_library(xgu_js STATIC
     src/js/v8/EventBindings.cpp
     src/js/v8/FormBindings.cpp
     src/js/v8/GeometryBindings.cpp
+    src/js/v8/ResizeObservers.cpp
     src/js/v8/NodeBindings.cpp
     src/js/v8/StyleBindings.cpp
     src/js/v8/WindowBindings.cpp
@@ -298,6 +299,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/FontManagerTest.cpp
         tests/unit/DevToolsTest.cpp
         tests/unit/DomApiTest.cpp
+        tests/unit/ResizeObserverTest.cpp
         tests/unit/GcTest.cpp
         tests/unit/StressTest.cpp)
     target_compile_definitions(xgu_tests PRIVATE

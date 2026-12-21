@@ -7,6 +7,14 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Added
+
+- `ResizeObserver` with the `box` option (`content-box`, `border-box`,
+  `device-pixel-content-box`), `unobserve` and `disconnect`, and `ResizeObserverEntry`. The
+  sizes are compared once a frame after layout and before paint, and what a callback changes is
+  laid out again before the frame is painted. A dialog that centres itself by its own height is
+  in its place from the first frame, and a page no longer has to poll `offsetHeight` on a timer.
+
 ## [0.14.2] — 2026-12-20
 
 Two fixes to the package itself. The runtime is the one of 0.14.1.

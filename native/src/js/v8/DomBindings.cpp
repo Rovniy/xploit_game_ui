@@ -7,6 +7,7 @@
 #include "dom/Event.h"
 #include "dom/EventTarget.h"
 #include "js/v8/BindingSupport.h"
+#include "js/v8/ResizeObservers.h"
 #include "js/v8/Timers.h"
 #include "js/v8/V8Runtime.h"
 
@@ -223,6 +224,10 @@ void DomBindings::dispose() {
             document_->setMutationSink(observer_->next());
         }
         observer_.reset();
+    }
+    if (resizeObservers_) {
+        resizeObservers_->dispose();
+        resizeObservers_.reset();
     }
     for (HandleOwner* owner : handleOwners_) {
         owner->releaseHandles();
@@ -491,6 +496,14 @@ std::string DomBindings::describe(v8::Local<v8::Value> value) {
     if (const dom::Event* event = unwrapEvent(value)) {
         return std::string(infoOf(interfaceOf(event->category())).name) + " \"" + event->type().string() + "\"";
     }
+    // Their members are getters on the prototype, which JSON does not show.
+    if (typeTagOf(value) == kTagResizeObserverEntry) {
+        return "ResizeObserverEntry " +
+               describe(value.As<v8::Object>()->GetInternalField(kEntryTargetField).As<v8::Value>());
+    }
+    if (typeTagOf(value) == kTagResizeObserver) {
+        return "ResizeObserver";
+    }
     return {};
 }
 
@@ -740,6 +753,8 @@ void DomBindings::install(v8::Local<v8::Context> context, dom::Document& documen
     }
     installWindow(*this, context);
     installWindowEvents(context);
+    resizeObservers_ = std::make_unique<ResizeObservers>(*this, isolate_);
+    resizeObservers_->install(context);
 
     observer_ = std::make_unique<TreeObserver>(*this, document.mutationSink());
     document.setMutationSink(observer_.get());
