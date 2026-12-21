@@ -410,7 +410,9 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
         invisible_ = true;
     }
     if (invisible_) {
+        const size_t firstOutline = outlines_.size();
         paintBoxAndDescendants(canvas, box, false, true);
+        outlines_.resize(firstOutline);
         invisible_ = wasInvisible;
         return;
     }
@@ -445,7 +447,9 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
         const SkRect bounds = subtreeBounds(box);
         canvas.saveLayerAlphaf(&bounds, style->opacity);
     }
+    const size_t firstOutline = outlines_.size();
     paintBoxAndDescendants(canvas, box, false, true);
+    paintOutlines(canvas, box, firstOutline);
     if (filter) {
         filters_.pop_back();
     }
@@ -525,6 +529,25 @@ void enterContent(SkCanvas& canvas, const LayoutBox& context, const LayoutBox* b
 
 } // namespace
 
+void Painter::paintOutlines(SkCanvas& canvas, const LayoutBox& context, size_t first) {
+    // Last in the stacking context, as CSS 2.1 Appendix E has it: no sibling that
+    // follows covers the ring of a focused element. Each is drawn where its box
+    // is, inside what clips and scrolls it.
+    for (size_t i = first; i < outlines_.size(); ++i) {
+        const LayoutBox& box = *outlines_[i];
+        SkAutoCanvasRestore restore(&canvas, true);
+        if (&box != &context) {
+            if (!context.isAnonymous() && context.style()->clipsOverflow()) {
+                canvas.clipRRect(paddingBoxRRect(context), true);
+                canvas.translate(-context.scrollLeft(), -context.scrollTop());
+            }
+            enterContent(canvas, context, box.parent());
+        }
+        paintOutline(canvas, box);
+    }
+    outlines_.resize(first);
+}
+
 void Painter::paintStacked(SkCanvas& canvas, const LayoutBox& context, const StackedBox& stacked) {
     SkAutoCanvasRestore restore(&canvas, true);
     enterContent(canvas, context, stacked.box->parent());
@@ -572,6 +595,9 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
             paintInlineContent(canvas, box);
         } else {
             paintDecorations(canvas, box);
+            if (style->hasOutline() && isVisible(box)) {
+                outlines_.push_back(&box);
+            }
         }
     }
 
@@ -669,6 +695,10 @@ SkRect Painter::paintedBounds(const LayoutBox& box) const {
             const float reach = shadow.spread + shadow.blur * 1.5f;
             bounds.join(border.makeOutset(reach, reach).makeOffset(shadow.offsetX, shadow.offsetY));
         }
+    }
+    if (style->hasOutline()) {
+        const float reach = std::max(0.0f, style->outlineOffset + style->outlineWidth);
+        bounds.join(border.makeOutset(reach, reach));
     }
     return bounds;
 }
@@ -988,12 +1018,37 @@ void Painter::paintImageLayer(SkCanvas& canvas, const LayoutBox& box, const css:
 
 void Painter::paintBorders(SkCanvas& canvas, const ComputedStyle& style, const std::array<float, 4>& widths,
                            const SkRRect& outer, const SkRRect& inner) {
-    if (!style.hasVisibleBorder()) {
+    if (style.hasVisibleBorder()) {
+        paintRing(canvas, widths, style.borderStyle, style.borderColor, outer, inner);
+    }
+}
+
+void Painter::paintOutline(SkCanvas& canvas, const LayoutBox& box) {
+    const ComputedStyle& style = *box.style();
+    const float width = style.outlineWidth;
+    // Square corners stay square and round ones grow with the ring, as in a browser.
+    SkRRect inner = borderBoxRRect(box);
+    inner.outset(style.outlineOffset, style.outlineOffset);
+    SkRRect outer = borderBoxRRect(box);
+    outer.outset(style.outlineOffset + width, style.outlineOffset + width);
+    if (outer.isEmpty()) {
         return;
     }
+    const css::BorderStyle line = style.outlineStyle == css::BorderStyle::Auto ? css::BorderStyle::Solid
+                                                                               : style.outlineStyle;
+    std::array<css::BorderStyle, 4> styles;
+    styles.fill(line);
+    std::array<css::Color, 4> colors;
+    colors.fill(style.outlineColor);
+    paintRing(canvas, {width, width, width, width}, styles, colors, outer, inner);
+}
+
+void Painter::paintRing(SkCanvas& canvas, const std::array<float, 4>& widths,
+                        const std::array<css::BorderStyle, 4>& styles, const std::array<css::Color, 4>& colors,
+                        const SkRRect& outer, const SkRRect& inner) {
     const auto visible = [&](size_t side) {
-        return widths[side] > 0.0f && !style.borderColor[side].isTransparent() &&
-               style.borderStyle[side] != css::BorderStyle::None && style.borderStyle[side] != css::BorderStyle::Hidden;
+        return widths[side] > 0.0f && !colors[side].isTransparent() && styles[side] != css::BorderStyle::None &&
+               styles[side] != css::BorderStyle::Hidden;
     };
     // A side of width zero takes no part; one that only has no colour does, as a
     // gap in the ring.
@@ -1010,8 +1065,8 @@ void Painter::paintBorders(SkCanvas& canvas, const ComputedStyle& style, const s
             first = static_cast<int>(side);
         }
         const auto reference = static_cast<size_t>(first);
-        oneColor = oneColor && visible(side) && style.borderColor[side] == style.borderColor[reference];
-        oneStyle = oneStyle && style.borderStyle[side] == style.borderStyle[reference];
+        oneColor = oneColor && visible(side) && colors[side] == colors[reference];
+        oneStyle = oneStyle && styles[side] == styles[reference];
         oneWidth = oneWidth && widths[side] == widths[reference];
     }
     if (first < 0) {
@@ -1022,8 +1077,8 @@ void Painter::paintBorders(SkCanvas& canvas, const ComputedStyle& style, const s
     SkPaint paint;
     paint.setAntiAlias(true);
     if (oneColor) {
-        paint.setColor(toSkColor(style.borderColor[reference]));
-        const css::BorderStyle line = style.borderStyle[reference];
+        paint.setColor(toSkColor(colors[reference]));
+        const css::BorderStyle line = styles[reference];
         const float width = widths[reference];
         if (oneStyle && oneWidth && (line == css::BorderStyle::Dashed || line == css::BorderStyle::Dotted)) {
             SkRRect middle = outer;
@@ -1087,7 +1142,7 @@ void Painter::paintBorders(SkCanvas& canvas, const ComputedStyle& style, const s
         }
         const size_t next = (side + 1) % 4; // top, right, bottom, left: clockwise from the top left corner
         const SkPoint points[4] = {outerCorners[side], outerCorners[next], innerCorners[next], innerCorners[side]};
-        paint.setColor(toSkColor(style.borderColor[side]));
+        paint.setColor(toSkColor(colors[side]));
         canvas.drawPath(SkPath::Polygon(SkSpan<const SkPoint>(points, 4), true), paint);
     }
 }

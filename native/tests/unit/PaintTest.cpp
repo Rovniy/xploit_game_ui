@@ -369,6 +369,34 @@ TEST_F(PaintTest, TheFirstBoxShadowIsOnTop) {
     EXPECT_EQ(frame.at(32, 50), kBlue);
 }
 
+TEST_F(PaintTest, AnOutlineIsDrawnAroundTheBoxAndOverWhatFollows) {
+    const Frame frame = paint(
+        "<div style='position:absolute;left:20px;top:20px;width:40px;height:20px;"
+        "outline:3px solid #ff0000;outline-offset:2px'></div>"
+        "<div style='position:absolute;left:0;top:40px;width:100px;height:40px;background:#0000ff'></div>");
+    EXPECT_EQ(frame.at(16, 30), kRed) << "past the offset";
+    EXPECT_EQ(frame.at(18, 30), kTransparent) << "the offset";
+    EXPECT_EQ(frame.at(21, 30), kTransparent) << "the box itself";
+    EXPECT_EQ(frame.at(40, 43), kRed) << "over the box that comes after it";
+    EXPECT_EQ(frame.at(40, 50), kBlue);
+}
+
+TEST_F(PaintTest, AnOutlineFollowsRoundCornersAndMayGoInside) {
+    const Frame frame = paint(
+        "<div style='position:absolute;left:20px;top:20px;width:60px;height:60px;border-radius:20px;"
+        "outline:4px solid #ff0000'></div>"
+        "<div style='position:absolute;left:120px;top:20px;width:40px;height:40px;background:#0000ff;"
+        "outline:2px dashed #ff0000;outline-offset:-6px'></div>"
+        "<div style='position:absolute;left:120px;top:70px;width:40px;height:40px;overflow:hidden'>"
+        "<div style='margin:2px;height:20px;outline:4px solid #00ff00'></div></div>");
+    EXPECT_EQ(frame.at(18, 50), kRed);
+    EXPECT_EQ(frame.at(17, 17), kTransparent) << "the corner is round";
+    EXPECT_EQ(frame.at(125, 40), kRed) << "inside the box";
+    EXPECT_EQ(frame.at(121, 40), kBlue);
+    EXPECT_EQ(frame.at(121, 80), (Pixel{0, 255, 0, 255})) << "drawn last, but where its box is";
+    EXPECT_EQ(frame.at(119, 80), kTransparent) << "and clipped by the box around it";
+}
+
 TEST_F(PaintTest, OneBorderSideFollowsTheRoundCorner) {
     const Frame frame = paint(
         "<div style='position:absolute;left:0;top:0;width:60px;height:60px;border-left:4px solid #ff0000;"

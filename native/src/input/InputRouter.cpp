@@ -184,7 +184,7 @@ void InputRouter::subtreeWillDetach(dom::Node& subtree) {
     // Clear ancestor states before detachment, including :focus-within outside it.
     if (isRemoved(focused_)) {
         for (Element* element : chainOf(focused_)) {
-            element->setState(Element::kStateFocus | Element::kStateFocusWithin, false);
+            element->setState(Element::kStateFocus | Element::kStateFocusWithin | Element::kStateFocusVisible, false);
         }
         focused_ = nullptr;
     }
@@ -218,7 +218,7 @@ void InputRouter::reset() {
         element->setState(Element::kStateActive, false);
     }
     for (Element* element : chainOf(focused_)) {
-        element->setState(Element::kStateFocus | Element::kStateFocusWithin, false);
+        element->setState(Element::kStateFocus | Element::kStateFocusWithin | Element::kStateFocusVisible, false);
     }
     hovered_ = nullptr;
     focused_ = nullptr;
@@ -232,6 +232,7 @@ void InputRouter::reset() {
     hasLastPosition_ = false;
     pointerInside_ = false;
     typingKeys_.clear();
+    keyboardModality_ = true;
 }
 
 bool InputRouter::isHovered(const Element& element) const { return element.hasState(Element::kStateHover); }
@@ -239,6 +240,9 @@ bool InputRouter::isActive(const Element& element) const { return element.hasSta
 bool InputRouter::isFocused(const Element& element) const { return element.hasState(Element::kStateFocus); }
 bool InputRouter::isFocusWithin(const Element& element) const {
     return element.hasState(Element::kStateFocus | Element::kStateFocusWithin);
+}
+bool InputRouter::isFocusVisible(const Element& element) const {
+    return element.hasState(Element::kStateFocusVisible);
 }
 
 Element* InputRouter::hitTestAt(float x, float y) {
@@ -309,8 +313,9 @@ bool InputRouter::setFocus(Element* element) {
     RefPtr<Element> keepNext(element);
 
     for (Element* node : chainOf(previous)) {
-        node->setState(node == previous ? (Element::kStateFocus | Element::kStateFocusWithin)
-                                        : Element::kStateFocusWithin,
+        node->setState(node == previous
+                           ? (Element::kStateFocus | Element::kStateFocusWithin | Element::kStateFocusVisible)
+                           : Element::kStateFocusWithin,
                        false);
     }
     // Nothing has the focus while the old element hears about it. A listener that
@@ -330,8 +335,12 @@ bool InputRouter::setFocus(Element* element) {
         return true;
     }
     focused_ = element;
+    // As browsers guess it: after a key, or before any input, the player wants to
+    // see where the focus is; after a press of the pointer only in a text field.
+    const bool visible = keyboardModality_ || element->isTextControl();
     for (Element* node : chainOf(element)) {
-        node->setState(node == element ? (Element::kStateFocus | Element::kStateFocusWithin)
+        node->setState(node == element ? (Element::kStateFocus | Element::kStateFocusWithin |
+                                          (visible ? Element::kStateFocusVisible : Element::kStateNone))
                                        : Element::kStateFocusWithin,
                        true);
     }
@@ -340,6 +349,14 @@ bool InputRouter::setFocus(Element* element) {
         fire(*element, dom::eventNames::focusin(), dom::EventCategory::Focus, true, false, synthetic, previous);
     }
     return true;
+}
+
+bool InputRouter::setFocusFromHost(Element* element) {
+    keyboardModality_ = true;
+    if (element && element == focused_) {
+        return element->setState(Element::kStateFocusVisible, true);
+    }
+    return setFocus(element);
 }
 
 bool InputRouter::refreshFocus() { return focused_ && !canHoldFocus(*focused_) && setFocus(nullptr); }
@@ -657,6 +674,7 @@ void InputRouter::countClick(const InputEvent& event) {
 }
 
 bool InputRouter::handleMouseDown(const InputEvent& event) {
+    keyboardModality_ = false;
     Element* target = hitTestAt(event.x, event.y);
     RefPtr<Element> keepTarget(target);
     rememberPosition(event);
@@ -893,6 +911,14 @@ bool InputRouter::handleKey(const InputEvent& event) {
     }
     RefPtr<Element> keepTarget(target);
     const bool down = event.type == InputEventType::KeyDown;
+    if (down && !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.meta && event.key != "Shift" &&
+        event.key != "Control" && event.key != "Alt" && event.key != "Meta") {
+        // A key shows where the focus is, also on what a press of the pointer focused.
+        keyboardModality_ = true;
+        if (focused_ && focused_->hasState(Element::kStateFocus)) {
+            focused_->setState(Element::kStateFocusVisible, true);
+        }
+    }
     const bool defaultAllowed = fire(*target, down ? dom::eventNames::keydown() : dom::eventNames::keyup(),
                                      dom::EventCategory::Keyboard, true, true, event);
     if (down) {

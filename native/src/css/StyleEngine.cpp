@@ -470,6 +470,7 @@ BorderStyle toBorderStyle(const CssValue& value) {
     if (keywordIs(value, "dotted")) return BorderStyle::Dotted;
     if (keywordIs(value, "double")) return BorderStyle::Double;
     if (keywordIs(value, "hidden")) return BorderStyle::Hidden;
+    if (keywordIs(value, "auto")) return BorderStyle::Auto;
     return BorderStyle::None;
 }
 
@@ -814,6 +815,7 @@ bool allowsNegative(PropertyId property) {
     case PropertyId::BorderRightWidth:
     case PropertyId::BorderBottomWidth:
     case PropertyId::BorderLeftWidth:
+    case PropertyId::OutlineWidth:
     case PropertyId::BorderTopLeftRadius:
     case PropertyId::BorderTopRightRadius:
     case PropertyId::BorderBottomRightRadius:
@@ -851,6 +853,12 @@ void setDependentInitial(PropertyId property, ComputedStyle& style) {
         break;
     case PropertyId::TextDecorationColor:
         style.textDecorationColor = style.color;
+        break;
+    case PropertyId::OutlineWidth:
+        style.outlineWidth = kMediumBorder;
+        break;
+    case PropertyId::OutlineColor:
+        style.outlineColor = style.color;
         break;
     default:
         break;
@@ -1046,6 +1054,8 @@ uint8_t statesOf(PseudoClass kind) {
         return dom::Element::kStateFocus;
     case PseudoClass::FocusWithin:
         return dom::Element::kStateFocus | dom::Element::kStateFocusWithin;
+    case PseudoClass::FocusVisible:
+        return dom::Element::kStateFocusVisible;
     default:
         return 0;
     }
@@ -1134,6 +1144,7 @@ void RuleIndex::note(const CompoundSelector& compound, SelectorFeatures& feature
         case PseudoClass::Active:
         case PseudoClass::Focus:
         case PseudoClass::FocusWithin:
+        case PseudoClass::FocusVisible:
             features.states |= statesOf(pseudo.kind);
             break;
         }
@@ -1916,6 +1927,8 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
     style->borderWidth.fill(kMediumBorder);
     style->borderColor.fill(style->color);
     style->textDecorationColor = style->color;
+    style->outlineWidth = kMediumBorder;
+    style->outlineColor = style->color;
 
     const auto resolvePx = [&](const Length& length, float fallback = 0.0f) {
         return resolveLength(length, context, fallback);
@@ -2038,6 +2051,18 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
             style->borderColor[side] = value.isColor() ? value.color : style->color;
             break;
         }
+        case PropertyId::OutlineWidth:
+            style->outlineWidth = std::max(0.0f, resolvePx(value.length));
+            break;
+        case PropertyId::OutlineStyle:
+            style->outlineStyle = toBorderStyle(value);
+            break;
+        case PropertyId::OutlineColor:
+            style->outlineColor = value.isColor() ? value.color : style->color;
+            break;
+        case PropertyId::OutlineOffset:
+            style->outlineOffset = resolvePx(value.length);
+            break;
         case PropertyId::BorderTopLeftRadius:
         case PropertyId::BorderTopRightRadius:
         case PropertyId::BorderBottomRightRadius:
@@ -2268,6 +2293,9 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
         if (style->borderStyle[side] == BorderStyle::None || style->borderStyle[side] == BorderStyle::Hidden) {
             style->borderWidth[side] = 0.0f;
         }
+    }
+    if (style->outlineStyle == BorderStyle::None) {
+        style->outlineWidth = 0.0f;
     }
     // Absolutely positioned and floated boxes are blockified.
     if (style->position == PositionType::Absolute || style->position == PositionType::Fixed) {

@@ -38,6 +38,7 @@ PseudoClass pseudoFromName(std::string_view name) {
     if (name == "active") return PseudoClass::Active;
     if (name == "focus") return PseudoClass::Focus;
     if (name == "focus-within") return PseudoClass::FocusWithin;
+    if (name == "focus-visible") return PseudoClass::FocusVisible;
     if (name == "disabled") return PseudoClass::Disabled;
     if (name == "enabled") return PseudoClass::Enabled;
     if (name == "checked") return PseudoClass::Checked;

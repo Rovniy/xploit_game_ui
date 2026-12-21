@@ -355,7 +355,9 @@ typedef struct xgu_input_event {
 XGU_API xgu_status xgu_view_send_input(xgu_view_id view, const xgu_input_event* event);
 
 /* Moves keyboard focus. Passing XGU_INVALID_VIEW-like empty `element_id` clears
-   it; otherwise the element with that id is focused when it can take focus. */
+   it; otherwise the element with that id is focused when it can take focus. The
+   element then matches :focus-visible, as after a key: this is how a gamepad
+   moves the focus. */
 XGU_API xgu_status xgu_view_set_focus(xgu_view_id view, const char* element_id);
 
 /* -------------------------------------------------------------------------- */

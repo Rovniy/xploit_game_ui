@@ -19,6 +19,7 @@ struct ElementStateProvider {
     virtual bool isActive(const dom::Element&) const { return false; }
     virtual bool isFocused(const dom::Element&) const { return false; }
     virtual bool isFocusWithin(const dom::Element&) const { return false; }
+    virtual bool isFocusVisible(const dom::Element&) const { return false; }
 };
 
 class SelectorMatcher {

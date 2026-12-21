@@ -194,6 +194,8 @@ ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const Compu
     result.paint = result.layout || result.text || before.backgroundColor != after.backgroundColor ||
                    !(before.background == after.background) ||
                    before.boxShadow != after.boxShadow || before.visibility != after.visibility ||
+                   before.outlineWidth != after.outlineWidth || before.outlineStyle != after.outlineStyle ||
+                   before.outlineColor != after.outlineColor || before.outlineOffset != after.outlineOffset ||
                    before.borderColor != after.borderColor || before.borderStyle != after.borderStyle ||
                    before.borderRadius != after.borderRadius || before.objectFit != after.objectFit;
 

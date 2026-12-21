@@ -609,6 +609,18 @@ TEST(CssParser, FontFaceRules) {
     EXPECT_FALSE(sheet.warnings.empty()) << "a face without a family is reported";
 }
 
+TEST(CssParser, OutlineIsAShorthandLikeABorderSide) {
+    EXPECT_EQ(textOf("outline: 2px dashed red", PropertyId::OutlineWidth), "2px");
+    EXPECT_EQ(textOf("outline: 2px dashed red", PropertyId::OutlineStyle), "dashed");
+    EXPECT_EQ(textOf("outline: auto", PropertyId::OutlineStyle), "auto");
+    EXPECT_EQ(textOf("outline: none", PropertyId::OutlineColor), "currentcolor");
+    EXPECT_EQ(textOf("outline: thin solid", PropertyId::OutlineWidth), "1px");
+    EXPECT_EQ(textOf("outline-offset: -4px", PropertyId::OutlineOffset), "-4px");
+    EXPECT_EQ(textOf("outline-width: -1px", PropertyId::OutlineWidth), "");
+    EXPECT_EQ(textOf("outline-style: hidden", PropertyId::OutlineStyle), "") << "hidden is for borders";
+    EXPECT_EQ(textOf("outline-offset: 10%", PropertyId::OutlineOffset), "");
+}
+
 TEST(CssParser, RewriteUrlsReachesEveryUrl) {
     StyleSheet sheet = parseStyleSheet("a, b { background: url(x.png) no-repeat; --icon: URL( 'y.png' ) center }"
                                        "@keyframes k { to { background-image: url(z.png) } }"

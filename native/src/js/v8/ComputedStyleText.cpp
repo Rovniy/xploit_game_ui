@@ -101,7 +101,7 @@ std::string overflowText(css::Overflow value) {
 }
 
 std::string borderStyleText(css::BorderStyle value) {
-    static const char* const kNames[] = {"none", "hidden", "solid", "dashed", "dotted", "double"};
+    static const char* const kNames[] = {"none", "hidden", "solid", "dashed", "dotted", "double", "auto"};
     return nameOf(kNames, value);
 }
 
@@ -376,6 +376,14 @@ std::string Reader::property(PropertyId id) const {
         return colorText(s.borderColor[css::kBottom]);
     case PropertyId::BorderLeftColor:
         return colorText(s.borderColor[css::kLeft]);
+    case PropertyId::OutlineWidth:
+        return pixels(s.outlineWidth);
+    case PropertyId::OutlineStyle:
+        return borderStyleText(s.outlineStyle);
+    case PropertyId::OutlineColor:
+        return colorText(s.outlineColor);
+    case PropertyId::OutlineOffset:
+        return pixels(s.outlineOffset);
     case PropertyId::BorderTopLeftRadius:
         return length(s.borderRadius[css::kTopLeft]);
     case PropertyId::BorderTopRightRadius:

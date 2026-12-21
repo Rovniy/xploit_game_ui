@@ -89,6 +89,9 @@ public:
     bool requestFocus(dom::Element* element) override { return setFocus(element); }
     dom::Element* focusedElement() const override { return focused_; }
     bool setFocus(dom::Element* element);
+    // The game moves the focus, for a gamepad say: it shows as :focus-visible, as
+    // after a key, also on an element that already has the focus.
+    bool setFocusFromHost(dom::Element* element);
     void click(dom::Element& element) override;
     bool dispatchClick(dom::Element& target, dom::Event& event) override;
 
@@ -104,6 +107,7 @@ public:
     bool isActive(const dom::Element& element) const override;
     bool isFocused(const dom::Element& element) const override;
     bool isFocusWithin(const dom::Element& element) const override;
+    bool isFocusVisible(const dom::Element& element) const override;
 
 private:
     // Brings layout up to date first, so the answer is about the page as it is.
@@ -167,6 +171,9 @@ private:
     // Deepest hovered element; its ancestors carry kStateHover too.
     dom::Element* hovered_ = nullptr;
     dom::Element* focused_ = nullptr;
+    // The last input was a key, or there was none yet: a focus that comes now
+    // matches :focus-visible. A press of the pointer clears it.
+    bool keyboardModality_ = true;
     // Elements currently carrying :active, deepest first.
     std::vector<dom::Element*> activeChain_;
     // Where the last mousedown landed, for synthesising click.

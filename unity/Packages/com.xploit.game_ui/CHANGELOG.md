@@ -30,6 +30,11 @@ minor release may contain a breaking change; those are called out explicitly.
   template (`<img src="./img/a.png">`) or in a script, now loads in an `iife` build.
 - `data:` URLs in `<img src>`, in `url()` of CSS, in `@font-face`, in `<link href>` and in
   `<script src>`. A Vite build no longer needs `assetsInlineLimit: 0`.
+- `outline`, `outline-width`, `outline-style`, `outline-color` and `outline-offset`, drawn as in a
+  browser: around the border box, following its round corners, and over what comes after the
+  element. They animate.
+- `:focus-visible`: after a key, before any input, in a text field and when the game moves the
+  focus with `HtmlView.SetFocus`, but not after a click. The engine draws no focus ring of its own.
 
 ### Changed
 

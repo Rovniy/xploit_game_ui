@@ -328,7 +328,7 @@ bool Runtime::setFocus(ViewId id, std::string elementId) {
             return;
         }
         dom::Element* element = elementId.empty() ? nullptr : view->documentOrNull()->getElementById(elementId);
-        if (view->inputRouter()->setFocus(element)) {
+        if (view->inputRouter()->setFocusFromHost(element)) {
             requestPaint(id);
         }
     });

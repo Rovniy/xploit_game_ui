@@ -1053,6 +1053,7 @@ bool normalizeValue(PropertyId property, const Group& components, CssValue& out)
     case PropertyId::BorderRightWidth:
     case PropertyId::BorderBottomWidth:
     case PropertyId::BorderLeftWidth:
+    case PropertyId::OutlineWidth:
         if (single && first.isKeyword()) {
             if (first.isKeyword("thin")) {
                 out = CssValue::makeLength(Length::px(1.0f));
@@ -1075,6 +1076,12 @@ bool normalizeValue(PropertyId property, const Group& components, CssValue& out)
     case PropertyId::BorderLeftStyle:
         return single && isKeywordIn(first, {"none", "hidden", "solid", "dashed", "dotted", "double"}) &&
                (out = first, true);
+    case PropertyId::OutlineStyle:
+        // auto is the focus ring of the platform; it is drawn solid.
+        return single && isKeywordIn(first, {"none", "auto", "solid", "dashed", "dotted", "double"}) &&
+               (out = first, true);
+    case PropertyId::OutlineOffset:
+        return single && acceptsLength(first, false, true) && !first.length.isPercent() && (out = first, true);
 
     case PropertyId::ZIndex:
         if (single && isKeywordIn(first, {"auto"})) {
@@ -1111,6 +1118,7 @@ bool normalizeValue(PropertyId property, const Group& components, CssValue& out)
     case PropertyId::BorderRightColor:
     case PropertyId::BorderBottomColor:
     case PropertyId::BorderLeftColor:
+    case PropertyId::OutlineColor:
     case PropertyId::TextDecorationColor:
         if (single && first.isKeyword("currentcolor")) {
             out = first;
@@ -1639,6 +1647,7 @@ enum class Shorthand : uint8_t {
     Mask,
     TextDecoration,
     Font,
+    Outline,
 };
 
 Shorthand shorthandFromName(std::string_view name) {
@@ -1662,6 +1671,7 @@ Shorthand shorthandFromName(std::string_view name) {
     if (name == "mask" || name == "-webkit-mask") return Shorthand::Mask;
     if (name == "text-decoration") return Shorthand::TextDecoration;
     if (name == "font") return Shorthand::Font;
+    if (name == "outline") return Shorthand::Outline;
     return Shorthand::None;
 }
 
@@ -1712,6 +1722,8 @@ std::vector<PropertyId> longhandsOf(Shorthand shorthand) {
         return {TextDecorationLine, TextDecorationColor};
     case Shorthand::Font:
         return {FontStyle, FontWeight, FontSize, LineHeight, FontFamily};
+    case Shorthand::Outline:
+        return {OutlineWidth, OutlineStyle, OutlineColor};
     case Shorthand::None:
         break;
     }
@@ -1778,6 +1790,9 @@ bool expandShorthand(Shorthand shorthand, const std::vector<Group>& groups, bool
     case Shorthand::BorderLeft:
         return expandBorderSide(out, components, important, PropertyId::BorderLeftWidth,
                                 PropertyId::BorderLeftStyle, PropertyId::BorderLeftColor);
+    case Shorthand::Outline:
+        return expandBorderSide(out, components, important, PropertyId::OutlineWidth, PropertyId::OutlineStyle,
+                                PropertyId::OutlineColor);
     case Shorthand::Flex:
         return expandFlex(out, components, important);
     case Shorthand::FlexFlow: {

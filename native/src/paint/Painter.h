@@ -15,7 +15,9 @@ class SkCanvas;
 
 namespace xgu::css {
 class ComputedStyle;
+struct Color;
 struct ImageLayer;
+enum class BorderStyle : uint8_t;
 }
 
 namespace xgu::dom {
@@ -81,6 +83,13 @@ private:
     void paintBackdrop(SkCanvas& canvas, const layout::LayoutBox& box);
     void paintBorders(SkCanvas& canvas, const css::ComputedStyle& style, const std::array<float, 4>& widths,
                       const SkRRect& outer, const SkRRect& inner);
+    // The ring between two outlines, in the colours and styles of its sides.
+    void paintRing(SkCanvas& canvas, const std::array<float, 4>& widths, const std::array<css::BorderStyle, 4>& styles,
+                   const std::array<css::Color, 4>& colors, const SkRRect& outer, const SkRRect& inner);
+    void paintOutline(SkCanvas& canvas, const layout::LayoutBox& box);
+    // The outlines of the boxes of `context` from `first` on, which wait for the
+    // end of their stacking context, and forgets them.
+    void paintOutlines(SkCanvas& canvas, const layout::LayoutBox& context, size_t first);
     void paintOuterShadows(SkCanvas& canvas, const layout::LayoutBox& box);
     void paintInsetShadows(SkCanvas& canvas, const layout::LayoutBox& box);
     void paintReplaced(SkCanvas& canvas, const layout::LayoutBox& box);
@@ -122,6 +131,8 @@ private:
         SkIRect clip;    // of its result
     };
     std::vector<ActiveFilter> filters_;
+    // Boxes with an outline, painted so far in the stacking contexts being painted.
+    std::vector<const layout::LayoutBox*> outlines_;
     bool damageEverything_ = true;
     // Inside a subtree that has to be redrawn as a whole.
     bool damageSubtree_ = false;

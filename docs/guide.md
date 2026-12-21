@@ -344,6 +344,18 @@ fields of the view that has the keyboard.
 **Input of your own**, a gamepad or a VR controller, goes in through
 `view.SendInput(...)`, `view.SetFocus(id)`, `RayToView` and `HitToView`.
 
+**Where the focus is.** Style `:focus-visible`, not `:focus`. It matches after
+Tab, the arrow keys or `view.SetFocus`, and not after a click, so a player with a
+mouse sees no ring on the button they have just clicked. The engine draws no ring
+of its own.
+
+```css
+button:focus-visible { outline: 2px solid #ffd24a; outline-offset: 2px; }
+```
+
+An outline takes no room and is drawn over what comes after the element, so the
+ring of an item in a list is not cut off by the next item.
+
 ## 6. Layout
 
 **The root.** Give the page the whole view:
@@ -404,7 +416,6 @@ wide and cannot be styled yet: for a scrollbar of your own, set
 | `::before`, `::after` | an element |
 | `@media` | classes that the game or a script sets, and `DevicePixelRatio` for the scale |
 | `calc()` that mixes per cents with lengths, `min()`, `max()`, `clamp()` | flexbox, padding, or `left` and `right` together |
-| `outline` | `box-shadow`, for a focus ring too |
 | several backgrounds on one element | nested elements |
 | `float` | flexbox |
 
@@ -505,5 +516,6 @@ since. What to drop:
 | binds the path of a picture in a Vue template (`:src="'img/a.png'"`) so that Vite leaves it alone, or keeps imported pictures in `public/` | 0.16.0 | `src="./img/a.png"` and `import` |
 | brings its own `URL` or `URLSearchParams` | 0.16.0 | the engine's |
 | sets `assetsInlineLimit: 0` in Vite | 0.16.0 | nothing: `data:` URLs work |
+| draws the focus ring with `box-shadow`, or sets a class of its own to tell the keyboard focus from a click | 0.16.0 | `outline` and `:focus-visible` |
 | keeps every style sheet in the folder of its page, or writes the `url()` in a sheet relative to the page | 0.16.0 | a sheet anywhere, with paths relative to it |
 | sends its state again from `JsReady` after every load, or asks for it with `Unity.call` when the page starts | 0.16.0 | `SetState` and `Unity.watch` |

@@ -628,6 +628,18 @@ TEST_F(StyleEngineTest, FontFacesLoadTheFirstFileThatCanBeRead) {
     EXPECT_EQ(files_.reads.back(), "b.ttf") << "but a reload picks up a changed file";
 }
 
+TEST_F(StyleEngineTest, AnOutlineWithoutAStyleHasNoWidth) {
+    load("<div id=\"d\">x</div><div id=\"e\">y</div>",
+         "div { color: #010203; outline-width: 5px } #e { outline: 2em solid; outline-offset: 1em }");
+    EXPECT_FLOAT_EQ(styleOf("d")->outlineWidth, 0.0f) << "as with a border of style none";
+    EXPECT_EQ(styleOf("d")->outlineColor, Color::rgba(1, 2, 3)) << "currentcolor";
+    EXPECT_FALSE(styleOf("d")->hasOutline());
+    EXPECT_FLOAT_EQ(styleOf("e")->outlineWidth, 32.0f);
+    EXPECT_FLOAT_EQ(styleOf("e")->outlineOffset, 16.0f);
+    EXPECT_EQ(styleOf("e")->outlineStyle, BorderStyle::Solid);
+    EXPECT_TRUE(styleOf("e")->hasOutline());
+}
+
 TEST_F(StyleEngineTest, FontsAndSheetsCanBeDataUrls) {
     files_.files["b.ttf"] = "not really a font";
     loadPage("<link rel=\"stylesheet\" href=\"data:text/css,%23d%7Bcolor:%23010203%7D\">"

@@ -145,6 +145,8 @@ bool SelectorMatcher::matchesPseudo(const dom::Element& element, const PseudoSel
         return state_ && state_->isFocused(element);
     case PseudoClass::FocusWithin:
         return state_ && state_->isFocusWithin(element);
+    case PseudoClass::FocusVisible:
+        return state_ && state_->isFocusVisible(element);
     case PseudoClass::Disabled:
         return element.hasAttribute(disabledAttribute());
     case PseudoClass::Enabled:

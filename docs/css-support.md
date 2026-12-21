@@ -49,6 +49,7 @@ lays out and paints.
 | `mask-image`, `mask-size`, `mask-position`, `mask-repeat` | done | one layer, whose alpha counts: a gradient, an image, or a texture of the game with `url(unity:name)`; see [deviation 40](#documented-deviations-from-browsers) |
 | `color`, `opacity` | done | |
 | `box-shadow` | done | outer and `inset` shadows (offset, blur, spread), several separated by commas, the first on top; outer ones are clipped out of the border box |
+| `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` | done | around the border box, following its round corners, inside it with a negative offset; takes no room; drawn last in its stacking context, so over what comes after the element; `solid`, `dashed`, `dotted`, `double`, and `auto` drawn solid |
 | `font-family`, `font-size`, `font-weight`, `font-style` | done | system fonts through DirectWrite, plus `fonts/` under the UI root and `@font-face` with TrueType or OpenType, in a file or a `data:` URL |
 | `line-height` | done | a number, a length, a percentage or `normal`; a number is inherited as a factor; half of the room it leaves is above the text and half below; a line is at least as high as that of its block, also when the text on it is smaller |
 | `vertical-align` | done | `baseline`, `top`, `middle`, `bottom`, for inline-blocks, images and other boxes in a line |
@@ -72,6 +73,7 @@ lays out and paints.
 | attribute `[a]`, `[a=v]`, `[a~=v]`, `[a\|=v]`, `[a^=v]`, `[a$=v]`, `[a*=v]`, and the `i` flag | done |
 | `:disabled`, `:enabled`, `:checked`, `:root`, `:empty` | done |
 | `:hover`, `:active`, `:focus`, `:focus-within` | done |
+| `:focus-visible` | done; as browsers guess it, see [deviation 45](#documented-deviations-from-browsers) |
 | `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()` | done |
 | `:first-of-type`, `:last-of-type`, `:nth-of-type()` | done |
 | `:not()`, `:is()`, `:where()` | done; an entry of `:is()` and `:where()` that is not supported is left out, and the rest of the list still counts |
@@ -95,7 +97,7 @@ lays out and paints.
 Shorthands expand to longhands while parsing, so declaration order behaves as it
 does in a browser: `margin`, `padding`, `inset`, `border`,
 `border-{top,right,bottom,left}`, `border-width/style/color`, `border-radius`,
-`flex`, `flex-flow`, `gap`, `overflow`, `background`, `mask`, `font`, `text-decoration`.
+`flex`, `flex-flow`, `gap`, `overflow`, `background`, `mask`, `font`, `text-decoration`, `outline`.
 
 `filter`, `backdrop-filter`, `clip-path`, `mask` and the longhands of `mask` also go by
 their names with `-webkit-`.
@@ -140,7 +142,7 @@ their names with `-webkit-`.
 | Focus: `focus`, `blur`, `focusin`, `focusout` | done | a press moves focus to the nearest focusable ancestor; Tab and Shift+Tab walk through the focusable elements, `tabindex` included, and the arrow keys through the radio buttons of a group; only an element that is shown takes the focus, and one that gets hidden or disabled gives it up |
 | Page: `DOMContentLoaded`, `load`, `resize`, `scroll` | done | `scroll` is fired at the box and does not bubble; what scripts scroll is reported at the beginning of the next frame, once for each box |
 | `transitionend`, `animationend` | done | with `propertyName` or `animationName`, and `elapsedTime` |
-| `:hover`, `:active`, `:focus`, `:focus-within` | done | the state is set on the whole ancestor chain |
+| `:hover`, `:active`, `:focus`, `:focus-within`, `:focus-visible` | done | the state is set on the whole ancestor chain, `:focus-visible` only on the focused element |
 | Editing in `input`/`textarea` | done | insertion, Backspace/Delete, arrows, Home/End, word by word with Ctrl, Shift selection, Ctrl+A, caret placement by mouse, drag selection, a word with a double and everything with a triple click, password masking, placeholder; text that does not fit scrolls along with the caret; an emoji or a letter with its accents counts as one character; the text of a `readonly` field can be selected |
 | Touch | partial | the first finger is mirrored to the mouse; multi-touch and `TouchEvent` are not delivered |
 | Clipboard, IME composition, undo/redo | not planned | Unity delivers text that is already composed |
@@ -152,7 +154,7 @@ their names with `-webkit-`.
 | `transition: <property> <duration> [<easing>] [<delay>]` | done | several transitions separated by commas; `all` covers every animatable property |
 | `@keyframes` with `from`/`to` and percentages | done | a keyframe may have an `animation-timing-function` of its own; keyframes go through the cascade, so units, `var()` and `currentColor` behave as they do anywhere else; every property moves between the keyframes that name it, and starts or ends at the element's own value where `0%` or `100%` does not |
 | `animation: <name> <duration> [<easing>] [<delay>] [<count>] [<direction>] [<fill>]` | done | `infinite`, `reverse`, `alternate`, `alternate-reverse`, `forwards`, `backwards`, `both` |
-| Animatable properties | done | `opacity`, colours (`color`, `background-color`, border colours), lengths (sizes, spacing, offsets, radii, `font-size`, `letter-spacing`, `gap`), `transform`, `filter`, `backdrop-filter`, `clip-path`, `flex-grow`, `flex-shrink`, `visibility` (visible until the end while either end is, so it can accompany a fade) |
+| Animatable properties | done | `opacity`, colours (`color`, `background-color`, border colours), lengths (sizes, spacing, offsets, radii, `font-size`, `letter-spacing`, `gap`), `transform`, `filter`, `backdrop-filter`, `clip-path`, `flex-grow`, `flex-shrink`, `outline-width`, `outline-color`, `outline-offset`, `visibility` (visible until the end while either end is, so it can accompany a fade) |
 
 ## Libraries
 
@@ -175,7 +177,7 @@ works as long as it is one file and not an ES module.
 1. There is no margin collapsing between blocks.
 2. There is no `float` or `clear`.
 3. A block inside an inline element (`<span><div>`) is laid out as an inline-block in its line.
-4. An inline element (`span`) paints its background, border and `border-radius` line by line; horizontal padding, borders and margins take room in the line, vertical ones do not. `background-image: url()`, `box-shadow`, `opacity`, `transform` and `position: relative` need a box: use `display: inline-block`.
+4. An inline element (`span`) paints its background, border and `border-radius` line by line; horizontal padding, borders and margins take room in the line, vertical ones do not. `background-image: url()`, `box-shadow`, `outline`, `opacity`, `transform` and `position: relative` need a box: use `display: inline-block`.
 5. `overflow: hidden` also clips absolutely positioned descendants.
 6. `display: block` is implemented as a Yoga column flex container, so percentage heights behave as they do inside a flex container.
 7. List markers (`list-style`) are not drawn.
@@ -216,3 +218,4 @@ works as long as it is one file and not an ES module.
 42. The background of `<html>` or `<body>` that fills the view (see 10) stays as it is when these elements have a `filter`, a `mask` or a `clip-path`. An inline element without a box of its own, such as a `<span>`, takes none of the effects, as with `opacity`: give it `display: inline-block`.
 43. `ResizeObserver` knows horizontal writing only: `inlineSize` is the width, `blockSize` the height, and each list of sizes has one entry. The sizes are those of layout, which puts boxes on whole device pixels. `contentRect` is a plain frozen object, like the rectangles of `getBoundingClientRect`. When callbacks keep resizing what they observe, or something above it, the rest waits for the next frame as in a browser, but there is no `error` event on `window`: the log gets a warning, once per page. An observer that observes something lives on without a reference from the page and keeps the elements it observes, also once they are out of the document, so call `disconnect` when the component that made it goes away.
 44. The URLs of a page start at the UI root: the document `UI/Menu/index.html` has the URL `file:///UI/Menu/index.html`, a path from the root (`/img/a.png`) names a file of the UI root, and so does `file:///img/a.png`. No file outside the root is read, and no file of another host: `file://server/...`, a drive letter and `..` past the root are refused, as before. In Chrome, with a dev server, a path from the root starts at the root of the server, so a path relative to the file that names it is the one that means the same in both. `getComputedStyle` gives a `url()` of a style sheet file as the `file:///` URL it points to, as a browser does, but one of a `<style>` or a `style` attribute as it was written.
+45. `:focus-visible` matches as browsers guess it: after a key other than a modifier, before any input, in a text field, and when the game moves the focus with `SetFocus` (`xgu_view_set_focus`), but not after a press of the pointer; a script that focuses follows the last input. There is no focus ring of the engine's own, where a browser draws one for `:focus-visible`: a game UI draws its own, so style `:focus-visible`. The `focusVisible` option of `focus()` is not supported.

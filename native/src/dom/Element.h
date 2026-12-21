@@ -42,13 +42,14 @@ public:
 
     // --- interaction state ---------------------------------------------------
     // Set by the input router and read by the selector matcher for :hover,
-    // :active, :focus and :focus-within.
+    // :active, :focus, :focus-within and :focus-visible.
     enum State : uint8_t {
         kStateNone = 0,
         kStateHover = 1 << 0,
         kStateActive = 1 << 1,
         kStateFocus = 1 << 2,
         kStateFocusWithin = 1 << 3,
+        kStateFocusVisible = 1 << 4, // only with kStateFocus
     };
 
     uint8_t state() const { return state_; }

@@ -243,6 +243,7 @@ const std::vector<PropertyId>& animatableProperties() {
         PropertyId::Transform,      PropertyId::FlexGrow,       PropertyId::FlexShrink,
         PropertyId::RowGap,         PropertyId::ColumnGap,      PropertyId::Visibility,
         PropertyId::Filter,         PropertyId::BackdropFilter, PropertyId::ClipPath,
+        PropertyId::OutlineWidth,   PropertyId::OutlineColor,   PropertyId::OutlineOffset,
     };
     return properties;
 }
@@ -346,6 +347,15 @@ bool blendProperty(PropertyId property, const StyleValues& from, const StyleValu
         return true;
     case PropertyId::BorderLeftColor:
         out.borderColor[kLeft] = blendColor(from.borderColor[kLeft], to.borderColor[kLeft], t);
+        return true;
+    case PropertyId::OutlineWidth:
+        out.outlineWidth = lerp(from.outlineWidth, to.outlineWidth, t);
+        return true;
+    case PropertyId::OutlineColor:
+        out.outlineColor = blendColor(from.outlineColor, to.outlineColor, t);
+        return true;
+    case PropertyId::OutlineOffset:
+        out.outlineOffset = lerp(from.outlineOffset, to.outlineOffset, t);
         return true;
     case PropertyId::BorderTopLeftRadius:
         out.borderRadius[kTopLeft] = blendLength(from.borderRadius[kTopLeft], to.borderRadius[kTopLeft], t);
@@ -499,6 +509,18 @@ void copyProperty(PropertyId property, const StyleValues& from, StyleValues& out
     case PropertyId::BoxShadow:
         out.boxShadow = from.boxShadow;
         break;
+    case PropertyId::OutlineWidth:
+        out.outlineWidth = from.outlineWidth;
+        break;
+    case PropertyId::OutlineStyle:
+        out.outlineStyle = from.outlineStyle;
+        break;
+    case PropertyId::OutlineColor:
+        out.outlineColor = from.outlineColor;
+        break;
+    case PropertyId::OutlineOffset:
+        out.outlineOffset = from.outlineOffset;
+        break;
     case PropertyId::TransformOrigin:
         out.transformOrigin = from.transformOrigin;
         break;
@@ -624,6 +646,12 @@ bool propertyEquals(PropertyId property, const StyleValues& a, const StyleValues
         return a.borderColor[kBottom] == b.borderColor[kBottom];
     case PropertyId::BorderLeftColor:
         return a.borderColor[kLeft] == b.borderColor[kLeft];
+    case PropertyId::OutlineWidth:
+        return a.outlineWidth == b.outlineWidth;
+    case PropertyId::OutlineColor:
+        return a.outlineColor == b.outlineColor;
+    case PropertyId::OutlineOffset:
+        return a.outlineOffset == b.outlineOffset;
     case PropertyId::BorderTopLeftRadius:
         return a.borderRadius[kTopLeft] == b.borderRadius[kTopLeft];
     case PropertyId::BorderTopRightRadius:

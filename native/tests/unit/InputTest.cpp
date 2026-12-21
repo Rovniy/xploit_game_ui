@@ -1178,6 +1178,54 @@ TEST_F(InputTest, TabWalksThroughTheFocusableElements) {
     EXPECT_TRUE(logged("order=first,second,third,first,third")) << transcript();
 }
 
+// As browsers do: a key shows where the focus is, a click does not, except in a
+// text field, and a script focuses the way the last input did.
+TEST_F(InputTest, FocusVisibleFollowsTheKeyboard) {
+    const xgu_view_id view = load(R"html(
+      <style>:focus-visible { outline: 2px solid #ff0000 }</style>
+      <button id="a" style="position:absolute;left:0;top:0;width:50px;height:20px">a</button>
+      <button id="b" style="position:absolute;left:0;top:30px;width:50px;height:20px">b</button>
+      <input id="t" style="position:absolute;left:0;top:60px;width:50px;height:20px">
+      <script>
+        function seen(label) {
+          const focused = document.activeElement;
+          console.log(label + '=' + focused.id + ':' + focused.matches(':focus-visible') + ' ' +
+                      getComputedStyle(focused).outlineStyle + ' all=' + document.querySelectorAll(':focus-visible').length);
+        }
+      </script>)html");
+    run(view, "document.getElementById('a').focus(); seen('script');");
+    click(view, 10, 40);
+    run(view, "seen('click');");
+    press(view, "Tab", "Tab");
+    run(view, "seen('tab');");
+    click(view, 10, 10);
+    run(view, "seen('click again');");
+    press(view, "Shift", "ShiftLeft");
+    run(view, "seen('shift');");
+    press(view, "ArrowDown", "ArrowDown");
+    run(view, "seen('key');");
+    click(view, 10, 40);
+    run(view, "document.getElementById('a').focus(); seen('script after a click');");
+    click(view, 10, 70);
+    run(view, "seen('text field');");
+    click(view, 10, 10);
+    ASSERT_EQ(xgu_view_set_focus(view, "b"), XGU_OK);
+    run(view, "seen('the game');");
+    click(view, 10, 40);
+    ASSERT_EQ(xgu_view_set_focus(view, "b"), XGU_OK);
+    run(view, "seen('the game again');");
+    EXPECT_TRUE(logged("script=a:true solid all=1")) << "before any input" << transcript();
+    EXPECT_TRUE(logged("click=b:false none all=0"));
+    EXPECT_TRUE(logged("tab=t:true solid all=1"));
+    EXPECT_TRUE(logged("click again=a:false none all=0"));
+    EXPECT_TRUE(logged("shift=a:false none all=0")) << "a modifier alone moves no focus";
+    EXPECT_TRUE(logged("key=a:true solid all=1")) << "a key shows the focus that a click gave";
+    EXPECT_TRUE(logged("script after a click=a:false none all=0"));
+    EXPECT_TRUE(logged("text field=t:true solid all=1"));
+    EXPECT_TRUE(logged("the game=b:true solid all=1")) << "a gamepad moves the focus through the host";
+    EXPECT_TRUE(logged("the game again=b:true solid all=1")) << "also onto what a click focused";
+}
+
 TEST_F(InputTest, TheRightButtonOpensTheContextMenu) {
     const xgu_view_id view = load(R"html(
       <div id="box" style="position:absolute;left:0;top:0;width:100px;height:100px"></div>

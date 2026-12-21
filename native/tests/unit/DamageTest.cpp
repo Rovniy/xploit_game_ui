@@ -226,6 +226,28 @@ TEST_F(DamageTest, AShadowIsInsideTheDamage) {
     EXPECT_GE(after.damage_y + after.damage_height, 130);
 }
 
+TEST_F(DamageTest, AnOutlineThatComesAndGoesIsInsideTheDamage) {
+    load(R"html(
+      <style>#box:focus { outline: 4px solid #000000; outline-offset: 6px }</style>
+      <div id="box" tabindex="0" style="position:absolute;left:80px;top:80px;width:20px;height:20px"></div>)html");
+
+    xgu_tick(0.0);
+    run("document.getElementById('box').focus();");
+    xgu_tick(1.0);
+    const xgu_frame_stats shown = stats();
+    // The ring reaches 10px past the box on every side, and the box draws nothing else.
+    EXPECT_LE(shown.damage_x, 70);
+    EXPECT_LE(shown.damage_y, 70);
+    EXPECT_GE(shown.damage_x + shown.damage_width, 110);
+    EXPECT_GE(shown.damage_y + shown.damage_height, 110);
+
+    run("document.getElementById('box').blur();");
+    xgu_tick(2.0);
+    const xgu_frame_stats gone = stats();
+    EXPECT_LE(gone.damage_x, 70);
+    EXPECT_GE(gone.damage_x + gone.damage_width, 110);
+}
+
 TEST_F(DamageTest, ATextShadowIsInsideTheDamage) {
     load(R"html(
       <div id="box" style="position:absolute;left:80px;top:80px;width:40px;height:20px;font-size:12px;

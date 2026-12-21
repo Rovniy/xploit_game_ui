@@ -948,7 +948,9 @@ namespace Xploit.GameUI
         /// <summary>
         /// Moves keyboard focus to the element with this id; an empty id clears it.
         /// Focusing an element also gives this view the keyboard (see
-        /// <see cref="WebInput.Focus"/>), as a click on it would.
+        /// <see cref="WebInput.Focus"/>), as a click on it would. The element then
+        /// matches <c>:focus-visible</c>, as after a key, so a page styles the focus
+        /// of a gamepad the way it styles that of Tab.
         /// </summary>
         public void SetFocus(string elementId)
         {

@@ -254,7 +254,7 @@ view.RefreshTexture("minimap");         // after drawing into one that is set to
 view.RemoveTexture("minimap");
 
 view.SendInput(WebInputEvent.Mouse(WebInputType.MouseDown, point));
-view.SetFocus("search");                // also gives the view the keyboard
+view.SetFocus("search");                // also gives the view the keyboard; matches :focus-visible
 view.Resize(1280, 720);
 view.IsTextInputFocused                 // a text field has the caret
 view.TextInputFocusChanged += (v, focused) => { };   // ...and when that changes

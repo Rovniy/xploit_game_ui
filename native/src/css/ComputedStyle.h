@@ -50,7 +50,8 @@ struct Gradient {
     }
 };
 enum class Visibility : uint8_t { Visible, Hidden, Collapse };
-enum class BorderStyle : uint8_t { None, Hidden, Solid, Dashed, Dotted, Double };
+// Auto is for outline-style only, and drawn solid.
+enum class BorderStyle : uint8_t { None, Hidden, Solid, Dashed, Dotted, Double, Auto };
 enum class FlexDirection : uint8_t { Row, RowReverse, Column, ColumnReverse };
 enum class FlexWrap : uint8_t { NoWrap, Wrap, WrapReverse };
 enum class Justify : uint8_t { FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly };
@@ -300,6 +301,11 @@ struct StyleValues {
     ObjectFit objectFit = ObjectFit::Fill;
     float opacity = 1.0f;
     std::vector<BoxShadow> boxShadow;
+    // outline: drawn around the border box, and no part of layout.
+    float outlineWidth = 3.0f; // used width, 0 when the style is none
+    BorderStyle outlineStyle = BorderStyle::None;
+    Color outlineColor = Color::black(); // currentcolor, which is the element's colour
+    float outlineOffset = 0.0f;
     Visibility visibility = Visibility::Visible;
     Transform transform; // always the composition of transformOperations
     std::vector<TransformOperation> transformOperations;
@@ -353,6 +359,9 @@ public:
                                         display == Display::InlineFlex; }
     bool isPositioned() const { return position != PositionType::Static; }
     bool hasVisibleBorder() const;
+    bool hasOutline() const {
+        return outlineWidth > 0.0f && outlineStyle != BorderStyle::None && !outlineColor.isTransparent();
+    }
     bool hasBorderRadius() const;
     bool createsStackingContext() const {
         return opacity < 1.0f || !transform.identity || (isPositioned() && !zIndexAuto) || !filter.empty() ||

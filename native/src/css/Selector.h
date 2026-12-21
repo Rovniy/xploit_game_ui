@@ -41,6 +41,7 @@ enum class PseudoClass : uint8_t {
     Active,
     Focus,
     FocusWithin,
+    FocusVisible,
     Disabled,
     Enabled,
     Checked,
