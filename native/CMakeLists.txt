@@ -147,6 +147,7 @@ add_library(xgu_layout STATIC
     src/text/InlineContent.cpp
     src/layout/LayoutBox.cpp
     src/layout/LayoutEngine.cpp
+    src/layout/Scrollbars.cpp
     src/paint/BoxGeometry.cpp
     src/paint/ImageCache.cpp
     src/paint/Painter.cpp

@@ -8,6 +8,7 @@
 #include "dom/Element.h"
 #include "dom/TextControl.h"
 #include "layout/LayoutEngine.h"
+#include "layout/Scrollbars.h"
 #include "paint/BoxGeometry.h"
 #include "paint/ImageCache.h"
 
@@ -630,52 +631,34 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
 }
 
 void Painter::paintScrollbars(SkCanvas& canvas, LayoutBox& box) {
-    const ComputedStyle& style = *box.style();
-    if ((!box.scrollsHorizontally() && !box.scrollsVertically()) || style.scrollbarWidth == css::ScrollbarWidth::None) {
+    const layout::Scrollbars bars = layout::scrollbarsOf(box);
+    if (!bars.vertical && !bars.horizontal) {
         return;
     }
-    const Rect padding = box.paddingBox();
-    SkPaint paint;
-    paint.setAntiAlias(true);
-    paint.setColor(style.scrollbarColorAuto ? SkColorSetARGB(0x80, 0xC0, 0xC8, 0xD4)
+    const ComputedStyle& style = *box.style();
+    SkPaint thumb;
+    thumb.setAntiAlias(true);
+    thumb.setColor(style.scrollbarColorAuto ? SkColorSetARGB(0x80, 0xC0, 0xC8, 0xD4)
                                             : toSkColor(style.scrollbarThumbColor));
-
     // A thumb over the content, on a track when scrollbar-color names one, and no
-    // buttons. It takes no room, as overlay scrollbars do.
-    const float kThickness = style.scrollbarWidth == css::ScrollbarWidth::Thin ? 2.0f : 4.0f;
-    constexpr float kMinThumb = 16.0f;
-    if (!style.scrollbarColorAuto && !style.scrollbarTrackColor.isTransparent()) {
-        SkPaint track;
-        track.setAntiAlias(true);
-        track.setColor(toSkColor(style.scrollbarTrackColor));
-        if (box.scrollsVertically()) {
-            canvas.drawRoundRect(
-                SkRect::MakeXYWH(padding.right() - kThickness - 1.0f, padding.y, kThickness, padding.height),
-                kThickness * 0.5f, kThickness * 0.5f, track);
-        }
-        if (box.scrollsHorizontally()) {
-            canvas.drawRoundRect(
-                SkRect::MakeXYWH(padding.x, padding.bottom() - kThickness - 1.0f, padding.width, kThickness),
-                kThickness * 0.5f, kThickness * 0.5f, track);
+    // buttons.
+    const bool hasTrack = !style.scrollbarColorAuto && !style.scrollbarTrackColor.isTransparent();
+    SkPaint track;
+    track.setAntiAlias(true);
+    track.setColor(toSkColor(style.scrollbarTrackColor));
+    const auto draw = [&canvas](const layout::Rect& rect, const SkPaint& paint) {
+        const float radius = std::min(rect.width, rect.height) * 0.5f;
+        canvas.drawRoundRect(toSkRect(rect), radius, radius, paint);
+    };
+    for (const std::optional<layout::ScrollbarPart>* part : {&bars.vertical, &bars.horizontal}) {
+        if (*part && hasTrack) {
+            draw((*part)->track, track);
         }
     }
-    if (box.scrollsVertically()) {
-        const float ratio = padding.height / box.scrollHeight();
-        const float thumb = std::max(kMinThumb, padding.height * ratio);
-        const float travel = padding.height - thumb;
-        const float offset = box.maxScrollTop() > 0.0f ? travel * (box.scrollTop() / box.maxScrollTop()) : 0.0f;
-        canvas.drawRoundRect(
-            SkRect::MakeXYWH(padding.right() - kThickness - 1.0f, padding.y + offset, kThickness, thumb),
-            kThickness * 0.5f, kThickness * 0.5f, paint);
-    }
-    if (box.scrollsHorizontally()) {
-        const float ratio = padding.width / box.scrollWidth();
-        const float thumb = std::max(kMinThumb, padding.width * ratio);
-        const float travel = padding.width - thumb;
-        const float offset = box.maxScrollLeft() > 0.0f ? travel * (box.scrollLeft() / box.maxScrollLeft()) : 0.0f;
-        canvas.drawRoundRect(
-            SkRect::MakeXYWH(padding.x + offset, padding.bottom() - kThickness - 1.0f, thumb, kThickness),
-            kThickness * 0.5f, kThickness * 0.5f, paint);
+    for (const std::optional<layout::ScrollbarPart>* part : {&bars.vertical, &bars.horizontal}) {
+        if (*part) {
+            draw((*part)->thumb, thumb);
+        }
     }
 }
 

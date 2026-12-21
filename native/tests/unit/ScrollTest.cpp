@@ -88,6 +88,20 @@ protected:
         ASSERT_EQ(xgu_view_send_input(view_, &event), XGU_OK);
     }
 
+    void send(uint32_t type, float x, float y, uint32_t button = XGU_BUTTON_LEFT) {
+        xgu_input_event event{};
+        event.struct_size = sizeof(event);
+        event.type = static_cast<decltype(event.type)>(type);
+        event.button = static_cast<decltype(event.button)>(button);
+        event.x = x;
+        event.y = y;
+        ASSERT_EQ(xgu_view_send_input(view_, &event), XGU_OK);
+    }
+
+    void report(const char* expression) {
+        ASSERT_EQ(xgu_view_execute_js(view_, (std::string("console.log(") + expression + ")").c_str(), nullptr), XGU_OK);
+    }
+
     void click(float x, float y) {
         xgu_input_event down{};
         down.struct_size = sizeof(down);
@@ -379,4 +393,107 @@ TEST_F(ScrollTest, ALongLineScrollsAndABorderDoesNot) {
     (void)view;
     EXPECT_TRUE(logged("line=true")) << transcript();
     EXPECT_TRUE(logged("framed=100 40 0 0")) << transcript();
+}
+
+// The list of kScrollPage shows a third of its content, so its thumb is a third
+// of the track, 33.3px, and travels 66.7px for the 200px the content scrolls.
+// It is drawn 4px wide along the right edge; the pointer takes it 12px from it.
+TEST_F(ScrollTest, ADraggedThumbScrollsTheContent) {
+    load(std::string(kScrollPage) + R"html(<script>
+      const list = document.getElementById('list');
+      for (const type of ['mousedown', 'mousemove', 'mouseup', 'click']) {
+        document.addEventListener(type, function () { console.log('page saw ' + type); });
+      }
+      list.addEventListener('scroll', function () { console.log('scrolled'); });
+    </script>)html");
+
+    send(XGU_INPUT_MOUSE_DOWN, 90.0f, 10.0f);
+    send(XGU_INPUT_MOUSE_MOVE, 90.0f, 10.0f + 66.6667f / 2.0f);
+    report("'half=' + Math.round(list.scrollTop)");
+    EXPECT_TRUE(logged("half=100")) << transcript();
+    EXPECT_TRUE(logged("scrolled"));
+
+    send(XGU_INPUT_MOUSE_MOVE, 20.0f, 500.0f); // far below and to the side: the thumb still follows
+    report("'end=' + list.scrollTop");
+    send(XGU_INPUT_MOUSE_MOVE, 20.0f, -50.0f);
+    report("'start=' + list.scrollTop");
+    send(XGU_INPUT_MOUSE_UP, 20.0f, -50.0f);
+    EXPECT_TRUE(logged("end=200")) << transcript();
+    EXPECT_TRUE(logged("start=0"));
+    EXPECT_FALSE(logged("page saw")) << "the thumb kept the pointer to itself: " << transcript();
+
+    click(50.0f, 50.0f);
+    EXPECT_TRUE(logged("page saw click")) << "after the release the page gets the pointer again";
+}
+
+TEST_F(ScrollTest, AThumbIsTakenWhereItWasPressedAndByAFinger) {
+    load(std::string(kScrollPage) + R"html(<script>
+      const list = document.getElementById('list');
+    </script>)html");
+
+    // Taken near its lower end, the thumb does not jump to the pointer.
+    send(XGU_INPUT_MOUSE_DOWN, 95.0f, 30.0f);
+    send(XGU_INPUT_MOUSE_MOVE, 95.0f, 30.0f);
+    send(XGU_INPUT_MOUSE_UP, 95.0f, 30.0f);
+    report("'still=' + list.scrollTop");
+    EXPECT_TRUE(logged("still=0")) << transcript();
+
+    send(XGU_INPUT_TOUCH_BEGIN, 95.0f, 10.0f, XGU_BUTTON_NONE);
+    send(XGU_INPUT_TOUCH_MOVE, 95.0f, 10.0f + 66.6667f, XGU_BUTTON_NONE);
+    send(XGU_INPUT_TOUCH_END, 95.0f, 10.0f + 66.6667f, XGU_BUTTON_NONE);
+    report("'finger=' + Math.round(list.scrollTop)");
+    EXPECT_TRUE(logged("finger=200")) << transcript();
+}
+
+TEST_F(ScrollTest, AHorizontalThumbDragsSideways) {
+    load(R"html(
+      <style>html,body{margin:0}
+             #row{width:100px;height:100px;overflow-x:scroll;display:flex}
+             .item{flex:none;width:100px;height:100px}</style>
+      <div id="row"><div class="item"></div><div class="item"></div><div class="item"></div></div>
+      <script>const row = document.getElementById('row');</script>)html");
+
+    send(XGU_INPUT_MOUSE_DOWN, 10.0f, 95.0f);
+    send(XGU_INPUT_MOUSE_MOVE, 10.0f + 66.6667f, 95.0f);
+    send(XGU_INPUT_MOUSE_UP, 10.0f + 66.6667f, 95.0f);
+    report("'left=' + Math.round(row.scrollLeft) + ' top=' + row.scrollTop");
+    EXPECT_TRUE(logged("left=200 top=0")) << transcript();
+}
+
+TEST_F(ScrollTest, TheThumbUnderThePointerIsPaintedWider) {
+    load(kScrollPage);
+
+    // The thumb is 4px wide, x 95 to 99, and 8px, x 91 to 99, under the pointer.
+    const Pixel before = pixelAt(93, 10);
+    EXPECT_EQ(before.r, 255);
+    EXPECT_EQ(before.b, 0) << "nothing but the red item there";
+
+    send(XGU_INPUT_MOUSE_MOVE, 96.0f, 10.0f, XGU_BUTTON_NONE);
+    const Pixel over = pixelAt(93, 10);
+    EXPECT_GT(over.b, 0) << "the wide thumb covers it";
+
+    send(XGU_INPUT_MOUSE_MOVE, 50.0f, 50.0f, XGU_BUTTON_NONE);
+    const Pixel away = pixelAt(93, 10);
+    EXPECT_EQ(away.b, 0) << "narrow again";
+}
+
+TEST_F(ScrollTest, APressBesideTheThumbOrWithoutABarReachesThePage) {
+    load(std::string(kScrollPage) + R"html(
+      <style>#plain { position: absolute; left: 0; top: 100px; width: 100px; height: 100px;
+                      overflow-y: scroll; scrollbar-width: none }
+             #plain div { height: 300px }</style>
+      <div id="plain"><div id="inside"></div></div>
+      <script>
+        document.addEventListener('mousedown', function (e) { console.log('down on ' + e.target.id); });
+      </script>)html", 200);
+
+    send(XGU_INPUT_MOUSE_DOWN, 95.0f, 80.0f); // on the track below the thumb
+    send(XGU_INPUT_MOUSE_UP, 95.0f, 80.0f);
+    EXPECT_TRUE(logged("down on a")) << transcript();
+
+    send(XGU_INPUT_MOUSE_DOWN, 95.0f, 110.0f); // where a thumb would be
+    send(XGU_INPUT_MOUSE_UP, 95.0f, 110.0f);
+    EXPECT_TRUE(logged("down on inside")) << transcript();
+    report("'plain=' + document.getElementById('plain').scrollTop");
+    EXPECT_TRUE(logged("plain=0"));
 }

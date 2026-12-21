@@ -122,6 +122,24 @@ private:
     bool handleMouseDown(const InputEvent& event);
     bool handleMouseUp(const InputEvent& event);
     bool handleWheel(const InputEvent& event);
+
+    // A scrollbar thumb under the pointer: the element whose box shows it, and
+    // which of its bars, LayoutBox::kScrollbarVertical or kScrollbarHorizontal.
+    struct ScrollbarHit {
+        dom::Element* element = nullptr;
+        uint8_t bar = 0;
+
+        explicit operator bool() const { return element != nullptr; }
+        bool operator==(const ScrollbarHit& other) const { return element == other.element && bar == other.bar; }
+    };
+    // The innermost scroll container around `hit` whose thumb is at (x, y).
+    ScrollbarHit scrollbarAt(dom::Element* hit, float x, float y);
+    // Paints that thumb wider, and the one before it as it was.
+    bool setActiveScrollbar(ScrollbarHit bar);
+    // Moves the dragged thumb so that the point it was taken by is under (x, y).
+    bool dragScrollbar(float x, float y);
+    bool endScrollbarDrag();
+
     // Scrolls the nearest ancestor-or-self that can still move that way.
     bool scrollNearest(dom::Element& from, float deltaX, float deltaY);
     bool handleKey(const InputEvent& event);
@@ -199,6 +217,11 @@ private:
     // Set between mousedown and mouseup inside a text control, so dragging
     // extends the selection.
     dom::Element* draggingIn_ = nullptr;
+    // The thumb that is painted wider, and the one being dragged. A thumb takes
+    // the pointer from its press to its release: the page sees none of it.
+    ScrollbarHit activeBar_;
+    ScrollbarHit draggedBar_;
+    float grabOffset_ = 0.0f; // from the start of the thumb to the pointer, along the bar
     float lastX_ = 0.0f;
     float lastY_ = 0.0f;
     bool hasLastPosition_ = false;

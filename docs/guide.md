@@ -419,16 +419,23 @@ older layout engines:
 **Scrolling.** `overflow: auto` and `scroll` scroll with the wheel, which goes on
 to the box around when one reaches its end. `scrollTop`, `scrollTo` and
 `scrollIntoView` work, and `scroll` is fired. The scrollbar is a thumb 4px wide
-over the content, and the standard properties style it:
+over the content, 8px under the pointer, and the player drags it with the mouse or
+a finger. The standard properties style it:
 
 ```css
 .inventory { overflow-y: auto; scrollbar-color: #c8a85a #00000040; scrollbar-width: thin; }
 ```
 
-`scrollbar-width` is `auto`, `thin` (2px) or `none`, and `scrollbar-color` gives
-the thumb and the track. `::-webkit-scrollbar` is not read; Chrome ignores it too
-where these two are set. The thumb cannot be dragged: for a scrollbar the player
-drags, set `scrollbar-width: none` and drive `scrollTop` from elements of your own.
+`scrollbar-width` is `auto`, `thin` (2px, 6px under the pointer) or `none`, and
+`scrollbar-color` gives the thumb and the track. `::-webkit-scrollbar` is not read;
+Chrome ignores it too where these two are set.
+
+The pointer takes the thumb anywhere in a strip 12px wide along the edge, as long
+as the thumb is. A press there scrolls and goes no further: the page gets no
+`mousedown`, `mousemove`, `mouseup` or `click` until the button is up. So a
+button at the very edge of a list is not clicked where the thumb is beside it; give
+the list a `padding-right` of 12px when that matters. A press on the track away
+from the thumb goes to the page, and does not page the list.
 
 **Decorations.** `::before` and `::after` draw a frame, a badge or an icon
 without an element of their own:
@@ -550,7 +557,7 @@ since. What to drop:
 | brings its own `URL` or `URLSearchParams` | 0.16.0 | the engine's |
 | sets `assetsInlineLimit: 0` in Vite | 0.16.0 | nothing: `data:` URLs work |
 | draws the focus ring with `box-shadow`, or sets a class of its own to tell the keyboard focus from a click | 0.16.0 | `outline` and `:focus-visible` |
-| builds a scrollbar of its own only to give it other colours | 0.16.0 | `scrollbar-color` and `scrollbar-width` |
+| builds a scrollbar of its own to give it other colours or to let the player drag it | 0.16.0 | `scrollbar-color`, `scrollbar-width` and the thumb, which drags |
 | adds an element only for a frame, a badge or an icon | 0.16.0 | `::before` and `::after` |
 | uses padding, flexbox or a nested element where `calc(100% - 20px)` would do, or sets a size from a script for `clamp()` | 0.16.0 | `calc()` with percentages, `min()`, `max()`, `clamp()` |
 | sets a class from a script, or from the game, for the size or the shape of the screen | 0.16.0 | `@media` and `matchMedia` |

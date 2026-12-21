@@ -37,6 +37,8 @@ minor release may contain a breaking change; those are called out explicitly.
   focus with `HtmlView.SetFocus`, but not after a click. The engine draws no focus ring of its own.
 - `scrollbar-width` (`auto`, `thin`, `none`) and `scrollbar-color`, the colours of the thumb and
   the track.
+- The scrollbar thumb drags, with the mouse or a finger, and is wider under the pointer. The page
+  gets no mouse events for a press on the thumb.
 - `::before` and `::after` (also `:before` and `:after`) with `content`: strings and `attr()`. They
   lay out, paint, take `:hover` and animate as the first and last child of their element; no script
   sees them, and their events go to the element. `getComputedStyle(element, '::before')` reads their

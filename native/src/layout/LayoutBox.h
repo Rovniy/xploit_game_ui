@@ -200,6 +200,12 @@ public:
     bool scrollsHorizontally() const;
     bool scrollsVertically() const;
 
+    // The bars the pointer is over or drags; they are painted wider.
+    static constexpr uint8_t kScrollbarVertical = 1;
+    static constexpr uint8_t kScrollbarHorizontal = 2;
+    uint8_t activeScrollbars() const { return activeScrollbars_; }
+    void setActiveScrollbars(uint8_t bars) { activeScrollbars_ = bars; }
+
     // Intrinsic size of a replaced box (image, and later video).
     void setIntrinsicSize(float width, float height) {
         intrinsicWidth_ = width;
@@ -238,6 +244,7 @@ private:
     float scrollTop_ = 0.0f;
     float scrollWidth_ = 0.0f;
     float scrollHeight_ = 0.0f;
+    uint8_t activeScrollbars_ = 0;
     Rect lastPaintedPosition_;
     Rect lastPaintedBounds_;
     bool paintedBefore_ = false;

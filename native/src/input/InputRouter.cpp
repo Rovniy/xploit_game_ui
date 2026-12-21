@@ -10,6 +10,7 @@
 #include "input/ElementGeometry.h"
 #include "input/HitTester.h"
 #include "layout/LayoutEngine.h"
+#include "layout/Scrollbars.h"
 
 #include <algorithm>
 #include <charconv>
@@ -208,6 +209,12 @@ void InputRouter::subtreeWillDetach(dom::Node& subtree) {
     if (isRemoved(spaceTarget_)) {
         spaceTarget_ = nullptr;
     }
+    if (isRemoved(activeBar_.element)) {
+        activeBar_ = {};
+    }
+    if (isRemoved(draggedBar_.element)) {
+        draggedBar_ = {};
+    }
 }
 
 void InputRouter::reset() {
@@ -226,6 +233,8 @@ void InputRouter::reset() {
     captured_ = false;
     draggingIn_ = nullptr;
     spaceTarget_ = nullptr;
+    activeBar_ = {};
+    draggedBar_ = {};
     activeChain_.clear();
     clickCount_ = 0;
     lastClickTime_ = -1.0;
@@ -433,6 +442,13 @@ void InputRouter::endPress() {
 
 bool InputRouter::handleMouseMove(const InputEvent& event) {
     bool changed = false;
+    if (draggedBar_) {
+        if (!hostReportsButtons_ || event.buttons != 0) {
+            rememberPosition(event);
+            return dragScrollbar(event.x, event.y);
+        }
+        changed |= endScrollbarDrag(); // released where the host could not see it
+    }
     if (captured_ && hostReportsButtons_ && event.buttons == 0) {
         endPress(); // released where the host could not see it
         changed = true;
@@ -441,6 +457,7 @@ bool InputRouter::handleMouseMove(const InputEvent& event) {
     Element* target = hit ? hit : captured_ ? document_.documentElement() : nullptr;
     RefPtr<Element> keepTarget(target);
     changed |= updateHover(hit, event);
+    changed |= setActiveScrollbar(captured_ ? ScrollbarHit{} : scrollbarAt(hit, event.x, event.y));
     if (draggingIn_) {
         RefPtr<Element> control(draggingIn_);
         placeCaretAt(*control, event.x, event.y, true);
@@ -683,6 +700,28 @@ bool InputRouter::handleMouseDown(const InputEvent& event) {
         return true;
     }
     const bool primary = event.button == dom::kMouseButtonLeft;
+    if (draggedBar_) {
+        if (!primary) {
+            return true; // the thumb has the pointer until its button goes up
+        }
+        endScrollbarDrag(); // its release was lost
+    }
+    if (primary && !captured_) {
+        if (const ScrollbarHit bar = scrollbarAt(target, event.x, event.y)) {
+            // The thumb is taken where it was pressed, so it does not jump.
+            const layout::LayoutBox* box = layout_.boxFor(*bar.element);
+            const layout::Scrollbars bars = layout::scrollbarsOf(*box);
+            const bool vertical = bar.bar == layout::LayoutBox::kScrollbarVertical;
+            SkMatrix toBox;
+            boxToView(*box).invert(&toBox);
+            const SkPoint point = toBox.mapPoint(SkPoint::Make(event.x, event.y));
+            grabOffset_ = vertical ? point.y() - bars.vertical->thumb.y : point.x() - bars.horizontal->thumb.x;
+            draggedBar_ = bar;
+            hostReportsButtons_ = event.buttons != 0;
+            setActiveScrollbar(bar);
+            return true;
+        }
+    }
     if (captured_ && pressButton_ == dom::kMouseButtonLeft && !primary) {
         // Another button during a drag does not take the drag over.
         if (target) {
@@ -726,6 +765,15 @@ bool InputRouter::handleMouseDown(const InputEvent& event) {
 }
 
 bool InputRouter::handleMouseUp(const InputEvent& event) {
+    if (draggedBar_) {
+        if (event.button == dom::kMouseButtonLeft) {
+            endScrollbarDrag();
+            Element* hit = hitTestAt(event.x, event.y);
+            updateHover(hit, event);
+            setActiveScrollbar(scrollbarAt(hit, event.x, event.y));
+        }
+        return true;
+    }
     Element* hit = hitTestAt(event.x, event.y);
     Element* target = hit ? hit : captured_ ? document_.documentElement() : nullptr;
     RefPtr<Element> keepReleaseTarget(target);
@@ -898,6 +946,86 @@ bool InputRouter::scrollNearest(Element& from, float deltaX, float deltaY) {
         return true;
     }
     return false;
+}
+
+InputRouter::ScrollbarHit InputRouter::scrollbarAt(Element* hit, float x, float y) {
+    // The bars are painted over the content of their box, so whatever is hit
+    // there is the box or something inside it.
+    for (Element* element = hit; element; element = element->parentElement()) {
+        const layout::LayoutBox* box = layout_.boxFor(*element);
+        if (!box || (!box->scrollsVertically() && !box->scrollsHorizontally())) {
+            continue;
+        }
+        const layout::Scrollbars bars = layout::scrollbarsOf(*box);
+        SkMatrix toBox;
+        if ((!bars.vertical && !bars.horizontal) || !boxToView(*box).invert(&toBox)) {
+            continue;
+        }
+        const SkPoint point = toBox.mapPoint(SkPoint::Make(x, y));
+        if (bars.vertical && bars.vertical->grab.contains(point.x(), point.y())) {
+            return {element, layout::LayoutBox::kScrollbarVertical};
+        }
+        if (bars.horizontal && bars.horizontal->grab.contains(point.x(), point.y())) {
+            return {element, layout::LayoutBox::kScrollbarHorizontal};
+        }
+    }
+    return {};
+}
+
+bool InputRouter::setActiveScrollbar(ScrollbarHit bar) {
+    if (draggedBar_) {
+        bar = draggedBar_; // the dragged thumb stays wide wherever the pointer goes
+    }
+    bool changed = false;
+    const auto show = [this, &changed](Element* element, uint8_t bars) {
+        layout::LayoutBox* box = element ? layout_.boxFor(*element) : nullptr;
+        if (box && box->activeScrollbars() != bars) {
+            box->setActiveScrollbars(bars);
+            element->markDirty(dom::kDirtyPaintSelf);
+            changed = true;
+        }
+    };
+    if (!(activeBar_ == bar)) {
+        show(activeBar_.element, 0);
+    }
+    activeBar_ = bar;
+    show(bar.element, bar.bar);
+    return changed;
+}
+
+bool InputRouter::dragScrollbar(float x, float y) {
+    document_.updateLayout();
+    RefPtr<Element> element(draggedBar_.element);
+    layout::LayoutBox* box = layout_.boxFor(*element);
+    if (!box) {
+        return false;
+    }
+    const layout::Scrollbars bars = layout::scrollbarsOf(*box);
+    const bool vertical = draggedBar_.bar == layout::LayoutBox::kScrollbarVertical;
+    const std::optional<layout::ScrollbarPart>& part = vertical ? bars.vertical : bars.horizontal;
+    SkMatrix toBox;
+    if (!part || part->travel <= 0.0f || !boxToView(*box).invert(&toBox)) {
+        return false;
+    }
+    const SkPoint point = toBox.mapPoint(SkPoint::Make(x, y));
+    const float start = (vertical ? point.y() - part->track.y : point.x() - part->track.x) - grabOffset_;
+    const float fraction = std::clamp(start / part->travel, 0.0f, 1.0f);
+    const float left = vertical ? box->scrollLeft() : fraction * box->maxScrollLeft();
+    const float top = vertical ? fraction * box->maxScrollTop() : box->scrollTop();
+    if (!box->setScroll(left, top)) {
+        return false;
+    }
+    element->markDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
+    fireScroll({element});
+    return true;
+}
+
+bool InputRouter::endScrollbarDrag() {
+    if (!draggedBar_) {
+        return false;
+    }
+    draggedBar_ = {};
+    return true;
 }
 
 bool InputRouter::handleKey(const InputEvent& event) {
@@ -1153,10 +1281,12 @@ bool InputRouter::handle(const InputEvent& event) {
         return handleMouseUp(event);
     case InputEventType::Wheel:
         return handleWheel(event);
-    case InputEventType::PointerLeave:
+    case InputEventType::PointerLeave: {
         pointerInside_ = false;
-        hasLastPosition_ = hasLastPosition_ && captured_; // a drag goes on outside
-        return updateHover(nullptr, event);
+        hasLastPosition_ = hasLastPosition_ && (captured_ || draggedBar_); // a drag goes on outside
+        const bool changed = setActiveScrollbar({});
+        return updateHover(nullptr, event) || changed;
+    }
     case InputEventType::KeyDown:
     case InputEventType::KeyUp:
         return handleKey(event);
@@ -1181,7 +1311,8 @@ bool InputRouter::handle(const InputEvent& event) {
             // The finger is gone, so it hovers over nothing.
             pointerInside_ = false;
             hasLastPosition_ = false;
-            return updateHover(nullptr, event) || changed;
+            const bool barChanged = setActiveScrollbar({});
+            return updateHover(nullptr, event) || changed || barChanged;
         }
         return changed;
     }
@@ -1191,6 +1322,8 @@ bool InputRouter::handle(const InputEvent& event) {
         bool changed = updateHover(nullptr, event);
         changed |= setActiveChain(nullptr);
         endPress();
+        changed |= endScrollbarDrag();
+        changed |= setActiveScrollbar({});
         changed |= setFocus(nullptr);
         return changed;
     }
