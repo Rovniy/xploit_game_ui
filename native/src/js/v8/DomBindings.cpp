@@ -54,6 +54,7 @@ const InterfaceInfo& infoOf(DomBindings::Interface interface) {
         {"HTMLLinkElement", I::HTMLElement, kContainerFieldCount},
         {"HTMLStyleElement", I::HTMLElement, kContainerFieldCount},
         {"HTMLScriptElement", I::HTMLElement, kContainerFieldCount},
+        {"HTMLCanvasElement", I::HTMLElement, kContainerFieldCount},
         {"SVGElement", I::Element, kContainerFieldCount}, // nothing is one, but frameworks ask
         {"DOMTokenList", I::Count, kViewFieldCount},
         {"CSSStyleDeclaration", I::Count, kViewFieldCount},
@@ -69,6 +70,7 @@ const InterfaceInfo& infoOf(DomBindings::Interface interface) {
         {"TransitionEvent", I::Event, kEventFieldCount},
         {"AnimationEvent", I::Event, kEventFieldCount},
         {"Storage", I::Count, kStorageFieldCount},
+        {"CanvasRenderingContext2D", I::Count, kViewFieldCount},
     };
     static_assert(std::size(kInfos) == static_cast<size_t>(I::Count));
     return kInfos[static_cast<size_t>(interface)];
@@ -109,6 +111,8 @@ DomBindings::Interface interfaceOf(const dom::Node& node) {
         return I::HTMLStyleElement;
     case html::HtmlTag::Script:
         return I::HTMLScriptElement;
+    case html::HtmlTag::Canvas:
+        return I::HTMLCanvasElement;
     default:
         return I::HTMLElement;
     }
@@ -291,6 +295,7 @@ v8::Local<v8::FunctionTemplate> DomBindings::makeTemplate(Interface interface) {
     defineGeometryMembers(interface, members);
     defineFormMembers(interface, members);
     defineEventMembers(interface, members);
+    defineCanvasMembers(interface, members);
     if (interface == Interface::Storage) {
         defineStorageMembers(members);
         installStorageHandlers(tmpl->InstanceTemplate());
@@ -522,7 +527,7 @@ v8::Local<v8::Object> DomBindings::createView(v8::Local<v8::Context> context, do
     if (owner.IsEmpty() || !templateFor(interface)->InstanceTemplate()->NewInstance(context).ToLocal(&view)) {
         return {};
     }
-    setNative(view, &element, kTagElementView);
+    setNative(view, &element, interface == Interface::CanvasRenderingContext2D ? kTagCanvasContext : kTagElementView);
     view->SetInternalField(kViewOwnerField, owner); // keeps the element alive
     return scope.Escape(view);
 }
@@ -534,9 +539,10 @@ v8::Local<v8::Value> DomBindings::viewOf(v8::Local<v8::Context> context, dom::El
     if (owner.IsEmpty()) {
         return scope.Escape(v8::Null(isolate_).As<v8::Value>());
     }
-    const int field = interface == Interface::TokenList          ? kClassListField
-                      : interface == Interface::StyleDeclaration ? kStyleField
-                                                                 : kDatasetField;
+    const int field = interface == Interface::TokenList                  ? kClassListField
+                      : interface == Interface::StyleDeclaration         ? kStyleField
+                      : interface == Interface::CanvasRenderingContext2D ? kCanvasContextField
+                                                                         : kDatasetField;
     v8::Local<v8::Object> view = objectField(owner, field);
     if (view.IsEmpty()) {
         view = createView(context, element, interface);

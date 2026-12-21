@@ -468,7 +468,9 @@ float baselineBox(YGNodeConstRef node, float width, float height) {
     return std::clamp(reach - YGNodeLayoutGetMargin(node, YGEdgeTop), 0.0f, std::max(0.0f, height));
 }
 
-bool isReplaced(const dom::Element& element) { return element.knownTag() == html::HtmlTag::Img; }
+bool isReplaced(const dom::Element& element) {
+    return element.knownTag() == html::HtmlTag::Img || element.knownTag() == html::HtmlTag::Canvas;
+}
 
 bool isOutOfFlow(const ComputedStyle& style);
 
@@ -639,7 +641,12 @@ void LayoutEngine::updateIntrinsicSize(LayoutBox& box) {
     const auto isGiven = [](const Length& length) { return !length.isAuto() && !length.isRelative(); };
     const dom::Element* parent = element.parentElement();
     const bool mayShrink = parent && parent->computedStyle() && parent->computedStyle()->isFlexContainer();
-    if (isGiven(style.width) && isGiven(style.height) && !mayShrink) {
+    if (element.knownTag() == html::HtmlTag::Canvas) {
+        // The size of its bitmap, which the attributes give.
+        const dom::CanvasSize size = dom::canvasSize(element);
+        width = static_cast<float>(size.width);
+        height = static_cast<float>(size.height);
+    } else if (isGiven(style.width) && isGiven(style.height) && !mayShrink) {
         // Nobody will ask for the size of the picture, so it is not decoded before
         // it is painted. An item of a flex container shrinks down to that size.
         const css::LengthContext context = box.lengthContext();

@@ -2,6 +2,7 @@
 
 #include "css/ComputedStyle.h"
 #include "css/StyleSheet.h"
+#include "dom/Canvas.h"
 #include "dom/Node.h"
 #include "dom/TextControl.h"
 #include "html/HtmlTags.h"
@@ -132,6 +133,12 @@ public:
     TextControl* textControl() const { return textControl_.get(); }
     TextControl& ensureTextControl();
 
+    // --- <canvas> --------------------------------------------------------------
+    // What it draws into, once a script asked for a context. Setting its width or
+    // height attribute resets it.
+    CanvasContext* canvasContext() const { return canvasContext_.get(); }
+    void setCanvasContext(std::unique_ptr<CanvasContext> context);
+
     // A <script> runs once, and not at all when innerHTML brought it.
     bool scriptStarted() const { return scriptStarted_; }
     void setScriptStarted() { scriptStarted_ = true; }
@@ -178,6 +185,7 @@ private:
     mutable std::vector<Attribute> attributes_;
     std::unique_ptr<css::DeclarationBlock> inlineStyle_;
     std::unique_ptr<TextControl> textControl_;
+    std::unique_ptr<CanvasContext> canvasContext_;
     RefPtr<DocumentFragment> templateContent_;
     RefPtr<css::ComputedStyle> computedStyle_;
     // ::before and ::after, once there has been one.

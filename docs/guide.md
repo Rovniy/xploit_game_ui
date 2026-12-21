@@ -539,6 +539,32 @@ with `view.SetTexture("minimap", texture)` and `<img src="unity:minimap">` or
 `url(unity:minimap)`. A RenderTexture stays live. See
 [Textures of the game in a page](../unity/Packages/com.xploit.game_ui/README.md#textures-of-the-game-in-a-page).
 
+**Drawing with `<canvas>`.** A chart, a radar of the stats of a hero, a route over
+a minimap: what is easier to draw than to build from boxes goes on a `<canvas>`
+with the `2d` context, as in a browser. The CPU draws it into a bitmap of `width`
+by `height` pixels, and the frame shows that bitmap in the box of the canvas.
+
+- Draw when the data changes, not in every `requestAnimationFrame`. A canvas
+  nobody draws into costs nothing; one drawn again in every frame costs all its
+  pixels on the CPU, and on Direct3D 12 an upload to the GPU as well.
+- Make the bitmap as large as the box is on the screen, or it is stretched and
+  blurred, as in a browser:
+
+  ```js
+  const dpr = window.devicePixelRatio;
+  canvas.width = 200 * dpr;   // the box is 200 by 120 CSS pixels
+  canvas.height = 120 * dpr;
+  ctx.scale(dpr, dpr);        // and the drawing is in CSS pixels
+  ```
+
+  Setting `width` or `height` clears the bitmap and the state of the context, so
+  do it before drawing, and again when the ratio changes.
+- Keep CSS for what CSS draws: a ring of a cooldown is a `conic-gradient`, a bar
+  is a `width`. On Direct3D 12 those are drawn by the GPU.
+- Not there yet: gradients and patterns as a style, `drawImage`, text,
+  `getImageData`, `putImageData`, `toDataURL`, `Path2D` and `roundRect`. A
+  style is a colour for now.
+
 ## 8. Speed
 
 **A page that does not change costs nothing.** No frame is made for it. A change
@@ -557,6 +583,7 @@ only the rectangles that look different are drawn again.
   full-screen fade;
 - `filter: blur()` on a large element, and `backdrop-filter`, which redraws the
   whole element;
+- a large `<canvas>` drawn again in every frame, which the CPU draws;
 - many small things moving at once all over the screen. Changes that lie far apart
   are drawn on their own, but past a few dozen of them the redrawn area is as large
   as one big change.

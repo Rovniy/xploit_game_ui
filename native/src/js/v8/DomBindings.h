@@ -62,6 +62,7 @@ public:
         HTMLLinkElement,
         HTMLStyleElement,
         HTMLScriptElement,
+        HTMLCanvasElement,
         SVGElement,
         TokenList,
         StyleDeclaration,
@@ -77,6 +78,7 @@ public:
         TransitionEvent,
         AnimationEvent,
         Storage,
+        CanvasRenderingContext2D,
         Count,
     };
 

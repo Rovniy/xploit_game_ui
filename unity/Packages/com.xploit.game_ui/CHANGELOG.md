@@ -17,6 +17,10 @@ minor release may contain a breaking change; those are called out explicitly.
   `sessionStorage` belongs to the view and lasts across its reloads.
   `HtmlViewManager.ClearLocalStorage()` and *Window ▸ Xploit ▸ Clear Local Storage* empty it.
   In C: `xgu_set_local_storage_file`, `xgu_clear_local_storage`, `xgu_flush_local_storage`.
+- `<canvas>` with the `2d` context, drawn by the CPU: rectangles, paths with lines, curves,
+  arcs and ellipses, transformations, `save` and `restore`, clipping, `fill` with `nonzero`
+  or `evenodd`, line widths, caps, joins and dashes, `globalAlpha`, every composite operation
+  and blend mode, shadows, `isPointInPath` and `isPointInStroke`. Styles are colours.
 
 ### Changed
 

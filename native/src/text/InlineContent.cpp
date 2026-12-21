@@ -168,7 +168,8 @@ InlineRole inlineRole(const dom::Element& element) {
         return InlineRole::OutOfFlow;
     }
     const bool flows = style->display == css::Display::Inline || style->display == css::Display::Contents;
-    if (flows && element.knownTag() != html::HtmlTag::Img && !element.isTextControl()) {
+    if (flows && element.knownTag() != html::HtmlTag::Img && element.knownTag() != html::HtmlTag::Canvas &&
+        !element.isTextControl()) {
         return InlineRole::Text;
     }
     return InlineRole::Atomic;

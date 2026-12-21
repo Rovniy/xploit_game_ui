@@ -39,7 +39,9 @@ enum WrapperField : int {
     kClassListField = 9,
     kStyleField = 10,
     kDatasetField = 11,
-    kContainerFieldCount = 12,
+    // <canvas>: its CanvasRenderingContext2D.
+    kCanvasContextField = 12,
+    kContainerFieldCount = 13,
 
     // classList, style and dataset: the wrapper of their element.
     kViewOwnerField = 2,
@@ -77,6 +79,7 @@ constexpr uintptr_t kTagEvent = 6;
 constexpr uintptr_t kTagStorage = 8;
 constexpr uintptr_t kTagResizeObserver = 10;
 constexpr uintptr_t kTagResizeObserverEntry = 12;
+constexpr uintptr_t kTagCanvasContext = 14;
 
 // The tag of a wrapper, or 0 for any other value.
 uintptr_t typeTagOf(v8::Local<v8::Value> value);
@@ -146,6 +149,7 @@ void defineStyleMembers(Interface interface, const Members& members);    // Styl
 void defineGeometryMembers(Interface interface, const Members& members); // GeometryBindings.cpp
 void defineFormMembers(Interface interface, const Members& members);     // FormBindings.cpp
 void defineEventMembers(Interface interface, const Members& members);    // EventBindings.cpp
+void defineCanvasMembers(Interface interface, const Members& members);   // CanvasBindings.cpp
 
 // What `new X()` does: builds an event or one of the few nodes, or throws.
 v8::FunctionCallback constructorOf(Interface interface);     // EventBindings.cpp

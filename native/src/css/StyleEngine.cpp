@@ -36,7 +36,7 @@ strong, b { font-weight: bold; }
 em, i { font-style: italic; }
 small { font-size: 0.8em; }
 a { text-decoration: underline; }
-img { display: inline-block; }
+img, canvas { display: inline-block; }
 button {
   display: inline-block; box-sizing: border-box; padding: 2px 8px;
   border: 1px solid #767676; border-radius: 2px; background-color: #efefef;
@@ -1792,6 +1792,10 @@ void StyleEngine::onAttributeChanged(dom::Element& element, const dom::Attribute
             element.markDirty(dom::kDirtyStyleSelf);
         }
         if (change.name == srcAttribute || change.name == widthAttribute || change.name == heightAttribute) {
+            element.markDirty(dom::kDirtyLayout | dom::kDirtyPaintSelf);
+        }
+    } else if (element.knownTag() == html::HtmlTag::Canvas) {
+        if (change.name == widthAttribute || change.name == heightAttribute) {
             element.markDirty(dom::kDirtyLayout | dom::kDirtyPaintSelf);
         }
     } else if (element.isTextControl()) {

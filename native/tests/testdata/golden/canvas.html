@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<!-- <canvas> 2d: a gauge drawn with arcs, a dashed route on a clipped map,
+     line joins and caps, a transformed shape with a shadow, and composite operations. -->
+<html><head><style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #10161f; }
+  canvas { position: absolute; left: 10px; top: 10px; }
+</style></head>
+<body>
+  <canvas id="c" width="220" height="180"></canvas>
+  <script>
+    const ctx = document.getElementById('c').getContext('2d');
+
+    // A gauge: a track, a value, a needle.
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#2b3a52';
+    ctx.beginPath();
+    ctx.arc(55, 55, 40, Math.PI * 0.75, Math.PI * 2.25);
+    ctx.stroke();
+    ctx.strokeStyle = '#4fd1c5';
+    ctx.beginPath();
+    ctx.arc(55, 55, 40, Math.PI * 0.75, Math.PI * 1.7);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(55, 55);
+    ctx.rotate(Math.PI * 1.7);
+    ctx.fillStyle = '#f6e05e';
+    ctx.beginPath();
+    ctx.moveTo(0, -3);
+    ctx.lineTo(34, 0);
+    ctx.lineTo(0, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // A map: a clipped circle with a grid and a dashed route.
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(165, 55, 45, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = '#1d3b2a';
+    ctx.fillRect(110, 0, 110, 110);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 110; i += 15) {
+      ctx.beginPath();
+      ctx.moveTo(110 + i + 0.5, 0);
+      ctx.lineTo(110 + i + 0.5, 110);
+      ctx.moveTo(110, i + 0.5);
+      ctx.lineTo(220, i + 0.5);
+      ctx.stroke();
+    }
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#f56565';
+    ctx.beginPath();
+    ctx.moveTo(130, 85);
+    ctx.bezierCurveTo(140, 30, 175, 90, 200, 30);
+    ctx.stroke();
+    ctx.restore();
+
+    // Joins: miter, bevel, round.
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = '#cbd5e0';
+    ['miter', 'bevel', 'round'].forEach((join, i) => {
+      ctx.lineJoin = join;
+      ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.moveTo(15 + i * 35, 160);
+      ctx.lineTo(30 + i * 35, 125);
+      ctx.lineTo(45 + i * 35, 160);
+      ctx.stroke();
+    });
+
+    // A rotated card with a shadow, and source-atop over it.
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetX = 3;
+    ctx.shadowOffsetY = 5;
+    ctx.translate(170, 140);
+    ctx.rotate(-0.2);
+    ctx.fillStyle = '#805ad5';
+    ctx.beginPath();
+    ctx.moveTo(-30, -18);
+    ctx.arcTo(30, -18, 30, 18, 8);
+    ctx.arcTo(30, 18, -30, 18, 8);
+    ctx.arcTo(-30, 18, -30, -18, 8);
+    ctx.arcTo(-30, -18, 30, -18, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.fillRect(130, 115, 80, 22);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 0.6;
+    ctx.fillStyle = '#ed8936';
+    ctx.beginPath();
+    ctx.ellipse(170, 140, 14, 8, 0.5, 0, Math.PI * 2);
+    ctx.fill('evenodd');
+  </script>
+</body></html>

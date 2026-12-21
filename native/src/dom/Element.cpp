@@ -240,6 +240,10 @@ void Element::setAttribute(const Atom& name, std::string_view value) {
     for (Attribute& attribute : attributes_) {
         if (attribute.name == name) {
             if (attribute.value == value) {
+                if (canvasContext_ && (name.view() == "width" || name.view() == "height")) {
+                    // A page clears a canvas by setting its size, even to the size it had.
+                    canvasContext_->reset(canvasSize(*this));
+                }
                 return;
             }
             attribute.value.assign(value);
@@ -266,11 +270,15 @@ void Element::attributeChanged(const Atom& name, std::string_view value) {
         change.oldClasses = &oldClasses;
     } else if (name == styleAttribute()) {
         updateInlineStyleFromAttribute(value);
+    } else if (canvasContext_ && (name.view() == "width" || name.view() == "height")) {
+        canvasContext_->reset(canvasSize(*this));
     }
     if (Document* doc = document()) {
         doc->notifyAttributeChanged(*this, change);
     }
 }
+
+void Element::setCanvasContext(std::unique_ptr<CanvasContext> context) { canvasContext_ = std::move(context); }
 
 bool Element::removeAttribute(const Atom& name) {
     const auto it = std::find_if(attributes_.begin(), attributes_.end(),

@@ -1152,17 +1152,27 @@ void Painter::paintRing(SkCanvas& canvas, const std::array<float, 4>& widths,
 
 void Painter::paintReplaced(SkCanvas& canvas, const LayoutBox& box) {
     static const Atom srcAttribute("src");
-    const std::string* reference = box.owner().getAttribute(srcAttribute);
     const Rect content = box.contentBox();
-    if (!reference || content.isEmpty()) {
+    if (content.isEmpty()) {
         return;
     }
-    const ImageSource source = findImage(document_, *reference);
-    const sk_sp<SkImage>& image = source.image;
+    sk_sp<SkImage> image;
+    SkSamplingOptions sampling = kImageSampling;
+    if (box.owner().knownTag() == html::HtmlTag::Canvas) {
+        // Drawn by a script into a bitmap without mipmaps, as in a browser.
+        dom::CanvasContext* context = box.owner().canvasContext();
+        image = context ? context->snapshot() : nullptr;
+        sampling = SkSamplingOptions(SkFilterMode::kLinear);
+    } else if (const std::string* reference = box.owner().getAttribute(srcAttribute)) {
+        const ImageSource source = findImage(document_, *reference);
+        image = source.image;
+        if (image) {
+            noteHostImage(canvas, source, toSkRect(content));
+        }
+    }
     if (!image) {
         return;
     }
-    noteHostImage(canvas, source, toSkRect(content));
     const css::ObjectFit fit = box.style()->objectFit;
     float width = content.width;
     float height = content.height;
@@ -1192,7 +1202,7 @@ void Painter::paintReplaced(SkCanvas& canvas, const LayoutBox& box) {
     canvas.drawImageRect(image,
                          SkRect::MakeXYWH(content.x + (content.width - width) * 0.5f,
                                           content.y + (content.height - height) * 0.5f, width, height),
-                         kImageSampling);
+                         sampling);
 }
 
 void Painter::paintChildren(SkCanvas& canvas, LayoutBox& box, bool repaintText) {

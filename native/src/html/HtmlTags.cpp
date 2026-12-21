@@ -42,6 +42,7 @@ constexpr std::array<TagInfo, static_cast<size_t>(HtmlTag::Count)> kTags = {{
     {HtmlTag::Strong, "strong"},
     {HtmlTag::Em, "em"},
     {HtmlTag::Template, "template"},
+    {HtmlTag::Canvas, "canvas"},
 }};
 
 const std::unordered_map<std::string_view, HtmlTag>& nameToTag() {

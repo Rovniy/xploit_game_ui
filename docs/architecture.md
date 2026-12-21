@@ -17,7 +17,7 @@ xgu_runtime (static library; knows nothing about Unity)
   ├── css      Tokenizer + Parser → RuleSet; RuleIndex, SelectorMatcher, StyleEngine, ComputedStyle, Animator
   ├── layout   LayoutTreeBuilder, LayoutBox, StyleToYoga, LayoutEngine, inline formatting context
   ├── text     FontManager, RunBuilder, WhiteSpace, TextControl
-  ├── paint    Painter → DisplayList (SkPicture), BoxGeometry, ImageCache, FrameMailbox
+  ├── paint    Painter → DisplayList (SkPicture), BoxGeometry, ImageCache, FrameMailbox, Canvas2D
   ├── js       V8Platform, V8Runtime, IsolateData, WrapperTemplates, DomBindings, UnityBindings, Timers
   ├── bridge   BridgeMessage, MessageQueue, QueueBridge, RpcTable, StateStore
   ├── input    InputEvent, InputRouter, HitTester

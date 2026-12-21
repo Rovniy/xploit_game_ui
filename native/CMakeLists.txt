@@ -122,6 +122,7 @@ add_library(xgu_dom STATIC
     src/dom/EventTarget.cpp
     src/dom/TextControl.cpp
     src/dom/FormControls.cpp
+    src/dom/Canvas.cpp
     src/dom/Serializer.cpp
     src/html/HtmlTags.cpp
     src/html/LexborHtmlParser.cpp
@@ -153,6 +154,7 @@ add_library(xgu_layout STATIC
     src/layout/Scrollbars.cpp
     src/paint/BoxGeometry.cpp
     src/paint/ImageCache.cpp
+    src/paint/Canvas2D.cpp
     src/paint/Painter.cpp
     src/input/ElementGeometry.cpp
     src/input/HitTester.cpp
@@ -204,6 +206,7 @@ add_library(xgu_js STATIC
     src/js/v8/Inspector.cpp
     src/js/v8/V8Runtime.cpp
     src/js/v8/BindingSupport.cpp
+    src/js/v8/CanvasBindings.cpp
     src/js/v8/ComputedStyleText.cpp
     src/js/v8/DomBindings.cpp
     src/js/v8/EventBindings.cpp
@@ -301,6 +304,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/LayoutTest.cpp
         tests/unit/GridTest.cpp
     tests/unit/StorageTest.cpp
+    tests/unit/CanvasTest.cpp
         tests/unit/StyleLayoutPipelineTest.cpp
         tests/unit/PaintTest.cpp
         tests/unit/GoldenImageTest.cpp

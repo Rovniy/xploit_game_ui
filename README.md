@@ -150,7 +150,9 @@ relative / absolute / fixed, `z-index` with real CSS 2.1 stacking contexts,
 linear, radial and conic gradients, borders, `border-radius`, `box-shadow`, `outline`, `opacity`,
 `transform`, `filter`, `mask`, `clip-path`, `overflow` with clipping and wheel scrolling,
 `::before` and `::after`.
-`backdrop-filter` works on what the page itself paints.
+`backdrop-filter` works on what the page itself paints. `<canvas>` with the `2d` context: paths,
+arcs and curves, transformations, clipping, line styles and dashes, shadows and composite
+operations, drawn by the CPU.
 
 **Text** — real shaping through HarfBuzz and ICU, so scripts that need it get it.
 System fonts plus your own `@font-face` files, `line-height`, `text-align`,
@@ -189,7 +191,7 @@ Being explicit about this is more useful than a longer feature list.
   rejected. The only native surface reachable from the page is the `Unity`
   object, and a C# function is callable only after you register it.
 - **No `float`.** Flexbox and grid do what it was used for.
-- **No `<table>`, `<select>`, `<canvas>`, `<video>` or `<iframe>`.**
+- **No `<table>`, `<select>`, `<video>` or `<iframe>`.**
 - **Chrome DevTools for JavaScript only.** Console, breakpoints, profiler and
   memory work through V8's inspector; there is no Elements or Styles panel.
 - **World-space UI on a mesh** maps the pointer through the mesh UVs, so it
