@@ -7,6 +7,11 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-21
+
+`localStorage` that lasts across runs, `<canvas>` with the `2d` context, `load` and `error` of
+`<img>`, and every named colour of CSS. Nothing breaks.
+
 ### Added
 
 - `localStorage` lasts: one for every page of the game, kept in
@@ -609,7 +614,8 @@ The first public release.
 - The first slice: creating a view, a Skia texture on D3D12 plus the software
   provider, and `HtmlViewManager`.
 
-[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.17.0
 [0.16.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.16.0
 [0.15.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.15.0
 [0.14.2]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.14.2
