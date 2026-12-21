@@ -155,6 +155,16 @@ await build({
 })
 ```
 
+**Seeing a change at once.** Add `watch: {}` to `build` and leave the script
+running: Vite builds the page again each time a file of it is saved. In Play Mode
+the view loads its page again when a file in the folder of the page, or in a folder
+inside it, changes, 0.3 s after the last one, so the game shows the new build
+without leaving Play Mode. What the game gave with `SetState` is there again at
+once; anything else the page kept is gone, as after `Reload`. A file outside that
+folder, a sheet shared by several pages say, does not load the page again: press
+**Reload** in the inspector. *Window ▸ Xploit ▸ Reload Pages On Change* turns it
+off.
+
 The input is the script and not an `index.html`, because Vite would put a
 `<script type="module">` into the page. Write the page yourself and keep it in
 `public/`, which Vite copies as it is:
@@ -520,6 +530,8 @@ whole frame of the game.
 
 - **JS Console**, *Window ▸ Xploit ▸ JS Console*, shows the output of each page
   and runs JavaScript in it.
+- In Play Mode a page is loaded again when a file in its folder changes; see
+  *Seeing a change at once* under [With Vite](#with-vite).
 - **Chrome DevTools** at `chrome://inspect` give Console, Sources with breakpoints,
   Profiler and Memory. Build with `sourcemap: 'inline'` to see your own sources.
 - `console.*` and the errors of a page go to the Unity Console, with the name of
@@ -565,3 +577,4 @@ since. What to drop:
 | writes a character itself in a CSS string, where `"\2022"` came out as `2022` | 0.16.0 | escapes in strings |
 | keeps every style sheet in the folder of its page, or writes the `url()` in a sheet relative to the page | 0.16.0 | a sheet anywhere, with paths relative to it |
 | sends its state again from `JsReady` after every load, or asks for it with `Unity.call` when the page starts | 0.16.0 | `SetState` and `Unity.watch` |
+| leaves Play Mode, or presses **Reload**, after every build of the page | 0.16.0 | nothing: in Play Mode a page loads again when its files change |

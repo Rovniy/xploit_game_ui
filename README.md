@@ -46,7 +46,7 @@ view.RegisterFunction("getAmmo", _ => ammo);
 view.Send("healthChanged", 75f);
 ```
 
-That is the whole integration. Edit the CSS, hit reload, see the change.
+That is the whole integration. Edit the CSS and save it: in Play Mode the view loads the page again.
 
 ### It is not a browser
 

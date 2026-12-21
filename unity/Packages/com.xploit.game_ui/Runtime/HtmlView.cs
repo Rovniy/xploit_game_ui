@@ -1207,6 +1207,10 @@ namespace Xploit.GameUI
         /// <summary>Path of the current document, or null when it came from memory or there is none.</summary>
         public string LoadedPath => m_source.Path;
 
+        // When the current document was asked for: a file written after it may not
+        // be in the page. The editor reloads a page whose files are newer.
+        internal DateTime LoadStartedUtc { get; private set; }
+
         void OpenRememberedDocument()
         {
             if (!IsCreated)
@@ -1250,6 +1254,7 @@ namespace Xploit.GameUI
                 return;
             }
             Native.Status status;
+            LoadStartedUtc = DateTime.UtcNow;
             if (source.Html != null)
             {
                 status = Native.xgu_view_load_html(m_handle, source.Html, source.BasePath);

@@ -192,6 +192,17 @@ stretched; the texture gets its new size when the scale has rested for 0.2 s.
 
 ## Debugging the page
 
+**Reload on change.** In Play Mode a view loads its page again when a file in the
+folder of the page, or in a folder inside it, changes under `StreamingAssets`:
+`vite build` with `watch: {}` writing there shows in the game as soon as it has
+built. It waits until nothing has changed for 0.3 s, since a build writes several
+files. The state given to `SetState` is there again at once. A page given to
+`LoadHtml`, a file outside the folder of the page, and a file written before the
+view was asked for the page, which it has already, do not load it again; nor does
+anything in batch mode. *Window ▸
+Xploit ▸ Reload Pages On Change* turns it off; from editor code it is
+`Xploit.GameUI.Editor.LiveReload.Enabled`, kept per user.
+
 **JS Console** (*Window ▸ Xploit ▸ JS Console*) shows the page's console output
 per view and evaluates JavaScript in it the way the DevTools console does: the
 value comes back formatted, a promise is awaited, and `let` can be declared again.

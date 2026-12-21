@@ -55,6 +55,9 @@ minor release may contain a breaking change; those are called out explicitly.
   insets, `transform`, `background-size` and the rest, and `min()`, `max()` and `clamp()` without
   percentages: `font-size: clamp(12px, 2vw, 20px)`. A transition between px and a percentage goes
   through `calc()`, where it jumped halfway.
+- In Play Mode a view loads its page again when a file in the folder of the page changes under
+  `StreamingAssets`, so `vite build` with `watch: {}` shows in the game as soon as it has built.
+  *Window ▸ Xploit ▸ Reload Pages On Change* turns it off.
 
 ### Changed
 
