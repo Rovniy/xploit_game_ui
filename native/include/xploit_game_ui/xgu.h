@@ -407,6 +407,28 @@ XGU_API xgu_status xgu_view_set_state(xgu_view_id view, const char* key, const c
 XGU_API uint64_t xgu_view_bridge_dropped(xgu_view_id view);
 
 /* -------------------------------------------------------------------------- */
+/* localStorage                                                                */
+/* -------------------------------------------------------------------------- */
+
+/* The file that keeps localStorage between runs of the game, as a UTF-8 path.
+   Every page of the process shares one localStorage, as the pages of one site
+   do. NULL or "" keeps it in memory until the process ends, which is how it
+   starts. What waits to be written goes to the old file first; then the entries
+   of the new file replace those in memory, so set it before the pages use
+   localStorage. A file that cannot be read is renamed to <file>.broken and the
+   pages start without it. The runtime writes the file at most once a second
+   after something changed, when xgu_views_destroy_all runs and at shutdown,
+   through a temporary file and a rename. Any thread, before xgu_initialize too. */
+XGU_API xgu_status xgu_set_local_storage_file(const char* utf8_path);
+
+/* Empties localStorage, in memory and, with the next write, in its file. Pages
+   that listen get a `storage` event with a null key. Any thread. */
+XGU_API void xgu_clear_local_storage(void);
+
+/* Writes localStorage to its file now, when something changed. Any thread. */
+XGU_API void xgu_flush_local_storage(void);
+
+/* -------------------------------------------------------------------------- */
 /* JavaScript                                                                  */
 /* -------------------------------------------------------------------------- */
 

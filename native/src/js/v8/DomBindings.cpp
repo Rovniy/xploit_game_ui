@@ -1,6 +1,7 @@
 #include "js/v8/DomBindings.h"
 
 #include "core/Log.h"
+#include "core/Storage.h"
 #include "core/View.h"
 #include "dom/Document.h"
 #include "dom/Element.h"
@@ -236,6 +237,7 @@ void DomBindings::dispose() {
     documentWrapper_.Reset();
     listPrototype_.Reset();
     handlerCaller_.Reset();
+    storageDispatcher_.Reset();
     for (auto& handle : templates_) {
         handle.Reset();
     }
@@ -694,6 +696,32 @@ void DomBindings::beginFrame() {
     }
     for (const RefPtr<dom::Element>& element : std::exchange(scrolled_, {})) {
         fire(*element, dom::eventNames::scroll());
+    }
+    // What other views changed in localStorage. Asked every frame, also without a
+    // listener, so that what changed before one was added is not told.
+    const std::vector<StorageChange> changes = LocalStorage::instance().takeChanges(view.id());
+    if (changes.empty() || storageDispatcher_.IsEmpty() || document_ != document.get() ||
+        !dom::hasListenerOnPath(*document, dom::eventNames::storage())) {
+        return;
+    }
+    v8::Isolate::Scope isolateScope(isolate_);
+    v8::HandleScope scope(isolate_);
+    v8::Local<v8::Context> context = runtime_.context();
+    if (context.IsEmpty()) {
+        return;
+    }
+    v8::Context::Scope contextScope(context);
+    const auto text = [this](const std::optional<std::u16string>& value) -> v8::Local<v8::Value> {
+        return value ? toV8Utf16(isolate_, *value).As<v8::Value>() : v8::Null(isolate_).As<v8::Value>();
+    };
+    const v8::Local<v8::Function> dispatcher = storageDispatcher_.Get(isolate_);
+    for (const StorageChange& change : changes) {
+        v8::Local<v8::Value> argv[] = {text(change.key), text(change.oldValue), text(change.newValue),
+                                       toV8(isolate_, change.url)};
+        runtime_.callFunction(dispatcher, context->Global(), 4, argv);
+        if (!bindingsOf(isolate_) || document_ != document.get()) {
+            return; // the page was stopped, or replaced
+        }
     }
 }
 

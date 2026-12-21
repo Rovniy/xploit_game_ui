@@ -2,13 +2,18 @@
 
 #include "js/v8/BindingSupport.h"
 
+#include "core/AssetLoader.h"
 #include "core/Log.h"
+#include "core/Storage.h"
 #include "core/View.h"
 #include "css/MediaQuery.h"
+#include "dom/Document.h"
+#include "dom/TextControl.h"
 #include "js/v8/V8Runtime.h"
 
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,77 +23,162 @@ namespace {
 
 // --- localStorage and sessionStorage --------------------------------------------------
 //
-// The entries live in a Map behind the object and go away with the page. It is
-// there for libraries that expect the object to exist; what has to last belongs to
-// the game's own save data.
+// localStorage is one for the process (LocalStorage), and a file the host names
+// keeps it; sessionStorage belongs to the view and lasts across its reloads. The
+// object of the page only says which of them it is.
 
-v8::Local<v8::Map> storageMap(v8::Local<v8::Value> storage) {
+enum class StorageKind : int32_t { Local = 0, Session = 1 };
+
+std::optional<StorageKind> storageKind(v8::Local<v8::Value> storage) {
     if (typeTagOf(storage) != kTagStorage) {
-        return {};
+        return std::nullopt;
     }
-    return storage.As<v8::Object>()->GetInternalField(kStorageMapField).As<v8::Value>().As<v8::Map>();
+    v8::Local<v8::Value> kind = storage.As<v8::Object>()->GetInternalField(kStorageKindField).As<v8::Value>();
+    return kind->IsInt32() && kind.As<v8::Int32>()->Value() == static_cast<int32_t>(StorageKind::Session)
+               ? StorageKind::Session
+               : StorageKind::Local;
 }
 
-v8::Local<v8::Map> receiverStorage(const Args& info) {
-    v8::Local<v8::Map> map = storageMap(info.This());
-    if (map.IsEmpty()) {
+std::optional<StorageKind> receiverStorage(const Args& info) {
+    std::optional<StorageKind> kind = storageKind(info.This());
+    if (!kind) {
         throwTypeError(info.GetIsolate(), "not a Storage");
     }
-    return map;
+    return kind;
 }
 
-// Keys and values are text, whatever the script passes.
-v8::Local<v8::Value> asText(v8::Isolate* isolate, v8::Local<v8::Value> value) {
-    return value->ToString(isolate->GetCurrentContext()).FromMaybe(v8::String::Empty(isolate));
-}
-
-std::vector<v8::Local<v8::Value>> storageKeys(v8::Local<v8::Context> context, v8::Local<v8::Map> map) {
-    std::vector<v8::Local<v8::Value>> keys;
-    v8::Local<v8::Array> entries = map->AsArray(); // key, value, key, value, ...
-    for (uint32_t i = 0; i < entries->Length(); i += 2) {
-        v8::Local<v8::Value> key;
-        if (entries->Get(context, i).ToLocal(&key)) {
-            keys.push_back(key);
-        }
+// Keys and values are text, whatever the script passes. False when making text
+// of it threw, as for a Symbol.
+bool textOf16(v8::Isolate* isolate, v8::Local<v8::Value> value, std::u16string& out) {
+    v8::Local<v8::String> text;
+    if (!value->ToString(isolate->GetCurrentContext()).ToLocal(&text)) {
+        return false;
     }
-    return keys;
+    out.resize(static_cast<size_t>(text->Length()));
+    if (!out.empty()) {
+        text->Write(isolate, reinterpret_cast<uint16_t*>(out.data()), 0, text->Length(),
+                    v8::String::NO_NULL_TERMINATION);
+    }
+    return true;
+}
+
+View* viewOf(v8::Isolate* isolate) {
+    DomBindings* bindings = bindingsOf(isolate);
+    return bindings ? &bindings->runtime().view() : nullptr;
+}
+
+std::string documentUrl(v8::Isolate* isolate) {
+    DomBindings* bindings = bindingsOf(isolate);
+    return bindings && bindings->document() ? FileAssetLoader::toFileUrl(bindings->document()->url()) : std::string();
+}
+
+// Runs fn(const StorageArea&) over the area of `kind`.
+template <typename Fn>
+void readArea(v8::Isolate* isolate, StorageKind kind, Fn&& fn) {
+    if (kind == StorageKind::Local) {
+        LocalStorage::instance().read(fn);
+    } else if (View* view = viewOf(isolate)) {
+        fn(static_cast<const StorageArea&>(view->sessionStorage()));
+    }
+}
+
+// The value of a key, or nothing.
+std::optional<std::u16string> itemOf(v8::Isolate* isolate, StorageKind kind, const std::u16string& key) {
+    std::optional<std::u16string> value;
+    readArea(isolate, kind, [&](const StorageArea& area) {
+        if (const std::u16string* found = area.find(key)) {
+            value = *found;
+        }
+    });
+    return value;
+}
+
+// False after throwing the QuotaExceededError of a browser.
+bool setItem(v8::Isolate* isolate, StorageKind kind, const std::u16string& key, const std::u16string& value) {
+    StorageArea::SetResult result = StorageArea::SetResult::Unchanged;
+    if (kind == StorageKind::Local) {
+        View* view = viewOf(isolate);
+        result = LocalStorage::instance().set(view ? view->id() : 0, documentUrl(isolate), key, value);
+    } else if (View* view = viewOf(isolate)) {
+        std::optional<std::u16string> previous;
+        result = view->sessionStorage().set(key, value, previous);
+    }
+    if (result == StorageArea::SetResult::OverQuota) {
+        throwDomError(isolate, "QuotaExceededError",
+                      "Failed to execute 'setItem' on 'Storage': Setting the value of '" +
+                          dom::utf16ToUtf8(key.substr(0, 64)) + "' exceeded the quota.");
+        return false;
+    }
+    return true;
+}
+
+// False when there was no such key.
+bool removeItem(v8::Isolate* isolate, StorageKind kind, const std::u16string& key) {
+    bool removed = false;
+    readArea(isolate, kind, [&](const StorageArea& area) { removed = area.find(key) != nullptr; });
+    if (!removed) {
+        return false;
+    }
+    if (kind == StorageKind::Local) {
+        View* view = viewOf(isolate);
+        LocalStorage::instance().remove(view ? view->id() : 0, documentUrl(isolate), key);
+    } else if (View* view = viewOf(isolate)) {
+        std::optional<std::u16string> previous;
+        view->sessionStorage().remove(key, previous);
+    }
+    return true;
 }
 
 void getItemCallback(const Args& info) {
     v8::Isolate* isolate = info.GetIsolate();
-    v8::Local<v8::Map> map = receiverStorage(info);
-    v8::Local<v8::Value> value;
-    info.GetReturnValue().SetNull();
-    if (!map.IsEmpty() && map->Get(isolate->GetCurrentContext(), asText(isolate, info[0])).ToLocal(&value) &&
-        !value->IsUndefined()) {
-        info.GetReturnValue().Set(value);
+    const std::optional<StorageKind> kind = receiverStorage(info);
+    std::u16string key;
+    if (!kind || !textOf16(isolate, info[0], key)) {
+        return;
+    }
+    const std::optional<std::u16string> value = itemOf(isolate, *kind, key);
+    if (value) {
+        info.GetReturnValue().Set(toV8Utf16(isolate, *value));
+    } else {
+        info.GetReturnValue().SetNull();
     }
 }
 
 v8::Intercepted storageGetter(v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::Value>& info) {
-    v8::Local<v8::Map> map = storageMap(info.This());
-    v8::Local<v8::Value> value;
-    if (map.IsEmpty() || !map->Get(info.GetIsolate()->GetCurrentContext(), name).ToLocal(&value) ||
-        value->IsUndefined()) {
+    v8::Isolate* isolate = info.GetIsolate();
+    const std::optional<StorageKind> kind = storageKind(info.This());
+    std::u16string key;
+    if (!kind || !textOf16(isolate, name, key)) {
         return v8::Intercepted::kNo;
     }
-    info.GetReturnValue().Set(value);
+    const std::optional<std::u16string> value = itemOf(isolate, *kind, key);
+    if (!value) {
+        return v8::Intercepted::kNo;
+    }
+    info.GetReturnValue().Set(toV8Utf16(isolate, *value));
     return v8::Intercepted::kYes;
 }
 
 v8::Intercepted storageSetter(v8::Local<v8::Name> name, v8::Local<v8::Value> value,
                               const v8::PropertyCallbackInfo<void>& info) {
-    v8::Local<v8::Map> map = storageMap(info.This());
-    if (map.IsEmpty()) {
+    v8::Isolate* isolate = info.GetIsolate();
+    const std::optional<StorageKind> kind = storageKind(info.This());
+    std::u16string key;
+    std::u16string text;
+    if (!kind || !textOf16(isolate, name, key)) {
         return v8::Intercepted::kNo;
     }
-    (void)map->Set(info.GetIsolate()->GetCurrentContext(), name, asText(info.GetIsolate(), value));
+    if (textOf16(isolate, value, text)) {
+        setItem(isolate, *kind, key, text);
+    }
     return v8::Intercepted::kYes;
 }
 
 v8::Intercepted storageDeleter(v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::Boolean>& info) {
-    v8::Local<v8::Map> map = storageMap(info.This());
-    if (map.IsEmpty() || !map->Delete(info.GetIsolate()->GetCurrentContext(), name).FromMaybe(false)) {
+    v8::Isolate* isolate = info.GetIsolate();
+    const std::optional<StorageKind> kind = storageKind(info.This());
+    std::u16string key;
+    if (!kind || !textOf16(isolate, name, key) || !removeItem(isolate, *kind, key)) {
         return v8::Intercepted::kNo;
     }
     info.GetReturnValue().Set(true);
@@ -96,11 +186,23 @@ v8::Intercepted storageDeleter(v8::Local<v8::Name> name, const v8::PropertyCallb
 }
 
 void storageEnumerator(const v8::PropertyCallbackInfo<v8::Array>& info) {
-    v8::Local<v8::Map> map = storageMap(info.This());
-    if (!map.IsEmpty()) {
-        std::vector<v8::Local<v8::Value>> keys = storageKeys(info.GetIsolate()->GetCurrentContext(), map);
-        info.GetReturnValue().Set(v8::Array::New(info.GetIsolate(), keys.data(), keys.size()));
+    v8::Isolate* isolate = info.GetIsolate();
+    const std::optional<StorageKind> kind = storageKind(info.This());
+    if (!kind) {
+        return;
     }
+    std::vector<std::u16string> keys;
+    readArea(isolate, *kind, [&](const StorageArea& area) {
+        for (const auto& [key, value] : area.entries()) {
+            keys.push_back(key);
+        }
+    });
+    std::vector<v8::Local<v8::Value>> names;
+    names.reserve(keys.size());
+    for (const std::u16string& key : keys) {
+        names.push_back(toV8Utf16(isolate, key));
+    }
+    info.GetReturnValue().Set(v8::Array::New(isolate, names.data(), names.size()));
 }
 
 // Runs once, when the page first touches the object.
@@ -115,9 +217,19 @@ void createStorage(v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::
         return;
     }
     setNative(storage, nullptr, kTagStorage);
-    storage->SetInternalField(kStorageMapField, v8::Map::New(isolate));
-    bindings->warnOnce(toUtf8(isolate, name) + " is kept in memory and is empty again after a reload");
+    const bool session = toUtf8(isolate, name) == "sessionStorage";
+    storage->SetInternalField(
+        kStorageKindField,
+        v8::Integer::New(isolate, static_cast<int32_t>(session ? StorageKind::Session : StorageKind::Local)));
     info.GetReturnValue().Set(storage);
+}
+
+// The built-in storage.js hands over the function that fires `storage` on the
+// window; the frames of the view call it for what other views changed.
+void registerStorageEventsCallback(const Args& info) {
+    if (DomBindings* bindings = bindingsOf(info.GetIsolate()); bindings && info[0]->IsFunction()) {
+        bindings->setStorageDispatcher(info[0].As<v8::Function>());
+    }
 }
 
 // --- what a game UI does not have --------------------------------------------------------
@@ -241,37 +353,56 @@ void structuredCloneCallback(const Args& info) {
 
 void defineStorageMembers(const Members& members) {
     members.property("length", [](const Args& info) {
-        if (v8::Local<v8::Map> map = receiverStorage(info); !map.IsEmpty()) {
-            info.GetReturnValue().Set(static_cast<uint32_t>(map->Size()));
+        if (const std::optional<StorageKind> kind = receiverStorage(info)) {
+            size_t size = 0;
+            readArea(info.GetIsolate(), *kind, [&](const StorageArea& area) { size = area.size(); });
+            info.GetReturnValue().Set(static_cast<uint32_t>(size));
         }
     });
     members.method("getItem", getItemCallback);
     members.method("setItem", [](const Args& info) {
         v8::Isolate* isolate = info.GetIsolate();
-        if (v8::Local<v8::Map> map = receiverStorage(info); !map.IsEmpty()) {
-            (void)map->Set(isolate->GetCurrentContext(), asText(isolate, info[0]), asText(isolate, info[1]));
+        const std::optional<StorageKind> kind = receiverStorage(info);
+        std::u16string key;
+        std::u16string value;
+        if (kind && textOf16(isolate, info[0], key) && textOf16(isolate, info[1], value)) {
+            setItem(isolate, *kind, key, value);
         }
     });
     members.method("removeItem", [](const Args& info) {
         v8::Isolate* isolate = info.GetIsolate();
-        if (v8::Local<v8::Map> map = receiverStorage(info); !map.IsEmpty()) {
-            (void)map->Delete(isolate->GetCurrentContext(), asText(isolate, info[0]));
+        const std::optional<StorageKind> kind = receiverStorage(info);
+        std::u16string key;
+        if (kind && textOf16(isolate, info[0], key)) {
+            removeItem(isolate, *kind, key);
         }
     });
     members.method("clear", [](const Args& info) {
-        if (v8::Local<v8::Map> map = receiverStorage(info); !map.IsEmpty()) {
-            map->Clear();
+        v8::Isolate* isolate = info.GetIsolate();
+        const std::optional<StorageKind> kind = receiverStorage(info);
+        if (kind == StorageKind::Local) {
+            View* view = viewOf(isolate);
+            LocalStorage::instance().clear(view ? view->id() : 0, documentUrl(isolate));
+        } else if (View* view = kind ? viewOf(isolate) : nullptr) {
+            view->sessionStorage().clear();
         }
     });
     members.method("key", [](const Args& info) {
-        v8::Local<v8::Context> context = info.GetIsolate()->GetCurrentContext();
+        v8::Isolate* isolate = info.GetIsolate();
         info.GetReturnValue().SetNull();
-        if (v8::Local<v8::Map> map = receiverStorage(info); !map.IsEmpty()) {
-            const std::vector<v8::Local<v8::Value>> keys = storageKeys(context, map);
-            const uint32_t index = info[0]->Uint32Value(context).FromMaybe(0);
-            if (index < keys.size()) {
-                info.GetReturnValue().Set(keys[index]);
+        const std::optional<StorageKind> kind = receiverStorage(info);
+        if (!kind) {
+            return;
+        }
+        const uint32_t index = info[0]->Uint32Value(isolate->GetCurrentContext()).FromMaybe(0);
+        std::optional<std::u16string> key;
+        readArea(isolate, *kind, [&](const StorageArea& area) {
+            if (const std::u16string* found = area.keyAt(index)) {
+                key = *found;
             }
+        });
+        if (key) {
+            info.GetReturnValue().Set(toV8Utf16(isolate, *key));
         }
     });
 }
@@ -312,7 +443,9 @@ void installWindow(DomBindings& bindings, v8::Local<v8::Context> context) {
         {"queueMicrotask", queueMicrotaskCallback},
         {"structuredClone", structuredCloneCallback},
         // Taken away by the built-in media.js, which makes matchMedia of it.
-        {"__xguMedia", evaluateMediaCallback}};
+        {"__xguMedia", evaluateMediaCallback},
+        // And by storage.js, which hands over what fires `storage`.
+        {"__xguStorage", registerStorageEventsCallback}};
     for (const auto& [name, callback] : methods) {
         if (v8::Local<v8::Function> function = functionOf(callback, {}); !function.IsEmpty()) {
             define(global, name, function);

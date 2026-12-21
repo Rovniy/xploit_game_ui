@@ -493,14 +493,13 @@ TEST_F(DomApiTest, TheUsualGlobalsAreThere) {
 
 TEST_F(DomApiTest, StorageHoldsTextForThePage) {
     load("<p></p>");
-    run("localStorage.setItem('volume', 7); localStorage.name = 'x';");
+    run("localStorage.clear(); localStorage.setItem('volume', 7); localStorage.name = 'x';");
     EXPECT_EQ(eval("localStorage.getItem('volume') + localStorage.volume.length + localStorage.getItem('none') +"
                    " localStorage.length + localStorage.key(1)"),
               "71null2name");
     run("localStorage.removeItem('volume'); delete localStorage.name;");
     EXPECT_EQ(eval("localStorage.length + ' ' + (localStorage === window.localStorage) + ' ' + sessionStorage.length"),
               "0 true 0");
-    EXPECT_EQ(count("localStorage is kept in memory"), 1) << transcript();
 }
 
 TEST_F(DomApiTest, WhatIsMissingIsSaidOnce) {

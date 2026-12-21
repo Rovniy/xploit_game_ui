@@ -169,8 +169,8 @@ keyboard events, focus and Tab order, checkboxes, radio buttons and labels, and 
 
 **Script** — V8, with the DOM API you would expect (`querySelector`,
 `classList`, `style`, `<template>`, `addEventListener`, `getBoundingClientRect`,
-`scrollTop`, `ResizeObserver`, `URL`), `setTimeout`, `requestAnimationFrame`, and `console.*` wired into the
-Unity Console. Vue, petite-vue and Preact [run on it](docs/css-support.md#libraries).
+`scrollTop`, `ResizeObserver`, `URL`), `setTimeout`, `requestAnimationFrame`, a `localStorage` that the game
+keeps in a file, and `console.*` wired into the Unity Console. Vue, petite-vue and Preact [run on it](docs/css-support.md#libraries).
 
 **The bridge** — `Unity.emit` / `Unity.on` from the page, `view.On` / `view.Send`
 from C#, and `Unity.call` ↔ `RegisterFunction` for request/response, including

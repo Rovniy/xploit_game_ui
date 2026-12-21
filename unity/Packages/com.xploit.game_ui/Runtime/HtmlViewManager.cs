@@ -38,6 +38,8 @@ namespace Xploit.GameUI
             s_instance = null;
             s_quitting = false;
             s_sharedState.Clear(); // the state of the game that played last
+            s_localStorageFile = null;
+            s_localStorageFileSet = false;
         }
 
         // Only the current manager does anything. Any other one is a leftover and
@@ -136,6 +138,7 @@ namespace Xploit.GameUI
             // thread) are queued and reported from DrainLogs on the main thread.
             Native.xgu_log_queue_enable(true);
             m_nativeReady = true;
+            ApplyLocalStorageFile();
             // Once per run of the game, and not for every reload of the scripts.
             if (Application.isPlaying && SlowRendererWarning(SystemInfo.graphicsDeviceType) is string warning)
             {
@@ -149,6 +152,71 @@ namespace Xploit.GameUI
             if (HtmlView.EnableDebug)
             {
                 Debug.Log($"[xploit_game_ui] native {NativeVersion}, provider {Provider}, device {SystemInfo.graphicsDeviceType}");
+            }
+        }
+
+        static string s_localStorageFile;
+        static bool s_localStorageFileSet;
+
+        /// <summary>
+        /// The file that keeps the localStorage of the pages between runs of the game.
+        /// All pages share one localStorage, as the pages of one site do in a browser.
+        /// By default it is <c>localStorage.bin</c> in an <c>XploitGameUI</c> folder of
+        /// <see cref="Application.persistentDataPath"/>, so the editor and a build on
+        /// the same machine share it. Null keeps localStorage in memory until the
+        /// process ends.
+        /// <para>
+        /// Set it before the pages use localStorage, for example to a folder per save
+        /// slot or per player: the entries of the new file replace those in memory,
+        /// and what the pages set before goes to the old file. The runtime writes the
+        /// file at most once a second after a change, and when the views are destroyed
+        /// on quit. A file that cannot be read is renamed to <c>.broken</c>, with a
+        /// warning, and the pages start without it.
+        /// </para>
+        /// </summary>
+        public static string LocalStorageFile
+        {
+            get => s_localStorageFileSet ? s_localStorageFile : DefaultLocalStorageFile;
+            set
+            {
+                s_localStorageFile = string.IsNullOrEmpty(value) ? null : value;
+                s_localStorageFileSet = true;
+                ApplyLocalStorageFile();
+            }
+        }
+
+        internal static string DefaultLocalStorageFile =>
+            System.IO.Path.Combine(Application.persistentDataPath, RuntimeDataDirectoryName, "localStorage.bin");
+
+        static void ApplyLocalStorageFile()
+        {
+            if (s_instance == null || !s_instance.m_nativeReady)
+            {
+                return; // InitializeNative sets it
+            }
+            var status = Native.xgu_set_local_storage_file(LocalStorageFile);
+            if (status != Native.Status.Ok)
+            {
+                Debug.LogError($"[xploit_game_ui] xgu_set_local_storage_file failed: {status}");
+            }
+        }
+
+        /// <summary>
+        /// Empties the localStorage of the pages and deletes its file. Pages that
+        /// listen get a <c>storage</c> event with a null key. For a "reset settings"
+        /// button of the game, or to start a test from nothing.
+        /// </summary>
+        public static void ClearLocalStorage()
+        {
+            if (s_instance != null && s_instance.m_nativeReady)
+            {
+                Native.xgu_clear_local_storage();
+                Native.xgu_flush_local_storage();
+            }
+            var file = LocalStorageFile;
+            if (file != null && System.IO.File.Exists(file))
+            {
+                System.IO.File.Delete(file);
             }
         }
 

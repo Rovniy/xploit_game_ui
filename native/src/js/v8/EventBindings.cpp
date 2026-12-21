@@ -17,7 +17,7 @@ namespace xgu::js {
 namespace {
 
 // Events of the window. <body onload="..."> sets the window's handler, too.
-bool isWindowEvent(std::string_view type) { return type == "load" || type == "resize"; }
+bool isWindowEvent(std::string_view type) { return type == "load" || type == "resize" || type == "storage"; }
 
 // --- listeners --------------------------------------------------------------------------
 
@@ -385,7 +385,8 @@ constexpr const char* kHandlers[] = {
     "onclick",    "ondblclick",   "onmousedown",  "onmouseup",     "onmousemove",     "onmouseover",
     "onmouseout", "onmouseenter", "onmouseleave", "oncontextmenu", "onwheel",         "onkeydown",
     "onkeyup",    "onbeforeinput", "oninput",     "onchange",      "onscroll",        "onfocus",
-    "onblur",     "onload",       "onerror",      "onresize",      "ontransitionend", "onanimationend"};
+    "onblur",     "onload",       "onerror",      "onresize",      "ontransitionend", "onanimationend",
+    "onstorage"};
 
 // --- event objects ---------------------------------------------------------------------------
 

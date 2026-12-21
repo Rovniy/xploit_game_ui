@@ -181,6 +181,7 @@ const Atom& focusout();
 const Atom& domContentLoaded();
 const Atom& load();
 const Atom& resize();
+const Atom& storage();
 } // namespace eventNames
 
 } // namespace xgu::dom

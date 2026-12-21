@@ -8,6 +8,7 @@ namespace Xploit.GameUI.Editor
     /// Window ▸ Xploit ▸ Copy Page Types and Browser Mock: puts the TypeScript types of
     /// the bridge and the stand-in for it that runs in a browser into a web project.
     /// They live in the package's Web~ folder, which Unity does not show.
+    /// Window ▸ Xploit ▸ Clear Local Storage empties what the pages keep in localStorage.
     /// </summary>
     static class WebHelpers
     {
@@ -24,6 +25,20 @@ namespace Xploit.GameUI.Editor
             CopyTo(folder);
             Debug.Log($"[xploit_game_ui] {string.Join(", ", Files)} copied to {folder}");
             EditorUtility.RevealInFinder(Path.Combine(folder, Files[0]));
+        }
+
+        [MenuItem("Window/Xploit/Clear Local Storage...")]
+        static void ClearLocalStorageFromMenu()
+        {
+            var file = HtmlViewManager.LocalStorageFile;
+            var where = file != null ? file : "memory";
+            if (!EditorUtility.DisplayDialog("Clear Local Storage",
+                    $"Remove everything the pages keep in localStorage?\n\n{where}", "Clear", "Cancel"))
+            {
+                return;
+            }
+            HtmlViewManager.ClearLocalStorage();
+            Debug.Log($"[xploit_game_ui] localStorage cleared ({where})");
         }
 
         /// <summary>The Web~ folder of the installed package.</summary>

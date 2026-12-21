@@ -2,6 +2,7 @@
 
 #include "devtools/DevToolsHub.h"
 
+#include "core/Storage.h"
 #include "dom/Document.h"
 #include "js/v8/V8Platform.h"
 #include "js/v8/V8Runtime.h"
@@ -76,6 +77,8 @@ void Runtime::shutdown() {
     destroyAllViews();
     render_->textures().removeAll();
     thread_.stop(); // drains the posted view disposals
+    // What the last scripts set.
+    LocalStorage::instance().flush();
     initialized_ = false;
     XGU_LOG_INFO("xploit_game_ui shut down");
 }
@@ -95,6 +98,7 @@ void Runtime::disposeView(std::unique_ptr<View> view) {
     }
     view->setState(ViewState::Destroyed);
     view->disposeJavaScript();
+    LocalStorage::instance().forget(view->id());
     devtools::DevToolsHub::instance().forgetTarget(view->id());
     render_->destroyView(std::move(view));
 }
@@ -112,6 +116,8 @@ void Runtime::destroyAllViews() {
     for (auto& view : views_.removeAll()) {
         scheduleDisposal(std::move(view));
     }
+    // The game may be on its way out: Unity leaves Play Mode, or quits.
+    LocalStorage::instance().flush();
 }
 
 void Runtime::scheduleDisposal(std::unique_ptr<View> view) {
@@ -400,6 +406,7 @@ void Runtime::onTick(double timeSeconds) {
         // layout decide that by looking at the dirty bits they were given.
         requestPaint(id);
     }
+    LocalStorage::instance().saveIfDue(timeSeconds);
 }
 
 } // namespace xgu

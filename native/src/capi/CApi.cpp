@@ -5,6 +5,7 @@
 #include "bridge/QueueBridge.h"
 #include "core/Log.h"
 #include "core/Runtime.h"
+#include "core/Storage.h"
 #include "devtools/DevToolsHub.h"
 #include "render/skia/TestFrame.h"
 
@@ -534,6 +535,15 @@ XGU_API xgu_view_state xgu_view_get_state(xgu_view_id view) {
     });
     return state;
 }
+
+XGU_API xgu_status xgu_set_local_storage_file(const char* utf8_path) {
+    LocalStorage::instance().setFile(utf8_path && *utf8_path ? pathFromUtf8(utf8_path) : std::filesystem::path());
+    return XGU_OK;
+}
+
+XGU_API void xgu_clear_local_storage(void) { LocalStorage::instance().clear(XGU_INVALID_VIEW, {}); }
+
+XGU_API void xgu_flush_local_storage(void) { LocalStorage::instance().flush(); }
 
 XGU_API void xgu_views_destroy_all(void) {
     Runtime::instance().destroyAllViews();

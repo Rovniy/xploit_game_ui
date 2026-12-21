@@ -27,6 +27,8 @@ The "JavaScript thread" is the runtime thread: the DOM API has to be synchronous
 
 V8 calls `Inspector::runMessageLoopOnPause` on the runtime thread, which then waits in `DevToolsHub::waitAndDrain` for that view's DevTools messages instead of its task loop. Until the script resumes, no view is ticked and no other task runs; the Unity main thread is not affected, because it never waits for the runtime thread. Closing the last debugging session resumes the script, which is why `xgu_devtools_stop` comes before destroying views (quitting, domain reload), and `xgu_shutdown` stops DevTools first.
 
+- **localStorage:** one `LocalStorage` for the process, under a mutex of its own, which pages take on the runtime thread and the host's `xgu_*_local_storage*` calls on any thread. A change queues a `StorageChange` for every other view, which that view turns into a `storage` event in its next frame. The file is written on the runtime thread at the end of a tick, at most once a second, and on the caller's thread by `xgu_flush_local_storage`, `xgu_views_destroy_all` and `xgu_shutdown`.
+
 Nothing else crosses: DOM nodes, `ComputedStyle`, `LayoutBox` and every V8 object live on the runtime thread alone.
 
 ## Frame pacing

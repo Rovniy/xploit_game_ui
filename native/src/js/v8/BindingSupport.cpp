@@ -53,6 +53,12 @@ v8::Local<v8::String> toV8(v8::Isolate* isolate, std::string_view text) {
         .FromMaybe(v8::String::Empty(isolate));
 }
 
+v8::Local<v8::String> toV8Utf16(v8::Isolate* isolate, std::u16string_view text) {
+    return v8::String::NewFromTwoByte(isolate, reinterpret_cast<const uint16_t*>(text.data()),
+                                      v8::NewStringType::kNormal, static_cast<int>(text.size()))
+        .FromMaybe(v8::String::Empty(isolate));
+}
+
 void throwTypeError(v8::Isolate* isolate, std::string_view message) {
     if (V8Runtime::isStopped(isolate)) {
         return; // the script is on its way out; an error could be caught

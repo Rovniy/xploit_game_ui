@@ -294,6 +294,25 @@ Unity.watch('health', (health) => {
   the key again. Copy it to change it. Vue takes a frozen value as it is:
   `Unity.watch('bag', (bag) => { items.value = bag; })` works with a `ref`.
 
+**What only the page cares about goes in `localStorage`.** The tab the
+player had open, the sort order of the bag, the tips already seen: `localStorage`
+keeps them across reloads and runs of the game, in `localStorage.bin` in an
+`XploitGameUI` folder of `Application.persistentDataPath`. All views share one
+`localStorage`, as the pages of one site do, and the others hear of a change with
+a `storage` event on `window`.
+
+- What the game needs too, the volume, the key bindings, anything in a save,
+  belongs to the game. Keep it in C# and give it to the page with `SetState`:
+  then it is in the save and not in a file of the UI, and the page and the game
+  never disagree about it.
+- With save slots or several players on one machine, set
+  `HtmlViewManager.LocalStorageFile` to a file in the folder of the slot before
+  the pages start. `null` keeps it in memory.
+- The file is written at most once a second, and when the game quits; a crash
+  loses the last second. It is read and written whole, so keep it small.
+- `sessionStorage` is the view's own and lasts until the view is destroyed,
+  across its reloads. Nothing of it goes to disk.
+
 `Send` to a view that is not created drops the message, with a warning in the
 Console. A frame delivers up to 1024 messages of a page to C#, and the rest in
 the frames after it.
@@ -566,6 +585,8 @@ whole frame of the game.
 - `console.*` and the errors of a page go to the Unity Console, with the name of
   the view.
 - `xgu_cli serve page.html` runs a page without Unity, for DevTools.
+- *Window ▸ Xploit ▸ Clear Local Storage* starts the pages from an empty
+  `localStorage`; the editor and a build on the same machine share it.
 
 The whole story is in [Debugging a page](devtools.md).
 
@@ -608,3 +629,4 @@ since. What to drop:
 | sends its state again from `JsReady` after every load, or asks for it with `Unity.call` when the page starts | 0.16.0 | `SetState` and `Unity.watch` |
 | leaves Play Mode, or presses **Reload**, after every build of the page | 0.16.0 | nothing: in Play Mode a page loads again when its files change |
 | builds a grid of slots from `flex-wrap` and widths that a script computes, or nests rows of flex containers for a screen of areas | 0.16.0 | `display: grid` |
+| keeps what the page remembers for itself in the game, through `Unity.call` or a message, because `localStorage` was empty after a reload | 0.17.0 | `localStorage` |

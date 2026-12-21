@@ -237,7 +237,7 @@ DevTools panel can do, is [docs/devtools.md](https://github.com/Rovniy/xploit_ga
 | Type | What it is for |
 |---|---|
 | `HtmlView` | one view: loading, state, the texture, the bridge, input |
-| `HtmlViewManager` | one per process: runtime start-up, the frame, draining logs |
+| `HtmlViewManager` | one per process: runtime start-up, the frame, draining logs, state for every view, `localStorage` |
 | `WebInput` | Unity input → the document, through uGUI events and the keyboard |
 | `WebEvent`, `WebArguments`, `WebValue` | what arrived from the page |
 | `WebJson` | serialising and parsing bridge payloads |
@@ -311,6 +311,22 @@ e.Args.Get<List<Item>>(2);          // Item is [Serializable]
 e.Args.Get<Dictionary<string, int>>(3);
 e.Args.TryGet<int>(0, out var n);   // false when the page sent something else
 ```
+
+### localStorage
+
+```csharp
+HtmlViewManager.LocalStorageFile = Path.Combine(slotFolder, "ui.bin");   // null: in memory
+HtmlViewManager.ClearLocalStorage();   // empties it, deletes the file, tells the pages
+```
+
+Every page of the game shares one `localStorage`, kept by default in
+`localStorage.bin` in an `XploitGameUI` folder of `Application.persistentDataPath`.
+Set `LocalStorageFile` before the pages use it: the entries of the new file replace
+those in memory, and what the pages set before goes to the old file. The file is
+written at most once a second after a change and when the views are destroyed. A file
+that cannot be read is renamed to `.broken`, with a warning. `sessionStorage` is
+each view's own, lasts across its reloads and never goes to disk. *Window ▸ Xploit ▸
+Clear Local Storage* empties it from the editor.
 
 ### Pages in TypeScript and in a browser
 

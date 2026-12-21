@@ -214,6 +214,17 @@ namespace Xploit.GameUI
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void xgu_views_destroy_all();
 
+        // ---- localStorage --------------------------------------------------
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern Status xgu_set_local_storage_file([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void xgu_clear_local_storage();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void xgu_flush_local_storage();
+
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern Status xgu_view_draw_test_frame(ulong view);
 

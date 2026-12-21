@@ -429,6 +429,9 @@ void V8Runtime::installDom(dom::Document& document) {
     // matchMedia listens to the resize of the window, which is here from now on.
     evaluate(std::string_view(reinterpret_cast<const char*>(builtins::k_media), builtins::k_mediaSize),
              "xgu://builtins/media.js");
+    // StorageEvent, and the `storage` event when another view changes localStorage.
+    evaluate(std::string_view(reinterpret_cast<const char*>(builtins::k_storage), builtins::k_storageSize),
+             "xgu://builtins/storage.js");
 }
 
 void V8Runtime::dispose() {

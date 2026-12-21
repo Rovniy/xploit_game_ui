@@ -5,6 +5,7 @@
 #include "core/HitMap.h"
 #include "core/HostTexture.h"
 #include "core/RefCounted.h"
+#include "core/Storage.h"
 #include "core/ViewSurface.h"
 #include "bridge/QueueBridge.h"
 #include "bridge/StateStore.h"
@@ -172,6 +173,9 @@ public:
     void pumpBridge();
     // The host's state for the page, Unity.state. Outlives the document as well.
     bridge::StateStore& hostState() { return hostState_; }
+    // sessionStorage of its pages: it lasts across reloads, as in a tab of a
+    // browser, and goes with the view. Runtime thread.
+    StorageArea& sessionStorage() { return sessionStorage_; }
 
 private:
     // Tears down the document, its engines and the isolate, so the next load
@@ -299,6 +303,7 @@ private:
     std::unique_ptr<input::InputRouter> inputRouter_;
     bridge::QueueBridge bridge_;
     bridge::StateStore hostState_;
+    StorageArea sessionStorage_;
     uint64_t id_ = 0;
     double frameTime_ = 0.0;
     double lastHostTime_ = 0.0;

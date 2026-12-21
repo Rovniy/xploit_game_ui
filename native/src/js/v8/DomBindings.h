@@ -143,6 +143,10 @@ public:
     // Logs a warning the first time it comes up in this page.
     void warnOnce(const std::string& message);
 
+    // What fires `storage` on the window: (key, oldValue, newValue, url). From the
+    // built-in storage.js.
+    void setStorageDispatcher(v8::Local<v8::Function> dispatcher) { storageDispatcher_.Reset(isolate_, dispatcher); }
+
     // A native object of the DOM that holds handles into the isolate.
     class HandleOwner {
     public:
@@ -194,6 +198,7 @@ private:
     v8::Global<v8::Object> documentWrapper_; // strong: the root of the mirrored tree
     v8::Global<v8::Object> listPrototype_;
     v8::Global<v8::Function> handlerCaller_;
+    v8::Global<v8::Function> storageDispatcher_;
     std::array<v8::Global<v8::FunctionTemplate>, static_cast<size_t>(Interface::Count)> templates_;
 
     WrapperData* wrappers_ = nullptr;  // intrusive list of everything alive

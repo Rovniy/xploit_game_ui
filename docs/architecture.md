@@ -11,7 +11,7 @@ xploit_game_ui.dll  (C ABI wrapper + Unity Native Plugin API entry points)
         │
         ▼
 xgu_runtime (static library; knows nothing about Unity)
-  ├── core     Runtime, RuntimeThread, View, ViewRegistry, HitMap, interfaces, Log, AssetLoader
+  ├── core     Runtime, RuntimeThread, View, ViewRegistry, HitMap, interfaces, Log, AssetLoader, Storage
   ├── html     LexborHtmlParser → DOM, user-agent stylesheet (ua.css)
   ├── dom      Node/Element/Text/Document, IdMap, Serializer, EventTarget/Event/EventDispatcher
   ├── css      Tokenizer + Parser → RuleSet; RuleIndex, SelectorMatcher, StyleEngine, ComputedStyle, Animator

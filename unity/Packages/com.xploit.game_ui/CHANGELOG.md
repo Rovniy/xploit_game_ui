@@ -7,6 +7,22 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Added
+
+- `localStorage` lasts: one for every page of the game, kept in
+  `HtmlViewManager.LocalStorageFile` (by default `localStorage.bin` in an `XploitGameUI`
+  folder of `Application.persistentDataPath`; null keeps it in memory), written at most once a
+  second and when the views are destroyed. Pages of the other views get a `storage` event, and
+  a `setItem` over the quota of 5,000,000 characters throws `QuotaExceededError`.
+  `sessionStorage` belongs to the view and lasts across its reloads.
+  `HtmlViewManager.ClearLocalStorage()` and *Window ▸ Xploit ▸ Clear Local Storage* empty it.
+  In C: `xgu_set_local_storage_file`, `xgu_clear_local_storage`, `xgu_flush_local_storage`.
+
+### Changed
+
+- `localStorage` and `sessionStorage` no longer start empty after a reload, and the warning
+  that they did is gone.
+
 ## [0.16.0] — 2026-12-21
 
 CSS grid, `@media`, `::before` and `::after`, `calc()` with percentages, state that the game

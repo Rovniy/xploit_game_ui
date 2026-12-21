@@ -61,6 +61,7 @@ XGU_EVENT_NAME(focusout, "focusout")
 XGU_EVENT_NAME(domContentLoaded, "DOMContentLoaded")
 XGU_EVENT_NAME(load, "load")
 XGU_EVENT_NAME(resize, "resize")
+XGU_EVENT_NAME(storage, "storage")
 
 #undef XGU_EVENT_NAME
 

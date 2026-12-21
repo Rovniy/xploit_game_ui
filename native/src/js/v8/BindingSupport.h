@@ -51,8 +51,8 @@ enum WrapperField : int {
     kEventDetailField = 3,
     kEventFieldCount = 4,
 
-    // localStorage and sessionStorage: the Map with the entries.
-    kStorageMapField = 2,
+    // localStorage and sessionStorage: which of the two (StorageKind).
+    kStorageKindField = 2,
     kStorageFieldCount = 3,
 
     // ResizeObserver: its callback, and a Set of the elements it observes, which
@@ -96,6 +96,8 @@ std::optional<std::string> textArgument(const Args& info, int index);
 // For the properties where assigning null clears the text.
 std::optional<std::string> textOrNothing(v8::Isolate* isolate, v8::Local<v8::Value> value);
 v8::Local<v8::String> toV8(v8::Isolate* isolate, std::string_view text);
+// Text of JavaScript as it is, lone surrogates included.
+v8::Local<v8::String> toV8Utf16(v8::Isolate* isolate, std::u16string_view text);
 
 void throwTypeError(v8::Isolate* isolate, std::string_view message);
 // A DOMException in a browser. Scripts look at `name`, so that is set too.
