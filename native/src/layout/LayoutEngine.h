@@ -4,6 +4,7 @@
 #include "layout/LayoutBox.h"
 
 #include <memory>
+#include <unordered_set>
 #include <vector>
 
 namespace xgu::dom {
@@ -58,6 +59,9 @@ public:
     // Forces a full rebuild on the next layout() call.
     void invalidateTree() { treeDirty_ = true; }
 
+    // A box with a calc() of a percentage and px forgets it as it goes away.
+    void forgetMixed(LayoutBox* box) { mixedBoxes_.erase(box); }
+
     // What boxes that no longer exist left on the surface, in device pixels,
     // since the last call. The painter has to redraw it: nobody else remembers.
     Rect takeRemovedBounds() {
@@ -106,6 +110,15 @@ private:
     float outerMinWidth(LayoutBox& box);
     void rebuildText(LayoutBox& box);
     void applyStyle(LayoutBox& box);
+    // What the percentages of a box are shares of, from the frames of the last
+    // layout: the content box of its parent, the padding box of the containing
+    // block of a positioned box, the viewport of a fixed one, and the viewport
+    // too before there were any frames.
+    Rect percentBasis(const LayoutBox& box) const;
+    // Applies the style again to the boxes whose calc() of a percentage and px was
+    // resolved against another size than their containing block has now. True
+    // when there was one, and the layout has to run again.
+    bool reapplyMixed();
 
     // --- reading the result back ----------------------------------------------
     void transferFrames(LayoutBox& box, float parentX, float parentY);
@@ -123,6 +136,8 @@ private:
     Rect snap(float x, float y, float width, float height, bool isText) const;
 
     dom::Document& document_;
+    // The boxes with a calc() of a percentage and px. Before root_, which empties it.
+    std::unordered_set<LayoutBox*> mixedBoxes_;
     std::unique_ptr<LayoutBox> root_;
     YGConfigRef config_ = nullptr;
     float viewportWidth_ = 0.0f;

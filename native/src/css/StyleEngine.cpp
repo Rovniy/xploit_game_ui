@@ -308,9 +308,9 @@ size_t toSideAngle(const std::vector<CssValue>& items, size_t first, float& outD
     return i - first;
 }
 
-// Percentages are kept, the rest becomes px.
+// Percentages are kept, also with px added, and the rest becomes px.
 Length toPxOrPercent(const Length& length, const LengthContext& context) {
-    return length.isPercent() ? length : Length::px(resolveLength(length, context));
+    return length.isRelative() ? length : Length::px(resolveLength(length, context));
 }
 
 // linear-gradient([<angle> | to <side>,] <color> [<position> [<position>]], ...)
@@ -570,8 +570,10 @@ std::vector<TransformOperation> toTransform(const CssValue& value, const LengthC
                                                  : fallback;
         };
         const auto translate = [&](size_t index, float& px, float& percent) {
-            if (index < function.items.size() && function.items[index].length.isPercent()) {
-                percent = function.items[index].length.value / 100.0f;
+            if (index < function.items.size() && function.items[index].length.isRelative()) {
+                const Length& length = function.items[index].length;
+                percent = length.value / 100.0f;
+                px = length.offset; // translate(calc(-50% + 4px))
             } else {
                 px = number(index);
             }
@@ -1957,8 +1959,10 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
         } else if (property == PropertyId::Color) {
             // The only keyword left is currentcolor, which here is the parent's.
             style->color = value.isColor() ? value.color : parentStyle.color;
-        } else if (value.isCalc()) {
-            style->fontSize = resolveCalc(value, context).length.value;
+        } else if (containsCalc(value)) {
+            // A percentage in a calc() is one of the parent's font size.
+            const Length length = resolveCalc(value, context).length;
+            style->fontSize = resolveAgainst(length, parentStyle.fontSize, context);
         } else if (value.isLength()) {
             style->fontSize = value.length.isPercent() ? parentStyle.fontSize * value.length.value / 100.0f
                                                        : resolveLength(value.length, context, style->fontSize);
@@ -1999,7 +2003,8 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
         CssValue resolved;
         if (containsCalc(declaration->value)) {
             resolved = resolveCalc(declaration->value, context);
-            if (declaration->value.isCalc() && !allowsNegative(property)) {
+            if ((declaration->value.isCalc() || isMinMax(declaration->value)) && !allowsNegative(property) &&
+                !resolved.length.isMixed()) {
                 resolved.length.value = std::max(0.0f, resolved.length.value);
             }
         }
@@ -2300,8 +2305,8 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
             } else if (value.length.unit == LengthUnit::Number) {
                 style->lineHeightFactor = value.length.value;
                 style->lineHeight = 0.0f; // the factor decides, see below
-            } else if (value.length.isPercent()) {
-                style->lineHeight = value.length.value / 100.0f * style->fontSize;
+            } else if (value.length.isRelative()) {
+                style->lineHeight = resolveAgainst(value.length, style->fontSize, context);
             } else {
                 style->lineHeight = resolvePx(value.length, style->fontSize * 1.2f);
             }

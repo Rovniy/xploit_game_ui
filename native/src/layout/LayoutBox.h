@@ -119,6 +119,19 @@ public:
         return pending;
     }
 
+    // What its percentages with px added were resolved against, when it has any:
+    // a calc() of the two is points to Yoga, and has to be made again when the
+    // containing block turns out to be of another size.
+    struct MixedBasis {
+        float width = 0.0f; // of the containing block
+        float height = 0.0f;
+        float ownWidth = 0.0f; // of its own content box, for the gaps
+        float ownHeight = 0.0f;
+        bool operator==(const MixedBasis&) const = default;
+    };
+    const std::optional<MixedBasis>& mixedBasis() const { return mixedBasis_; }
+    void setMixedBasis(std::optional<MixedBasis> basis) { mixedBasis_ = basis; }
+
     // The position Yoga gave this box, before it was rounded to device pixels.
     // Lets a layout skip a subtree that neither changed nor moved.
     float layoutX() const { return layoutX_; }
@@ -202,6 +215,7 @@ private:
     const css::LengthContext* units_;
     YGNodeRef yogaNode_ = nullptr;
     YGNodeRef layoutRoot_ = nullptr;
+    std::optional<MixedBasis> mixedBasis_;
     LayoutBox* parent_ = nullptr;
     std::vector<std::unique_ptr<LayoutBox>> children_;
     Rect borderBox_;

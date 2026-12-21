@@ -105,10 +105,18 @@ std::string borderStyleText(css::BorderStyle value) {
     return nameOf(kNames, value);
 }
 
+// calc(50% - 10px), as a browser writes a percentage with px added.
+std::string mixedText(const css::Length& value) {
+    return "calc(" + number(value.value) + "% " + (value.offset < 0.0f ? "- " : "+ ") +
+           number(std::fabs(value.offset)) + "px)";
+}
+
 std::string gradientText(const css::Gradient& gradient) {
     const auto& [x, y] = gradient.center;
     const bool centred = x == css::Length::percent(50.0f) && y == css::Length::percent(50.0f);
-    const auto length = [](const css::Length& value) { return number(value.value) + (value.isPercent() ? "%" : "px"); };
+    const auto length = [](const css::Length& value) {
+        return value.isMixed() ? mixedText(value) : number(value.value) + (value.isPercent() ? "%" : "px");
+    };
     const std::string at = centred ? "" : " at " + length(x) + " " + length(y);
     std::string text;
     switch (gradient.kind) {
@@ -187,6 +195,8 @@ private:
             return "none";
         case css::LengthUnit::Percent:
             return number(value.value) + "%";
+        case css::LengthUnit::Mixed:
+            return mixedText(value);
         case css::LengthUnit::Number:
             return number(value.value);
         default:

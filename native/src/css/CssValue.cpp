@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <optional>
 #include <string>
+#include <vector>
 #include <unordered_map>
 
 namespace xgu::css {
@@ -89,6 +91,7 @@ float resolveLength(const Length& length, const LengthContext& context, float fa
     case LengthUnit::Vmax:
         return length.value * std::max(context.viewportWidth, context.viewportHeight) / 100.0f;
     case LengthUnit::Percent:
+    case LengthUnit::Mixed:
     case LengthUnit::Auto:
     case LengthUnit::None:
     case LengthUnit::Seconds:
@@ -97,17 +100,63 @@ float resolveLength(const Length& length, const LengthContext& context, float fa
     return fallback;
 }
 
+float resolveAgainst(const Length& length, float basis, const LengthContext& context, float fallback) {
+    switch (length.unit) {
+    case LengthUnit::Percent:
+        return length.value / 100.0f * basis;
+    case LengthUnit::Mixed:
+        return length.value / 100.0f * basis + length.offset;
+    default:
+        return resolveLength(length, context, fallback);
+    }
+}
+
+bool isMinMax(const CssValue& value) {
+    if (value.type != ValueType::Function) {
+        return false;
+    }
+    const std::string_view name = value.keyword.view();
+    return name == "min" || name == "max" || name == "clamp";
+}
+
 bool containsCalc(const CssValue& value) {
-    return value.isCalc() || std::any_of(value.items.begin(), value.items.end(), containsCalc);
+    return value.isCalc() || isMinMax(value) || std::any_of(value.items.begin(), value.items.end(), containsCalc);
 }
 
 CssValue resolveCalc(const CssValue& value, const LengthContext& context) {
     if (value.isCalc()) {
+        // Everything but a percentage is px once the context is known.
         float sum = 0.0f;
+        std::optional<float> percent;
         for (const CssValue& term : value.items) {
-            sum += resolveLength(term.length, context);
+            if (term.length.isPercent()) {
+                percent = percent.value_or(0.0f) + term.length.value;
+            } else {
+                sum += resolveLength(term.length, context);
+            }
         }
-        return CssValue::makeLength(Length::px(sum));
+        return CssValue::makeLength(percent ? Length::mixed(*percent, sum) : Length::px(sum));
+    }
+    if (isMinMax(value) && !value.items.empty()) {
+        // The parser lets no percentage in, so every argument is a number or px.
+        std::vector<float> arguments;
+        bool numbers = true;
+        for (const CssValue& item : value.items) {
+            const CssValue resolved = resolveCalc(item, context);
+            numbers = numbers && resolved.length.unit == LengthUnit::Number;
+            arguments.push_back(resolved.length.unit == LengthUnit::Number ? resolved.length.value
+                                                                           : resolveLength(resolved.length, context));
+        }
+        float result = arguments.front();
+        const std::string_view name = value.keyword.view();
+        if (name == "clamp" && arguments.size() == 3) {
+            result = std::max(arguments[0], std::min(arguments[1], arguments[2]));
+        } else {
+            for (const float argument : arguments) {
+                result = name == "min" ? std::min(result, argument) : std::max(result, argument);
+            }
+        }
+        return CssValue::makeLength(numbers ? Length::number(result) : Length::px(result));
     }
     CssValue result = value;
     for (CssValue& item : result.items) {

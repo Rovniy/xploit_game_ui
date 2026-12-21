@@ -142,6 +142,9 @@ private:
     bool parseComponent(Tokenizer& tokenizer, Token& token, CssValue& out);
     bool parseFunction(Tokenizer& tokenizer, const std::string& name, CssValue& out);
     bool parseCalc(Tokenizer& tokenizer, CssValue& out);
+    // What a folded calc() is: a number, one length, or a sum of lengths.
+    bool finishCalc(const CalcSum& sum, CssValue& out);
+    bool parseMinMax(Tokenizer& tokenizer, const std::string& name, CssValue& out);
     bool parseCalcSum(Tokenizer& tokenizer, Token& token, CalcSum& out);
     bool parseCalcProduct(Tokenizer& tokenizer, Token& token, CalcSum& out);
     bool parseCalcFactor(Tokenizer& tokenizer, Token& token, CalcSum& out);
@@ -296,16 +299,18 @@ bool ValueParser::parseCalc(Tokenizer& tokenizer, CssValue& out) {
         // "10px -5px" is two numbers, not a subtraction.
         return fail("calc() needs an operator between its values, with spaces around + and -");
     }
+    return finishCalc(sum, out);
+}
+
+bool ValueParser::finishCalc(const CalcSum& sum, CssValue& out) {
     if (sum.isNumber) {
         out = CssValue::makeNumber(static_cast<float>(sum.number));
         return true;
     }
     std::vector<CssValue> terms;
-    bool percent = false;
     bool time = false;
     for (const Length& term : sum.terms) {
         if (term.value != 0.0f) {
-            percent = percent || term.isPercent();
             time = time || term.unit == LengthUnit::Seconds;
             terms.push_back(CssValue::makeLength(term));
         }
@@ -317,10 +322,62 @@ bool ValueParser::parseCalc(Tokenizer& tokenizer, CssValue& out) {
     if (time) {
         return fail("calc() cannot add a time to a length");
     }
-    if (percent) {
-        return fail("calc() cannot mix % with other lengths: use padding, flex or a nested element");
-    }
+    // A percentage in it is resolved once the size it is a share of is known.
     out = CssValue::makeCalc(std::move(terms));
+    return true;
+}
+
+bool ValueParser::parseMinMax(Tokenizer& tokenizer, const std::string& name, CssValue& out) {
+    if (++depth_ > kMaxDepth) {
+        return fail("functions are nested too deeply");
+    }
+    const auto hasPercent = [](const CssValue& value) {
+        return (value.isLength() && value.length.isPercent()) ||
+               (value.isCalc() && std::any_of(value.items.begin(), value.items.end(), [](const CssValue& term) {
+                    return term.length.isPercent();
+                }));
+    };
+    std::vector<CssValue> arguments;
+    bool numbers = false;
+    bool lengths = false;
+    Token token = tokenizer.nextSkippingSpace();
+    for (;;) {
+        CssValue argument;
+        if (token.type == TokenType::Function &&
+            (lowered(token.value) == "min" || lowered(token.value) == "max" || lowered(token.value) == "clamp")) {
+            if (!parseMinMax(tokenizer, lowered(token.value), argument)) {
+                return false;
+            }
+            token = tokenizer.nextSkippingSpace();
+        } else {
+            CalcSum sum;
+            if (!parseCalcSum(tokenizer, token, sum) || !finishCalc(sum, argument)) {
+                return false;
+            }
+        }
+        if (hasPercent(argument)) {
+            return fail("min(), max() and clamp() take no percentage: use min-width and max-width");
+        }
+        const bool number = argument.isLength() && argument.length.unit == LengthUnit::Number;
+        numbers = numbers || (number && argument.length.value != 0.0f);
+        lengths = lengths || !number;
+        arguments.push_back(std::move(argument));
+        if (token.type != TokenType::Comma) {
+            break;
+        }
+        token = tokenizer.nextSkippingSpace();
+    }
+    if (token.type != TokenType::RightParen && token.type != TokenType::EndOfFile) {
+        return fail("min(), max() and clamp() take values separated by commas");
+    }
+    if (numbers && lengths) {
+        return fail("min(), max() and clamp() cannot mix numbers and lengths");
+    }
+    if (name == "clamp" && arguments.size() != 3) {
+        return fail("clamp() takes a minimum, a value and a maximum");
+    }
+    --depth_;
+    out = CssValue::makeFunction(Atom(name), std::move(arguments));
     return true;
 }
 
@@ -328,6 +385,9 @@ bool ValueParser::parseFunction(Tokenizer& tokenizer, const std::string& name, C
     const std::string lowerName = lowered(name);
     if (lowerName == "calc") {
         return parseCalc(tokenizer, out);
+    }
+    if (lowerName == "min" || lowerName == "max" || lowerName == "clamp") {
+        return parseMinMax(tokenizer, lowerName, out);
     }
     if (++depth_ > kMaxDepth) {
         return fail("functions are nested too deeply");
@@ -502,7 +562,7 @@ bool acceptsLength(const CssValue& value, bool allowAuto, bool allowNegative) {
     if (value.isKeyword()) {
         return allowAuto && value.isKeyword("auto");
     }
-    if (value.isCalc()) {
+    if (value.isCalc() || isMinMax(value)) {
         return true; // a negative result is clamped when it is known
     }
     if (!value.isLength() || value.length.unit == LengthUnit::Seconds) {

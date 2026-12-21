@@ -170,7 +170,7 @@ sk_sp<SkShader> gradientShader(const css::Gradient& gradient, const Rect& frame)
     if (gradient.kind != css::GradientKind::Linear) {
         const auto offset = [&gradient](size_t axis, float extent) {
             const css::Length& length = gradient.center[axis];
-            return length.isPercent() ? length.value / 100.0f * extent : length.value;
+            return css::resolveAgainst(length, extent, css::LengthContext{}, length.value);
         };
         const float x = offset(0, frame.width);
         const float y = offset(1, frame.height);
@@ -268,13 +268,13 @@ std::optional<PlacedImage> placeImage(const dom::Document& document, const css::
     case css::BackgroundSizeKind::Explicit: {
         const css::Length& width = layer.size.width;
         const css::Length& height = layer.size.height;
-        drawWidth = width.isPercent() ? width.value / 100.0f * area.width
-                                      : css::resolveLength(width, context, imageWidth);
+        drawWidth = width.isRelative() ? css::resolveAgainst(width, area.width, context)
+                                       : css::resolveLength(width, context, imageWidth);
         if (height.isAuto()) {
             drawHeight = drawWidth * imageHeight / imageWidth;
         } else {
-            drawHeight = height.isPercent() ? height.value / 100.0f * area.height
-                                            : css::resolveLength(height, context, imageHeight);
+            drawHeight = height.isRelative() ? css::resolveAgainst(height, area.height, context)
+                                             : css::resolveLength(height, context, imageHeight);
         }
         break;
     }
@@ -288,8 +288,8 @@ std::optional<PlacedImage> placeImage(const dom::Document& document, const css::
     // background-position
     const auto position = [&](size_t index, float extent, float imageExtent) {
         const css::Length& length = layer.position[index];
-        if (length.isPercent()) {
-            return length.value / 100.0f * (extent - imageExtent);
+        if (length.isRelative()) {
+            return css::resolveAgainst(length, extent - imageExtent, context);
         }
         return css::resolveLength(length, context, 0.0f);
     };

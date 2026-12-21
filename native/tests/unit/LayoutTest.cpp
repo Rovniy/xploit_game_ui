@@ -66,6 +66,29 @@ protected:
 
 } // namespace
 
+TEST_F(LayoutTest, ACalcOfAPercentageAndPxResolvesAgainstTheContainingBlock) {
+    load("<div id=\"c\"><div id=\"a\"></div><div id=\"abs\"></div></div>",
+         "#c { position: relative; width: 400px; height: 300px; padding: 20px }"
+         "#a { width: calc(100% - 40px); height: calc(50% + 10px); margin-left: calc(10% - 5px) }"
+         "#abs { position: absolute; left: calc(50% - 50px); top: calc(100% - 30px); width: 100px; height: 20px }");
+    EXPECT_EQ(frame("a"), (Rect{55.0f, 20.0f, 360.0f, 160.0f})) << "in the content box of the parent";
+    EXPECT_EQ(frame("abs"), (Rect{170.0f, 310.0f, 100.0f, 20.0f})) << "in the padding box of the containing block";
+
+    document_->getElementById("c")->setAttribute(Atom("style"), "width: 200px");
+    relayout();
+    EXPECT_EQ(frame("a"), (Rect{35.0f, 20.0f, 160.0f, 160.0f})) << "made again when the parent changes";
+    EXPECT_EQ(frame("abs").x, 70.0f);
+}
+
+TEST_F(LayoutTest, ACalcThatDependsOnTheContentSettlesInTheSameLayout) {
+    // The parent is as wide as its widest child, which the calc() of the other
+    // one is a share of: the first round starts from the viewport, the next is right.
+    load("<div id=\"p\"><div id=\"w\"></div><div id=\"c\"></div></div>",
+         "#p { position: absolute; left: 0; top: 0 } #w { width: 300px; height: 10px }"
+         "#c { width: calc(50% + 10px); height: 10px }");
+    EXPECT_EQ(frame("c").width, 160.0f);
+}
+
 TEST_F(LayoutTest, BlocksStackVerticallyAndFillTheWidth) {
     load("<div id=\"a\"></div><div id=\"b\"></div>", "#a { height: 50px } #b { height: 30px }");
     EXPECT_FLOAT_EQ(frame("a").x, 0.0f);

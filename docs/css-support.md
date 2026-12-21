@@ -88,7 +88,8 @@ lays out and paints.
 | Category | Support |
 |---|---|
 | Lengths | `px`, `%`, `em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, `auto`, `none`, a unitless `0`; `pt/pc/in/cm/mm` convert to px |
-| `calc()` | `+`, `-`, `*`, `/`, parentheses and nesting, over lengths, over numbers or over percentages; percentages do not mix with lengths |
+| `calc()` | `+`, `-`, `*`, `/`, parentheses and nesting, over lengths, numbers and percentages, mixed too: `calc(100% - 20px)`; see [deviation 11](#documented-deviations-from-browsers) |
+| `min()`, `max()`, `clamp()` | over lengths or numbers, `calc()` and one another, without percentages: `clamp(12px, 2vw, 20px)`; see [deviation 11](#documented-deviations-from-browsers) |
 | Strings | `"..."` and `'...'`, with escapes: `"\2022"` is a bullet, `"\f101"` a glyph of an icon font |
 | Colours | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `currentcolor`, `transparent`, and 30+ named colours |
 | Numbers | `line-height`, `flex-grow`, `flex-shrink`, `opacity` (and `%`), `z-index`, `font-weight` |
@@ -188,7 +189,7 @@ works as long as it is one file and not an ES module.
 8. `childNodes`, `children` and `querySelectorAll` return JavaScript arrays (with `item()`) rather than live `NodeList`/`HTMLCollection` objects. Those of `childNodes` and `children` are frozen; a list does not follow later changes of the tree, so read the property again. `attributes` is a copy in the same way.
 9. `<script type="module">` is not supported and logs a warning; `document.write` does not exist. A script that another script puts into the document runs before `load` while the page is loading, and at the start of the next frame later on; in a browser an inline one runs at once. One that comes with `innerHTML` does not run, as in a browser.
 10. `<html>` is laid out at the viewport size, so the root element covers the whole surface. In a browser the height of `html` is the height of its content. For UI the former is more convenient: hit testing works across the whole area. The background of `<html>`, or of `<body>` when `<html>` has none, fills the view as it does in a browser; gradients and images in it are sized to the view.
-11. `pt/pc/in/cm/mm` convert to pixels at 96 dpi. `@media` is not supported, and its rules are skipped with a warning. So is a declaration whose `calc()` mixes percentages with lengths (`calc(100% - 20px)`): use flexbox, padding or `left` and `right` together instead. `min()`, `max()` and `clamp()` are not supported.
+11. `pt/pc/in/cm/mm` convert to pixels at 96 dpi. `@media` is not supported, and its rules are skipped with a warning. `min()`, `max()` and `clamp()` take no percentage, and a declaration with one is skipped with a warning: write `width: 100%; max-width: 600px` for `min(100%, 600px)`. Inside `calc()` they are not supported. A `calc()` that adds a percentage to a length, in a size, a margin, a padding or an inset, is resolved against the containing block of the last layout, and the layout runs again in the same frame when that has another size; `getComputedStyle` gives a margin or an inset of that kind as `calc(10% - 5px)`, where a browser gives pixels. Between px and a percentage a transition goes through `calc()`, as in a browser.
 12. `border-radius` with the `/` form (elliptical corners) is not supported; the first set of radii is used.
 13. A shorthand can be written through `element.style` (`style.background = '#0b1220'`), but reading it back returns an empty string, because shorthands are not reassembled from longhands. Read the longhand instead (`style.backgroundColor`).
 14. `border-image` is not supported. `dashed`, `dotted` and `double` borders are drawn `solid` when the sides differ.

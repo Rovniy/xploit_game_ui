@@ -73,11 +73,21 @@ Color blendColor(const Color& a, const Color& b, float t) {
 // halfway point, which is what a browser does for non-interpolable pairs.
 Length blendLength(const Length& a, const Length& b, float t) {
     if (a.unit == b.unit) {
-        return Length{lerp(a.value, b.value, t), a.unit};
+        return Length{lerp(a.value, b.value, t), a.unit, lerp(a.offset, b.offset, t)};
     }
     const auto isLength = [](const Length& length) { return !length.isAuto() && !length.isNone(); };
-    if (isLength(a) && isLength(b) && (a.value == 0.0f || b.value == 0.0f)) {
+    if (isLength(a) && isLength(b) && !a.isMixed() && !b.isMixed() && (a.value == 0.0f || b.value == 0.0f)) {
         return Length{lerp(a.value, b.value, t), a.value == 0.0f ? b.unit : a.unit};
+    }
+    // px and per cent meet halfway as calc(), as in a browser: 50% to 20px goes
+    // through calc(25% + 10px).
+    const auto isLinear = [](const Length& length) {
+        return length.unit == LengthUnit::Px || length.isPercent() || length.isMixed();
+    };
+    if (isLinear(a) && isLinear(b)) {
+        const auto percentOf = [](const Length& length) { return length.isRelative() ? length.value : 0.0f; };
+        const auto pxOf = [](const Length& length) { return length.isMixed() ? length.offset : length.isPercent() ? 0.0f : length.value; };
+        return Length::mixed(lerp(percentOf(a), percentOf(b), t), lerp(pxOf(a), pxOf(b), t));
     }
     return t < 0.5f ? a : b;
 }

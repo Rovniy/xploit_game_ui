@@ -9,11 +9,11 @@ namespace xgu::paint {
 namespace {
 // Resolves a border radius against the box it rounds.
 float resolveRadius(const css::Length& radius, float boxWidth, float boxHeight, const css::LengthContext& context) {
-    if (radius.isPercent()) {
+    if (radius.isRelative()) {
         // CSS resolves horizontal radii against the width and vertical ones
         // against the height; the engine keeps corners circular, so the smaller
         // dimension wins.
-        return radius.value / 100.0f * std::min(boxWidth, boxHeight);
+        return std::max(0.0f, css::resolveAgainst(radius, std::min(boxWidth, boxHeight), context));
     }
     return std::max(0.0f, css::resolveLength(radius, context, 0.0f));
 }
@@ -118,8 +118,8 @@ SkMatrix transformMatrix(const layout::LayoutBox& box) {
     const layout::Rect& frame = box.borderBox();
     const auto axis = [&](size_t index, float extent) {
         const css::Length& length = style.transformOrigin[index];
-        if (length.isPercent()) {
-            return length.value / 100.0f * extent;
+        if (length.isRelative()) {
+            return css::resolveAgainst(length, extent, box.lengthContext());
         }
         return css::resolveLength(length, box.lengthContext(), extent / 2.0f);
     };
@@ -144,7 +144,7 @@ SkPath clipPathOutline(const layout::LayoutBox& box) {
     // The lengths are in px or per cent, see ClipPath.
     const auto at = [&clip](size_t index, float extent) {
         const css::Length& length = clip.lengths[index];
-        return length.isPercent() ? length.value / 100.0f * extent : length.value;
+        return css::resolveAgainst(length, extent, css::LengthContext{}, length.value);
     };
     // The distance from the centre to the nearer or to the farther side.
     const auto toSide = [&clip](size_t index, float centre, float extent) {

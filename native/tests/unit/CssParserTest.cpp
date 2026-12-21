@@ -414,8 +414,8 @@ TEST(CssParser, CalcFoldsWhatItCan) {
 
 TEST(CssParser, CalcRejectsWhatItCannotExpress) {
     std::vector<std::string> warnings;
-    EXPECT_TRUE(parseDeclarationBlock("width: calc(100% - 20px)", &warnings).empty());
-    EXPECT_TRUE(anyContains(warnings, "%")) << "the message has to say what is wrong";
+    EXPECT_TRUE(parseDeclarationBlock("width: min(100%, 20px)", &warnings).empty());
+    EXPECT_TRUE(anyContains(warnings, "max-width")) << "the message has to say what to do instead";
     EXPECT_TRUE(parse("width: calc(1px +2px)").empty()) << "+ and - need white space around them";
     EXPECT_TRUE(parse("width: calc(1px * 2px)").empty());
     EXPECT_TRUE(parse("width: calc(1px / 0)").empty());
@@ -607,6 +607,17 @@ TEST(CssParser, FontFaceRules) {
     EXPECT_EQ(face.sources, (std::vector<std::string>{"fonts/p.ttf", "fonts/p.otf"}))
         << "formats the engine cannot read are left out";
     EXPECT_FALSE(sheet.warnings.empty()) << "a face without a family is reported";
+}
+
+TEST(CssParser, CalcMixesPercentagesAndMinMaxTakeNone) {
+    EXPECT_NE(textOf("width: calc(100% - 20px)", PropertyId::Width), "");
+    EXPECT_NE(textOf("left: calc(50% - 2em + 1vw)", PropertyId::Left), "");
+    EXPECT_NE(textOf("width: min(10px, 2em)", PropertyId::Width), "");
+    EXPECT_NE(textOf("width: max(10px, min(2em, 5vw), calc(1px + 1em))", PropertyId::Width), "");
+    EXPECT_NE(textOf("font-size: clamp(12px, 2vw, 20px)", PropertyId::FontSize), "");
+    EXPECT_EQ(textOf("width: min(50%, 10px)", PropertyId::Width), "") << "no percentage in min()";
+    EXPECT_EQ(textOf("width: clamp(1px, 2px)", PropertyId::Width), "") << "clamp() takes three";
+    EXPECT_EQ(textOf("width: min(1, 2px)", PropertyId::Width), "") << "numbers and lengths do not mix";
 }
 
 TEST(CssParser, ScrollbarsTakeTheStandardValues) {

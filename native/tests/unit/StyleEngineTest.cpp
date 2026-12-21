@@ -639,6 +639,30 @@ TEST_F(StyleEngineTest, ScrollbarColourIsInheritedAndItsWidthIsNot) {
     EXPECT_TRUE(styleOf("o")->scrollbarColorAuto);
 }
 
+TEST_F(StyleEngineTest, CalcMinMaxAndClampResolve) {
+    load("<div id=\"p\"><div id=\"d\">x</div></div>",
+         "#p { font-size: 20px }"
+         "#d { width: calc(100% - 2em); font-size: calc(50% + 2px); padding-left: max(4px, 1em);"
+         " height: clamp(10px, 5vw, 30px); min-width: min(10vw, 2rem); line-height: calc(100% + 4px);"
+         " margin-top: calc(10% + 1vh) }");
+    EXPECT_EQ(styleOf("d")->fontSize, 12.0f) << "the percentage of a font size is one of the parent's";
+    EXPECT_EQ(styleOf("d")->width, Length::mixed(100.0f, -24.0f)) << "em is px, the share waits for layout";
+    EXPECT_EQ(styleOf("d")->padding[kLeft], Length::px(12.0f));
+    EXPECT_EQ(styleOf("d")->height, Length::px(30.0f)) << "5vw of 800px is 40px";
+    EXPECT_EQ(styleOf("d")->minWidth, Length::px(32.0f));
+    EXPECT_EQ(styleOf("d")->lineHeight, 16.0f);
+    EXPECT_EQ(styleOf("d")->margin[kTop], Length::mixed(10.0f, 6.0f));
+}
+
+TEST_F(StyleEngineTest, PxAndPercentagesTransitionThroughCalc) {
+    load("<div id=\"d\"></div>", "#d { width: 100px; transition: width 1s linear }");
+    at(0.0);
+    element("d")->setAttribute(Atom("style"), "width: 50%");
+    at(0.0);
+    EXPECT_EQ(at(0.5).width, Length::mixed(25.0f, 50.0f));
+    EXPECT_EQ(at(1.5).width, Length::percent(50.0f));
+}
+
 TEST_F(StyleEngineTest, BeforeAndAfterGetAStyleWhenTheyHaveContent) {
     load("<div id=\"d\" data-n=\"5\">x</div><div id=\"e\">y</div>",
          "*, *::before, *::after { box-sizing: border-box }"

@@ -436,7 +436,7 @@ work, so number a list from the script and put a picture in an `<img>`.
 |---|---|
 | CSS grid | flexbox with `flex-wrap`, or rows of flex containers |
 | `@media` | classes that the game or a script sets, and `DevicePixelRatio` for the scale |
-| `calc()` that mixes per cents with lengths, `min()`, `max()`, `clamp()` | flexbox, padding, or `left` and `right` together |
+| a percentage in `min()`, `max()` or `clamp()` | `width: 100%; max-width: 600px` for `min(100%, 600px)` |
 | several backgrounds on one element | nested elements |
 | `float` | flexbox |
 
@@ -540,6 +540,7 @@ since. What to drop:
 | draws the focus ring with `box-shadow`, or sets a class of its own to tell the keyboard focus from a click | 0.16.0 | `outline` and `:focus-visible` |
 | builds a scrollbar of its own only to give it other colours | 0.16.0 | `scrollbar-color` and `scrollbar-width` |
 | adds an element only for a frame, a badge or an icon | 0.16.0 | `::before` and `::after` |
+| uses padding, flexbox or a nested element where `calc(100% - 20px)` would do, or sets a size from a script for `clamp()` | 0.16.0 | `calc()` with percentages, `min()`, `max()`, `clamp()` |
 | writes a character itself in a CSS string, where `"\2022"` came out as `2022` | 0.16.0 | escapes in strings |
 | keeps every style sheet in the folder of its page, or writes the `url()` in a sheet relative to the page | 0.16.0 | a sheet anywhere, with paths relative to it |
 | sends its state again from `JsReady` after every load, or asks for it with `Unity.call` when the page starts | 0.16.0 | `SetState` and `Unity.watch` |

@@ -41,6 +41,10 @@ minor release may contain a breaking change; those are called out explicitly.
   lay out, paint, take `:hover` and animate as the first and last child of their element; no script
   sees them, and their events go to the element. `getComputedStyle(element, '::before')` reads their
   style, and `pseudoElement` of `transitionend` and `animationend` says which one ran it.
+- `calc()` that adds a percentage to a length, `calc(100% - 20px)`, in sizes, margins, paddings,
+  insets, `transform`, `background-size` and the rest, and `min()`, `max()` and `clamp()` without
+  percentages: `font-size: clamp(12px, 2vw, 20px)`. A transition between px and a percentage goes
+  through `calc()`, where it jumped halfway.
 
 ### Changed
 

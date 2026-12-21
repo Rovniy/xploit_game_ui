@@ -48,11 +48,13 @@ enum class LengthUnit : uint8_t {
     None,    // "none" for max-width/max-height
     Number,  // unitless (line-height multiplier, flex-grow, opacity, z-index)
     Seconds, // time, always normalised to seconds (transition and animation)
+    Mixed,   // `value` per cent plus `offset` px, from a calc() that adds the two
 };
 
 struct Length {
     float value = 0.0f;
     LengthUnit unit = LengthUnit::Px;
+    float offset = 0.0f; // the px of a Mixed length
 
     static constexpr Length px(float v) { return Length{v, LengthUnit::Px}; }
     static constexpr Length percent(float v) { return Length{v, LengthUnit::Percent}; }
@@ -60,14 +62,20 @@ struct Length {
     static constexpr Length automatic() { return Length{0.0f, LengthUnit::Auto}; }
     static constexpr Length none() { return Length{0.0f, LengthUnit::None}; }
     static constexpr Length zero() { return Length{0.0f, LengthUnit::Px}; }
+    static constexpr Length mixed(float percent, float px) { return Length{percent, LengthUnit::Mixed, px}; }
 
     bool isAuto() const { return unit == LengthUnit::Auto; }
     bool isNone() const { return unit == LengthUnit::None; }
     bool isPercent() const { return unit == LengthUnit::Percent; }
+    bool isMixed() const { return unit == LengthUnit::Mixed; }
+    // A share of something, alone or with px added: it needs that size.
+    bool isRelative() const { return unit == LengthUnit::Percent || unit == LengthUnit::Mixed; }
     bool isPx() const { return unit == LengthUnit::Px; }
     bool isZero() const { return value == 0.0f && (unit == LengthUnit::Px || unit == LengthUnit::Percent); }
 
-    bool operator==(const Length& other) const { return value == other.value && unit == other.unit; }
+    bool operator==(const Length& other) const {
+        return value == other.value && unit == other.unit && offset == other.offset;
+    }
     bool operator!=(const Length& other) const { return !(*this == other); }
 };
 
@@ -176,7 +184,14 @@ struct CssValue {
     }
 };
 
-// Replaces every calc() in `value` with the px length it stands for.
+// A percentage of `basis`, a Mixed length that adds one to px, or any other
+// length resolved as resolveLength does.
+float resolveAgainst(const Length& length, float basis, const LengthContext& context, float fallback = 0.0f);
+
+// min(), max() and clamp(), which the cascade resolves as it does calc().
+bool isMinMax(const CssValue& value);
+// Replaces every calc(), min(), max() and clamp() in `value` with the px length
+// it stands for; a calc() with a percentage in it becomes a Mixed length.
 bool containsCalc(const CssValue& value);
 CssValue resolveCalc(const CssValue& value, const LengthContext& context);
 

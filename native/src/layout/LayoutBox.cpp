@@ -1,5 +1,7 @@
 #include "layout/LayoutBox.h"
 
+#include "layout/LayoutEngine.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -21,6 +23,11 @@ LayoutBox::LayoutBox(BoxKind kind, dom::Element& element, YGConfigRef config, co
 }
 
 LayoutBox::~LayoutBox() {
+    if (mixedBasis_) {
+        if (auto* engine = static_cast<LayoutEngine*>(YGConfigGetContext(YGNodeGetConfig(yogaNode_)))) {
+            engine->forgetMixed(this);
+        }
+    }
     // All at once: removing them one by one searches the list every time.
     if (YGNodeGetChildCount(yogaNode_) > 0) {
         YGNodeRemoveAllChildren(yogaNode_);
