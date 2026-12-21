@@ -46,6 +46,9 @@ minor release may contain a breaking change; those are called out explicitly.
   `(400px <= width < 800px)`. A resize, or a new `DevicePixelRatio`, restyles the page when an
   answer changes. `window.matchMedia` with `MediaQueryList` and its `change` event. Such a sheet
   was left out before, and the rules of `@media` were skipped.
+- Several backgrounds on one element: `background: url(icon.png) no-repeat center, linear-gradient(...)`,
+  and lists in `background-image`, `-size`, `-position` and `-repeat`; the first layer is on top.
+  Only the first was painted before, with a warning.
 - `calc()` that adds a percentage to a length, `calc(100% - 20px)`, in sizes, margins, paddings,
   insets, `transform`, `background-size` and the rest, and `min()`, `max()` and `clamp()` without
   percentages: `font-size: clamp(12px, 2vw, 20px)`. A transition between px and a percentage goes
@@ -66,6 +69,8 @@ minor release may contain a breaking change; those are called out explicitly.
   `getComputedStyle` gives such a URL as the `file:///` URL it points to.
 - An escape in a CSS string gives its character: `"\2022"` is a bullet, where it was the text
   `2022`, and a backslash at the end of a line carries the string on.
+- `getComputedStyle` gives a length written as a unitless zero as `0px`, as a browser does, where
+  `background-position: 0 0` came out as `0 0`.
 
 ## [0.15.0] — 2026-12-21
 

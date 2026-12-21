@@ -663,6 +663,31 @@ TEST_F(StyleEngineTest, PxAndPercentagesTransitionThroughCalc) {
     EXPECT_EQ(at(1.5).width, Length::percent(50.0f));
 }
 
+TEST_F(StyleEngineTest, BackgroundListsRepeatToCoverTheImages) {
+    load("<div id=\"d\"></div><div id=\"e\"></div>",
+         "#d { background-size: 10px 20px, cover; background-repeat: no-repeat;"
+         "     background-image: url(a.png), linear-gradient(red, blue), url(c.png) }"
+         "#e { background: url(a.png), url(b.png); background-image: url(c.png) }");
+    const ComputedStyle& d = *styleOf("d");
+    ASSERT_EQ(d.backgroundCount(), 3u) << "background-image decides, wherever it stands";
+    EXPECT_EQ(d.backgroundLayer(0).image, "a.png");
+    EXPECT_TRUE(d.backgroundLayer(1).gradient.valid());
+    EXPECT_EQ(d.backgroundLayer(2).image, "c.png");
+    EXPECT_EQ(d.backgroundLayer(0).size.kind, BackgroundSizeKind::Explicit);
+    EXPECT_EQ(d.backgroundLayer(1).size.kind, BackgroundSizeKind::Cover);
+    EXPECT_EQ(d.backgroundLayer(2).size.kind, BackgroundSizeKind::Explicit) << "the list starts again";
+    EXPECT_EQ(d.backgroundLayer(2).repeat, BackgroundRepeat::NoRepeat);
+
+    const ComputedStyle& e = *styleOf("e");
+    ASSERT_EQ(e.backgroundCount(), 1u);
+    EXPECT_EQ(e.background.image, "c.png");
+
+    element("e")->setAttribute(Atom("style"), "background-image: initial");
+    recalc();
+    EXPECT_EQ(styleOf("e")->backgroundCount(), 1u);
+    EXPECT_TRUE(styleOf("e")->background.empty());
+}
+
 TEST_F(StyleEngineTest, BeforeAndAfterGetAStyleWhenTheyHaveContent) {
     load("<div id=\"d\" data-n=\"5\">x</div><div id=\"e\">y</div>",
          "*, *::before, *::after { box-sizing: border-box }"

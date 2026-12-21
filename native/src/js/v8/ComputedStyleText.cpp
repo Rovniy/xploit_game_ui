@@ -198,7 +198,8 @@ private:
         case css::LengthUnit::Mixed:
             return mixedText(value);
         case css::LengthUnit::Number:
-            return number(value.value);
+            // Where a length goes, a number is the unitless zero.
+            return value.value == 0.0f ? "0px" : number(value.value);
         default:
             return pixels(css::resolveLength(value, lengths_));
         }
@@ -223,6 +224,15 @@ private:
         const float f = t.f + t.fw * width + t.fh * height;
         return "matrix(" + number(t.a) + ", " + number(t.b) + ", " + number(t.c) + ", " + number(t.d) + ", " +
                number(e) + ", " + number(f) + ")";
+    }
+    // One text for each layer of the background, separated by commas.
+    template <typename Text>
+    std::string backgroundLayers(Text text) const {
+        std::string out;
+        for (size_t i = 0; i < style_.backgroundCount(); ++i) {
+            out += (i > 0 ? ", " : "") + text(style_.backgroundLayer(i));
+        }
+        return out;
     }
     std::string layerImage(const css::ImageLayer& layer) const {
         if (!layer.image.empty()) {
@@ -452,13 +462,13 @@ std::string Reader::property(PropertyId id) const {
     case PropertyId::BackgroundColor:
         return colorText(s.backgroundColor);
     case PropertyId::BackgroundImage:
-        return layerImage(s.background);
+        return backgroundLayers([&](const css::ImageLayer& layer) { return layerImage(layer); });
     case PropertyId::BackgroundSize:
-        return layerSize(s.background);
+        return backgroundLayers([&](const css::ImageLayer& layer) { return layerSize(layer); });
     case PropertyId::BackgroundPosition:
-        return layerPosition(s.background);
+        return backgroundLayers([&](const css::ImageLayer& layer) { return layerPosition(layer); });
     case PropertyId::BackgroundRepeat:
-        return layerRepeat(s.background);
+        return backgroundLayers([&](const css::ImageLayer& layer) { return layerRepeat(layer); });
     case PropertyId::MaskImage:
         return layerImage(s.mask);
     case PropertyId::MaskSize:

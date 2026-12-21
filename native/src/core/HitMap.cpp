@@ -24,8 +24,7 @@ bool wantsPointer(const dom::Element& element) {
         return false;
     }
     if (element.knownTag() == html::HtmlTag::Html || element.knownTag() == html::HtmlTag::Body) {
-        return !style->backgroundColor.isTransparent() || style->background.gradient.valid() ||
-               !style->background.image.empty();
+        return !style->backgroundColor.isTransparent() || style->hasBackgroundImage();
     }
     return true;
 }

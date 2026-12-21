@@ -647,6 +647,25 @@ TEST(CssParser, CalcMixesPercentagesAndMinMaxTakeNone) {
     EXPECT_EQ(textOf("width: min(1, 2px)", PropertyId::Width), "") << "numbers and lengths do not mix";
 }
 
+TEST(CssParser, BackgroundsTakeSeveralLayers) {
+    EXPECT_EQ(textOf("background-image: url(a.png), linear-gradient(red, blue)", PropertyId::BackgroundImage),
+              "url(\"a.png\"), linear-gradient(#ff0000, #0000ff)");
+    EXPECT_EQ(textOf("background-size: cover, 10px 20px", PropertyId::BackgroundSize), "cover, 10px 20px");
+    EXPECT_EQ(textOf("background-position: left top, center", PropertyId::BackgroundPosition), "0% 0%, 50% 50%");
+    EXPECT_EQ(textOf("background-repeat: no-repeat, repeat no-repeat", PropertyId::BackgroundRepeat),
+              "no-repeat, repeat-x");
+    EXPECT_EQ(textOf("background-size: cover, nonsense", PropertyId::BackgroundSize), "") << "one bad layer, all gone";
+
+    const DeclarationBlock both = parse("background: url(a.png) no-repeat center / 10px, url(b.png) repeat-x #fff");
+    ASSERT_NE(find(both, PropertyId::BackgroundImage), nullptr);
+    EXPECT_EQ(serializeValue(find(both, PropertyId::BackgroundImage)->value), "url(\"a.png\"), url(\"b.png\")");
+    EXPECT_EQ(serializeValue(find(both, PropertyId::BackgroundRepeat)->value), "no-repeat, repeat-x");
+    EXPECT_EQ(serializeValue(find(both, PropertyId::BackgroundPosition)->value), "50% 50%, 0% 0%");
+    EXPECT_EQ(serializeValue(find(both, PropertyId::BackgroundSize)->value), "10px, auto");
+    EXPECT_EQ(serializeValue(find(both, PropertyId::BackgroundColor)->value), "#ffffff");
+    EXPECT_TRUE(parse("background: #fff url(a.png), url(b.png)").empty()) << "a colour goes in the last layer only";
+}
+
 TEST(CssParser, ScrollbarsTakeTheStandardValues) {
     EXPECT_EQ(textOf("scrollbar-width: thin", PropertyId::ScrollbarWidth), "thin");
     EXPECT_EQ(textOf("scrollbar-width: 8px", PropertyId::ScrollbarWidth), "") << "no length, as in the standard";

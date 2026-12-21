@@ -1418,11 +1418,19 @@ bool normalizeGroups(PropertyId property, const std::vector<Group>& groups, CssV
     case PropertyId::BackgroundImage:
     case PropertyId::BackgroundSize:
     case PropertyId::BackgroundPosition:
-    case PropertyId::BackgroundRepeat:
-        if (groups.size() > 1) {
-            note = "only the first background layer is used";
+    case PropertyId::BackgroundRepeat: {
+        if (groups.size() == 1) {
+            return normalizeValue(property, groups.front(), out);
         }
-        return normalizeValue(property, groups.front(), out);
+        std::vector<CssValue> layers(groups.size());
+        for (size_t i = 0; i < groups.size(); ++i) {
+            if (!normalizeValue(property, groups[i], layers[i])) {
+                return false;
+            }
+        }
+        out = CssValue::makeLayers(std::move(layers));
+        return true;
+    }
     case PropertyId::MaskImage:
     case PropertyId::MaskSize:
     case PropertyId::MaskPosition:
@@ -1569,15 +1577,26 @@ bool expandFlex(DeclarationBlock& out, const std::vector<CssValue>& components, 
     return true;
 }
 
+// One layer of background or mask, its longhands normalised.
+struct ImageLayerParts {
+    CssValue color = CssValue::makeColor(Color::transparent());
+    CssValue image = CssValue::makeKeyword(Atom("none"));
+    CssValue repeat = CssValue::makeKeyword(Atom("repeat"));
+    CssValue position;
+    CssValue size = CssValue::makeKeyword(Atom("auto"));
+};
+
 // background: <color> || <image> || <repeat> || <position> [/ <size>]
 // mask: the same without a colour
 //
 // Whatever is left out goes back to its initial value, as in any shorthand.
-bool expandImageLayer(DeclarationBlock& out, const Group& components, bool important, bool mask) {
+// Only the last layer of a background may have a colour.
+bool parseImageLayer(const Group& components, bool mask, bool last, ImageLayerParts& parts) {
     const PropertyId imageId = mask ? PropertyId::MaskImage : PropertyId::BackgroundImage;
-    CssValue color = CssValue::makeColor(Color::transparent());
-    CssValue image = CssValue::makeKeyword(Atom("none"));
-    CssValue repeat = CssValue::makeKeyword(Atom("repeat"));
+    CssValue& color = parts.color;
+    CssValue& image = parts.image;
+    CssValue& repeat = parts.repeat;
+    bool hasColor = false;
     Group repeats;
     Group position;
     Group size;
@@ -1590,7 +1609,11 @@ bool expandImageLayer(DeclarationBlock& out, const Group& components, bool impor
             continue;
         }
         if (!mask && normalizeValue(PropertyId::BackgroundColor, {component}, normalized)) {
+            if (!last || hasColor) {
+                return false;
+            }
             color = std::move(normalized);
+            hasColor = true;
             continue;
         }
         if (normalizeValue(imageId, {component}, normalized)) {
@@ -1621,26 +1644,43 @@ bool expandImageLayer(DeclarationBlock& out, const Group& components, bool impor
     if (!repeats.empty() && !normalizeValue(PropertyId::BackgroundRepeat, repeats, repeat)) {
         return false;
     }
-    CssValue normalizedPosition;
     if (position.empty()) {
         position = {CssValue::makeKeyword(Atom("left")), CssValue::makeKeyword(Atom("top"))};
     }
-    if (!normalizeValue(PropertyId::BackgroundPosition, position, normalizedPosition)) {
+    if (!normalizeValue(PropertyId::BackgroundPosition, position, parts.position)) {
         return false;
     }
-    CssValue normalizedSize = CssValue::makeKeyword(Atom("auto"));
-    if (!size.empty() && !normalizeValue(PropertyId::BackgroundSize, size, normalizedSize)) {
-        return false;
+    return size.empty() || normalizeValue(PropertyId::BackgroundSize, size, parts.size);
+}
+
+// background and mask, one layer for each comma separated group. A mask takes
+// the first only.
+bool expandImageLayers(DeclarationBlock& out, const std::vector<Group>& groups, bool important, bool mask) {
+    const size_t count = mask ? 1 : groups.size();
+    std::vector<ImageLayerParts> layers(count);
+    for (size_t i = 0; i < count; ++i) {
+        if (!parseImageLayer(groups[i], mask, i + 1 == count, layers[i])) {
+            return false;
+        }
     }
+    const auto add = [&](PropertyId id, CssValue ImageLayerParts::*part) {
+        if (count == 1) {
+            addDeclaration(out, id, std::move(layers.front().*part), important);
+            return;
+        }
+        std::vector<CssValue> values;
+        for (ImageLayerParts& layer : layers) {
+            values.push_back(std::move(layer.*part));
+        }
+        addDeclaration(out, id, CssValue::makeLayers(std::move(values)), important);
+    };
     if (!mask) {
-        addDeclaration(out, PropertyId::BackgroundColor, std::move(color), important);
+        addDeclaration(out, PropertyId::BackgroundColor, std::move(layers.back().color), important);
     }
-    addDeclaration(out, imageId, std::move(image), important);
-    addDeclaration(out, mask ? PropertyId::MaskRepeat : PropertyId::BackgroundRepeat, std::move(repeat), important);
-    addDeclaration(out, mask ? PropertyId::MaskPosition : PropertyId::BackgroundPosition,
-                   std::move(normalizedPosition), important);
-    addDeclaration(out, mask ? PropertyId::MaskSize : PropertyId::BackgroundSize, std::move(normalizedSize),
-                   important);
+    add(mask ? PropertyId::MaskImage : PropertyId::BackgroundImage, &ImageLayerParts::image);
+    add(mask ? PropertyId::MaskRepeat : PropertyId::BackgroundRepeat, &ImageLayerParts::repeat);
+    add(mask ? PropertyId::MaskPosition : PropertyId::BackgroundPosition, &ImageLayerParts::position);
+    add(mask ? PropertyId::MaskSize : PropertyId::BackgroundSize, &ImageLayerParts::size);
     return true;
 }
 
@@ -1824,12 +1864,11 @@ std::vector<PropertyId> longhandsOf(Shorthand shorthand) {
 bool expandShorthand(Shorthand shorthand, const std::vector<Group>& groups, bool important, DeclarationBlock& out,
                      std::string& note) {
     const Group& components = groups.front();
-    if (groups.size() > 1 && shorthand != Shorthand::Font) {
-        if (shorthand != Shorthand::Background && shorthand != Shorthand::Mask) {
+    if (groups.size() > 1 && shorthand != Shorthand::Font && shorthand != Shorthand::Background) {
+        if (shorthand != Shorthand::Mask) {
             return false;
         }
-        note = shorthand == Shorthand::Mask ? "only the first mask layer is used"
-                                            : "only the first background layer is used";
+        note = "only the first mask layer is used";
     }
     switch (shorthand) {
     case Shorthand::Margin:
@@ -1935,9 +1974,9 @@ bool expandShorthand(Shorthand shorthand, const std::vector<Group>& groups, bool
         return true;
     }
     case Shorthand::Background:
-        return expandImageLayer(out, components, important, false);
+        return expandImageLayers(out, groups, important, false);
     case Shorthand::Mask:
-        return expandImageLayer(out, components, important, true);
+        return expandImageLayers(out, groups, important, true);
     case Shorthand::TextDecoration:
         return expandTextDecoration(out, components, important);
     case Shorthand::Font:
@@ -2702,7 +2741,8 @@ std::string serializeValue(const CssValue& value) {
         break;
     case ValueType::List:
         // A list of lists is a comma separated list of layers (text-shadow).
-        appendItems(!value.items.empty() && value.items.front().type == ValueType::List ? ", " : " ");
+        appendItems(value.isLayers() || (!value.items.empty() && value.items.front().type == ValueType::List) ? ", "
+                                                                                                             : " ");
         break;
     case ValueType::Function: {
         // An angle is kept as its number of degrees, and the places between the

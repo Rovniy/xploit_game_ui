@@ -300,6 +300,16 @@ TEST_F(DomApiTest, ComputedStyleIsResolved) {
     EXPECT_EQ(eval("s.color"), "rgb(0, 0, 255)") << "it is a view, not a copy";
 }
 
+TEST_F(DomApiTest, ComputedBackgroundsListTheirLayersAndAZeroHasItsUnit) {
+    load(R"html(<div id="d" style="background: url(a.png) no-repeat 0 0 / 0 10px, linear-gradient(red, blue)"></div>
+      <script>const s = getComputedStyle(document.getElementById('d'));</script>)html");
+    EXPECT_EQ(eval("s.backgroundPosition + ' | ' + s.backgroundSize + ' | ' + s.backgroundRepeat"),
+              "0px 0px, 0% 0% | 0px 10px, auto | no-repeat, repeat")
+        << "a unitless zero is 0px, as in a browser";
+    EXPECT_EQ(eval("/^url\\(\".*a\\.png\"\\), linear-gradient\\(/.test(s.backgroundImage)"), "true")
+        << eval("s.backgroundImage");
+}
+
 // --- geometry -----------------------------------------------------------------------------------
 
 TEST_F(DomApiTest, GeometryIsMeasuredAfterPendingChanges) {

@@ -163,6 +163,14 @@ struct CssValue {
         value.items = std::move(items);
         return value;
     }
+    // The comma separated layers of a background longhand, each what one layer
+    // alone would be. A single layer is not wrapped.
+    static CssValue makeLayers(std::vector<CssValue> layers) {
+        CssValue value = makeList(std::move(layers));
+        value.keyword = Atom("layers");
+        return value;
+    }
+    bool isLayers() const { return type == ValueType::List && keyword.view() == "layers"; }
     static CssValue makeFunction(const Atom& name, std::vector<CssValue> arguments) {
         CssValue value;
         value.type = ValueType::Function;

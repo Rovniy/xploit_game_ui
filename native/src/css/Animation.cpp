@@ -215,6 +215,15 @@ ClipPath blendClipPath(const ClipPath& a, const ClipPath& b, float t) {
     return result;
 }
 
+// Does `copy` to each layer of the background that both have.
+template <typename Copy>
+void copyLayers(const StyleValues& from, StyleValues& out, Copy copy) {
+    const size_t count = std::min(from.backgroundCount(), out.backgroundCount());
+    for (size_t i = 0; i < count; ++i) {
+        copy(out.backgroundLayer(i), from.backgroundLayer(i));
+    }
+}
+
 } // namespace
 
 float TimingFunction::evaluate(float t) const {
@@ -488,17 +497,21 @@ void copyProperty(PropertyId property, const StyleValues& from, StyleValues& out
         out.flexBasis = from.flexBasis;
         break;
     case PropertyId::BackgroundImage:
-        out.background.image = from.background.image;
-        out.background.gradient = from.background.gradient;
+        // The images decide how many layers there are.
+        out.setBackgroundCount(from.backgroundCount());
+        copyLayers(from, out, [](ImageLayer& to, const ImageLayer& layer) {
+            to.image = layer.image;
+            to.gradient = layer.gradient;
+        });
         break;
     case PropertyId::BackgroundSize:
-        out.background.size = from.background.size;
+        copyLayers(from, out, [](ImageLayer& to, const ImageLayer& layer) { to.size = layer.size; });
         break;
     case PropertyId::BackgroundPosition:
-        out.background.position = from.background.position;
+        copyLayers(from, out, [](ImageLayer& to, const ImageLayer& layer) { to.position = layer.position; });
         break;
     case PropertyId::BackgroundRepeat:
-        out.background.repeat = from.background.repeat;
+        copyLayers(from, out, [](ImageLayer& to, const ImageLayer& layer) { to.repeat = layer.repeat; });
         break;
     case PropertyId::MaskImage:
         out.mask.image = from.mask.image;

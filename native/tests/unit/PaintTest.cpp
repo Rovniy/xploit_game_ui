@@ -408,6 +408,18 @@ TEST_F(PaintTest, BeforeAndAfterArePaintedLikeChildren) {
     EXPECT_EQ(frame.at(5, 15), kTransparent);
 }
 
+TEST_F(PaintTest, BackgroundLayersArePaintedFromTheLastUp) {
+    // A blue picture of 4x4 pixels.
+    const std::string blue = "url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAABHNCSVQICAgIfAhkiAAAABVJREFUCJljZGD4/58BCTAxoAHCAgCB0wIGu+2eBAAAAABJRU5ErkJggg==)";
+    const Frame frame = paint("<div style='width:100px;height:40px;background:" + blue +
+                              " no-repeat 0 0 / 20px 20px, linear-gradient(#ff0000, #ff0000) #008000'></div>"
+                              "<div style='width:100px;height:40px;background-image:linear-gradient(#ff0000, #ff0000), " +
+                              blue + "'></div>");
+    EXPECT_EQ(frame.at(5, 5), kBlue) << "the first layer is on top";
+    EXPECT_EQ(frame.at(50, 30), kRed) << "the gradient under it";
+    EXPECT_EQ(frame.at(5, 45), kRed) << "a gradient on top covers the picture";
+}
+
 TEST_F(PaintTest, ScrollbarsTakeTheirWidthAndColoursFromCss) {
     const std::string scroller = "position:absolute;top:0;width:40px;height:100px;overflow:auto;";
     const std::string content = "<div style='height:300px'></div></div>";

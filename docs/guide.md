@@ -450,7 +450,6 @@ work, so number a list from the script and put a picture in an `<img>`.
 |---|---|
 | CSS grid | flexbox with `flex-wrap`, or rows of flex containers |
 | a percentage in `min()`, `max()` or `clamp()` | `width: 100%; max-width: 600px` for `min(100%, 600px)` |
-| several backgrounds on one element | nested elements |
 | `float` | flexbox |
 
 ## 7. Pictures, fonts and textures of the game
@@ -555,6 +554,7 @@ since. What to drop:
 | adds an element only for a frame, a badge or an icon | 0.16.0 | `::before` and `::after` |
 | uses padding, flexbox or a nested element where `calc(100% - 20px)` would do, or sets a size from a script for `clamp()` | 0.16.0 | `calc()` with percentages, `min()`, `max()`, `clamp()` |
 | sets a class from a script, or from the game, for the size or the shape of the screen | 0.16.0 | `@media` and `matchMedia` |
+| nests an element to put a picture over a gradient or over another picture | 0.16.0 | several backgrounds: `background: url(icon.png) no-repeat center, linear-gradient(...)` |
 | writes a character itself in a CSS string, where `"\2022"` came out as `2022` | 0.16.0 | escapes in strings |
 | keeps every style sheet in the folder of its page, or writes the `url()` in a sheet relative to the page | 0.16.0 | a sheet anywhere, with paths relative to it |
 | sends its state again from `JsReady` after every load, or asks for it with `Unity.call` when the page starts | 0.16.0 | `SetState` and `Unity.watch` |

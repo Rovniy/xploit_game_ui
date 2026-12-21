@@ -133,6 +133,28 @@ struct TimingParts {
     }
 };
 
+// background-image, -size, -position and -repeat. The images say how many
+// layers there are, and the lists of the other three repeat to cover them, so
+// they are put together once the cascade is through.
+struct BackgroundParts {
+    std::optional<CssValue> image;
+    std::optional<CssValue> size;
+    std::optional<CssValue> position;
+    std::optional<CssValue> repeat;
+
+    static bool covers(PropertyId property) {
+        return property == PropertyId::BackgroundImage || property == PropertyId::BackgroundSize ||
+               property == PropertyId::BackgroundPosition || property == PropertyId::BackgroundRepeat;
+    }
+    std::optional<CssValue>& operator[](PropertyId property) {
+        return property == PropertyId::BackgroundImage   ? image
+               : property == PropertyId::BackgroundSize  ? size
+               : property == PropertyId::BackgroundPosition ? position
+                                                            : repeat;
+    }
+    bool any() const { return image || size || position || repeat; }
+};
+
 // The single component of entry `index` of a comma separated longhand. Short
 // lists repeat, as CSS asks.
 const CssValue* listEntry(const CssValue* list, size_t index) {
@@ -542,6 +564,46 @@ BackgroundSize toBackgroundSize(const CssValue& value) {
         size = BackgroundSize{BackgroundSizeKind::Explicit, value.length, Length::automatic()};
     }
     return size;
+}
+
+// What each layer of a list of background layers is; a single one is not wrapped.
+std::vector<const CssValue*> layersOf(const CssValue& value) {
+    std::vector<const CssValue*> layers;
+    if (value.isLayers()) {
+        for (const CssValue& layer : value.items) {
+            layers.push_back(&layer);
+        }
+    } else {
+        layers.push_back(&value);
+    }
+    return layers;
+}
+
+void applyBackgrounds(ComputedStyle& style, const BackgroundParts& parts, const LengthContext& context) {
+    if (parts.image) {
+        const std::vector<const CssValue*> images = layersOf(*parts.image);
+        style.setBackgroundCount(images.size());
+        for (size_t i = 0; i < images.size(); ++i) {
+            const CssValue& image = *images[i];
+            ImageLayer& layer = style.backgroundLayer(i);
+            layer.image = image.type == ValueType::Url ? image.text : std::string();
+            layer.gradient = image.type == ValueType::Function ? toGradient(image, style, context) : Gradient{};
+        }
+    }
+    const auto spread = [&](const std::optional<CssValue>& value, auto apply) {
+        if (!value) {
+            return;
+        }
+        const std::vector<const CssValue*> values = layersOf(*value);
+        for (size_t i = 0; i < style.backgroundCount(); ++i) {
+            apply(style.backgroundLayer(i), *values[i % values.size()]);
+        }
+    };
+    spread(parts.size, [](ImageLayer& layer, const CssValue& value) { layer.size = toBackgroundSize(value); });
+    spread(parts.position, [](ImageLayer& layer, const CssValue& value) {
+        layer.position = {value.items[0].length, value.items[1].length};
+    });
+    spread(parts.repeat, [](ImageLayer& layer, const CssValue& value) { layer.repeat = toBackgroundRepeat(value); });
 }
 
 ObjectFit toObjectFit(const CssValue& value) {
@@ -2008,6 +2070,7 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
 
     // 4. Everything else; later declarations win.
     TimingParts timing;
+    BackgroundParts backgrounds;
     for (const Declaration* declaration : cascade_) {
         const PropertyId property = declaration->property;
         if (property == PropertyId::FontSize || property == PropertyId::Color || property == PropertyId::Custom) {
@@ -2016,6 +2079,9 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
         if (const GlobalKeyword global = globalKeyword(property, declaration->value); global != GlobalKeyword::None) {
             if (TimingParts::covers(property)) {
                 timing.set(property, nullptr);
+            }
+            if (BackgroundParts::covers(property)) {
+                backgrounds[property].reset();
             }
             if (global == GlobalKeyword::Inherit) {
                 copyProperty(property, parentStyle, *style);
@@ -2216,14 +2282,14 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
             timing.set(property, &declaration->value);
             break;
         case PropertyId::BackgroundImage:
-        case PropertyId::MaskImage: {
-            ImageLayer& layer = property == PropertyId::MaskImage ? style->mask : style->background;
-            layer.image = value.type == ValueType::Url ? value.text : std::string();
-            layer.gradient = value.type == ValueType::Function ? toGradient(value, *style, context) : Gradient{};
-            break;
-        }
+        case PropertyId::BackgroundSize:
+        case PropertyId::BackgroundPosition:
         case PropertyId::BackgroundRepeat:
-            style->background.repeat = toBackgroundRepeat(value);
+            backgrounds[property] = value;
+            break;
+        case PropertyId::MaskImage:
+            style->mask.image = value.type == ValueType::Url ? value.text : std::string();
+            style->mask.gradient = value.type == ValueType::Function ? toGradient(value, *style, context) : Gradient{};
             break;
         case PropertyId::MaskRepeat:
             style->mask.repeat = toBackgroundRepeat(value);
@@ -2240,14 +2306,8 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
         case PropertyId::ObjectFit:
             style->objectFit = toObjectFit(value);
             break;
-        case PropertyId::BackgroundSize:
-            style->background.size = toBackgroundSize(value);
-            break;
         case PropertyId::MaskSize:
             style->mask.size = toBackgroundSize(value);
-            break;
-        case PropertyId::BackgroundPosition:
-            style->background.position = {value.items[0].length, value.items[1].length};
             break;
         case PropertyId::MaskPosition:
             style->mask.position = {value.items[0].length, value.items[1].length};
@@ -2386,6 +2446,9 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
     }
 
     // 5. Used values that depend on other properties.
+    if (backgrounds.any()) {
+        applyBackgrounds(*style, backgrounds, context);
+    }
     if (timing.any(PropertyId::Transition, PropertyId::TransitionDelay)) {
         style->transitions = toTransitions(timing);
     }

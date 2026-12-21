@@ -49,7 +49,7 @@ SkColor toSkColor(const css::Color& color) { return static_cast<SkColor>(color.t
 const SkSamplingOptions kImageSampling(SkFilterMode::kLinear, SkMipmapMode::kLinear);
 
 bool hasBackground(const ComputedStyle& style) {
-    return !style.backgroundColor.isTransparent() || style.background.gradient.valid() || !style.background.image.empty();
+    return !style.backgroundColor.isTransparent() || style.hasBackgroundImage();
 }
 
 std::array<float, 4> borderWidths(const LayoutBox& box) {
@@ -834,8 +834,10 @@ void Painter::paintBackground(SkCanvas& canvas, const LayoutBox& box, const Rect
         return;
     }
     // Images and gradients paint over the padding box, inside the border, as CSS
-    // says for the default background-origin.
-    paintImageLayer(canvas, box, style.background, area, inner);
+    // says for the default background-origin. The last layer is at the bottom.
+    for (size_t i = style.backgroundCount(); i-- > 0;) {
+        paintImageLayer(canvas, box, style.backgroundLayer(i), area, inner);
+    }
 }
 
 void Painter::paintDecorations(SkCanvas& canvas, LayoutBox& box) {
@@ -875,8 +877,7 @@ void Painter::paintInlineDecorations(SkCanvas& canvas, LayoutBox& box) {
     content.forEachInlineElement([&](dom::Element& element) {
         const ComputedStyle* style = element.computedStyle();
         if (!style || style->visibility != css::Visibility::Visible ||
-            (style->backgroundColor.isTransparent() && !style->background.gradient.valid() &&
-             !style->hasVisibleBorder())) {
+            (style->backgroundColor.isTransparent() && !style->hasBackgroundImage() && !style->hasVisibleBorder())) {
             return;
         }
         const std::vector<Rect> lines = content.rectsForElement(element);
@@ -897,8 +898,10 @@ void Painter::paintInlineDecorations(SkCanvas& canvas, LayoutBox& box) {
                 paint.setColor(toSkColor(style->backgroundColor));
                 canvas.drawRRect(outer, paint);
             }
-            if (style->background.gradient.valid()) {
-                drawGradient(canvas, style->background.gradient, frame, inner);
+            for (size_t layer = style->backgroundCount(); layer-- > 0;) {
+                if (const css::Gradient& gradient = style->backgroundLayer(layer).gradient; gradient.valid()) {
+                    drawGradient(canvas, gradient, frame, inner);
+                }
             }
             paintBorders(canvas, *style, widths, outer, inner);
         }

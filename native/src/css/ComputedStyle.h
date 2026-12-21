@@ -5,6 +5,7 @@
 #include "css/Animation.h"
 #include "css/CssValue.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -296,7 +297,10 @@ struct StyleValues {
 
     // --- painting ---
     Color backgroundColor = Color::transparent();
+    // The layers of background-image: the first is drawn on top, and most
+    // elements have only that one.
     ImageLayer background;
+    std::vector<ImageLayer> lowerBackgrounds; // the others, each under the one before
     ImageLayer mask;
     ClipPath clipPath;
     std::vector<FilterOperation> filter;
@@ -356,6 +360,19 @@ struct StyleValues {
 
     // Null when neither the element nor an ancestor declares any.
     std::shared_ptr<const CustomProperties> customProperties;
+
+    // The layers of the background, by their place in background-image.
+    size_t backgroundCount() const { return 1 + lowerBackgrounds.size(); }
+    const ImageLayer& backgroundLayer(size_t index) const {
+        return index == 0 ? background : lowerBackgrounds[index - 1];
+    }
+    ImageLayer& backgroundLayer(size_t index) { return index == 0 ? background : lowerBackgrounds[index - 1]; }
+    void setBackgroundCount(size_t count) { lowerBackgrounds.resize(count > 1 ? count - 1 : 0); }
+    // A layer has a picture or a gradient.
+    bool hasBackgroundImage() const {
+        return !background.empty() || std::any_of(lowerBackgrounds.begin(), lowerBackgrounds.end(),
+                                                  [](const ImageLayer& layer) { return !layer.empty(); });
+    }
 };
 
 // Fully resolved style of one element. Immutable once produced by StyleEngine;

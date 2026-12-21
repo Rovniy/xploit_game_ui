@@ -195,7 +195,7 @@ ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const Compu
                   before.textDecorationColor != after.textDecorationColor || before.textShadow != after.textShadow;
 
     result.paint = result.layout || result.text || before.backgroundColor != after.backgroundColor ||
-                   !(before.background == after.background) ||
+                   !(before.background == after.background) || before.lowerBackgrounds != after.lowerBackgrounds ||
                    before.boxShadow != after.boxShadow || before.visibility != after.visibility ||
                    before.outlineWidth != after.outlineWidth || before.outlineStyle != after.outlineStyle ||
                    before.outlineColor != after.outlineColor || before.outlineOffset != after.outlineOffset ||

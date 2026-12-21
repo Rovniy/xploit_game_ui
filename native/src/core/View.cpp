@@ -341,8 +341,10 @@ void View::applyHostTextures() {
         }
         // A style that is out of date is looked at again when it is recalculated.
         if (const css::ComputedStyle* style = element.computedStyle()) {
-            if (!style->background.image.empty() && shows(style->background.image)) {
-                element.markDirty(dom::kDirtyPaintSelf);
+            for (size_t i = 0; i < style->backgroundCount(); ++i) {
+                if (const std::string& image = style->backgroundLayer(i).image; !image.empty() && shows(image)) {
+                    element.markDirty(dom::kDirtyPaintSelf);
+                }
             }
             if (!style->mask.image.empty() && shows(style->mask.image)) {
                 element.markDirty(dom::kDirtyPaintChildren);
