@@ -1,0 +1,456 @@
+# Building a game UI
+
+This guide is about making the interface of a game with xploit_game_ui: how to
+divide the screen into views, build the pages, connect them to the game, and keep
+them fast. It names the traps that real projects fell into and what to do
+instead.
+
+Three other documents hold the details this guide leaves out:
+
+- the [package README](../unity/Packages/com.xploit.game_ui/README.md) is the
+  reference for every component and call;
+- the [support matrix](css-support.md) lists what HTML, CSS and DOM the engine
+  has, and every way it differs from a browser;
+- [Debugging a page](devtools.md) covers the JS Console window and Chrome DevTools.
+
+**Contents:**
+[1. Plan the screens](#1-plan-the-screens) ·
+[2. Set up the project](#2-set-up-the-project) ·
+[3. Build the pages](#3-build-the-pages) ·
+[4. Talk to the game](#4-talk-to-the-game) ·
+[5. Input](#5-input) ·
+[6. Layout](#6-layout) ·
+[7. Pictures, fonts and textures of the game](#7-pictures-fonts-and-textures-of-the-game) ·
+[8. Speed](#8-speed) ·
+[9. Debugging](#9-debugging) ·
+[10. Shipping](#10-shipping) ·
+[11. Pages made for an older version](#11-pages-made-for-an-older-version)
+
+## 1. Plan the screens
+
+A view, the `HtmlView` component, is one document with a JavaScript engine,
+a texture and a frame of its own. Views share neither scripts nor state.
+
+**One full-screen view for each layer of the interface is the usual shape.**
+Put the HUD, the windows and the dialogs of a layer into one page:
+
+- the windows share state and code;
+- which window is in front is a matter of `z-index`;
+- a dialog is centred by CSS, without a script ([section 6](#6-layout));
+- there is one JavaScript engine to start and to keep in memory instead of many.
+
+**Make another view** for a part that
+
+- is shown somewhere else, on a mesh in the world, say;
+- has a size or a scale of its own;
+- is loaded and thrown away on its own, such as a large screen that is rarely open.
+
+**A full-screen page does not block the world.** The empty parts of a page let
+the pointer through, see [section 5](#5-input).
+
+**To hide a view and keep what is in it**, hide its picture and pause it:
+
+```csharp
+static void SetShown(HtmlView view, bool shown)
+{
+    view.TargetImage.enabled = shown; // the RawImage the view draws into
+    view.Paused = !shown;             // timers, animations and frames stand still
+}
+```
+
+Disabling the component or its GameObject closes the page instead. Enabling it
+again loads the document from the start.
+
+## 2. Set up the project
+
+1. Install the package as the [README](../README.md#quick-start) says, and put
+   **Direct3D 12 first** in *Project Settings ▸ Player ▸ Other Settings ▸ Graphics
+   APIs for Windows*. On Direct3D 11 the CPU draws the pages, which is slow for
+   anything large that moves.
+2. **`StreamingAssets` is the root of the UI.** A page reads files below it and
+   nothing else. One way to lay it out:
+
+   ```
+   Assets/StreamingAssets/
+     UI/hud/index.html, app.js, style.css
+     UI/inventory/index.html, ...
+     UI/img/           pictures that several pages use
+     fonts/            fonts that every page finds by their family name
+   ```
+
+3. On a `Canvas`, make an object with a `RawImage`, an `HtmlView` and a
+   `WebInput`, and set the path of the document on the `HtmlView`, such as
+   `UI/hud/index.html`. The scene needs an `EventSystem`. The inspector of the
+   `HtmlView` warns about what is missing.
+4. Input works with the Input Manager and with the Input System package, whichever
+   the project uses. There is nothing to set up.
+
+### Size and scale
+
+At first one CSS pixel is one pixel of the screen, so a page laid out on a 1080p
+screen is small on a 4K one. Lay the page out for one height and scale it with
+`DevicePixelRatio`:
+
+```csharp
+const float DesignHeight = 1080f;
+view.DevicePixelRatio = Screen.height / DesignHeight * uiScale; // uiScale: the player's setting, 1 by default
+```
+
+The page then sees a height of 1080 CSS pixels at every resolution, and the width
+that the shape of the screen gives. The texture keeps the size of the screen, so
+text stays sharp. Set the ratio again when the resolution changes. In a canvas
+with a `CanvasScaler`, **Scale With Canvas** does the same by following the canvas.
+
+## 3. Build the pages
+
+The engine runs classic scripts: inline `<script>` and `<script src>`. There are
+no ES modules (`type="module"`, `import`), no `fetch` and no network:
+everything a page needs lies under `StreamingAssets`.
+
+### Without a build tool
+
+Plain HTML, CSS and JavaScript work as they are. A library goes in as the build
+made for a `<script>` tag (`.global.js`, `.iife.js` or `.umd.js`); the
+[support matrix](css-support.md#libraries) lists what was tried.
+
+### With Vite
+
+Vite works with a few settings that make one classic script and one style sheet
+for each page. This was tried with Vite 8 and Vue 3.5:
+
+```js
+// build.mjs: builds one page; run it for each page
+import { build } from 'vite'
+import vue from '@vitejs/plugin-vue'
+
+await build({
+  configFile: false,
+  base: './',                    // every URL relative to the page
+  plugins: [vue()],
+  build: {
+    outDir: '../Unity/Assets/StreamingAssets/UI/hud',
+    emptyOutDir: false,          // emptying it would delete the .meta files of Unity
+    modulePreload: false,        // its helper needs ES modules
+    cssCodeSplit: false,         // one style.css
+    assetsInlineLimit: 0,        // no data: URLs, see below
+    sourcemap: 'inline',         // DevTools reads only inline source maps; leave it out of a release
+    rollupOptions: {
+      input: 'src/hud/main.ts',  // the script, not an index.html
+      output: { format: 'iife', entryFileNames: 'app.js', assetFileNames: '[name][extname]' },
+    },
+  },
+})
+```
+
+The input is the script and not an `index.html`, because Vite would put a
+`<script type="module">` into the page. Write the page yourself and keep it in
+`public/`, which Vite copies as it is:
+
+```html
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="app.js"></script>
+</body>
+</html>
+```
+
+What to know about files:
+
+- **In CSS**, `url(./img/frame.png)` works: Vite copies the picture and writes the
+  URL relative to `style.css`.
+- **In templates and scripts**, a picture that Vite imports
+  (`<img src="./img/a.png">`, `import a from './a.png'`) turns into
+  `new URL(..., import.meta.url)`, and the engine has no `URL` yet. Keep such
+  pictures in `public/` and bind the path, which Vite leaves alone:
+  `<img :src="'img/a.png'">`.
+- **`assetsInlineLimit: 0`** keeps small files as files: the engine does not read
+  `data:` URLs yet.
+- **A path from the root**, `/img/a.png`, is not found. Write every path relative
+  to the file that names it.
+
+Vue needs nothing else. Its default compiler settings work: there is no need to
+turn off `hoistStatic`.
+
+**Working in Chrome.** `vite` with its dev server shows the page in Chrome, where
+there is no `Unity` object. Give the page a stand-in there before it starts:
+
+```js
+window.Unity ??= {
+  emit: (name, ...args) => console.log('emit', name, ...args),
+  on() {},
+  off() {},
+  call: async (name, ...args) => console.log('call', name, ...args),
+}
+```
+
+Chrome is a browser and the engine is not. Look a CSS feature up in the
+[support matrix](css-support.md) before you rely on it, and look at the page in the
+game now and then.
+
+## 4. Talk to the game
+
+| Direction | In the page | In C# |
+|---|---|---|
+| the game tells the page | `Unity.on(name, (...args) => ...)` | `view.Send(name, ...args)` |
+| the page tells the game | `Unity.emit(name, ...args)` | `view.On(name, e => ...)` |
+| the page asks, the game answers | `await Unity.call(name, ...args)` | `view.RegisterFunction(name, args => value)`, or `RegisterFunctionAsync` for a `Task` |
+
+Register the handlers once, in `Awake`. A view keeps them when it loads a
+document again.
+
+**Send the state with every load.** A view loads its document again after
+`Reload`, after it was disabled and enabled, and after the graphics device was
+lost, and the new page knows nothing. `JsReady` comes after the scripts of the
+page have run, so its `Unity.on` handlers are there. Keep the state in C# and send
+it from `JsReady`, and again when it changes:
+
+```csharp
+public sealed class HudPresenter : MonoBehaviour
+{
+    [SerializeField] HtmlView view;
+    int health = 100;
+
+    void Awake()
+    {
+        view.JsReady += v => v.Send("health", health);
+        view.On("inventory", _ => OpenInventory());
+        view.RegisterFunction("getAmmo", _ => ammo);
+    }
+
+    public void SetHealth(int value)
+    {
+        health = value;
+        if (view.IsCreated)
+        {
+            view.Send("health", value);
+        }
+    }
+}
+```
+
+`Send` to a view that is not created drops the message, with a warning in the
+Console.
+
+**Send a value once a frame, not once for each change.** Gather what changed and
+send it in `LateUpdate`. A frame delivers up to 1024 messages of a view, and the
+rest in the frames after it.
+
+**Values** travel as JSON:
+
+- From C#: numbers, strings, booleans, enums (as their names), lists,
+  dictionaries, and `[Serializable]` types through `JsonUtility`, which means
+  their fields and not their properties.
+- An array is one argument. Only an `object[]` is the list of arguments itself.
+- Send 64-bit ids as strings: a JavaScript number is exact up to 2⁵³ only.
+- From the page, the rules of `JSON.stringify` apply: `undefined` and functions
+  in an array become `null`, and so do `NaN` and `Infinity`.
+- One message carries up to 4 MB.
+- Read what came with `e.Args.Get<T>(index)`, or walk it as a `WebValue`.
+
+**Errors.** An exception in a C# handler rejects the promise of `Unity.call` in
+the page, with `name`, `message` and `stack`. An error in the page appears in
+the Unity Console with its stack.
+
+## 5. Input
+
+**The player is typing.** While a text field of any page has the caret, the
+game's own keys should do nothing. Ask the package, and nothing in the page needs
+to keep track:
+
+```csharp
+void Update()
+{
+    if (HtmlViewManager.AnyTextInputFocused)
+    {
+        return; // the keys belong to a text field
+    }
+    Move();
+}
+```
+
+**The pointer is over the interface.** The empty parts of a page let the pointer
+through to the world and to uGUI behind the view (**Pass Through Empty Areas** on
+`WebInput`, on by default). `EventSystem.current.IsPointerOverGameObject()` is
+then true only over what the page shows, and `view.IsPointerOverContent` asks a
+single view. The page does not have to send the game where it is solid.
+
+What counts as content is every visible element that is not
+`pointer-events: none`, a transparent one too. `body` and `html` count only
+when they have a background. So a full-screen layer that only holds windows has to
+let the pointer through itself:
+
+```css
+.layer { position: fixed; inset: 0; pointer-events: none; }
+.layer > * { pointer-events: auto; }
+```
+
+**The keyboard** goes to one view at a time: the one clicked last, or the one
+given it with `WebInput.Focus()`. While no view has it, all of them hear the keys,
+so hotkeys of a page work without a click. Tab walks through the buttons and
+fields of the view that has the keyboard.
+
+**Input of your own**, a gamepad or a VR controller, goes in through
+`view.SendInput(...)`, `view.SetFocus(id)`, `RayToView` and `HitToView`.
+
+## 6. Layout
+
+**The root.** Give the page the whole view:
+
+```css
+html, body { margin: 0; height: 100%; overflow: hidden; }
+```
+
+**Centre a dialog with CSS.** It is then in its place in its first frame, with no
+script and no measuring:
+
+```css
+.layer  { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.dialog { pointer-events: auto; }
+```
+
+**When a script has to know a size, use `ResizeObserver`.** Its callbacks run
+after layout and before painting, and what they change is painted in the same
+frame:
+
+```js
+new ResizeObserver(([entry]) => {
+  const tall = entry.borderBoxSize[0].blockSize;
+  dialog.style.top = (innerHeight - tall) / 2 + 'px';
+}).observe(dialog);
+```
+
+Do not poll sizes with `setInterval` or `requestAnimationFrame`. Timers and
+animation frames run at the start of a frame. An element that a script puts into
+the page is laid out and painted at the end of that frame, before any timer can
+measure it, so its first frame shows it where it stood unmeasured. A window drawn
+at the top edge in its first frame and then jumping to the middle is this mistake.
+
+**Reading a size lays the page out**, if something has changed since: `offsetHeight`,
+`getBoundingClientRect()`, `clientWidth` and the rest do it, as in a browser. In a
+loop, read everything first and then write; a read after each write lays the page
+out each time.
+
+**Flexbox works as in a browser.** Two things surprise people who come from
+older layout engines:
+
+- a flex item does not shrink below its content; give it `min-width: 0` or
+  `min-height: 0`, or an `overflow`, to let it;
+- the white space between inline elements is kept, so buttons on separate lines of
+  the HTML stand about 4px apart; use a flex container with `gap`.
+
+**Scrolling.** `overflow: auto` and `scroll` scroll with the wheel, which goes on
+to the box around when one reaches its end. `scrollTop`, `scrollTo` and
+`scrollIntoView` work, and `scroll` is fired. The scrollbar is a plain thumb 4px
+wide and cannot be styled yet: for a scrollbar of your own, set
+`overflow: hidden` and drive `scrollTop` from your own elements.
+
+**What is not there yet**, and what to use instead:
+
+| Missing | Instead |
+|---|---|
+| CSS grid | flexbox with `flex-wrap`, or rows of flex containers |
+| `::before`, `::after` | an element |
+| `@media` | classes that the game or a script sets, and `DevicePixelRatio` for the scale |
+| `calc()` that mixes per cents with lengths, `min()`, `max()`, `clamp()` | flexbox, padding, or `left` and `right` together |
+| `outline` | `box-shadow`, for a focus ring too |
+| several backgrounds on one element | nested elements |
+| `float` | flexbox |
+
+## 7. Pictures, fonts and textures of the game
+
+**Pictures** are PNG, JPEG or WebP, and their paths are relative to the document or
+to the style sheet that names them. There is no SVG and, for now, no `data:` URL.
+A picture that is drawn smaller than it is uses mipmaps, and decoded pictures are
+kept up to 256 MB.
+
+**Fonts.**
+
+- The system fonts of Windows work by their names.
+- `.ttf` and `.otf` files in `StreamingAssets/fonts` are found by their family
+  name, by every page.
+- `@font-face` with a `url()` relative to the style sheet works as well.
+
+Turn web formats such as WOFF2 into `.ttf`.
+
+**Textures of the game**, a minimap, the icon of an item or a portrait, are shown
+with `view.SetTexture("minimap", texture)` and `<img src="unity:minimap">` or
+`url(unity:minimap)`. A RenderTexture stays live. See
+[Textures of the game in a page](../unity/Packages/com.xploit.game_ui/README.md#textures-of-the-game-in-a-page).
+
+## 8. Speed
+
+**A page that does not change costs nothing.** No frame is made for it. A change
+costs what it touches: style, layout and painting only redo what it affects, and
+only the rectangles that look different are drawn again.
+
+**Cheap:**
+
+- `transform` and `opacity` of an element;
+- the width of a bar, the text of a counter;
+- hover moving through a list.
+
+**Expensive** when it runs all the time, though fine for the moment a window opens:
+
+- anything that redraws a large area in every frame: a big panel that slides, a
+  full-screen fade;
+- `filter: blur()` on a large element, and `backdrop-filter`, which redraws the
+  whole element;
+- many small things moving at once all over the screen. Changes that lie far apart
+  are drawn on their own, but past a few dozen of them the redrawn area is as large
+  as one big change.
+
+**Hidden views** should be paused, as in [section 1](#1-plan-the-screens).
+
+**On Direct3D 11** the CPU draws, and a large animation can take longer than a
+whole frame of the game.
+
+**Measure** before you change anything:
+
+- the inspector of the `HtmlView` shows, while the game runs, what the last frame
+  cost in style, layout and recording, and which area it redrew;
+- `view.TryGetFrameStats(...)` gives the same numbers in code;
+- `xgu_cli bench page.html` measures a page without Unity;
+- the Profiler of Chrome DevTools shows what the scripts do.
+
+## 9. Debugging
+
+- **JS Console**, *Window ▸ Xploit ▸ JS Console*, shows the output of each page
+  and runs JavaScript in it.
+- **Chrome DevTools** at `chrome://inspect` give Console, Sources with breakpoints,
+  Profiler and Memory. Build with `sourcemap: 'inline'` to see your own sources.
+- `console.*` and the errors of a page go to the Unity Console, with the name of
+  the view.
+- `xgu_cli serve page.html` runs a page without Unity, for DevTools.
+
+The whole story is in [Debugging a page](devtools.md).
+
+## 10. Shipping
+
+- A Windows x64 player needs nothing more: the pages go along with
+  `StreamingAssets`, and the package adds its shaders and the data file of V8.
+- DevTools open in a player only in a Development Build, and only when asked for
+  (`WebDevTools.Start()`).
+- After you update the package, restart the editor, so that it loads the new
+  native runtime.
+- Unity 6.7 takes the signed package only after *Accept all signed packages* in
+  *Project Settings ▸ Package Manager*.
+
+## 11. Pages made for an older version
+
+Code written against an older version often works round things that are fixed
+since. What to drop:
+
+| What the page or the game does | Not needed since | Instead |
+|---|---|---|
+| keeps the wrappers of every node alive, against a crash after a garbage collection | 0.11.0 | nothing |
+| turns off `hoistStatic` in Vue, or avoids `<template>` and `cloneNode` | 0.11.0 | the default settings of Vue |
+| measures the clickable parts of the page and sends rectangles to C# | 0.11.0 | **Pass Through Empty Areas**, `IsPointerOverGameObject()`, `view.IsPointerOverContent` |
+| tells the game from the page that a text field has the focus | 0.11.0 | `HtmlViewManager.AnyTextInputFocused` |
+| reads the Input System itself and repeats held keys | 0.11.0 | `WebInput`, with key repeat |
+| polls `offsetHeight` or `getBoundingClientRect()` on a timer | 0.15.0 | `ResizeObserver` |

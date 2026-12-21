@@ -130,6 +130,9 @@ A pull request should:
    undocumented deviation is a bug regardless of how reasonable it is.
 4. Update [CHANGELOG.md](unity/Packages/com.xploit.game_ui/CHANGELOG.md) for a
    user-visible change.
+5. Update [docs/guide.md](docs/guide.md) if it changes how a game UI is built:
+   advice that is no longer the best way is replaced, a limitation that is gone
+   leaves the guide, and a workaround it makes unnecessary gets a row in section 11.
 
 Keep a pull request to one concern. A refactor bundled with a fix is two pull
 requests.

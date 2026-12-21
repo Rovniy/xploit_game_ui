@@ -7,6 +7,12 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Added
+
+- A guide, [Building a game UI](https://github.com/Rovniy/xploit_game_ui/blob/main/docs/guide.md):
+  how to divide the screen into views, build the pages with Vite, talk to the game, handle input,
+  lay pages out and keep them fast, and which workarounds of older versions can go.
+
 ## [0.15.0] — 2026-12-21
 
 `ResizeObserver`, timed as in a browser: what a callback changes shows in the same frame.

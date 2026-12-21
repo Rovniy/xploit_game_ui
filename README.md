@@ -9,7 +9,7 @@
 [![Unity](https://img.shields.io/badge/Unity-6000.2%2B-black.svg)](https://unity.com)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%C2%B7%20D3D12-lightgrey.svg)](#requirements)
 
-[What it is](#what-it-is) · [Quick start](#quick-start) · [What works](#what-works) · [What it deliberately does not do](#what-it-deliberately-does-not-do) · [Building](#building-from-source) · [Docs](#documentation)
+[What it is](#what-it-is) · [Quick start](#quick-start) · [Guide](docs/guide.md) · [What works](#what-works) · [What it deliberately does not do](#what-it-deliberately-does-not-do) · [Building](#building-from-source) · [Docs](#documentation)
 
 </div>
 
@@ -128,6 +128,9 @@ rasterising together, the median of 300 frames:
 
 A complete working HUD — page, game scripts, a live minimap and the bridge between
 them — ships as a package sample: *Package Manager → xploit_game_ui → Samples → HUD → Import*.
+
+Then read **[Building a game UI](docs/guide.md)**: how to divide the screen into
+views, build the pages with Vite, talk to the game, handle input, and keep it fast.
 
 ---
 
@@ -249,11 +252,11 @@ $bin = ".\native\out\x64-windows-release\bin"
 ctest --preset x64-windows-release --output-on-failure
 ```
 
-907 native tests, including golden image comparisons. Set `XGU_UPDATE_GOLDEN=1`
+More than 900 native tests, including golden image comparisons. Set `XGU_UPDATE_GOLDEN=1`
 to regenerate the reference images; on a mismatch a test writes
 `<name>.actual.png` and `<name>.diff.png` beside the reference.
 
-The Unity PlayMode suite (119 tests) runs against a real D3D12 device:
+The Unity PlayMode suite runs against a real D3D12 device:
 
 ```powershell
 & "<Unity>\Editor\Unity.exe" -batchmode -force-d3d12 -projectPath .\unity\Sandbox `
@@ -277,6 +280,7 @@ tools/    build.ps1, package.ps1, fetch-unity-headers.ps1
 
 | | |
 |---|---|
+| [Building a game UI](docs/guide.md) | the guide: screens and views, building pages with Vite, the bridge, input, layout, speed, shipping |
 | [HTML / CSS / DOM support matrix](docs/css-support.md) | what works, and every documented deviation from a browser |
 | [Architecture](docs/architecture.md) | layers, the frame pipeline, the replaceable interfaces |
 | [Threading model](docs/threading.md) | which thread does what, and what crosses between them |

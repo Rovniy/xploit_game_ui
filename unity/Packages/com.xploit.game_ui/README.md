@@ -5,7 +5,8 @@ to an ordinary `RawImage`. The engine is our own: lexbor parses the HTML, the CS
 cascade and the Yoga layout are ours, Skia does text and rasterising, and V8 runs
 the scripts. No Gameface, no Ultralight, no embedded browser.
 
-Full documentation: <https://github.com/Rovniy/xploit_game_ui>
+Full documentation: <https://github.com/Rovniy/xploit_game_ui>. Start with the guide,
+[Building a game UI](https://github.com/Rovniy/xploit_game_ui/blob/main/docs/guide.md).
 
 ## Requirements
 
