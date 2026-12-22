@@ -423,6 +423,23 @@ TEST_F(GridTest, GridsNest) {
     EXPECT_EQ(frame("a").height, 70.0f);
 }
 
+TEST_F(GridTest, AGridThatWasOnlyMeasuredPutsItsItemsBack) {
+    // The outer grid tries the inner one at other widths, and in the end gives it the
+    // size it had. Yoga says "nothing new" then, but the items had been tried as well.
+    load("<div id=\"g\"><div><div id=\"inner\"><div id=\"x\"></div><div id=\"y\">eeeee</div></div></div>"
+         "<div>a longer piece of text that has to wrap somewhere in here, one hopes</div></div>",
+         "#g, #inner { display: grid; grid-template-columns: 1fr 50px auto }"
+         "body { font: 12px Consolas } #g > :nth-child(2) { grid-area: 1 / 3 / 3 / 4 }",
+         320.0f, 240.0f);
+    ASSERT_GT(frame("y").height, 0.0f);
+    EXPECT_EQ(frame("x").height, frame("y").height) << "stretched to its row";
+
+    const RefPtr<dom::Element> added = document_->createElement("div");
+    element("g")->insertBefore(*added, element("g")->firstChild());
+    relayout(320.0f, 240.0f);
+    EXPECT_EQ(frame("x").height, frame("y").height);
+}
+
 TEST_F(GridTest, AGridThatScrollsReachesItsLastRow) {
     load("<div id=\"g\"><i></i><i></i><i></i><i></i><i id=\"last\"></i></div>",
          "#g { display: grid; grid-template-rows: repeat(5, 50px); height: 100px; width: 50px; overflow: auto }");

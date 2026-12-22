@@ -139,6 +139,10 @@ public:
         std::optional<float> height;
     };
     GridMeasured& gridMeasured() { return gridMeasured_; }
+    // Set while the items are laid out as somebody measured the grid, and not in the
+    // areas of its last layout.
+    bool gridItemsAreTried() const { return gridItemsAreTried_; }
+    void setGridItemsAreTried(bool tried) { gridItemsAreTried_ = tried; }
 
     // --- invalidation ---------------------------------------------------------
     // What the next layout has to do with this box. A new box needs its style.
@@ -284,6 +288,7 @@ private:
     std::optional<Rect> gridArea_;
     GridItemSizes gridItemSizes_;
     GridMeasured gridMeasured_;
+    bool gridItemsAreTried_ = false;
     std::optional<MixedBasis> mixedBasis_;
     LayoutBox* parent_ = nullptr;
     std::vector<std::unique_ptr<LayoutBox>> children_;

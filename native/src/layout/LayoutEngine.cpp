@@ -1417,8 +1417,8 @@ GridOutput LayoutEngine::runGrid(LayoutBox& box, std::optional<float> width, std
     // What the grid asks about an item, found by laying the item out in its root.
     class Sizer final : public GridItemSizer {
     public:
-        Sizer(LayoutEngine& engine, std::vector<LayoutBox*> items, const ComputedStyle& grid)
-            : engine_(engine), items_(std::move(items)), grid_(grid) {}
+        Sizer(LayoutEngine& engine, std::vector<LayoutBox*> items, LayoutBox& box)
+            : engine_(engine), items_(std::move(items)), box_(box), grid_(*box.style()) {}
 
         float minContentWidth(size_t item) override { return engine_.outerMinWidth(*items_[item]); }
         float maxContentWidth(size_t item) override {
@@ -1431,6 +1431,7 @@ GridOutput LayoutEngine::runGrid(LayoutBox& box, std::optional<float> width, std
                 YGNodeStyleSetWidthAuto(box.layoutRoot());
                 YGNodeStyleSetHeightAuto(box.layoutRoot());
                 YGNodeCalculateLayout(box.layoutRoot(), YGUndefined, YGUndefined, YGDirectionLTR);
+                box_.setGridItemsAreTried(true);
                 known.maxContentWidth = outerWidth(box.yogaNode());
             }
             return *known.maxContentWidth;
@@ -1450,6 +1451,7 @@ GridOutput LayoutEngine::runGrid(LayoutBox& box, std::optional<float> width, std
             YGNodeStyleSetWidth(box.layoutRoot(), width);
             YGNodeStyleSetHeightAuto(box.layoutRoot());
             YGNodeCalculateLayout(box.layoutRoot(), width, YGUndefined, YGDirectionLTR);
+            box_.setGridItemsAreTried(true);
             const float height = outerHeight(box.yogaNode());
             if (known.size() >= 8) {
                 known.erase(known.begin()); // the widths of a resize that is over
@@ -1461,6 +1463,7 @@ GridOutput LayoutEngine::runGrid(LayoutBox& box, std::optional<float> width, std
     private:
         LayoutEngine& engine_;
         std::vector<LayoutBox*> items_;
+        LayoutBox& box_; // of the grid
         const ComputedStyle& grid_;
     };
 
@@ -1477,7 +1480,7 @@ GridOutput LayoutEngine::runGrid(LayoutBox& box, std::optional<float> width, std
         // Text has the style of the grid, whose own grid-area means nothing here.
         input.items.push_back(item->isAnonymous() ? nullptr : item->style()->gridPlacement.get());
     }
-    Sizer sizer(*this, std::move(items), *box.style());
+    Sizer sizer(*this, std::move(items), box);
     return layoutGrid(input, sizer);
 }
 
@@ -1543,7 +1546,8 @@ YGSize LayoutEngine::measureGrid(LayoutBox& box, float width, YGMeasureMode widt
 void LayoutEngine::layoutGridItems(LayoutBox& box) {
     YGNodeRef grid = box.gridNode();
     const std::vector<LayoutBox*> items = gridItemsOf(box);
-    if (!YGNodeGetHasNewLayout(grid) && box.gridLayout() && box.gridLayout()->areas.size() == items.size()) {
+    if (!YGNodeGetHasNewLayout(grid) && !box.gridItemsAreTried() && box.gridLayout() &&
+        box.gridLayout()->areas.size() == items.size()) {
         return; // the items are where the last layout put them
     }
     YGNodeSetHasNewLayout(grid, false);
@@ -1572,6 +1576,7 @@ void LayoutEngine::layoutGridItems(LayoutBox& box) {
         YGNodeCalculateLayout(root, area.width, area.height, YGDirectionLTR);
         item.setGridArea(area);
     }
+    box.setGridItemsAreTried(false);
     box.setGridLayout(std::move(output));
 }
 

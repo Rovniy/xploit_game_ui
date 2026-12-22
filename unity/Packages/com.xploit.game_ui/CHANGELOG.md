@@ -316,6 +316,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - The thumb of a scrollbar under the pointer gets wide when a press that began elsewhere ends over it, and not only with the next move.
 - A `calc()` of a percentage and pixels in a size, as `width: calc(100% - 20px)`, in a box that is as large as its content (a popup, an inline-block) no longer makes that box narrower with every layout.
 - More than three such `calc()` in one another are right in the first frame.
+- The items of a grid inside another grid could lose their stretched size when something was added to the outer grid.
 
 ## [0.17.0] — 2026-12-21
 
