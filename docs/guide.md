@@ -243,7 +243,7 @@ game now and then.
 |---|---|---|
 | the game tells the page | `Unity.on(name, (...args) => ...)` | `view.Send(name, ...args)` |
 | the page tells the game | `Unity.emit(name, ...args)` | `view.On(name, e => ...)` |
-| the page asks, the game answers | `await Unity.call(name, ...args)` | `view.RegisterFunction(name, args => value)`, or `RegisterFunctionAsync` for a `Task` |
+| the page asks, the game answers | `await Unity.call(name, ...args)` | `view.RegisterFunction(name, args => value)`, or `RegisterFunctionAsync` for a handler that returns a `Task` or an `Awaitable` |
 | the game keeps a value the page shows | `Unity.state[key]`, `Unity.watch(key, value => ...)` | `view.SetState(key, value)`, or `HtmlViewManager.SetState` for every view |
 
 Register the handlers once, in `Awake`. A view keeps them when it loads a
@@ -318,6 +318,22 @@ a `storage` event on `window`.
   loses the last second. It is read and written whole, so keep it small.
 - `sessionStorage` is the view's own and lasts until the view is destroyed,
   across its reloads. Nothing of it goes to disk.
+
+**An answer that takes time** comes from `RegisterFunctionAsync`, with any `Task`
+or Unity's `Awaitable`:
+
+```csharp
+view.RegisterFunctionAsync("loadSave", async args =>
+{
+    var save = await File.ReadAllTextAsync(PathOfSlot(args.GetInt(0)));
+    return save.Length;
+});
+```
+
+The promise of the page settles when the handler ends, and is rejected when it
+throws. `RegisterFunction` answers at once, so it cannot take such a handler: it
+logs an error that names `RegisterFunctionAsync`, and the page's promise is
+rejected.
 
 `Send` to a view that is not created drops the message, with a warning in the
 Console. A frame delivers up to 1024 messages of a page to C#, and the rest in

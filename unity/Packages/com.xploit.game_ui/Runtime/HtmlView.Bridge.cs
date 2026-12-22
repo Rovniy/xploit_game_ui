@@ -202,11 +202,19 @@ namespace Xploit.GameUI
         /// Registers a function the page can await through Unity.call(name, ...).
         /// The handler runs on Unity's main thread; whatever it returns becomes
         /// the resolved value, and an exception rejects the page's promise.
+        /// A handler that returns a Task goes to RegisterFunctionAsync.
         /// </summary>
         public void RegisterFunction(string name, Func<WebArguments, object> callback)
         {
             if (string.IsNullOrEmpty(name) || callback == null)
             {
+                return;
+            }
+            // A lambda shows what it returns only when it is called, see DispatchCall.
+            if (IsAwaitable(callback.Method.ReturnType))
+            {
+                Debug.LogError($"[xploit_game_ui] RegisterFunction(\"{name}\"): {DescribeAwaitable(callback.Method.ReturnType)}",
+                    this);
                 return;
             }
             m_asyncFunctions.Remove(name);
@@ -225,6 +233,55 @@ namespace Xploit.GameUI
             }
             m_functions.Remove(name);
             m_asyncFunctions[name] = callback;
+        }
+
+        /// <summary>
+        /// The same for a handler that returns a Task of any type. One that returns
+        /// Unity's Awaitable is taken by <see cref="HtmlViewAwaitableExtensions"/>.
+        /// </summary>
+        public void RegisterFunctionAsync<T>(string name, Func<WebArguments, Task<T>> callback)
+        {
+            if (callback != null)
+            {
+                RegisterFunctionAsync(name, async args => (object)await callback(args));
+            }
+        }
+
+        /// <summary>The same for a handler without a result: the page's promise resolves with null.</summary>
+        public void RegisterFunctionAsync(string name, Func<WebArguments, Task> callback)
+        {
+            if (callback != null)
+            {
+                RegisterFunctionAsync(name, async args =>
+                {
+                    await callback(args);
+                    return (object)null;
+                });
+            }
+        }
+
+        static readonly Dictionary<Type, bool> s_awaitable = new Dictionary<Type, bool>();
+
+        // Task, ValueTask, Unity's Awaitable, and those of libraries: what C# can await.
+        static bool IsAwaitable(Type type)
+        {
+            if (!s_awaitable.TryGetValue(type, out var awaitable))
+            {
+                // By type first: IL2CPP may have stripped a GetAwaiter that nothing calls.
+                var kind = type.IsGenericType ? type.GetGenericTypeDefinition() : type;
+                awaitable = typeof(Task).IsAssignableFrom(type) || kind == typeof(ValueTask) || kind == typeof(ValueTask<>) ||
+                            kind == typeof(Awaitable) || kind == typeof(Awaitable<>) ||
+                            type.GetMethod("GetAwaiter", Type.EmptyTypes) != null;
+                s_awaitable.Add(type, awaitable);
+            }
+            return awaitable;
+        }
+
+        static string DescribeAwaitable(Type type)
+        {
+            var typeName = typeof(Task).IsAssignableFrom(type) ? "Task" : type.Name.Split('`')[0];
+            return $"the handler returns {(typeName[0] == 'A' ? "an" : "a")} {typeName}, which the page cannot wait for. " +
+                   "Register it with RegisterFunctionAsync.";
         }
 
         public void UnregisterFunction(string name)
@@ -301,7 +358,15 @@ namespace Xploit.GameUI
             {
                 try
                 {
-                    Reply(handle, id, functionName, true, sync(args));
+                    var result = sync(args);
+                    if (result != null && IsAwaitable(result.GetType()))
+                    {
+                        var reason = DescribeAwaitable(result.GetType());
+                        Debug.LogError($"[xploit_game_ui] Unity.call(\"{functionName}\"): {reason}", this);
+                        Reject(handle, id, functionName, "TypeError", reason);
+                        return;
+                    }
+                    Reply(handle, id, functionName, true, result);
                 }
                 catch (Exception error)
                 {

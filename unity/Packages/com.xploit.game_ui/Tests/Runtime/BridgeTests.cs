@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -173,6 +174,48 @@ namespace Xploit.GameUI.Tests
         {
             yield return 1;
             throw new InvalidOperationException("the list is gone");
+        }
+
+        // ---- handlers that take their time ---------------------------------
+
+        // Calls each function in turn; "name:value" or "name!error" for each.
+        const string CallPage =
+            "<script>Unity.on('call', async names => { for (const name of names) {" +
+            "  try { Unity.emit('answer', name + ':' + JSON.stringify(await Unity.call(name))); }" +
+            "  catch (e) { Unity.emit('answer', name + '!' + e.name + ' ' + e.message); } } });</script>";
+
+        static async Task<int> LoadTask(WebArguments args)
+        {
+            await Task.Yield();
+            return 5;
+        }
+
+        [UnityTest]
+        public IEnumerator ATaskFromRegisterFunctionIsAnErrorAndNotAnEmptyObject()
+        {
+            var view = CreateView();
+            var answers = new List<string>();
+            view.On("answer", e => answers.Add(e.Args.GetString(0)));
+            // What the compiler lets through, since a Task is an object too.
+            view.RegisterFunction("lambda", args => LoadTask(args));
+            view.LoadHtml(CallPage);
+            yield return Settle();
+            LogAssert.Expect(LogType.Error, new Regex("Unity.call\\(\"lambda\"\\): .* returns a Task, .*RegisterFunctionAsync"));
+            view.Send("call", new List<string> { "lambda" });
+            yield return TestFrames.Until(() => answers.Count == 1);
+
+            Assert.AreEqual(1, answers.Count);
+            StringAssert.StartsWith("lambda!TypeError the handler returns a Task", answers[0]);
+        }
+
+        static Task<object> LoadObject(WebArguments args) => Task.FromResult<object>(7);
+
+        [Test]
+        public void AMethodThatReturnsATaskIsRefusedAtOnce()
+        {
+            var view = CreateView();
+            LogAssert.Expect(LogType.Error, new Regex("RegisterFunction\\(\"method\"\\): .* returns a Task"));
+            view.RegisterFunction("method", LoadObject);
         }
     }
 }

@@ -291,6 +291,10 @@ watchers of the page run once a frame at most, however often the value changes, 
 nor does a list or a dictionary of them that has not changed. A view's own value wins
 over the manager's.
 
+`RegisterFunctionAsync` takes a handler that returns a `Task`, a `Task<T>` or Unity's
+`Awaitable` or `Awaitable<T>`; without a result the page gets `null`. `RegisterFunction`
+refuses one: the Console names the function, and the page's promise is rejected.
+
 A frame delivers up to 1024 messages of a page, and the rest in the next ones. Up to
 10,000 wait in each direction; beyond that the oldest events are dropped, with a
 warning, but never a call or its answer.

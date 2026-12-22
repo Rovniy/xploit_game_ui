@@ -7,6 +7,11 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Added
+
+- `RegisterFunctionAsync` takes handlers that return `Task<T>`, `Task`, `Awaitable<T>` and
+  `Awaitable`, not only `Task<object>`.
+
 ### Changed
 
 - The guide and the README say that a game built with Unity before 6.7 has to install the
@@ -54,6 +59,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - Messages to a page that is busy no longer pile up as tasks beside the 10,000 that are kept.
 - `xgu_cli` draws a page with more than about 500 nested elements, up to the 1024 that the
   engine shows, instead of ending without a message.
+- `RegisterFunction` with a handler that returns a `Task` gave the page a meaningless object.
+  It is an error now that names `RegisterFunctionAsync`, and the page's promise is rejected.
 
 ## [0.17.0] — 2026-12-21
 
