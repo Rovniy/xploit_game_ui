@@ -155,7 +155,7 @@ struct TransformOperation {
 
     bool operator==(const TransformOperation& other) const {
         return kind == other.kind && x == other.x && y == other.y && xPercent == other.xPercent &&
-               yPercent == other.yPercent && matrix == other.matrix;
+               yPercent == other.yPercent && (kind != TransformKind::Matrix || matrix == other.matrix);
     }
 };
 

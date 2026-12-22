@@ -1,5 +1,7 @@
 #include "css/ComputedStyle.h"
 
+#include "css/PropertyTable.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -126,24 +128,7 @@ bool ComputedStyle::hasBorderRadius() const {
 }
 
 void ComputedStyle::inheritFrom(const ComputedStyle& parent) {
-    color = parent.color;
-    fontFamily = parent.fontFamily;
-    fontSize = parent.fontSize;
-    fontWeight = parent.fontWeight;
-    fontStyle = parent.fontStyle;
-    lineHeight = parent.lineHeight;
-    lineHeightFactor = parent.lineHeightFactor;
-    letterSpacing = parent.letterSpacing;
-    textAlign = parent.textAlign;
-    textShadow = parent.textShadow;
-    textTransform = parent.textTransform;
-    whiteSpace = parent.whiteSpace;
-    visibility = parent.visibility;
-    pointerEvents = parent.pointerEvents;
-    cursor = parent.cursor;
-    scrollbarColorAuto = parent.scrollbarColorAuto;
-    scrollbarThumbColor = parent.scrollbarThumbColor;
-    scrollbarTrackColor = parent.scrollbarTrackColor;
+    copyInherited(parent, *this);
     customProperties = parent.customProperties;
 }
 
@@ -157,85 +142,41 @@ const ComputedStyle& ComputedStyle::initial() {
 }
 
 ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const ComputedStyle& after) {
-    Diff result;
+    // What each property says for itself, and then what depends on two of them.
+    unsigned changes = changesBetween(before, after);
+
     const auto outOfFlow = [](const ComputedStyle& style) {
         return style.position == PositionType::Absolute || style.position == PositionType::Fixed;
     };
-
-    result.boxes = before.display != after.display || outOfFlow(before) != outOfFlow(after) ||
-                   (before.position == PositionType::Fixed) != (after.position == PositionType::Fixed);
-
-    const bool boxModelChanged =
-        result.boxes || before.position != after.position || before.inset != after.inset ||
-        before.width != after.width || before.height != after.height || before.minWidth != after.minWidth ||
-        before.minHeight != after.minHeight || before.maxWidth != after.maxWidth ||
-        before.maxHeight != after.maxHeight || before.margin != after.margin || before.padding != after.padding ||
-        before.borderWidth != after.borderWidth || before.boxSizing != after.boxSizing ||
-        before.overflowX != after.overflowX || before.overflowY != after.overflowY ||
-        before.flexDirection != after.flexDirection || before.flexWrap != after.flexWrap ||
-        before.justifyContent != after.justifyContent || before.alignItems != after.alignItems ||
-        before.alignSelf != after.alignSelf || before.alignContent != after.alignContent ||
-        before.flexGrow != after.flexGrow || before.flexShrink != after.flexShrink ||
-        before.flexBasis != after.flexBasis || before.rowGap != after.rowGap ||
-        before.columnGap != after.columnGap || before.aspectRatio != after.aspectRatio ||
-        before.verticalAlign != after.verticalAlign || before.justifyItems != after.justifyItems ||
-        before.justifySelf != after.justifySelf || !sameValue(before.grid, after.grid) ||
-        !sameValue(before.gridPlacement, after.gridPlacement);
-
-    const bool textMetricsChanged =
-        before.fontSize != after.fontSize || before.fontWeight != after.fontWeight ||
-        before.fontStyle != after.fontStyle || before.fontFamily != after.fontFamily ||
-        before.lineHeight != after.lineHeight || before.letterSpacing != after.letterSpacing ||
-        before.textAlign != after.textAlign || before.textTransform != after.textTransform ||
-        before.whiteSpace != after.whiteSpace || before.textOverflow != after.textOverflow;
-
-    result.layout = boxModelChanged || textMetricsChanged;
-
+    if (outOfFlow(before) != outOfFlow(after) ||
+        (before.position == PositionType::Fixed) != (after.position == PositionType::Fixed)) {
+        changes |= kBoxes;
+    }
     // The letters take their colour when they are painted, so another one is no text
     // change. The paragraph does carry the colours of its lines and of its shadows,
     // some of which are that of the text.
-    const bool colorChanged = before.color != after.color;
-    const bool shadowColorChanged =
-        colorChanged && std::any_of(after.textShadow.begin(), after.textShadow.end(),
-                                    [](const TextShadow& shadow) { return shadow.currentColor; });
-    result.text = textMetricsChanged || before.textDecorationLine != after.textDecorationLine ||
-                  (after.textDecorationLine != kDecorationNone &&
-                   before.textDecorationColor != after.textDecorationColor) ||
-                  before.textShadow != after.textShadow || shadowColorChanged;
+    if (after.textDecorationLine != kDecorationNone && before.textDecorationColor != after.textDecorationColor) {
+        changes |= kText;
+    }
+    if (before.color != after.color &&
+        std::any_of(after.textShadow.begin(), after.textShadow.end(),
+                    [](const TextShadow& shadow) { return shadow.currentColor; })) {
+        changes |= kText;
+    }
+    if (after.clipsOverflow() && before.borderRadius != after.borderRadius) {
+        changes |= kPaintSubtree; // the corners clip the content
+    }
+    if (!CustomProperties::equal(before.customProperties.get(), after.customProperties.get())) {
+        changes |= kInherited;
+    }
 
-    result.paint = result.layout || result.text || colorChanged || before.backgroundColor != after.backgroundColor ||
-                   !(before.background == after.background) || before.lowerBackgrounds != after.lowerBackgrounds ||
-                   before.boxShadow != after.boxShadow || before.visibility != after.visibility ||
-                   before.outlineWidth != after.outlineWidth || before.outlineStyle != after.outlineStyle ||
-                   before.outlineColor != after.outlineColor || before.outlineOffset != after.outlineOffset ||
-                   before.scrollbarWidth != after.scrollbarWidth ||
-                   before.scrollbarColorAuto != after.scrollbarColorAuto ||
-                   before.scrollbarThumbColor != after.scrollbarThumbColor ||
-                   before.scrollbarTrackColor != after.scrollbarTrackColor ||
-                   before.borderColor != after.borderColor || before.borderStyle != after.borderStyle ||
-                   before.borderRadius != after.borderRadius || before.objectFit != after.objectFit;
-
-    result.paintSubtree = before.opacity != after.opacity || !(before.transform == after.transform) ||
-                          before.transformOrigin != after.transformOrigin || before.zIndex != after.zIndex ||
-                          before.zIndexAuto != after.zIndexAuto || before.position != after.position ||
-                          before.overflowX != after.overflowX || before.overflowY != after.overflowY ||
-                          before.filter != after.filter || before.backdropFilter != after.backdropFilter ||
-                          !(before.mask == after.mask) || !(before.clipPath == after.clipPath) ||
-                          (after.clipsOverflow() && before.borderRadius != after.borderRadius);
-
-    result.inheritedChanged =
-        before.color != after.color || before.fontFamily != after.fontFamily || before.fontSize != after.fontSize ||
-        before.fontWeight != after.fontWeight || before.fontStyle != after.fontStyle ||
-        before.lineHeight != after.lineHeight || before.lineHeightFactor != after.lineHeightFactor ||
-        before.letterSpacing != after.letterSpacing ||
-        before.textAlign != after.textAlign || before.textTransform != after.textTransform ||
-        before.textShadow != after.textShadow || before.whiteSpace != after.whiteSpace ||
-        before.visibility != after.visibility || before.pointerEvents != after.pointerEvents ||
-        before.cursor != after.cursor || before.scrollbarColorAuto != after.scrollbarColorAuto ||
-        before.scrollbarThumbColor != after.scrollbarThumbColor ||
-        before.scrollbarTrackColor != after.scrollbarTrackColor ||
-        !CustomProperties::equal(before.customProperties.get(), after.customProperties.get());
-
+    Diff result;
+    result.boxes = (changes & kBoxes) != 0;
+    result.layout = (changes & (kBoxes | kLayout)) != 0;
+    result.text = (changes & kText) != 0;
+    result.paint = (changes & (kBoxes | kLayout | kText | kPaint)) != 0;
+    result.paintSubtree = (changes & kPaintSubtree) != 0;
+    result.inheritedChanged = (changes & kInherited) != 0;
     return result;
 }
 

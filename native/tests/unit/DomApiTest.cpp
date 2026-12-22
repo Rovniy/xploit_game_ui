@@ -326,6 +326,12 @@ TEST_F(DomApiTest, ComputedBackgroundsListTheirLayersAndAZeroHasItsUnit) {
         << eval("s.backgroundImage");
 }
 
+// Nothing is drawn either way, but a script reads it.
+TEST_F(DomApiTest, AnInheritedBackgroundKeepsTheColourOfFullTransparency) {
+    load(R"html(<div style="background: rgba(9, 8, 7, 0)"><p id="d" style="background: inherit"></p></div>)html");
+    EXPECT_EQ(eval("getComputedStyle(document.getElementById('d')).backgroundColor"), "rgba(9, 8, 7, 0)");
+}
+
 TEST_F(DomApiTest, NormalAlignmentReadsBackAsNormal) {
     load(R"html(<div id="d" style="align-items: normal; align-content: normal; align-self: auto"></div>
       <script>const s = getComputedStyle(document.getElementById('d'));</script>)html");

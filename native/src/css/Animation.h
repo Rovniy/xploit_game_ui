@@ -10,7 +10,6 @@
 
 namespace xgu::css {
 
-struct StyleValues;
 struct Declaration;
 class MediaQueryList;
 
@@ -101,26 +100,5 @@ struct KeyframesRule {
     std::shared_ptr<const MediaQueryList> media;
     uint32_t layer = UINT32_MAX; // as StyleRule::layer
 };
-
-// --- interpolation -----------------------------------------------------------
-
-// True when the engine can animate this property. Everything else jumps to its
-// new value at the end of the duration instead of sliding.
-bool isAnimatable(PropertyId property);
-
-// Writes `from` blended towards `to` by `t` (0..1) into `out` for one property.
-// Returns false when the property is not animatable, leaving `out` untouched.
-bool blendProperty(PropertyId property, const StyleValues& from, const StyleValues& to, float t, StyleValues& out);
-
-// Copies the value of any property across, animatable or not. This is what
-// `inherit`, `initial` and `unset` are made of.
-void copyProperty(PropertyId property, const StyleValues& from, StyleValues& out);
-
-// True when the two styles hold the same value for this property. Comparing the
-// whole StyleValues would be far too coarse for deciding what to transition.
-bool propertyEquals(PropertyId property, const StyleValues& a, const StyleValues& b);
-
-// Every property the engine can animate, for `transition: all`.
-const std::vector<PropertyId>& animatableProperties();
 
 } // namespace xgu::css

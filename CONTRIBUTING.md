@@ -154,6 +154,37 @@ the trickiest bugs in this engine's history were cases where the *test* was
 wrong and the engine was right; a test that fails for the stated reason is the
 only way to tell those apart.
 
+## Adding a CSS property
+
+A longhand is one row of the table in `native/src/css/PropertyTable.cpp`: its name, where
+the style keeps the value, what a change of it means for the frame, whether it is
+inherited, and the functions that parse, apply, compare, blend and print it. The parser,
+the cascade, transitions, invalidation and `getComputedStyle()` all read it there. Files to
+touch:
+
+1. `css/Properties.h`: the id in `PropertyId`. Longhands are in front of `Custom`.
+2. `css/ComputedStyle.h`: the member of `StyleValues` that holds the value, set to the
+   initial value of the property.
+3. `css/PropertyTable.cpp`: the row, at the same place as the id. Most properties are of a
+   kind that `css/PropertyRows.h` has already:
+
+   ```cpp
+   length<In<&S::rowGap>>(Id::RowGap, "row-gap", kLayout),
+   keywords<In<&S::textAlign>, kTextAligns>(Id::TextAlign, "text-align", kTextLayout).inherits(),
+   ```
+
+   An unusual one starts with `row<Place>(...)` and names functions of its own: `parsedBy`,
+   `appliedBy`, `writtenBy`, and `blendedBy` when it can be animated.
+4. `css/Shorthands.cpp`, if a shorthand sets it, and `js/v8/ComputedStyleText.cpp` for the
+   text of that shorthand.
+5. The layout or the painter, which use the value.
+6. A test, and the row in [docs/css-support.md](docs/css-support.md).
+
+A property without a row does not compile, and neither does a row at the wrong place, or one
+without a name or a function to parse, apply, compare, copy or print the value. `PropertyTableTest` finds a row that writes into the
+member of another property. It takes its values from `kSamples`; add one there when
+none of them is a value of the new property.
+
 ## Style
 
 - **C++20**, built `/W4 /permissive- /utf-8`. A pull request should not add a

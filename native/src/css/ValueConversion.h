@@ -17,22 +17,11 @@ namespace xgu::css {
 // The parser lowercases keywords, so comparing the text is enough.
 inline bool keywordIs(const CssValue& value, std::string_view name) { return value.isKeyword(name); }
 
-Display toDisplay(const CssValue& value);
-PositionType toPosition(const CssValue& value);
-Overflow toOverflow(const CssValue& value);
-BorderStyle toBorderStyle(const CssValue& value);
-FlexDirection toFlexDirection(const CssValue& value);
-Justify toJustify(const CssValue& value);
-Align toAlign(const CssValue& value);
-TextAlign toTextAlign(const CssValue& value);
-WhiteSpace toWhiteSpace(const CssValue& value);
-ObjectFit toObjectFit(const CssValue& value);
-VerticalAlign toVerticalAlign(const CssValue& value);
-
 BackgroundRepeat toBackgroundRepeat(const CssValue& value);
 BackgroundSize toBackgroundSize(const CssValue& value);
 // `style` has the colour that currentcolor is.
 Gradient toGradient(const CssValue& value, const ComputedStyle& style, const LengthContext& context);
+void setImage(ImageLayer& layer, const CssValue& value, const ComputedStyle& style, const LengthContext& context);
 std::vector<TransformOperation> toTransform(const CssValue& value, const LengthContext& context);
 std::vector<BoxShadow> toBoxShadows(const CssValue& value, const LengthContext& context, const Color& currentColor);
 std::vector<TextShadow> toTextShadows(const CssValue& value, const LengthContext& context);

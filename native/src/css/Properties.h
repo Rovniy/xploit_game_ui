@@ -8,7 +8,8 @@
 namespace xgu::css {
 
 // Longhand properties the engine supports. Shorthands are expanded at parse
-// time, so the cascade only ever sees these.
+// time, so the cascade only ever sees these. What there is to know about each is
+// in its row of css/PropertyTable.cpp.
 //
 // Scope note (docs/css-support.md): this is the subset a game UI needs, not all
 // of CSS. Anything outside it is dropped with a warning when EnableDebug is on.
@@ -155,19 +156,9 @@ enum class PropertyId : uint8_t {
 
 constexpr size_t kPropertyCount = static_cast<size_t>(PropertyId::Count);
 
-struct PropertyMeta {
-    std::string_view name;
-    bool inherited = false;
-    // Changing this property needs a new layout pass (otherwise paint suffices).
-    bool affectsLayout = true;
-};
-
-const PropertyMeta& propertyMeta(PropertyId id);
 // Case-insensitive; returns PropertyId::Invalid for unknown names. Knows the
 // -webkit- names of the properties that style sheets still write both ways.
 PropertyId propertyFromName(std::string_view name);
 std::string_view propertyName(PropertyId id);
-bool propertyIsInherited(PropertyId id);
-bool propertyAffectsLayout(PropertyId id);
 
 } // namespace xgu::css

@@ -263,6 +263,8 @@ minor release may contain a breaking change; those are called out explicitly.
   there is no memory for the message about it either.
 - When the font size of `<html>` changes, a `border-radius`, a `box-shadow` or a
   `background-size` in `rem` is redrawn in a box that is neither moved nor resized by it.
+- `getComputedStyle()` gives the colour of a fully transparent background that is inherited,
+  `rgba(9, 8, 7, 0)`, and not `rgba(0, 0, 0, 0)`.
 
 ## [0.17.0] — 2026-12-21
 

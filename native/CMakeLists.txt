@@ -154,6 +154,7 @@ add_library(xgu_dom STATIC
     src/css/Selector.cpp
     src/css/SelectorMatcher.cpp
     src/css/Properties.cpp
+    src/css/PropertyTable.cpp
     src/css/CssValue.cpp
     src/css/Grid.cpp
     src/css/Tokenizer.cpp
@@ -358,6 +359,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/SelectorTest.cpp
         tests/unit/DocumentLoadTest.cpp
         tests/unit/CssParserTest.cpp
+        tests/unit/PropertyTableTest.cpp
         tests/unit/StyleEngineTest.cpp
         tests/unit/StyleInvalidationTest.cpp
         tests/unit/LayoutTest.cpp

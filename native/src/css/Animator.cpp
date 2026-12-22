@@ -1,6 +1,7 @@
 #include "css/Animator.h"
 
 #include "core/Log.h"
+#include "css/PropertyTable.h"
 #include "css/StyleSheet.h"
 
 #include <algorithm>
@@ -31,7 +32,7 @@ void Animator::setKeyframes(std::vector<KeyframesRule> keyframes) {
         entry.steps = std::move(rule.steps);
         for (size_t step = 0; step < entry.steps.size(); ++step) {
             for (const Declaration& declaration : *entry.steps[step].declarations) {
-                if (!isAnimatable(declaration.property)) {
+                if (!propertyRow(declaration.property).blend) {
                     const std::string name(declaration.property == PropertyId::Custom
                                                ? declaration.name.view()
                                                : propertyName(declaration.property));
@@ -83,7 +84,8 @@ void Animator::startTransitions(ElementState& state, const RefPtr<ComputedStyle>
     }
     std::vector<RunningTransition> started;
     const auto start = [&](PropertyId property) {
-        if (!isAnimatable(property) || propertyEquals(property, *state.previousBase, *base)) {
+        const PropertyRow& row = propertyRow(property);
+        if (!row.blend || row.same(*state.previousBase, *base)) {
             return;
         }
         // Replace whatever is running on this property and start from where the
@@ -92,7 +94,7 @@ void Animator::startTransitions(ElementState& state, const RefPtr<ComputedStyle>
         std::erase_if(state.transitions,
                       [property](const RunningTransition& running) { return running.property == property; });
         const TransitionSpec* spec = specFor(specs, property);
-        if (!spec || propertyEquals(property, *shown, *base)) {
+        if (!spec || row.same(*shown, *base)) {
             return;
         }
         RunningTransition running;
@@ -192,7 +194,7 @@ void Animator::applyKeyframes(const Keyframes& keyframes, float offset, ElementS
         // has that, or the element's when it does not say.
         const ComputedStyle& origin = from ? styleOf(*from) : base;
         const TimingFunction& curve = from ? origin.animation.timing : state.animation.timing;
-        blendProperty(track.property, origin, to ? styleOf(*to) : base, curve.evaluate(local), values);
+        propertyRow(track.property).blend(origin, to ? styleOf(*to) : base, curve.evaluate(local), values);
     }
 }
 
@@ -292,11 +294,12 @@ RefPtr<ComputedStyle> Animator::advance(dom::Element& element, ElementState& sta
                                              std::string(propertyName(running.property)), running.durationSeconds});
             return true; // the cascade already has the final value
         }
+        const PropertyRow& row = propertyRow(running.property);
         if (elapsed < 0.0) {
-            copyProperty(running.property, *running.from, values()); // waiting out the delay
+            row.copy(*running.from, values()); // waiting out the delay
         } else {
             const auto linear = static_cast<float>(elapsed / running.durationSeconds);
-            blendProperty(running.property, *running.from, *running.to, running.timing.evaluate(linear), values());
+            row.blend(*running.from, *running.to, running.timing.evaluate(linear), values());
         }
         return false;
     });

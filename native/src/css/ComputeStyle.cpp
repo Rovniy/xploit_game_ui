@@ -3,7 +3,7 @@
 
 #include "css/StyleEngine.h"
 
-#include "css/ValueConversion.h"
+#include "css/PropertyTable.h"
 #include "dom/Element.h"
 
 #include <algorithm>
@@ -19,84 +19,16 @@ enum class GlobalKeyword : uint8_t { None, Inherit, Initial };
 
 // What a global keyword comes down to for this property. `revert` would go back
 // to the user-agent sheet; for a game page `unset` is close enough.
-GlobalKeyword globalKeyword(PropertyId property, const CssValue& value) {
+GlobalKeyword globalKeyword(const PropertyRow& row, const CssValue& value) {
     if (!value.isKeyword()) {
         return GlobalKeyword::None;
     }
     if (keywordIs(value, "inherit")) return GlobalKeyword::Inherit;
     if (keywordIs(value, "initial")) return GlobalKeyword::Initial;
     if (keywordIs(value, "unset") || keywordIs(value, "revert")) {
-        return propertyIsInherited(property) ? GlobalKeyword::Inherit : GlobalKeyword::Initial;
+        return row.inherited ? GlobalKeyword::Inherit : GlobalKeyword::Initial;
     }
     return GlobalKeyword::None;
-}
-
-// Only a calc() can still come out negative here: a plain value was checked when
-// it was parsed, but a calc() has no value before the cascade.
-bool allowsNegative(PropertyId property) {
-    switch (property) {
-    case PropertyId::Width:
-    case PropertyId::Height:
-    case PropertyId::MinWidth:
-    case PropertyId::MinHeight:
-    case PropertyId::MaxWidth:
-    case PropertyId::MaxHeight:
-    case PropertyId::PaddingTop:
-    case PropertyId::PaddingRight:
-    case PropertyId::PaddingBottom:
-    case PropertyId::PaddingLeft:
-    case PropertyId::BorderTopWidth:
-    case PropertyId::BorderRightWidth:
-    case PropertyId::BorderBottomWidth:
-    case PropertyId::BorderLeftWidth:
-    case PropertyId::OutlineWidth:
-    case PropertyId::BorderTopLeftRadius:
-    case PropertyId::BorderTopRightRadius:
-    case PropertyId::BorderBottomRightRadius:
-    case PropertyId::BorderBottomLeftRadius:
-    case PropertyId::FlexBasis:
-    case PropertyId::RowGap:
-    case PropertyId::ColumnGap:
-    case PropertyId::FontSize:
-    case PropertyId::LineHeight:
-        return false;
-    default:
-        return true;
-    }
-}
-
-constexpr float kMediumBorder = 3.0f;
-
-// Initial values that ComputedStyle::initial() cannot hold: `currentcolor` is
-// the element's own, and a `medium` border only counts once it has a style.
-void setDependentInitial(PropertyId property, ComputedStyle& style) {
-    switch (property) {
-    case PropertyId::BorderTopWidth:
-    case PropertyId::BorderRightWidth:
-    case PropertyId::BorderBottomWidth:
-    case PropertyId::BorderLeftWidth:
-        style.borderWidth[static_cast<size_t>(property) - static_cast<size_t>(PropertyId::BorderTopWidth)] =
-            kMediumBorder;
-        break;
-    case PropertyId::BorderTopColor:
-    case PropertyId::BorderRightColor:
-    case PropertyId::BorderBottomColor:
-    case PropertyId::BorderLeftColor:
-        style.borderColor[static_cast<size_t>(property) - static_cast<size_t>(PropertyId::BorderTopColor)] =
-            style.color;
-        break;
-    case PropertyId::TextDecorationColor:
-        style.textDecorationColor = style.color;
-        break;
-    case PropertyId::OutlineWidth:
-        style.outlineWidth = kMediumBorder;
-        break;
-    case PropertyId::OutlineColor:
-        style.outlineColor = style.color;
-        break;
-    default:
-        break;
-    }
 }
 
 // Computes the custom properties one element declares. They may refer to each
@@ -439,469 +371,72 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
         substituteCascade(*style, substituted);
     }
 
-    // 3. font-size and color come first, wherever they stand: every em depends on
-    // the one and every currentcolor on the other.
     LengthContext context = lengthContext_;
     context.fontSize = parentStyle.fontSize;
-    for (const Declaration* declaration : cascade_) {
-        const PropertyId property = declaration->property;
-        if (property != PropertyId::FontSize && property != PropertyId::Color) {
-            continue;
+    StyleBuilder builder{*style, parentStyle, element, context};
+    const auto apply = [&](const Declaration& declaration) {
+        const PropertyRow& row = propertyRow(declaration.property);
+        if (const GlobalKeyword global = globalKeyword(row, declaration.value); global != GlobalKeyword::None) {
+            if (TimingParts::covers(row.id)) {
+                builder.timing.set(row.id, nullptr);
+            }
+            if (BackgroundParts::covers(row.id)) {
+                builder.backgrounds[row.id].reset();
+            }
+            if (global == GlobalKeyword::Inherit) {
+                row.copy(parentStyle, *style);
+                explicitInherit_ = explicitInherit_ || !row.inherited;
+            } else {
+                row.copy(ComputedStyle::initial(), *style);
+                if (row.initial) {
+                    row.initial(*style);
+                }
+            }
+            return;
         }
-        const CssValue& value = declaration->value;
-        if (const GlobalKeyword global = globalKeyword(property, value); global != GlobalKeyword::None) {
-            copyProperty(property, global == GlobalKeyword::Inherit ? parentStyle : ComputedStyle::initial(), *style);
-        } else if (property == PropertyId::Color) {
-            // The only keyword left is currentcolor, which here is the parent's.
-            style->color = value.isColor() ? value.color : parentStyle.color;
-        } else if (containsCalc(value)) {
-            // A percentage in a calc() is one of the parent's font size.
-            const Length length = resolveCalc(value, context).length;
-            style->fontSize = resolveAgainst(length, parentStyle.fontSize, context);
-        } else if (value.isLength()) {
-            style->fontSize = value.length.isPercent() ? parentStyle.fontSize * value.length.value / 100.0f
-                                                       : resolveLength(value.length, context, style->fontSize);
+        builder.declared = &declaration.value;
+        if (!containsCalc(declaration.value)) {
+            row.apply(declaration.value, builder);
+            return;
+        }
+        CssValue resolved = resolveCalc(declaration.value, context);
+        if (row.nonNegative && (declaration.value.isCalc() || isMinMax(declaration.value)) &&
+            !resolved.length.isMixed()) {
+            resolved.length.value = std::max(0.0f, resolved.length.value);
+        }
+        row.apply(resolved, builder);
+    };
+
+    // 3. font-size and color come first, wherever they stand: every em depends on
+    // the one and every currentcolor on the other.
+    const auto comesFirst = [](PropertyId property) {
+        return property == PropertyId::FontSize || property == PropertyId::Color;
+    };
+    for (const Declaration* declaration : cascade_) {
+        if (comesFirst(declaration->property)) {
+            apply(*declaration);
         }
     }
     style->fontSize = std::max(1.0f, style->fontSize);
     context.fontSize = style->fontSize;
-    style->borderWidth.fill(kMediumBorder);
-    style->borderColor.fill(style->color);
-    style->textDecorationColor = style->color;
-    style->outlineWidth = kMediumBorder;
-    style->outlineColor = style->color;
-
-    const auto resolvePx = [&](const Length& length, float fallback = 0.0f) {
-        return resolveLength(length, context, fallback);
-    };
+    setInitials(*style);
 
     // 4. Everything else; later declarations win.
-    TimingParts timing;
-    BackgroundParts backgrounds;
     for (const Declaration* declaration : cascade_) {
-        const PropertyId property = declaration->property;
-        if (property == PropertyId::FontSize || property == PropertyId::Color || property == PropertyId::Custom) {
-            continue;
-        }
-        if (const GlobalKeyword global = globalKeyword(property, declaration->value); global != GlobalKeyword::None) {
-            if (TimingParts::covers(property)) {
-                timing.set(property, nullptr);
-            }
-            if (BackgroundParts::covers(property)) {
-                backgrounds[property].reset();
-            }
-            if (global == GlobalKeyword::Inherit) {
-                copyProperty(property, parentStyle, *style);
-                explicitInherit_ = explicitInherit_ || !propertyIsInherited(property);
-            } else {
-                copyProperty(property, ComputedStyle::initial(), *style);
-                setDependentInitial(property, *style);
-            }
-            continue;
-        }
-        CssValue resolved;
-        if (containsCalc(declaration->value)) {
-            resolved = resolveCalc(declaration->value, context);
-            if ((declaration->value.isCalc() || isMinMax(declaration->value)) && !allowsNegative(property) &&
-                !resolved.length.isMixed()) {
-                resolved.length.value = std::max(0.0f, resolved.length.value);
-            }
-        }
-        const CssValue& value = resolved.valid() ? resolved : declaration->value;
-
-        switch (property) {
-        case PropertyId::Display:
-            style->display = toDisplay(value);
-            break;
-        case PropertyId::Position:
-            style->position = toPosition(value);
-            break;
-        case PropertyId::Top:
-            style->inset[kTop] = value.isKeyword() ? Length::automatic() : value.length;
-            break;
-        case PropertyId::Right:
-            style->inset[kRight] = value.isKeyword() ? Length::automatic() : value.length;
-            break;
-        case PropertyId::Bottom:
-            style->inset[kBottom] = value.isKeyword() ? Length::automatic() : value.length;
-            break;
-        case PropertyId::Left:
-            style->inset[kLeft] = value.isKeyword() ? Length::automatic() : value.length;
-            break;
-        case PropertyId::ZIndex:
-            if (keywordIs(value, "auto")) {
-                style->zIndexAuto = true;
-                style->zIndex = 0;
-            } else {
-                style->zIndexAuto = false;
-                // 2147483647, the z-index of everything that has to be on top, is
-                // rounded up by a float and would come out negative.
-                style->zIndex = static_cast<int>(std::clamp(value.length.value, -2147483648.0f, 2147483520.0f));
-            }
-            break;
-        case PropertyId::Width:
-            style->width = value.isKeyword() ? Length::automatic() : value.length;
-            break;
-        case PropertyId::Height:
-            style->height = value.isKeyword() ? Length::automatic() : value.length;
-            break;
-        case PropertyId::MinWidth:
-            style->minWidth = value.isKeyword() ? Length::automatic() : value.length;
-            break;
-        case PropertyId::MinHeight:
-            style->minHeight = value.isKeyword() ? Length::automatic() : value.length;
-            break;
-        case PropertyId::MaxWidth:
-            style->maxWidth = value.isKeyword() ? Length::none() : value.length;
-            break;
-        case PropertyId::MaxHeight:
-            style->maxHeight = value.isKeyword() ? Length::none() : value.length;
-            break;
-        case PropertyId::MarginTop:
-        case PropertyId::MarginRight:
-        case PropertyId::MarginBottom:
-        case PropertyId::MarginLeft: {
-            const size_t side = static_cast<size_t>(property) - static_cast<size_t>(PropertyId::MarginTop);
-            style->margin[side] = value.isKeyword() ? Length::automatic() : value.length;
-            break;
-        }
-        case PropertyId::PaddingTop:
-        case PropertyId::PaddingRight:
-        case PropertyId::PaddingBottom:
-        case PropertyId::PaddingLeft: {
-            const size_t side = static_cast<size_t>(property) - static_cast<size_t>(PropertyId::PaddingTop);
-            style->padding[side] = value.length;
-            break;
-        }
-        case PropertyId::BorderTopWidth:
-        case PropertyId::BorderRightWidth:
-        case PropertyId::BorderBottomWidth:
-        case PropertyId::BorderLeftWidth: {
-            const size_t side = static_cast<size_t>(property) - static_cast<size_t>(PropertyId::BorderTopWidth);
-            style->borderWidth[side] = std::max(0.0f, resolvePx(value.length));
-            break;
-        }
-        case PropertyId::BorderTopStyle:
-        case PropertyId::BorderRightStyle:
-        case PropertyId::BorderBottomStyle:
-        case PropertyId::BorderLeftStyle: {
-            const size_t side = static_cast<size_t>(property) - static_cast<size_t>(PropertyId::BorderTopStyle);
-            style->borderStyle[side] = toBorderStyle(value);
-            break;
-        }
-        case PropertyId::BorderTopColor:
-        case PropertyId::BorderRightColor:
-        case PropertyId::BorderBottomColor:
-        case PropertyId::BorderLeftColor: {
-            const size_t side = static_cast<size_t>(property) - static_cast<size_t>(PropertyId::BorderTopColor);
-            style->borderColor[side] = value.isColor() ? value.color : style->color;
-            break;
-        }
-        case PropertyId::OutlineWidth:
-            style->outlineWidth = std::max(0.0f, resolvePx(value.length));
-            break;
-        case PropertyId::OutlineStyle:
-            style->outlineStyle = toBorderStyle(value);
-            break;
-        case PropertyId::OutlineColor:
-            style->outlineColor = value.isColor() ? value.color : style->color;
-            break;
-        case PropertyId::OutlineOffset:
-            style->outlineOffset = resolvePx(value.length);
-            break;
-        case PropertyId::BorderTopLeftRadius:
-        case PropertyId::BorderTopRightRadius:
-        case PropertyId::BorderBottomRightRadius:
-        case PropertyId::BorderBottomLeftRadius: {
-            const size_t corner =
-                static_cast<size_t>(property) - static_cast<size_t>(PropertyId::BorderTopLeftRadius);
-            style->borderRadius[corner] = value.length;
-            break;
-        }
-        case PropertyId::BoxSizing:
-            style->boxSizing = keywordIs(value, "border-box") ? BoxSizing::BorderBox : BoxSizing::ContentBox;
-            break;
-        case PropertyId::AspectRatio:
-            style->aspectRatio = value.isLength() ? value.length.value : 0.0f;
-            break;
-        case PropertyId::OverflowX:
-            style->overflowX = toOverflow(value);
-            break;
-        case PropertyId::OverflowY:
-            style->overflowY = toOverflow(value);
-            break;
-        case PropertyId::VerticalAlign:
-            style->verticalAlign = toVerticalAlign(value);
-            break;
-
-        case PropertyId::FlexDirection:
-            style->flexDirection = toFlexDirection(value);
-            break;
-        case PropertyId::FlexWrap:
-            style->flexWrap = keywordIs(value, "wrap")          ? FlexWrap::Wrap
-                              : keywordIs(value, "wrap-reverse") ? FlexWrap::WrapReverse
-                                                                 : FlexWrap::NoWrap;
-            break;
-        case PropertyId::JustifyContent:
-            style->justifyContent = toJustify(value);
-            break;
-        case PropertyId::AlignItems:
-            style->alignItems = toAlign(value);
-            break;
-        case PropertyId::AlignSelf:
-            style->alignSelf = toAlign(value);
-            break;
-        case PropertyId::AlignContent:
-            style->alignContent = toAlign(value);
-            break;
-        case PropertyId::FlexGrow:
-            style->flexGrow = value.length.value;
-            break;
-        case PropertyId::FlexShrink:
-            style->flexShrink = value.length.value;
-            break;
-        case PropertyId::FlexBasis:
-            style->flexBasis = value.isKeyword() ? Length::automatic() : value.length;
-            break;
-        case PropertyId::RowGap:
-            style->rowGap = value.length;
-            break;
-        case PropertyId::ColumnGap:
-            style->columnGap = value.length;
-            break;
-        case PropertyId::JustifyItems:
-            style->justifyItems = toAlign(value);
-            break;
-        case PropertyId::JustifySelf:
-            style->justifySelf = toAlign(value);
-            break;
-        case PropertyId::GridTemplateColumns:
-            parseGridTrackList(value.items, writable(style->grid).columns);
-            break;
-        case PropertyId::GridTemplateRows:
-            parseGridTrackList(value.items, writable(style->grid).rows);
-            break;
-        case PropertyId::GridTemplateAreas:
-            parseGridAreas(value.items, writable(style->grid).areas);
-            break;
-        case PropertyId::GridAutoColumns:
-            parseGridTrackSizes(value.items, writable(style->grid).autoColumns);
-            break;
-        case PropertyId::GridAutoRows:
-            parseGridTrackSizes(value.items, writable(style->grid).autoRows);
-            break;
-        case PropertyId::GridAutoFlow: {
-            GridContainerStyle& grid = writable(style->grid);
-            grid.columnFlow = std::any_of(value.items.begin(), value.items.end(),
-                                          [](const CssValue& item) { return keywordIs(item, "column"); });
-            grid.dense = std::any_of(value.items.begin(), value.items.end(),
-                                     [](const CssValue& item) { return keywordIs(item, "dense"); });
-            break;
-        }
-        case PropertyId::GridColumnStart:
-            parseGridLine(value.items, writable(style->gridPlacement).columnStart);
-            break;
-        case PropertyId::GridColumnEnd:
-            parseGridLine(value.items, writable(style->gridPlacement).columnEnd);
-            break;
-        case PropertyId::GridRowStart:
-            parseGridLine(value.items, writable(style->gridPlacement).rowStart);
-            break;
-        case PropertyId::GridRowEnd:
-            parseGridLine(value.items, writable(style->gridPlacement).rowEnd);
-            break;
-
-        case PropertyId::BackgroundColor:
-            style->backgroundColor = value.isColor() ? value.color : style->color;
-            break;
-        case PropertyId::Transition:
-        case PropertyId::TransitionProperty:
-        case PropertyId::TransitionDuration:
-        case PropertyId::TransitionTimingFunction:
-        case PropertyId::TransitionDelay:
-        case PropertyId::Animation:
-        case PropertyId::AnimationName:
-        case PropertyId::AnimationDuration:
-        case PropertyId::AnimationTimingFunction:
-        case PropertyId::AnimationDelay:
-        case PropertyId::AnimationIterationCount:
-        case PropertyId::AnimationDirection:
-        case PropertyId::AnimationFillMode:
-            timing.set(property, &declaration->value);
-            break;
-        case PropertyId::BackgroundImage:
-        case PropertyId::BackgroundSize:
-        case PropertyId::BackgroundPosition:
-        case PropertyId::BackgroundRepeat:
-            backgrounds[property] = value;
-            break;
-        case PropertyId::MaskImage:
-            style->mask.image = value.type == ValueType::Url ? value.text : std::string();
-            style->mask.gradient = value.type == ValueType::Function ? toGradient(value, *style, context) : Gradient{};
-            break;
-        case PropertyId::MaskRepeat:
-            style->mask.repeat = toBackgroundRepeat(value);
-            break;
-        case PropertyId::ClipPath:
-            style->clipPath = toClipPath(value, context);
-            break;
-        case PropertyId::Filter:
-            style->filter = toFilter(value, context, style->color); // empty for `none`
-            break;
-        case PropertyId::BackdropFilter:
-            style->backdropFilter = toFilter(value, context, style->color);
-            break;
-        case PropertyId::ObjectFit:
-            style->objectFit = toObjectFit(value);
-            break;
-        case PropertyId::MaskSize:
-            style->mask.size = toBackgroundSize(value);
-            break;
-        case PropertyId::MaskPosition:
-            style->mask.position = {value.items[0].length, value.items[1].length};
-            break;
-        case PropertyId::Opacity:
-            style->opacity = std::clamp(value.length.value, 0.0f, 1.0f);
-            break;
-        case PropertyId::BoxShadow:
-            style->boxShadow = toBoxShadows(value, context, style->color); // empty for `none`
-            break;
-        case PropertyId::TextShadow:
-            style->textShadow = keywordIs(value, "none") ? std::vector<TextShadow>() : toTextShadows(value, context);
-            break;
-        case PropertyId::Visibility:
-            style->visibility = keywordIs(value, "hidden")     ? Visibility::Hidden
-                                : keywordIs(value, "collapse") ? Visibility::Collapse
-                                                               : Visibility::Visible;
-            break;
-        case PropertyId::Transform:
-            style->transformOperations = toTransform(value, context); // empty for `none`
-            style->transform = composeTransform(style->transformOperations);
-            break;
-        case PropertyId::TransformOrigin:
-            style->transformOrigin = {value.items[0].length, value.items[1].length};
-            break;
-        case PropertyId::PointerEvents:
-            style->pointerEvents = keywordIs(value, "none") ? PointerEvents::None : PointerEvents::Auto;
-            break;
-        case PropertyId::Cursor:
-            style->cursor = value.keyword;
-            break;
-        case PropertyId::Content:
-            style->contentText.clear();
-            style->contentUsesAttr = false;
-            if (value.type != ValueType::List) {
-                style->content = keywordIs(value, "none") ? ContentKind::None : ContentKind::Normal;
-                break;
-            }
-            style->content = ContentKind::Text;
-            for (const CssValue& item : value.items) {
-                if (item.type == ValueType::String) {
-                    style->contentText += item.text;
-                    continue;
-                }
-                // attr(): computeStyle gets the element of a pseudo-element.
-                style->contentUsesAttr = true;
-                if (const std::string* text = element.getAttribute(item.items.front().keyword)) {
-                    style->contentText += *text;
-                }
-            }
-            break;
-        case PropertyId::ScrollbarWidth:
-            style->scrollbarWidth = keywordIs(value, "none")   ? ScrollbarWidth::None
-                                    : keywordIs(value, "thin") ? ScrollbarWidth::Thin
-                                                               : ScrollbarWidth::Auto;
-            break;
-        case PropertyId::ScrollbarColor:
-            style->scrollbarColorAuto = value.type != ValueType::List || value.items.size() != 2;
-            if (!style->scrollbarColorAuto) {
-                // currentcolor is the element's own, and inherited as that colour.
-                style->scrollbarThumbColor = value.items[0].isColor() ? value.items[0].color : style->color;
-                style->scrollbarTrackColor = value.items[1].isColor() ? value.items[1].color : style->color;
-            }
-            break;
-
-        case PropertyId::FontFamily:
-            style->fontFamily = toFontFamilies(value);
-            break;
-        case PropertyId::FontWeight:
-            style->fontWeight = static_cast<int>(std::clamp(value.length.value, 1.0f, 1000.0f));
-            break;
-        case PropertyId::FontStyle:
-            style->fontStyle = keywordIs(value, "italic")    ? FontStyle::Italic
-                               : keywordIs(value, "oblique") ? FontStyle::Oblique
-                                                             : FontStyle::Normal;
-            break;
-        case PropertyId::LineHeight:
-            style->lineHeightFactor = 0.0f;
-            if (keywordIs(value, "normal")) {
-                style->lineHeight = -1.0f;
-            } else if (value.length.unit == LengthUnit::Number) {
-                style->lineHeightFactor = value.length.value;
-                style->lineHeight = 0.0f; // the factor decides, see below
-            } else if (value.length.isRelative()) {
-                style->lineHeight = resolveAgainst(value.length, style->fontSize, context);
-            } else {
-                style->lineHeight = resolvePx(value.length, style->fontSize * 1.2f);
-            }
-            break;
-        case PropertyId::LetterSpacing:
-            style->letterSpacing = resolvePx(value.length);
-            break;
-        case PropertyId::TextAlign:
-            style->textAlign = toTextAlign(value);
-            break;
-        case PropertyId::TextDecorationLine: {
-            uint8_t lines = kDecorationNone;
-            const auto apply = [&](const CssValue& item) {
-                if (keywordIs(item, "underline")) lines |= kDecorationUnderline;
-                if (keywordIs(item, "overline")) lines |= kDecorationOverline;
-                if (keywordIs(item, "line-through")) lines |= kDecorationLineThrough;
-            };
-            if (value.type == ValueType::List) {
-                for (const CssValue& item : value.items) {
-                    apply(item);
-                }
-            } else {
-                apply(value);
-            }
-            style->textDecorationLine = lines;
-            break;
-        }
-        case PropertyId::TextDecorationColor:
-            style->textDecorationColor = value.isColor() ? value.color : style->color;
-            break;
-        case PropertyId::TextTransform:
-            style->textTransform = keywordIs(value, "uppercase")    ? TextTransform::Uppercase
-                                   : keywordIs(value, "lowercase")  ? TextTransform::Lowercase
-                                   : keywordIs(value, "capitalize") ? TextTransform::Capitalize
-                                                                    : TextTransform::None;
-            break;
-        case PropertyId::WhiteSpace:
-            style->whiteSpace = toWhiteSpace(value);
-            break;
-        case PropertyId::TextOverflow:
-            style->textOverflow = keywordIs(value, "ellipsis") ? TextOverflow::Ellipsis : TextOverflow::Clip;
-            break;
-
-        case PropertyId::FontSize:
-        case PropertyId::Color:
-        case PropertyId::Custom:
-        case PropertyId::Invalid:
-        case PropertyId::Count:
-            break;
+        if (!comesFirst(declaration->property) && declaration->property != PropertyId::Custom) {
+            apply(*declaration);
         }
     }
 
     // 5. Used values that depend on other properties.
-    if (backgrounds.any()) {
-        applyBackgrounds(*style, backgrounds, context);
+    if (builder.backgrounds.any()) {
+        applyBackgrounds(*style, builder.backgrounds, context);
     }
-    if (timing.any(PropertyId::Transition, PropertyId::TransitionDelay)) {
-        style->transitions = toTransitions(timing);
+    if (builder.timing.any(PropertyId::Transition, PropertyId::TransitionDelay)) {
+        style->transitions = toTransitions(builder.timing);
     }
-    if (timing.any(PropertyId::Animation, PropertyId::AnimationFillMode)) {
-        style->animation = toAnimation(timing);
+    if (builder.timing.any(PropertyId::Animation, PropertyId::AnimationFillMode)) {
+        style->animation = toAnimation(builder.timing);
     }
     if (style->lineHeightFactor > 0.0f) {
         style->lineHeight = style->lineHeightFactor * style->fontSize;

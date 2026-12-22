@@ -1,7 +1,6 @@
 #include "css/ValueConversion.h"
 
 #include <algorithm>
-#include <cmath>
 #include <utility>
 
 namespace xgu::css {
@@ -362,95 +361,9 @@ Gradient toGradient(const CssValue& value, const ComputedStyle& style, const Len
     return gradient.valid() ? gradient : Gradient{};
 }
 
-Display toDisplay(const CssValue& value) {
-    if (keywordIs(value, "block")) return Display::Block;
-    if (keywordIs(value, "inline")) return Display::Inline;
-    if (keywordIs(value, "inline-block")) return Display::InlineBlock;
-    if (keywordIs(value, "flex")) return Display::Flex;
-    if (keywordIs(value, "inline-flex")) return Display::InlineFlex;
-    if (keywordIs(value, "grid")) return Display::Grid;
-    if (keywordIs(value, "inline-grid")) return Display::InlineGrid;
-    if (keywordIs(value, "none")) return Display::None;
-    if (keywordIs(value, "contents")) return Display::Contents;
-    return Display::Inline;
-}
-
-PositionType toPosition(const CssValue& value) {
-    if (keywordIs(value, "relative")) return PositionType::Relative;
-    if (keywordIs(value, "absolute")) return PositionType::Absolute;
-    if (keywordIs(value, "fixed")) return PositionType::Fixed;
-    return PositionType::Static;
-}
-
-Overflow toOverflow(const CssValue& value) {
-    if (keywordIs(value, "hidden") || keywordIs(value, "clip")) return Overflow::Hidden;
-    if (keywordIs(value, "scroll")) return Overflow::Scroll;
-    if (keywordIs(value, "auto")) return Overflow::Auto;
-    return Overflow::Visible;
-}
-
-BorderStyle toBorderStyle(const CssValue& value) {
-    if (keywordIs(value, "solid")) return BorderStyle::Solid;
-    if (keywordIs(value, "dashed")) return BorderStyle::Dashed;
-    if (keywordIs(value, "dotted")) return BorderStyle::Dotted;
-    if (keywordIs(value, "double")) return BorderStyle::Double;
-    if (keywordIs(value, "hidden")) return BorderStyle::Hidden;
-    if (keywordIs(value, "auto")) return BorderStyle::Auto;
-    return BorderStyle::None;
-}
-
-FlexDirection toFlexDirection(const CssValue& value) {
-    if (keywordIs(value, "row-reverse")) return FlexDirection::RowReverse;
-    if (keywordIs(value, "column")) return FlexDirection::Column;
-    if (keywordIs(value, "column-reverse")) return FlexDirection::ColumnReverse;
-    return FlexDirection::Row;
-}
-
-Justify toJustify(const CssValue& value) {
-    if (keywordIs(value, "flex-end") || keywordIs(value, "end") || keywordIs(value, "right")) return Justify::FlexEnd;
-    if (keywordIs(value, "center")) return Justify::Center;
-    if (keywordIs(value, "space-between")) return Justify::SpaceBetween;
-    if (keywordIs(value, "space-around")) return Justify::SpaceAround;
-    if (keywordIs(value, "space-evenly")) return Justify::SpaceEvenly;
-    if (keywordIs(value, "normal")) return Justify::Normal;
-    if (keywordIs(value, "stretch")) return Justify::Stretch;
-    return Justify::FlexStart;
-}
-
-// normal and legacy are Auto: what they mean depends on the container.
-Align toAlign(const CssValue& value) {
-    if (keywordIs(value, "flex-start") || keywordIs(value, "start") || keywordIs(value, "self-start") ||
-        keywordIs(value, "left")) {
-        return Align::FlexStart;
-    }
-    if (keywordIs(value, "flex-end") || keywordIs(value, "end") || keywordIs(value, "self-end") ||
-        keywordIs(value, "right")) {
-        return Align::FlexEnd;
-    }
-    if (keywordIs(value, "center")) return Align::Center;
-    if (keywordIs(value, "baseline")) return Align::Baseline;
-    if (keywordIs(value, "stretch")) return Align::Stretch;
-    if (keywordIs(value, "space-between")) return Align::SpaceBetween;
-    if (keywordIs(value, "space-around")) return Align::SpaceAround;
-    if (keywordIs(value, "space-evenly")) return Align::SpaceEvenly;
-    return Align::Auto;
-}
-
-TextAlign toTextAlign(const CssValue& value) {
-    if (keywordIs(value, "left")) return TextAlign::Left;
-    if (keywordIs(value, "right")) return TextAlign::Right;
-    if (keywordIs(value, "center")) return TextAlign::Center;
-    if (keywordIs(value, "justify")) return TextAlign::Justify;
-    if (keywordIs(value, "end")) return TextAlign::Right;
-    return TextAlign::Start;
-}
-
-WhiteSpace toWhiteSpace(const CssValue& value) {
-    if (keywordIs(value, "nowrap")) return WhiteSpace::NoWrap;
-    if (keywordIs(value, "pre")) return WhiteSpace::Pre;
-    if (keywordIs(value, "pre-wrap")) return WhiteSpace::PreWrap;
-    if (keywordIs(value, "pre-line")) return WhiteSpace::PreLine;
-    return WhiteSpace::Normal;
+void setImage(ImageLayer& layer, const CssValue& value, const ComputedStyle& style, const LengthContext& context) {
+    layer.image = value.type == ValueType::Url ? value.text : std::string();
+    layer.gradient = value.type == ValueType::Function ? toGradient(value, style, context) : Gradient{};
 }
 
 BackgroundRepeat toBackgroundRepeat(const CssValue& value) {
@@ -483,10 +396,7 @@ void applyBackgrounds(ComputedStyle& style, const BackgroundParts& parts, const 
         const std::vector<const CssValue*> images = layersOf(*parts.image);
         style.setBackgroundCount(images.size());
         for (size_t i = 0; i < images.size(); ++i) {
-            const CssValue& image = *images[i];
-            ImageLayer& layer = style.backgroundLayer(i);
-            layer.image = image.type == ValueType::Url ? image.text : std::string();
-            layer.gradient = image.type == ValueType::Function ? toGradient(image, style, context) : Gradient{};
+            setImage(style.backgroundLayer(i), *images[i], style, context);
         }
     }
     const auto spread = [&](const std::optional<CssValue>& value, auto apply) {
@@ -503,21 +413,6 @@ void applyBackgrounds(ComputedStyle& style, const BackgroundParts& parts, const 
         layer.position = {value.items[0].length, value.items[1].length};
     });
     spread(parts.repeat, [](ImageLayer& layer, const CssValue& value) { layer.repeat = toBackgroundRepeat(value); });
-}
-
-ObjectFit toObjectFit(const CssValue& value) {
-    if (keywordIs(value, "contain")) return ObjectFit::Contain;
-    if (keywordIs(value, "cover")) return ObjectFit::Cover;
-    if (keywordIs(value, "none")) return ObjectFit::None;
-    if (keywordIs(value, "scale-down")) return ObjectFit::ScaleDown;
-    return ObjectFit::Fill;
-}
-
-VerticalAlign toVerticalAlign(const CssValue& value) {
-    if (keywordIs(value, "top")) return VerticalAlign::Top;
-    if (keywordIs(value, "middle")) return VerticalAlign::Middle;
-    if (keywordIs(value, "bottom")) return VerticalAlign::Bottom;
-    return VerticalAlign::Baseline;
 }
 
 // The parser only lets the functions handled here through.
