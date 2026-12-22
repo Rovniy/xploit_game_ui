@@ -306,6 +306,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - `$_` is the last answer in the JS Console, as in the console of Chrome DevTools.
 - A destroyed `HtmlView` is no longer kept in memory by its lines in
   `HtmlViewManager.RecentLogs`. The lines stay, and their `View` is null.
+- `<input type="hidden">` is not shown. It was an empty text field.
 
 ## [0.17.0] — 2026-12-21
 

@@ -17,6 +17,7 @@ em, i { font-style: italic; }
 small { font-size: 0.8em; }
 a { text-decoration: underline; }
 img, canvas { display: inline-block; }
+input[type="hidden" i] { display: none !important; }
 button {
   display: inline-block; box-sizing: border-box; padding: 2px 8px;
   border: 1px solid #767676; border-radius: 2px; background-color: #efefef;

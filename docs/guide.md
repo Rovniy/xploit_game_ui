@@ -972,6 +972,7 @@ behave differently, is [below it](#what-0180-changed).
 | the rules inside `@supports` and `@layer` count | look at a page with a library that has them: they were always left out before |
 | `top: auto` and the like are `auto` and not `0` | write `top: 0` where the box should stay at the edge |
 | `:disabled` and `:enabled` match form controls only | `[disabled]` for other elements: `div[disabled]` |
+| `<input type="hidden">` is not shown | take the `hidden` attribute beside it away, or leave it |
 | an animation of `0s` runs, and `forwards` keeps its last keyframe | take the animation away where it was not wanted |
 | `z-index: 2.5` is left out | a whole number |
 | `onload` of a picture that a script makes, and the end of `decode()`, come in the frame that has the picture; `decode()` is rejected when `src` has changed since | draw or measure in the handler, not in the next timer |

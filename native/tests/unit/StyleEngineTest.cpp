@@ -236,6 +236,16 @@ TEST_F(StyleEngineTest, AttributeSelectorsAndHiddenAttribute) {
     EXPECT_EQ(styleOf("h")->display, Display::None) << "[hidden] comes from the UA stylesheet";
 }
 
+TEST_F(StyleEngineTest, AHiddenInputIsNotShown) {
+    load("<input id='a' type='hidden' value='1'><input id='b' type='HIDDEN'><input id='c'>", "input { display: block }");
+    EXPECT_EQ(styleOf("a")->display, Display::None);
+    EXPECT_EQ(styleOf("b")->display, Display::None) << "whatever the case, and whatever the page says about inputs";
+    EXPECT_EQ(styleOf("c")->display, Display::Block);
+    element("c")->setAttribute(Atom("type"), "hidden");
+    recalc();
+    EXPECT_EQ(styleOf("c")->display, Display::None);
+}
+
 TEST_F(StyleEngineTest, RecalculationPicksUpClassChanges) {
     load("<div id=\"d\">x</div>", ".on { color: #00ff00 } #d { color: #ff0000 }");
     EXPECT_EQ(styleOf("d")->color, Color::rgba(255, 0, 0));
