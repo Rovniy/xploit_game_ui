@@ -514,9 +514,11 @@ XGU_API int32_t xgu_view_load_status(xgu_view_id view);
    page is then drawn without its scripts. Otherwise 1. */
 XGU_API int32_t xgu_view_js_available(xgu_view_id view);
 
-/* 1 while closed or resized views still hold textures that only a render event
-   can free. XGU_EVT_PAINT does it along the way; a host with no view left to
-   paint issues XGU_EVT_GC until this returns 0. */
+/* 1 while there is GPU memory that only a render event can free: the textures of
+   closed or resized views, and what is kept for the next frame, once there has been
+   none for 2 s (what blurs and layers are drawn into) and for 10 s (the pictures).
+   XGU_EVT_PAINT does it along the way; a host that has nothing to paint issues
+   XGU_EVT_GC whenever this returns 1. */
 XGU_API int32_t xgu_has_pending_garbage(void);
 
 /* The GPU's shader for an effect (a gradient, a blur, a rounded border) is compiled

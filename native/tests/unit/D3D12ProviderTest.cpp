@@ -5,6 +5,7 @@
 #include "core/Runtime.h"
 #include "core/WarmUp.h"
 #include "render/RenderSystem.h"
+#include "render/skia/D3D12GrContext.h"
 
 #include <xploit_game_ui/xgu.h>
 
@@ -470,6 +471,39 @@ TEST_P(D3D12ProviderTest, FiltersMasksAndBackdrops) {
         worst = std::max(worst, std::abs(int{part[i]} - int{whole[i]}));
     }
     EXPECT_LE(worst, 3);
+}
+
+TEST_P(D3D12ProviderTest, AnIdleHostIsAskedToFreeWhatSkiaKeeps) {
+    using namespace std::chrono_literals;
+    const auto cached = [] {
+        size_t bytes = 0;
+        render().grContext()->context()->getResourceCacheUsage(nullptr, &bytes);
+        return bytes;
+    };
+    render().setKeepFor({200ms, 1200ms});
+    ASSERT_EQ(xgu_view_load_html(view_,
+                                 "<style>html,body{margin:0} div{width:60px;height:40px;filter:blur(6px);"
+                                 "background:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAA"
+                                 "EUlEQVR42mNwaDiAFTEMLQkAYvNgAQlPC90AAAAASUVORK5CYII=)}</style><div></div>",
+                                 nullptr),
+              XGU_OK);
+    frame();
+    signalAndWait();
+    EXPECT_EQ(xgu_has_pending_garbage(), 0) << "the next frame may need all of it";
+    const size_t all = cached();
+
+    std::this_thread::sleep_for(250ms);
+    EXPECT_EQ(xgu_has_pending_garbage(), 1);
+    event(XGU_EVT_GC, XGU_INVALID_VIEW);
+    const size_t withoutTargets = cached();
+    EXPECT_LT(withoutTargets, all);
+    EXPECT_EQ(xgu_has_pending_garbage(), 0) << "the pictures have time";
+
+    std::this_thread::sleep_for(1s);
+    EXPECT_EQ(xgu_has_pending_garbage(), 1);
+    event(XGU_EVT_GC, XGU_INVALID_VIEW);
+    EXPECT_LT(cached(), withoutTargets);
+    EXPECT_EQ(xgu_has_pending_garbage(), 0) << "there is nothing left to ask for";
 }
 
 TEST_P(D3D12ProviderTest, WarmingUpTakesOneStepForEveryEvent) {

@@ -82,6 +82,11 @@ minor release may contain a breaking change; those are called out explicitly.
 - A shadow on a `<canvas>` costs as much as its shape and blur are large, not as the whole
   bitmap: ten small shadows on 1024 by 1024 pixels took 2 s and take 13 ms on top of the clear.
 - A frame redraws only the part of a `<canvas>` that a script drew on.
+- The video memory of a UI that stands still is freed: what blurs and layers were drawn into 2 s
+  after the last frame, the pictures after 10 s. `xgu_has_pending_garbage()` returns 1 then, and
+  `HtmlViewManager` sends the event for it as before.
+- A page with many large pictures on the screen no longer uploads them for every frame: Skia may
+  keep up to 512 MB of them on the GPU, where the adapter has the memory, instead of 256 MB.
 
 ### Fixed
 

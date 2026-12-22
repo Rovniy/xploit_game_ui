@@ -40,6 +40,10 @@ Each view has a clock of its own that moves by the time between two ticks. Timer
 
 The locks are taken in one order: the render mutex, then the view registry's. Painting holds only the first, so the host's other calls do not wait for a frame. The CPU provider's pixel buffers have a lock of their own per view, held just long enough to swap them. The last reference to a host texture may go on any thread, with any lock held; its GPU objects wait in a list under the innermost lock until the next plugin event.
 
+## GPU memory between frames
+
+Skia keeps the textures it drew into for a blur or a layer, and the pictures it uploaded, for the next frame. A paint event frees the first after 2 s without use and the pictures after 10 s. When there are no more frames there are no paint events either, so `xgu_has_pending_garbage` returns 1 again 2 s and 10 s after the last frame, and the host answers with `XGU_EVT_GC`. Skia holds 256 MB at most, and up to 512 MB on an adapter with the room for it, an eighth of what Windows lets the process use.
+
 ## Shader warm-up
 
 Skia compiles the shaders of an effect when something is first drawn with it, on the submission thread, which takes 10 to 60 ms for one effect on a fast machine. `xgu_warm_up_remaining` and `XGU_EVT_WARM_UP` move that to a moment the host chooses. The first call has the runtime thread record some 80 small frames (`core/WarmUp.cpp`), which takes it about 17 ms; they go through the style engine, layout and the painter like any page, because a shader depends on how something is drawn. Every event then draws one of them into a texture that nobody is shown, on the same Skia context as the views. The frames are for `XGU_FORMAT_BGRA8`: a view in another format compiles its own.

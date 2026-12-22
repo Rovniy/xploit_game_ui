@@ -8,7 +8,9 @@
 #include <d3d12.h>
 
 #include <atomic>
+#include <chrono>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -92,11 +94,28 @@ public:
 
     D3D12GrContext* grContext() const { return context_.get(); }
 
-    // Any thread: surfaces of closed or resized views wait for a render event.
-    bool hasGarbage() const { return hasGarbage_.load(std::memory_order_acquire); }
+    // Any thread: XGU_EVT_GC has something to free. That is a surface of a closed or
+    // resized view, or what Skia keeps for a next frame that does not come.
+    bool hasGarbage() const {
+        return hasGarbage_.load(std::memory_order_acquire) ||
+               Clock::now().time_since_epoch().count() >= cleanUpAt_.load(std::memory_order_relaxed);
+    }
+
+    // How long the GPU memory of Skia is kept without being used: the textures that
+    // blurs and layers are drawn into, which are large and cost nothing to make, and
+    // everything else, above all the pictures, which would have to be uploaded again.
+    struct KeepFor {
+        std::chrono::milliseconds targets{2000};
+        std::chrono::milliseconds pictures{10000};
+    };
+    void setKeepFor(KeepFor keepFor); // for the tests, which cannot wait that long
 
 private:
+    using Clock = std::chrono::steady_clock;
+    static constexpr Clock::rep kNever = std::numeric_limits<Clock::rep>::max();
+
     void warmUpNext();
+    void drewWithSkia(); // mutex_ held by the caller
     void flushPendingRetires();
     void updateGarbageFlag(); // mutex_ held by the caller
     // Any thread, whatever locks it holds: see HostTexture::Retire.
@@ -113,6 +132,9 @@ private:
     std::mutex retireMutex_; // the innermost lock; guards the two below
     std::vector<std::unique_ptr<ViewSurface>> pendingRetire_;
     std::atomic<bool> hasGarbage_{false};
+    KeepFor keepFor_;                          // guarded by mutex_
+    Clock::time_point lastDrawn_;              // guarded by mutex_
+    std::atomic<Clock::rep> cleanUpAt_{kNever}; // when an idle host has to send a GC event
     std::atomic<ProviderKind> active_{ProviderKind::None};
     int eventBase_ = 0;
     std::atomic<bool> deviceLost_{false};

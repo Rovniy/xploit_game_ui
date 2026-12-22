@@ -10,6 +10,8 @@
 
 #include <dxgi1_4.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <utility>
 
 // The allocator that Skia makes for itself. It is not in the public headers, so this
@@ -63,6 +65,20 @@ private:
     sk_sp<GrD3DMemoryAllocator> base_;
     Microsoft::WRL::ComPtr<ID3D12Device> device_;
 };
+
+// A page whose pictures do not fit uploads all of them again for every frame, and the
+// copies that the GPU is not done with yet take more memory than the limit saves. So
+// an adapter that has the room gives more than Skia's 256 MB.
+size_t resourceCacheLimit(IDXGIAdapter1* adapter, size_t least) {
+    constexpr uint64_t kMost = 512ull * 1024 * 1024;
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter3;
+    DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
+    if (FAILED(adapter->QueryInterface(IID_PPV_ARGS(&adapter3))) ||
+        FAILED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory))) {
+        return least;
+    }
+    return std::max(least, static_cast<size_t>(std::min(memory.Budget / 8, kMost)));
+}
 
 } // namespace
 
@@ -122,6 +138,7 @@ bool D3D12GrContext::ensureContext() {
         XGU_LOG_ERROR("D3D12GrContext: GrDirectContexts::MakeD3D failed");
         return false;
     }
+    context_->setResourceCacheLimit(resourceCacheLimit(adapter.Get(), context_->getResourceCacheLimit()));
 
     DXGI_ADAPTER_DESC1 desc{};
     adapter->GetDesc1(&desc);

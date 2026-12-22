@@ -39,6 +39,7 @@ void RenderSystem::onDeviceLost() {
     std::lock_guard lock(mutex_);
     deviceLost_ = true;
     context_->abandonContext();
+    cleanUpAt_ = kNever;
     d3d12_->releaseAll(false);
     dropTextures();
     updateGarbageFlag();
@@ -63,6 +64,7 @@ void RenderSystem::shutdownDevice(bool waitIdle) {
     dropTextures();
     updateGarbageFlag();
     context_->reset();
+    cleanUpAt_ = kNever;
     if (active_ == ProviderKind::D3D12External || active_ == ProviderKind::D3D12Copy) {
         active_ = ProviderKind::None;
     }
@@ -237,6 +239,7 @@ void RenderSystem::warmUpNext() {
         return; // not recorded yet
     } else {
         d3d12_->paintUnseen(warmUpFrames_[frame - 1]);
+        drewWithSkia();
     }
     if (++warmUpDone_ == warmUpSteps_) {
         d3d12_->dropUnseen();
@@ -297,6 +300,9 @@ bool RenderSystem::paintView(View& view) {
         return true;
     }
     const bool ok = provider->paint(view, *frame);
+    if (provider == d3d12_.get()) {
+        drewWithSkia();
+    }
     if (ok) {
         view.setStatus(kStatusTextureReady);
     } else if (ViewSurface* surface = view.surface()) {
@@ -322,12 +328,38 @@ void RenderSystem::flushPendingRetires() {
     }
 }
 
+void RenderSystem::setKeepFor(KeepFor keepFor) {
+    std::lock_guard lock(mutex_);
+    keepFor_ = keepFor;
+}
+
+void RenderSystem::drewWithSkia() {
+    lastDrawn_ = Clock::now();
+    cleanUpAt_ = (lastDrawn_ + keepFor_.targets).time_since_epoch().count();
+}
+
 void RenderSystem::collectGarbage() {
     std::lock_guard lock(mutex_);
     d3d12_->collectGarbage();
-    if (GrDirectContext* ctx = context_->context()) {
-        ctx->checkAsyncWorkCompletion();
-        ctx->performDeferredCleanup(std::chrono::seconds(2));
+    GrDirectContext* ctx = context_->context();
+    if (!ctx) {
+        cleanUpAt_ = kNever;
+        updateGarbageFlag();
+        return;
+    }
+    ctx->checkAsyncWorkCompletion();
+    // Not by the age of each resource once nothing is drawn: Skia counts from when it
+    // hears that the GPU is done with one, and after the last frame that is only now.
+    const Clock::duration idle = Clock::now() - lastDrawn_;
+    if (idle >= keepFor_.pictures) {
+        ctx->purgeUnlockedResources(GrPurgeResourceOptions::kAllResources);
+        cleanUpAt_ = kNever;
+    } else if (idle >= keepFor_.targets) {
+        ctx->purgeUnlockedResources(GrPurgeResourceOptions::kScratchResourcesOnly);
+        cleanUpAt_ = (lastDrawn_ + keepFor_.pictures).time_since_epoch().count();
+    } else {
+        ctx->performDeferredCleanup(keepFor_.targets, GrPurgeResourceOptions::kScratchResourcesOnly);
+        ctx->performDeferredCleanup(keepFor_.pictures);
     }
     updateGarbageFlag();
 }
