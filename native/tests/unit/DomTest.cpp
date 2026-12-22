@@ -9,7 +9,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+#include <random>
 #include <string>
+#include <vector>
 
 using namespace xgu;
 using namespace xgu::dom;
@@ -307,4 +311,49 @@ TEST(Dom, ALabelKnowsItsControl) {
     EXPECT_EQ(labelledControl(*label), named.get());
     label->setAttribute(Atom("for"), "missing");
     EXPECT_EQ(labelledControl(*label), nullptr);
+}
+
+TEST(Dom, ChildrenKeepTheirOrderWhereverTheyComeAndGo) {
+    const RefPtr<Document> document = makeDocument();
+    const std::array<RefPtr<Element>, 2> parents = {document->createElement("div"), document->createElement("div")};
+    std::array<std::vector<Node*>, 2> expected;
+    std::vector<RefPtr<Element>> nodes;
+    for (int i = 0; i < 40; ++i) {
+        nodes.push_back(document->createElement("p"));
+    }
+    std::minstd_rand random(7);
+    const auto below = [&random](size_t count) { return static_cast<size_t>(random()) % count; };
+    for (int step = 0; step < 20000; ++step) {
+        Node& node = *nodes[below(nodes.size())];
+        const size_t to = below(2);
+        // Mostly at the ends, where a list has its free room.
+        const size_t place = std::array<size_t, 3>{0, expected[to].size(), below(expected[to].size() + 1)}[below(3)];
+        Node* reference = place < expected[to].size() ? expected[to][place] : nullptr;
+        const bool insert = below(5) < 3;
+        if (insert && reference == &node) {
+            continue;
+        }
+        for (std::vector<Node*>& list : expected) {
+            std::erase(list, &node);
+        }
+        if (insert) {
+            ASSERT_TRUE(parents[to]->insertBefore(node, reference));
+            expected[to].insert(std::find(expected[to].begin(), expected[to].end(), reference), &node);
+        } else {
+            node.remove();
+        }
+        for (size_t i = 0; i < 2; ++i) {
+            const std::vector<Node*>& list = expected[i];
+            ASSERT_EQ(parents[i]->childCount(), list.size());
+            ASSERT_EQ(parents[i]->firstChild(), list.empty() ? nullptr : list.front());
+            ASSERT_EQ(parents[i]->lastChild(), list.empty() ? nullptr : list.back());
+            ASSERT_EQ(parents[i]->childAt(list.size()), nullptr);
+            for (size_t j = 0; j < list.size(); ++j) {
+                ASSERT_EQ(parents[i]->childAt(j), list[j]) << "step " << step;
+                ASSERT_EQ(list[j]->indexInParent(), j);
+                ASSERT_EQ(list[j]->previousSibling(), j == 0 ? nullptr : list[j - 1]);
+                ASSERT_EQ(list[j]->nextSibling(), j + 1 == list.size() ? nullptr : list[j + 1]);
+            }
+        }
+    }
 }

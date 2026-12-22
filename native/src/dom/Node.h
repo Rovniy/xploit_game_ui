@@ -63,6 +63,37 @@ enum DirtyBits : uint16_t {
 constexpr uint16_t kDirtyStyleMask = kDirtyStyleSelf | kDirtyStyleChildren | kDirtyStyleSubtree | kDirtyStyleClock;
 constexpr uint16_t kDirtyLayoutMask = kDirtyLayoutTree | kDirtyLayout | kDirtyText | kDirtyLayoutChildren;
 
+// The children of a node: an array with free room at either end, so that a child
+// comes and goes at the front as cheaply as at the back. A script that empties a list
+// from the front, and the move of a fragment, do that once for every child.
+class ChildList {
+public:
+    ChildList() = default;
+    ChildList(const ChildList&) = delete;
+    ChildList& operator=(const ChildList&) = delete;
+    ~ChildList();
+
+    size_t size() const { return size_; }
+    bool empty() const { return size_ == 0; }
+    Node* operator[](size_t index) const { return slots_[first_ + index].get(); }
+    const RefPtr<Node>* begin() const { return slots_.get() + first_; }
+    const RefPtr<Node>* end() const { return begin() + size_; }
+
+    // The place of a node, or size() when it is not one of these.
+    size_t indexOf(const Node& node) const;
+    void insert(size_t index, RefPtr<Node> node);
+    void erase(size_t index);
+
+private:
+    void move(uint32_t from, uint32_t to);
+    void relocate(uint32_t capacity, uint32_t first);
+
+    std::unique_ptr<RefPtr<Node>[]> slots_; // null outside of [first_, first_ + size_)
+    uint32_t first_ = 0;
+    uint32_t size_ = 0;
+    uint32_t capacity_ = 0;
+};
+
 // Base class of every node. Children are owned by their parent (strong), the
 // parent pointer is raw. Single-threaded: runtime thread only.
 class Node : public RefCounted {
@@ -83,16 +114,17 @@ public:
     bool isConnected() const { return connected_; }
 
     size_t childCount() const { return children_.size(); }
-    Node* childAt(size_t index) const { return index < children_.size() ? children_[index].get() : nullptr; }
-    Node* firstChild() const { return children_.empty() ? nullptr : children_.front().get(); }
-    Node* lastChild() const { return children_.empty() ? nullptr : children_.back().get(); }
+    Node* childAt(size_t index) const { return index < children_.size() ? children_[index] : nullptr; }
+    Node* firstChild() const { return childAt(0); }
+    Node* lastChild() const { return children_.empty() ? nullptr : children_[children_.size() - 1]; }
     Node* nextSibling() const;
     Node* previousSibling() const;
     Element* firstElementChild() const;
     Element* lastElementChild() const;
     Element* nextElementSibling() const;
     Element* previousElementSibling() const;
-    size_t indexInParent() const { return indexInParent_; }
+    // 0 for one without a parent, and for a ::before or ::after.
+    size_t indexInParent() const;
 
     // Mutation. `child` may come from another parent; it is moved.
     // Returns false when the operation is invalid (cycle, wrong document, ...).
@@ -139,16 +171,17 @@ protected:
     void setPseudoParent(Node* element) { parent_ = element; }
 
 private:
+    friend class ChildList;
+
     void setConnectedRecursive(bool connected);
-    void reindexFrom(size_t index);
 
     NodeType type_;
     Document* document_ = nullptr;
     Node* parent_ = nullptr;
-    size_t indexInParent_ = 0;
+    uint32_t slot_ = 0; // in the ChildList of the parent
     bool connected_ = false;
     uint16_t dirty_ = kDirtyNone;
-    std::vector<RefPtr<Node>> children_;
+    ChildList children_;
     WrapperSlot wrapper_;
     // Allocated on the first addEventListener: most nodes never have one.
     std::unique_ptr<EventTargetData> events_;

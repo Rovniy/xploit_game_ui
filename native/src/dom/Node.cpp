@@ -8,8 +8,79 @@
 
 namespace xgu::dom {
 
+// --- ChildList -----------------------------------------------------------------------
+
+ChildList::~ChildList() = default;
+
+size_t ChildList::indexOf(const Node& node) const {
+    const bool here = node.slot_ >= first_ && node.slot_ < first_ + size_ && slots_[node.slot_].get() == &node;
+    return here ? node.slot_ - first_ : size_;
+}
+
+void ChildList::move(uint32_t from, uint32_t to) {
+    slots_[to] = std::move(slots_[from]);
+    slots_[to]->slot_ = to;
+}
+
+void ChildList::relocate(uint32_t capacity, uint32_t first) {
+    auto slots = std::make_unique<RefPtr<Node>[]>(capacity);
+    for (uint32_t i = 0; i < size_; ++i) {
+        slots[first + i] = std::move(slots_[first_ + i]);
+        slots[first + i]->slot_ = first + i;
+    }
+    slots_ = std::move(slots);
+    first_ = first;
+    capacity_ = capacity;
+}
+
+void ChildList::insert(size_t index, RefPtr<Node> node) {
+    const auto place = static_cast<uint32_t>(index);
+    const bool nearFront = place < size_ - place;
+    if (nearFront ? first_ == 0 : first_ + size_ == capacity_) {
+        const uint32_t free = capacity_ - size_;
+        if (free > size_ / 2) {
+            // Half of it for each end, for a list that grows at both in turn.
+            relocate(capacity_, nearFront ? (free + 1) / 2 : free / 2);
+        } else {
+            const uint32_t capacity = size_ + size_ / 2 + 1;
+            relocate(capacity, nearFront ? capacity - size_ : 0);
+        }
+    }
+    if (nearFront) {
+        for (uint32_t i = 0; i < place; ++i) {
+            move(first_ + i, first_ + i - 1);
+        }
+        --first_;
+    } else {
+        for (uint32_t i = size_; i > place; --i) {
+            move(first_ + i - 1, first_ + i);
+        }
+    }
+    ++size_;
+    node->slot_ = first_ + place;
+    slots_[first_ + place] = std::move(node);
+}
+
+void ChildList::erase(size_t index) {
+    const auto place = static_cast<uint32_t>(index);
+    slots_[first_ + place] = nullptr;
+    if (place < size_ - 1 - place) {
+        for (uint32_t i = place; i > 0; --i) {
+            move(first_ + i - 1, first_ + i);
+        }
+        ++first_;
+    } else {
+        for (uint32_t i = place + 1; i < size_; ++i) {
+            move(first_ + i, first_ + i - 1);
+        }
+    }
+    --size_;
+}
+
+// --- Node ----------------------------------------------------------------------------
+
 Node::~Node() {
-    for (RefPtr<Node>& child : children_) {
+    for (const RefPtr<Node>& child : children_) {
         child->parent_ = nullptr;
         child->connected_ = false;
     }
@@ -35,19 +106,19 @@ Element* Node::parentElement() const {
     return parent_ && parent_->isElement() ? static_cast<Element*>(parent_) : nullptr;
 }
 
+size_t Node::indexInParent() const {
+    const size_t index = parent_ ? parent_->children_.indexOf(*this) : 0;
+    return parent_ && index < parent_->children_.size() ? index : 0;
+}
+
 Node* Node::nextSibling() const {
-    if (!parent_ || parent_->childAt(indexInParent_) != this) {
-        return nullptr; // also a ::before or ::after, which has no siblings
-    }
-    const size_t next = indexInParent_ + 1;
-    return next < parent_->children_.size() ? parent_->children_[next].get() : nullptr;
+    // A ::before or ::after is not in the list, and has no siblings.
+    return parent_ ? parent_->childAt(parent_->children_.indexOf(*this) + 1) : nullptr;
 }
 
 Node* Node::previousSibling() const {
-    if (!parent_ || indexInParent_ == 0 || parent_->childAt(indexInParent_) != this) {
-        return nullptr;
-    }
-    return parent_->children_[indexInParent_ - 1].get();
+    const size_t index = indexInParent();
+    return index != 0 ? parent_->children_[index - 1] : nullptr;
 }
 
 Element* Node::firstElementChild() const {
@@ -60,9 +131,9 @@ Element* Node::firstElementChild() const {
 }
 
 Element* Node::lastElementChild() const {
-    for (auto it = children_.rbegin(); it != children_.rend(); ++it) {
-        if ((*it)->isElement()) {
-            return static_cast<Element*>(it->get());
+    for (size_t i = children_.size(); i > 0; --i) {
+        if (children_[i - 1]->isElement()) {
+            return static_cast<Element*>(children_[i - 1]);
         }
     }
     return nullptr;
@@ -95,12 +166,6 @@ bool Node::contains(const Node& other) const {
     return false;
 }
 
-void Node::reindexFrom(size_t index) {
-    for (size_t i = index; i < children_.size(); ++i) {
-        children_[i]->indexInParent_ = i;
-    }
-}
-
 void Node::setConnectedRecursive(bool connected) {
     if (connected_ == connected) {
         return;
@@ -111,7 +176,7 @@ void Node::setConnectedRecursive(bool connected) {
     } else {
         didDisconnect();
     }
-    for (RefPtr<Node>& child : children_) {
+    for (const RefPtr<Node>& child : children_) {
         child->setConnectedRecursive(connected);
     }
 }
@@ -136,11 +201,9 @@ bool Node::insertBefore(Node& child, Node* referenceChild) {
         child.parent_->removeChild(child);
     }
 
-    const size_t index = referenceChild ? referenceChild->indexInParent_ : children_.size();
-    children_.insert(children_.begin() + static_cast<ptrdiff_t>(index), protector);
+    children_.insert(referenceChild ? children_.indexOf(*referenceChild) : children_.size(), protector);
     child.parent_ = this;
     child.document_ = document_ ? document_ : (isDocument() ? static_cast<Document*>(this) : nullptr);
-    reindexFrom(index);
 
     const bool nowConnected = isDocument() || connected_;
     if (nowConnected) {
@@ -165,12 +228,9 @@ bool Node::removeChild(Node& child) {
         doc->focusController()->subtreeWillDetach(child);
     }
     Node* next = child.nextSibling();
-    const size_t index = child.indexInParent_;
-    children_.erase(children_.begin() + static_cast<ptrdiff_t>(index));
+    children_.erase(children_.indexOf(child));
     child.parent_ = nullptr;
-    child.indexInParent_ = 0;
     child.setConnectedRecursive(false);
-    reindexFrom(index);
     markDirty(kDirtyLayoutTree | kDirtyStyleChildren);
     if (Document* doc = child.document_) {
         doc->bumpTreeVersion();
@@ -182,7 +242,7 @@ bool Node::removeChild(Node& child) {
 
 void Node::removeAllChildren() {
     while (!children_.empty()) {
-        removeChild(*children_.back());
+        removeChild(*lastChild());
     }
 }
 
@@ -214,8 +274,8 @@ void Node::setTextContent(std::string_view text) {
     // A HUD writes the same counter every frame. Keeping the text node means the
     // paragraph is reshaped at most, and nothing at all happens when the text is
     // what it already was.
-    if (children_.size() == 1 && children_.front()->isText() && !text.empty()) {
-        static_cast<Text*>(children_.front().get())->setData(text);
+    if (children_.size() == 1 && children_[0]->isText() && !text.empty()) {
+        static_cast<Text*>(children_[0])->setData(text);
         return;
     }
     removeAllChildren();

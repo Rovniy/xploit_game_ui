@@ -114,6 +114,9 @@ minor release may contain a breaking change; those are called out explicitly.
   as long to lay out.
 - A frame that moves nothing, a hover or a colour for example, no longer collects anew where the page
   takes the pointer: a third less time for such a frame of a page with 1000 rows.
+- Setting `innerHTML`, inserting a `DocumentFragment`, removing the first child again
+  and again and inserting in front of it take a time that grows with the number of
+  children, not with its square: 1.4 s became 0.03 s for 40,000 of them.
 
 ### Fixed
 
