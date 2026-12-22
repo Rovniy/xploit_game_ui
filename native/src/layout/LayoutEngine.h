@@ -155,6 +155,7 @@ private:
     float viewportWidth_ = 0.0f;
     float viewportHeight_ = 0.0f;
     float devicePixelRatio_ = 1.0f;
+    std::shared_ptr<text::ShapedTexts> texts_;
     css::LengthContext units_; // what rem, vw and vh mean right now
     bool treeDirty_ = true;
     bool rebuiltTree_ = false;

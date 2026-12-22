@@ -164,9 +164,9 @@ bool LayoutBox::scrollsVertically() const {
            maxScrollTop() > 0.0f;
 }
 
-text::InlineContent& LayoutBox::ensureInlineContent(text::DocumentFonts& fonts, float pixelRatio) {
+text::InlineContent& LayoutBox::ensureInlineContent(const std::shared_ptr<text::ShapedTexts>& texts) {
     if (!inlineContent_) {
-        inlineContent_ = std::make_unique<text::InlineContent>(fonts, pixelRatio);
+        inlineContent_ = std::make_unique<text::InlineContent>(texts);
     }
     return *inlineContent_;
 }

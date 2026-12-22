@@ -18,7 +18,7 @@ xgu_runtime (static library; knows nothing about Unity)
   │            RuleIndex, SelectorMatcher, StyleEngine, ComputeStyle → ComputedStyle; Animator;
   │            ValueText (computed values as text)
   ├── layout   LayoutTreeBuilder, LayoutBox, StyleToYoga, LayoutEngine, inline formatting context
-  ├── text     FontManager, InlineContent (the text of a box, shaped and in lines), PlainUnicode (line breaks of plain text without ICU)
+  ├── text     FontManager, InlineContent (the text of a box, shaped and in lines), ShapedTexts (what is shaped once and shown again), PlainUnicode (line breaks of plain text without ICU)
   ├── paint    Painter → DisplayList (SkPicture), BoxGeometry, ImageCache, FrameMailbox, Canvas2D
   ├── js       V8Platform, V8Runtime, IsolateData, WrapperTemplates, DomBindings, UnityBindings, Timers
   ├── bridge   BridgeMessage, MessageQueue, QueueBridge, RpcTable, StateStore

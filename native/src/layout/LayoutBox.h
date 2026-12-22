@@ -83,7 +83,7 @@ public:
 
     // --- inline formatting context -------------------------------------------
     text::InlineContent* inlineContent() const { return inlineContent_.get(); }
-    text::InlineContent& ensureInlineContent(text::DocumentFonts& fonts, float pixelRatio);
+    text::InlineContent& ensureInlineContent(const std::shared_ptr<text::ShapedTexts>& texts);
     // The children of owner() an anonymous box shows: [begin, end).
     size_t inlineBegin() const { return inlineBegin_; }
     size_t inlineEnd() const { return inlineEnd_; }

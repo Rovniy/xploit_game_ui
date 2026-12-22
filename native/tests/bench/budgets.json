@@ -17,8 +17,8 @@
     { "page": "list-text-1000.html", "cost": 7.5, "damage": 4500 },
     { "page": "list-theme-50.html", "cost": 4.6 },
     { "page": "list-theme-1000.html", "frames": 15, "cost": 140 },
-    { "page": "list-rebuild-50.html", "cost": 6 },
-    { "page": "list-rebuild-1000.html", "frames": 15, "cost": 190 }
+    { "page": "list-rebuild-50.html", "cost": 4.7 },
+    { "page": "list-rebuild-1000.html", "frames": 15, "cost": 90 }
   ],
   "growth": [
     { "from": "list-hover-50.html", "to": "list-hover-1000.html", "ratio": 15.5 },
@@ -26,6 +26,6 @@
     { "from": "list-class-50.html", "to": "list-class-1000.html", "ratio": 18.5 },
     { "from": "list-text-50.html", "to": "list-text-1000.html", "ratio": 19 },
     { "from": "list-theme-50.html", "to": "list-theme-1000.html", "ratio": 40 },
-    { "from": "list-rebuild-50.html", "to": "list-rebuild-1000.html", "ratio": 45 }
+    { "from": "list-rebuild-50.html", "to": "list-rebuild-1000.html", "ratio": 27 }
   ]
 }

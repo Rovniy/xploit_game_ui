@@ -397,6 +397,74 @@ TEST_P(IncrementalRenderTest, ThePictureIsThatOfAPageBuiltFromScratch) {
     }
 }
 
+// A list that is written anew takes the shaped texts of the one before. The page to
+// compare with has none to take.
+TEST_P(IncrementalRenderTest, AListWrittenAnewLooksLikeOneThatIsShapedAnew) {
+    constexpr const char* kRowTexts[] = {
+        "Gold",
+        "Iron ore",
+        "Gold <b>12</b>",
+        "<b>Gold</b> 12",
+        "Gold <b class='big'>12</b>",
+        "Gold <span class='contents warm'>12</span>",
+        "a longer piece of text that has to wrap somewhere",
+        "<b>a longer</b> piece of <u>text that has</u> to wrap",
+        "Gold <i class='ib'></i> and <span class='pad'>more</span>",
+        "mid <i class='wide'></i> dle",
+        "<span class='big'>Big</span> small",
+        "caf\xC3\xA9 \xE2\x86\x92 \xD0\xBC\xD0\xB8\xD1\x80",
+        "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D 12",
+        "two  spaces",
+        "<button>go</button>"};
+    constexpr const char* kRowStyles[] = {"",
+                                          "font-size: 14px",
+                                          "font-family: monospace",
+                                          "color: #c00000",
+                                          "text-align: right",
+                                          "text-align: center",
+                                          "white-space: nowrap; width: 60px",
+                                          "white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 60px",
+                                          "white-space: pre",
+                                          "line-height: 20px",
+                                          "letter-spacing: 1.5px",
+                                          "text-decoration: underline",
+                                          "text-shadow: 2px 1px 0 #00a000",
+                                          "display: inline-block",
+                                          "display: flex",
+                                          "font-weight: 700"};
+    constexpr const char* kWidths[] = {"", "width: 100px", "width: 151.5px", "width: 60%",
+                                       "display: flex; flex-wrap: wrap"};
+    std::mt19937 random(GetParam() + 6000);
+    const auto pick = [&random](const auto& from) { return from[random() % std::size(from)]; };
+    Page page(parse("<body></body>"));
+    paint::Painter painter(*page.document, *page.layout);
+    for (int step = 0; step < 12; ++step) {
+        std::string body = "<body><div style='" + std::string(pick(kWidths)) + "'>";
+        for (int row = 0; row < 12; ++row) {
+            body += "<div style='" + std::string(pick(kRowStyles)) + "'>" + pick(kRowTexts) + "</div>";
+        }
+        body += "</div></body>";
+
+        dom::Element& shown = *page.document->body();
+        while (shown.firstChild()) {
+            shown.removeChild(*shown.firstChild());
+        }
+        copyChildren(*parse(body)->body(), shown, *page.document);
+        page.update();
+        SkBitmap kept = makeBitmap();
+        SkCanvas(kept).drawPicture(
+            painter.paint(kWidth, kHeight, 1.0f, static_cast<uint64_t>(step) + 1, step == 0).picture);
+
+        Page fresh(parse(body));
+        fresh.update();
+        SkBitmap expected = makeBitmap();
+        SkCanvas(expected).drawPicture(
+            paint::Painter(*fresh.document, *fresh.layout).paint(kWidth, kHeight, 1.0f, 1, true).picture);
+        ASSERT_EQ(describe(page), describe(fresh)) << "step " << step << "\n" << body;
+        ASSERT_EQ(firstMissed(expected, kept, {}, 0), "") << "step " << step << "\n" << body;
+    }
+}
+
 // What a provider does: every frame is drawn over the one before it, and only where
 // the damage is. Blurs and backdrops read pixels around the ones they write.
 TEST_P(IncrementalRenderTest, TheDamageAloneBringsTheSurfaceUpToDate) {
@@ -531,6 +599,45 @@ TEST_P(IncrementalRenderTest, SelectorsMatchAPageBuiltFromScratch) {
             const css::ComputedStyle* style = elements[i]->computedStyle();
             ASSERT_EQ(incremental[i], style ? edges(*style) : "none")
                 << "element " << i << ", " << elements[i]->outerHTML() << " after\n" << history;
+        }
+    }
+}
+
+// Texts that differ in something that only shows when they are painted or placed.
+TEST(IncrementalRenderTest, ATextThatIsAlmostTheSameIsShapedAnew) {
+    constexpr const char* kPairs[][2] = {
+        {"Gold <!-- -->12", "Gold <span style='display: contents; color: #ff0000'>12</span>"},
+        {"<span style='line-height: 20px'><b style='line-height: 15px'>12</b></span>",
+         "<span style='line-height: 40px'><b style='line-height: 15px'>12</b></span>"},
+        {"<span style='display: contents; font-size: 8px'><i class='wide'></i></span> x",
+         "<span style='display: contents; font-size: 40px'><i class='wide'></i></span> x"},
+        {"x <i class='ib' style='vertical-align: top; height: 30px'></i>",
+         "x <i class='ib' style='vertical-align: bottom; height: 30px'></i>"},
+        {"<span style='padding-left: 5px'>12</span>", "<span style='padding-left: 9px'>12</span>"},
+    };
+    for (const auto& pair : kPairs) {
+        for (const size_t first : {0, 1}) {
+            Page page(parse("<body><div>" + std::string(pair[first]) + "</div></body>"));
+            paint::Painter painter(*page.document, *page.layout);
+            page.update();
+            SkBitmap kept = makeBitmap();
+            SkCanvas(kept).drawPicture(painter.paint(kWidth, kHeight, 1.0f, 1, true).picture);
+
+            const std::string body = "<body><div>" + std::string(pair[1 - first]) + "</div></body>";
+            dom::Element& shown = *page.document->body();
+            shown.removeChild(*shown.firstChild());
+            copyChildren(*parse(body)->body(), shown, *page.document);
+            page.update();
+            kept = makeBitmap();
+            SkCanvas(kept).drawPicture(painter.paint(kWidth, kHeight, 1.0f, 2, true).picture);
+
+            Page fresh(parse(body));
+            fresh.update();
+            SkBitmap expected = makeBitmap();
+            SkCanvas(expected).drawPicture(
+                paint::Painter(*fresh.document, *fresh.layout).paint(kWidth, kHeight, 1.0f, 1, true).picture);
+            EXPECT_EQ(describe(page), describe(fresh)) << body;
+            EXPECT_EQ(firstMissed(expected, kept, {}, 0), "") << body;
         }
     }
 }

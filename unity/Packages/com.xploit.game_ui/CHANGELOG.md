@@ -146,6 +146,8 @@ minor release may contain a breaking change; those are called out explicitly.
   its pictures, and its animations start then.
 - `onload` of an image that a script makes comes when the picture is decoded, and the page goes on
   until then. `new Image().src = "map.png"` has a picture decoded before it is shown.
+- A list that is written anew with `innerHTML` takes the shaped texts of the old one: about
+  half the time for 1000 rows.
 
 ### Fixed
 

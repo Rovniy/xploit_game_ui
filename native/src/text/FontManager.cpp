@@ -11,6 +11,7 @@
 #include <include/ports/SkFontMgr_empty.h>
 #include <include/ports/SkTypeface_win.h>
 #include <modules/skparagraph/include/FontCollection.h>
+#include <modules/skparagraph/include/ParagraphCache.h>
 #include <modules/skunicode/include/SkUnicode_icu.h>
 
 #include <algorithm>
@@ -138,6 +139,10 @@ FontManager& FontManager::instance() {
 
 sk_sp<skia::textlayout::FontCollection> FontManager::makeCollection(sk_sp<SkFontMgr> webFonts) {
     auto collection = sk_make_sp<skia::textlayout::FontCollection>();
+    // To keep a text it copies it, which is a quarter of what shaping costs, and there
+    // is room for 128. ShapedTexts keeps texts without a copy, and InlineContent turns
+    // this on for the few that are there many times.
+    collection->getParagraphCache()->turnOn(false);
     collection->setDynamicFontManager(std::move(webFonts));
     collection->setAssetFontManager(directoryFonts_);
     if (testMode_) {

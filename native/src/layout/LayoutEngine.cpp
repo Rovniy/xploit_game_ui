@@ -576,7 +576,8 @@ Rect unite(const Rect& a, const Rect& b) {
 
 } // namespace
 
-LayoutEngine::LayoutEngine(dom::Document& document) : document_(document) {
+LayoutEngine::LayoutEngine(dom::Document& document)
+    : document_(document), texts_(std::make_shared<text::ShapedTexts>(document.fonts(), devicePixelRatio_)) {
     config_ = YGConfigNew();
     YGConfigSetUseWebDefaults(config_, true);
     YGConfigSetContext(config_, this);
@@ -775,7 +776,7 @@ void LayoutEngine::buildInlineRun(dom::Element& container, size_t begin, size_t 
         return &inlineBox->addAtomicInline(std::move(box));
     };
     delegate.outOfFlow = [&](dom::Element& element) { addChildBox(element, parent); };
-    inlineBox->ensureInlineContent(document_.fonts(), devicePixelRatio_)
+    inlineBox->ensureInlineContent(texts_)
         .build(container, begin, end, inlineBox->lengthContext(), delegate);
 
     // White space between blocks is not worth a box.
@@ -954,7 +955,7 @@ void LayoutEngine::collectDirty(dom::Node& node) {
 void LayoutEngine::rebuildText(LayoutBox& box) {
     YGNodeMarkDirty(box.yogaNode());
     dom::Element& owner = box.owner();
-    text::InlineContent& content = box.ensureInlineContent(document_.fonts(), devicePixelRatio_);
+    text::InlineContent& content = box.ensureInlineContent(texts_);
     if (owner.isTextControl()) {
         content.buildLiteral(owner, dom::utf16ToUtf8(owner.ensureTextControl().displayText()));
         return;
@@ -1770,6 +1771,7 @@ void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devic
     dom::Element* documentElement = document_.documentElement();
     if (!documentElement || !documentElement->computedStyle()) {
         root_.reset();
+        texts_->trim();
         fixedBoxes_.clear();
         treeDirty_ = true;
         document_.noteHitAreas();
@@ -1795,6 +1797,9 @@ void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devic
         // Another pixel grid moves every edge, which is as good as a new tree.
         fixedBoxes_.clear();
         root_.reset();
+    }
+    if (gridChanged) {
+        texts_ = std::make_shared<text::ShapedTexts>(document_.fonts(), devicePixelRatio_);
     }
     document_.clearDirty(dom::kDirtyLayoutMask);
     collectDirty(*documentElement);
@@ -1829,6 +1834,7 @@ void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devic
         settleText(*measured_[i]);
     }
     measured_.clear();
+    texts_->trim();
 }
 
 LayoutBox* LayoutEngine::boxFor(const dom::Element& element) const { return root_ ? element.layoutBox() : nullptr; }

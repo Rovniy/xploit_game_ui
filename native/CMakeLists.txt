@@ -183,6 +183,7 @@ target_include_directories(xgu_dom PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated
 # box tree, so splitting them would only create a dependency cycle.
 add_library(xgu_layout STATIC
     src/text/PlainUnicode.cpp
+    src/text/ShapedTexts.cpp
     src/text/FontManager.cpp
     src/text/InlineContent.cpp
     src/layout/LayoutBox.cpp
@@ -389,6 +390,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/ImageCacheTest.cpp
         tests/unit/FontManagerTest.cpp
         tests/unit/PlainUnicodeTest.cpp
+        tests/unit/ShapedTextsTest.cpp
         tests/unit/DevToolsTest.cpp
         tests/unit/DomApiTest.cpp
         tests/unit/ErrorEventsTest.cpp

@@ -4,6 +4,7 @@
 #include "css/ComputedStyle.h"
 #include "dom/Element.h"
 #include "layout/Rect.h"
+#include "text/ShapedTexts.h"
 
 #include <modules/skparagraph/include/Paragraph.h>
 
@@ -18,15 +19,12 @@
 #include <vector>
 
 class SkCanvas;
-class SkFont;
 
 namespace xgu::layout {
 class LayoutBox;
 }
 
 namespace xgu::text {
-
-class DocumentFonts;
 
 // What a child element contributes to the inline formatting context it is in.
 enum class InlineRole : uint8_t {
@@ -60,9 +58,8 @@ struct InlinePlaceholder {
 // skparagraph does not (see placeLines).
 class InlineContent {
 public:
-    // `fonts` are those of the document. `pixelRatio` is the number of device pixels in
-    // a CSS px: fonts are measured in whole device pixels.
-    InlineContent(DocumentFonts& fonts, float pixelRatio);
+    // `texts` is where the box leaves its shaped text and may find the one of another.
+    explicit InlineContent(std::shared_ptr<ShapedTexts> texts);
     ~InlineContent();
 
     // What the collected children need from the layout engine.
@@ -156,7 +153,7 @@ public:
     // True when it only places boxes, with nothing but blanks between them.
     bool paintsNothing() const;
     // Width of the longest line of the last layout.
-    float lineExtent() const { return lineExtent_; }
+    float lineExtent() const { return shaped_.lineExtent; }
 
     // Invalidates the shaped paragraph (text or style changed).
     void invalidate();
@@ -175,6 +172,7 @@ private:
         int placeholder = -1; // index into placeholders_ otherwise
         RefPtr<dom::Element> source;
         RefPtr<css::ComputedStyle> style;
+        RefPtr<const ShapingStyle> shaping; // of a text, once it is shaped
         // Where the item starts in the paragraph, in UTF-16 units. A placeholder
         // takes one unit there, so this is not the offset in text_.
         size_t paragraphStart = 0;
@@ -195,39 +193,6 @@ private:
         bool hasEdgeBefore = false; // the first item is the element's own edge
         bool hasEdgeAfter = false;
     };
-    // The measures of a font that decide the height of a line, in whole pixels
-    // like in a browser.
-    struct FontBox {
-        float ascent = 0.0f;
-        float descent = 0.0f;
-        float lineGap = 0.0f;
-        float xHeight = 0.0f;
-        uint32_t face = 0;
-    };
-    // How far something reaches above and below the baseline of its line.
-    struct Extent {
-        float above = 0.0f;
-        float below = 0.0f;
-        void unite(const Extent& other) {
-            above = std::max(above, other.above);
-            below = std::max(below, other.below);
-        }
-    };
-    // Text that came from a font other than the one its style asks for.
-    struct Fallback {
-        size_t byteStart = 0;
-        size_t byteEnd = 0;
-        Extent extent;
-    };
-    // A line, relative to the top of the paragraph.
-    struct LineBox {
-        float top = 0.0f;
-        float height = 0.0f;
-        float baseline = 0.0f;
-        float letterShift = 0.0f; // see placeLines()
-        size_t byteStart = 0; // what is on it, the line break included
-        size_t byteEnd = 0;
-    };
 
     void collect(dom::Element& parent, size_t begin, size_t end, const css::LengthContext& context,
                  const Delegate& delegate, bool& lastWasSpace);
@@ -235,13 +200,15 @@ private:
     void addEdge(dom::Element& source, float width);
     void trimTrailingSpace();
     void ensureParagraph();
+    void shape();
+    void setWidth(float width);
+    // Leaves the shaped text for another box. What it was made from goes with it.
+    void park();
     bool wraps() const;
     std::vector<layout::Rect> rectsForItems(const InlineElement& element);
 
-    FontBox measureFont(const SkFont& font) const;
     Extent extentOf(const FontBox& font, float lineHeight) const;
-    const FontBox& fontBox(const RefPtr<css::ComputedStyle>& style);
-    Extent extentOf(const RefPtr<css::ComputedStyle>& style);
+    Extent extentOf(const ShapingStyle& style) const { return extentOf(style.font, style.lineHeight); }
     void findFallbacks();
     void placeLines();
     // Calls visitor(line index, rectangle) for the text in [start, end), UTF-16
@@ -253,24 +220,14 @@ private:
     std::vector<Item> items_;
     std::vector<InlineElement> elements_;
     std::vector<InlinePlaceholder> placeholders_;
-    std::vector<LineBox> lines_;
-    std::vector<Fallback> fallbacks_;
-    std::vector<std::pair<RefPtr<css::ComputedStyle>, FontBox>> fontBoxes_;
     RefPtr<css::ComputedStyle> containerStyle_;
-    std::unique_ptr<skia::textlayout::Paragraph> paragraph_;
-    float laidOutWidth_ = -1.0f;
-    float naturalWidth_ = -1.0f;
-    float minContentWidth_ = -1.0f;
+    const std::shared_ptr<ShapedTexts> texts_;
+    TextSetting setting_;
+    ShapedText shaped_; // empty until it is needed, and after invalidate()
     float baselineWidth_ = -1.0f;
     Baselines baselines_;
-    float lineExtent_ = 0.0f;
-    DocumentFonts& fonts_;
-    const float pixelRatio_;
-    float paragraphHeight_ = 0.0f;
     bool literal_ = false;
-    bool dirty_ = true;
     bool reshaped_ = false;
-    bool reshapedLines_ = true; // no fallbacks known for this paragraph yet
 };
 
 // White-space processing per CSS `white-space`. Returns the text that should be
