@@ -450,6 +450,19 @@ TEST_F(GridTest, AFlexColumnInARowSharesTheRowAndNotItsContent) {
     EXPECT_EQ(frame("b").height, 100.0f);
 }
 
+TEST_F(GridTest, AFieldWithDisplayContentsIsNotDisplayed) {
+    // It has no children that could take its place, and its text is no item of the grid.
+    load("<div id=\"g\"><input id=\"field\" value=\"abc\"><div id=\"a\"></div></div>"
+         "<textarea id=\"area\">abc</textarea><img id=\"picture\" width=\"9\" height=\"9\"><canvas id=\"canvas\">text</canvas>",
+         "#g { display: grid } #a { height: 10px } input, textarea, img, canvas { display: contents }");
+    EXPECT_EQ(frame("a"), (Rect{0.0f, 0.0f, 800.0f, 10.0f}));
+    for (const char* id : {"field", "area", "picture", "canvas"}) {
+        EXPECT_EQ(element(id)->computedStyle()->display, css::Display::None) << id;
+        EXPECT_EQ(layoutEngine_->boxFor(*element(id)), nullptr) << id;
+    }
+    EXPECT_EQ(layoutEngine_->boxFor(*document_->body())->borderBox().height, 10.0f);
+}
+
 TEST_F(GridTest, AGridThatScrollsReachesItsLastRow) {
     load("<div id=\"g\"><i></i><i></i><i></i><i></i><i id=\"last\"></i></div>",
          "#g { display: grid; grid-template-rows: repeat(5, 50px); height: 100px; width: 50px; overflow: auto }");

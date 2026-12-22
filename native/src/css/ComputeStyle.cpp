@@ -449,6 +449,12 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
     if (style->outlineStyle == BorderStyle::None) {
         style->outlineWidth = 0.0f;
     }
+    // What stands in for a picture or a field cannot give its place to its children.
+    if (style->display == Display::Contents && pseudo == PseudoElement::None &&
+        (element.isTextControl() || element.knownTag() == html::HtmlTag::Img ||
+         element.knownTag() == html::HtmlTag::Canvas)) {
+        style->display = Display::None;
+    }
     // Absolutely positioned and floated boxes are blockified.
     if (style->position == PositionType::Absolute || style->position == PositionType::Fixed) {
         if (style->display == Display::Inline || style->display == Display::InlineBlock) {

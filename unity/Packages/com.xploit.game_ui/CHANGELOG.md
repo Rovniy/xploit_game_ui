@@ -321,6 +321,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - A `flex-basis` in per cent (`flex: 0 0 50%`) follows the width of its container, for example when the window changes. It stayed at the share of the first layout.
 - Items with `flex: 1` in a column that stands in a row of a grid get equal heights. They kept the difference of their contents.
 - A `unity:` texture in the background or the mask of `::before` or `::after` shows when the game sets it after the page was drawn.
+- An `<input>` or a `<textarea>` with `display: contents` inside a grid crashed the layout. These, `<img>` and `<canvas>` are not shown with `contents`, as in a browser.
 
 ## [0.17.0] — 2026-12-21
 
