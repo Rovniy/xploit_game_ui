@@ -24,6 +24,7 @@ namespace Xploit.GameUI.EditorTests
             { "HtmlViewManager.EditorLog", "for windows of the editor, which stay open" },
             { "NativeLibrary.s_systemLibraries", "never changes" },
             { "Native.s_hasTextures", "the DLL stays loaded" },
+            { "Native.s_noWarmUp", "the DLL stays loaded" },
             { "Native.s_noPendingGarbage", "the DLL stays loaded" },
             { "Native.s_noLoadStatus", "the DLL stays loaded" },
             { "Native.s_noJsAvailable", "the DLL stays loaded" },
@@ -82,8 +83,8 @@ namespace Xploit.GameUI.EditorTests
             var value = field.GetValue(null);
             switch (value)
             {
-                case bool _:
-                    field.SetValue(null, true);
+                case bool flag:
+                    field.SetValue(null, !flag);
                     return;
                 case int number:
                     field.SetValue(null, number + 100);

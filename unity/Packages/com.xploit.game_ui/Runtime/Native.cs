@@ -39,7 +39,8 @@ namespace Xploit.GameUI
         public const int EventPaint = 0;
         public const int EventTexture = 1;
         public const int EventGc = 2;
-        public const int EventCount = 3;
+        public const int EventWarmUp = 3; // only while xgu_warm_up_remaining says so: an older DLL has not reserved it
+        public const int EventCount = 4;
 
         [Flags]
         public enum ViewStatus : uint
@@ -466,6 +467,29 @@ namespace Xploit.GameUI
                     }
                 }
                 return s_hasTextures.Value;
+            }
+        }
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        static extern int xgu_warm_up_remaining();
+
+        static bool s_noWarmUp;
+
+        /// <summary>How many steps of the warm-up are left: 0 when it is done and when there is nothing to do.</summary>
+        public static int WarmUpRemaining()
+        {
+            if (s_noWarmUp)
+            {
+                return 0;
+            }
+            try
+            {
+                return xgu_warm_up_remaining();
+            }
+            catch (EntryPointNotFoundException)
+            {
+                s_noWarmUp = true;
+                return 0;
             }
         }
 

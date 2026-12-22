@@ -662,6 +662,24 @@ only the rectangles that look different are drawn again.
   are drawn on their own, but past a few dozen of them the redrawn area is as large
   as one big change.
 
+**The first use of an effect.** On Direct3D 12 the shader for a gradient, a shadow or a
+blur is compiled when a page first draws one, and that frame of the game takes 10 to
+100 ms longer. Get it over with behind the loading screen:
+
+```csharp
+HtmlViewManager.WarmUp();
+while (!HtmlViewManager.IsWarmedUp)
+{
+    bar.value = HtmlViewManager.WarmUpProgress;
+    yield return null;
+}
+```
+
+It takes one step in a frame and some 80 of them, a second or two in all. A game without
+a loading screen sets `HtmlViewManager.WarmUpWithFirstView = true` before its first view;
+the steps then run while the main menu is up. On Direct3D 11 there is nothing to
+prepare, and `IsWarmedUp` is true at once.
+
 **Hidden views** should be paused, as in [section 1](#1-plan-the-screens).
 
 **On Direct3D 11** the CPU draws, and a large animation can take longer than a

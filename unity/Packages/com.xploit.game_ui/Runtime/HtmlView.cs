@@ -412,6 +412,7 @@ namespace Xploit.GameUI
             ReleaseNativeView();
             CreateNativeView();
             OpenRememberedDocument();
+            m_manager.WarmUpAgain();
         }
 
         // ---- the RawImage --------------------------------------------------

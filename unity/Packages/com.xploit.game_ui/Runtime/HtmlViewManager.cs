@@ -12,7 +12,7 @@ namespace Xploit.GameUI
     /// </summary>
     [DefaultExecutionOrder(-1000)]
     [AddComponentMenu("")]
-    public sealed class HtmlViewManager : MonoBehaviour
+    public sealed partial class HtmlViewManager : MonoBehaviour
     {
         static HtmlViewManager s_instance;
         static bool s_quitting;
@@ -42,6 +42,7 @@ namespace Xploit.GameUI
             Log = null;
             AnyTextInputFocusedChanged = null;
             SuppressConsoleOutput = false;
+            WarmUpWithFirstView = false;
             s_recentLogs.Clear();
             s_focusScratch.Clear();
         }
@@ -150,6 +151,7 @@ namespace Xploit.GameUI
             // thread) are queued and reported from DrainLogs on the main thread.
             Native.xgu_log_queue_enable(true);
             m_nativeReady = true;
+            m_warmingUp |= WarmUpWithFirstView;
             ApplyLocalStorageFile();
             // Once per run of the game, and not for every reload of the scripts.
             if (Application.isPlaying && SlowRendererWarning(SystemInfo.graphicsDeviceType) is string warning)
@@ -483,6 +485,7 @@ namespace Xploit.GameUI
             WebDevTools.Pump();
             TickViews();
             ReportTextInputFocus();
+            ContinueWarmUp();
             // One event right after a view closed comes too early: the GPU still uses
             // its texture. With nothing left to paint no other event would follow.
             if (Native.HasPendingGarbage())
@@ -557,24 +560,23 @@ namespace Xploit.GameUI
         /// <summary>Asks the graphics backend to paint the view's pending frame (submission thread).</summary>
         internal void IssuePaint(ulong handle)
         {
-            if (!m_nativeReady || m_commandBuffer == null || handle == Native.InvalidView)
+            if (handle != Native.InvalidView)
             {
-                return;
+                IssueEvent(Native.EventPaint, (IntPtr)handle);
             }
-            m_commandBuffer.Clear();
-            m_commandBuffer.IssuePluginEventAndData(m_renderEventFunc, m_eventBase + Native.EventPaint, (IntPtr)handle);
-            Graphics.ExecuteCommandBuffer(m_commandBuffer);
         }
 
         /// <summary>Lets the native side release GPU resources of destroyed views once the GPU is done with them.</summary>
-        internal void IssueGc()
+        internal void IssueGc() => IssueEvent(Native.EventGc, IntPtr.Zero);
+
+        void IssueEvent(int renderEvent, IntPtr data)
         {
             if (!m_nativeReady || m_commandBuffer == null)
             {
                 return;
             }
             m_commandBuffer.Clear();
-            m_commandBuffer.IssuePluginEventAndData(m_renderEventFunc, m_eventBase + Native.EventGc, IntPtr.Zero);
+            m_commandBuffer.IssuePluginEventAndData(m_renderEventFunc, m_eventBase + renderEvent, data);
             Graphics.ExecuteCommandBuffer(m_commandBuffer);
         }
 

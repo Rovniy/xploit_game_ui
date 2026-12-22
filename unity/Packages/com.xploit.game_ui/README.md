@@ -346,6 +346,18 @@ that cannot be read is renamed to `.broken`, with a warning. `sessionStorage` is
 each view's own, lasts across its reloads and never goes to disk. *Window ▸ Xploit ▸
 Clear Local Storage* empties it from the editor.
 
+### Before the first page
+
+```csharp
+HtmlViewManager.WarmUp();                     // compiles the shaders of the usual effects, a step in each frame
+HtmlViewManager.IsWarmedUp                    // nothing is left to do
+HtmlViewManager.WarmUpProgress                // 0 to 1, for a loading bar
+HtmlViewManager.WarmUpWithFirstView = true;   // or: together with the first view
+```
+
+Without the warm-up the first gradient, shadow or blur of the game costs its frame 10 to
+100 ms on Direct3D 12.
+
 ### Pages in TypeScript and in a browser
 
 The package's `Web~` folder, which Unity does not show, has the types of the

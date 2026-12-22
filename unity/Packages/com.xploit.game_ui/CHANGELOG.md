@@ -36,6 +36,9 @@ minor release may contain a breaking change; those are called out explicitly.
 - The selectors `:placeholder-shown`, `:read-only`, `:read-write`, `:required`,
   `:optional`, `:only-of-type` and `:nth-last-of-type()`.
 - The debug symbols of the DLL are attached to a release, `xploit_game_ui-symbols-win-x64.zip`.
+- `HtmlViewManager.WarmUp()`, `IsWarmedUp`, `WarmUpProgress` and `WarmUpWithFirstView`: the
+  shaders of the usual effects are compiled behind a loading screen, a step in each frame,
+  and the first gradient or blur of the game no longer stops it for a moment.
 
 ### Changed
 
