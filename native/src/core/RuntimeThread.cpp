@@ -174,6 +174,11 @@ void RuntimeThread::requestTick(double timeSeconds) {
     cv_.notify_one();
 }
 
+size_t RuntimeThread::waitingTasks() const {
+    std::lock_guard lock(mutex_);
+    return tasks_.size();
+}
+
 void RuntimeThread::loop() {
     threadId_.store(std::this_thread::get_id(), std::memory_order_release);
     SetThreadDescription(GetCurrentThread(), L"xploit_game_ui runtime");
@@ -185,7 +190,12 @@ void RuntimeThread::loop() {
         BatchHandler batch;
         {
             std::unique_lock lock(mutex_);
-            cv_.wait(lock, [this] { return stopRequested_ || !tasks_.empty() || tickRequested_; });
+            const auto due = [this] { return stopRequested_ || !tasks_.empty() || tickRequested_; };
+            if (const auto time = std::exchange(wakeAt_, std::nullopt)) {
+                cv_.wait_until(lock, *time, due);
+            } else {
+                cv_.wait(lock, due);
+            }
             tasks.swap(tasks_);
             runTick = tickRequested_;
             tickRequested_ = false;

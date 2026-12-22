@@ -616,7 +616,9 @@ only the rectangles that look different are drawn again.
 
 - `transform` and `opacity` of an element;
 - the width of a bar, the text of a counter;
-- hover moving through a list.
+- hover moving through a list;
+- many `Send` calls in one frame of the game: the page is painted at most twice for
+  all of them.
 
 **Expensive** when it runs all the time, though fine for the moment a window opens:
 

@@ -24,6 +24,9 @@ minor release may contain a breaking change; those are called out explicitly.
   `SetState` none for lists and dictionaries of them that have not changed. New generic
   overloads take such values without boxing; the compiler picks them by itself. Messages of
   the page cost less garbage too.
+- Messages and input between two frames of the game are painted at most twice, once at once and
+  once with the frame, however many there are. Before, 30 `Send` calls spread over a frame could
+  make 30 frames of the page. They are still delivered as soon as they are sent.
 
 ### Fixed
 
@@ -45,6 +48,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - The memory of a `<canvas>` that a page has dropped comes back soon, not with the next garbage
   collection that something else causes. A page that made ten of 1024 by 1024 in every frame
   went over 2 GB in a second. The same goes for a `CanvasPattern`.
+- Messages to a page that is busy no longer pile up as tasks beside the 10,000 that are kept.
 
 ## [0.17.0] — 2026-12-21
 

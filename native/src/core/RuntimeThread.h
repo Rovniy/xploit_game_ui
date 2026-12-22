@@ -7,6 +7,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace xgu {
@@ -63,6 +64,14 @@ public:
     // the tick runs are coalesced (latest time wins).
     void requestTick(double timeSeconds);
 
+    // Runtime thread. Runs the batch handler at `time` even if nothing is posted
+    // until then. Holds until the thread wakes up next, for whatever reason: the
+    // batch handler asks again when it still needs it. Nothing in inline mode.
+    void wakeAt(std::chrono::steady_clock::time_point time) { wakeAt_ = time; }
+
+    // Any thread. How many tasks wait to be run.
+    size_t waitingTasks() const;
+
 private:
     struct QueuedTask {
         Task run;
@@ -87,8 +96,9 @@ private:
     // When the running task started, in steady_clock nanoseconds; 0 while idle.
     std::atomic<int64_t> busySince_{0};
     int inlineDepth_ = 0;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::condition_variable cv_;
+    std::optional<std::chrono::steady_clock::time_point> wakeAt_; // runtime thread only
     std::deque<QueuedTask> tasks_;
     std::atomic<bool> running_{false};
     bool stopRequested_ = false;

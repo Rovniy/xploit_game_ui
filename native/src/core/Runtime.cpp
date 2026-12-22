@@ -18,6 +18,14 @@
 #include <vector>
 
 namespace xgu {
+namespace {
+
+// How long a frame for a message or an input waits for the next tick. Longer than
+// the frame of a game that runs at 30, and still short for a player who acts while
+// the host does not tick.
+constexpr std::chrono::milliseconds kLongestWaitForTick{50};
+
+} // namespace
 
 Runtime::Runtime() : render_(std::make_unique<render::RenderSystem>(views_)) {
     thread_.setTickHandler([this](double time) { onTick(time); });
@@ -147,8 +155,51 @@ void Runtime::requestPaint(ViewId id) {
     }
 }
 
+void Runtime::requestEarlyPaint(View& view) {
+    if (thread_.inlineMode()) {
+        requestPaint(view.id()); // nothing would wake up for a frame that waits
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const auto known = std::find_if(earlyFrames_.begin(), earlyFrames_.end(),
+                                    [&view](const EarlyFrame& frame) { return frame.view == view.id(); });
+    if (known == earlyFrames_.end()) {
+        earlyFrames_.push_back({view.id(), now});
+    } else if (now - known->paintedAt < kLongestWaitForTick) {
+        known->another = true;
+        view.publishFocus(); // which the host may ask for before that frame
+        return;
+    } else {
+        known->paintedAt = now;
+    }
+    requestPaint(view.id());
+}
+
 void Runtime::paintRequested() {
+    // A host that stops ticking, or ticks slowly, still gets to see the last change.
+    const auto now = std::chrono::steady_clock::now();
+    for (EarlyFrame& frame : earlyFrames_) {
+        if (frame.another && now - frame.paintedAt >= kLongestWaitForTick) {
+            frame.paintedAt = now;
+            requestPaint(frame.view);
+        }
+    }
+    std::erase_if(earlyFrames_, [now](const EarlyFrame& frame) {
+        return !frame.another && now - frame.paintedAt >= kLongestWaitForTick;
+    });
     const std::vector<ViewId> ids = std::exchange(toPaint_, {});
+    std::optional<std::chrono::steady_clock::time_point> next;
+    for (EarlyFrame& frame : earlyFrames_) {
+        if (std::find(ids.begin(), ids.end(), frame.view) != ids.end()) {
+            frame.another = false;
+        } else if (frame.another) {
+            const auto due = frame.paintedAt + kLongestWaitForTick;
+            next = next ? std::min(*next, due) : due;
+        }
+    }
+    if (next) {
+        thread_.wakeAt(*next);
+    }
     for (const ViewId id : ids) {
         View* view = views_.resolve(id);
         if (!view) {
@@ -252,10 +303,9 @@ bool Runtime::sendInput(ViewId id, input::InputEvent event) {
     thread_.post(
         [this, id, event = std::move(event)] {
             View* view = views_.resolve(id);
-            // Hover, focus and the page's own listeners can all change what is on
-            // screen, so paint with this batch instead of waiting for the next tick.
+            // Hover, focus and the page's own listeners can all change what is on screen.
             if (view && view->sendInput(event)) {
-                requestPaint(id);
+                requestEarlyPaint(*view);
             }
         },
         replaceKey);
@@ -274,15 +324,25 @@ bool Runtime::sendEvent(ViewId id, std::string name, std::string json) {
     if (!view->bridge().postToPage(std::move(message))) {
         return false;
     }
-    // Deliver on the runtime thread rather than waiting for the next tick, so a
-    // Send lands in the same frame the host made it.
-    thread_.post([this, id] {
+    deliverMessages(*view);
+    return true;
+}
+
+void Runtime::deliverMessages(View& view) {
+    // Not with the next tick, so that a Send lands in the same frame the host made
+    // it. One task takes everything that waits, so a page that is busy does not
+    // gather a task for every message.
+    if (view.deliveryQueued().exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+    thread_.post([this, id = view.id()] {
         if (View* target = views_.resolve(id)) {
+            // Before the messages are taken: one that comes later has its own task.
+            target->deliveryQueued().store(false, std::memory_order_release);
             target->pumpBridge();
-            requestPaint(id);
+            requestEarlyPaint(*target);
         }
     });
-    return true;
 }
 
 bool Runtime::setState(ViewId id, std::string_view key, std::optional<std::string> json) {
@@ -310,12 +370,7 @@ bool Runtime::reply(ViewId id, uint64_t callId, bool ok, std::string json) {
     if (!view->bridge().postToPage(std::move(message))) {
         return false;
     }
-    thread_.post([this, id] {
-        if (View* target = views_.resolve(id)) {
-            target->pumpBridge();
-            requestPaint(id);
-        }
-    });
+    deliverMessages(*view);
     return true;
 }
 
@@ -335,7 +390,7 @@ bool Runtime::setFocus(ViewId id, std::string elementId) {
         }
         dom::Element* element = elementId.empty() ? nullptr : view->documentOrNull()->getElementById(elementId);
         if (view->inputRouter()->setFocusFromHost(element)) {
-            requestPaint(id);
+            requestEarlyPaint(*view);
         }
     });
     return true;
@@ -405,6 +460,12 @@ void Runtime::onTick(double timeSeconds) {
         // Repaint when the document changed since the last frame. Style and
         // layout decide that by looking at the dirty bits they were given.
         requestPaint(id);
+    }
+    // The views above have asked already; this is for the ones that are paused.
+    for (const EarlyFrame& frame : std::exchange(earlyFrames_, {})) {
+        if (frame.another) {
+            requestPaint(frame.view);
+        }
     }
     LocalStorage::instance().saveIfDue(timeSeconds);
 }

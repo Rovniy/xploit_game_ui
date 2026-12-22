@@ -14,7 +14,7 @@ The "JavaScript thread" is the runtime thread: the DOM API has to be synchronous
 
 ## What crosses a thread boundary
 
-- **Main → runtime:** `BridgeMessage` (Send/Reply/ExecuteJS/Load/Resize), `XguInputEvent`, `tick`. Mutex-guarded `std::deque` queues. A `MouseMove` replaces the one queued right before it, and never moves past another event.
+- **Main → runtime:** `BridgeMessage` (Send/Reply/ExecuteJS/Load/Resize), `XguInputEvent`, `tick`. Mutex-guarded `std::deque` queues. A `MouseMove` replaces the one queued right before it, and never moves past another event. Messages wait in the bridge of their view, with one task at most to deliver all of them.
 - **Runtime → main:** `BridgeMessage` (Emit/Call/Log/Lifecycle). The queue is capped at 10k messages, as is the one in the other direction; on overflow the oldest events and logs are dropped, with a warning, never `Call` or `Reply`. C# takes up to 1024 messages of a view per frame, so a page that answers every event cannot hold the main thread.
 - **Runtime → submission:** `DisplayList{ sk_sp<SkPicture>, dirtyRect, frameId }`, an immutable object in a last-one-wins slot, one slot per view. `SkPicture` is reference counted, so a frame that is superseded before it is shown costs nothing to drop.
 - **Runtime → main, without waiting:** atomics and one small snapshot that the main thread may ask about every frame: the view state, `xgu_view_load_status`, `xgu_view_js_available`, `xgu_view_is_text_input_focused`, and the rectangles behind `xgu_view_hit_test` (`HitMap`), rebuilt with every frame.
@@ -33,7 +33,7 @@ Nothing else crosses: DOM nodes, `ComputedStyle`, `LayoutBox` and every V8 objec
 
 ## Frame pacing
 
-The runtime thread sleeps on a condition variable and wakes on `xgu_tick(time)` from Unity's `LateUpdate()`, or when a message arrives. One tick is one runtime frame for every view, and several ticks that arrive before the thread runs are coalesced. Tasks only mark the views they touched; each marked view is painted once, when the queue is empty. On a clean frame — no dirty bits, no running animation, or a change that does not show — no `DisplayList` is published and C# issues no plugin event, because `xgu_view_has_pending_frame` returns 0.
+The runtime thread sleeps on a condition variable and wakes on `xgu_tick(time)` from Unity's `LateUpdate()`, or when a message arrives. One tick is one runtime frame for every view, and several ticks that arrive before the thread runs are coalesced. Tasks only mark the views they touched; each marked view is painted once, when the queue is empty. A message, an input event or `xgu_view_set_focus` is handled as soon as the thread is free. The first one after a tick is painted at once too, so what the game sends in `Update()` can be on the screen in the same frame; the others wait for the tick, because nobody sees more than one frame between two ticks. If no tick comes, they are painted 50 ms after the frame before them. The single-threaded runtime, which nothing would wake up for that, paints after every call. On a clean frame — no dirty bits, no running animation, or a change that does not show — no `DisplayList` is published and C# issues no plugin event, because `xgu_view_has_pending_frame` returns 0.
 
 Each view has a clock of its own that moves by the time between two ticks. Timers, animations and `performance.now` read it. The first tick after a load or a pause adds nothing, so neither the time a page took to load nor the time it was paused is taken from its first animation.
 

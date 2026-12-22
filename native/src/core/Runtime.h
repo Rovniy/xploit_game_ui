@@ -8,6 +8,7 @@
 #include "render/RenderSystem.h"
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
@@ -83,7 +84,13 @@ private:
     // Asks for a frame of this view once the waiting tasks are done, however many
     // of them ask.
     void requestPaint(ViewId id);
+    // The same for a message or an input, of which any number may come between two
+    // ticks. Nobody sees more than one frame of them, so only the first is painted
+    // at once and the others wait for the tick.
+    void requestEarlyPaint(View& view);
     void paintRequested();
+    // Has the runtime thread hand the page what waits in the bridge.
+    void deliverMessages(View& view);
 
     // Takes a removed view to the runtime thread, where its isolate lives.
     void scheduleDisposal(std::unique_ptr<View> view);
@@ -92,7 +99,15 @@ private:
     RuntimeInitDesc desc_;
     ViewRegistry views_;
     std::unique_ptr<render::RenderSystem> render_;
-    std::vector<ViewId> toPaint_; // runtime thread only
+    // A view that was painted between two ticks, and when.
+    struct EarlyFrame {
+        ViewId view = 0;
+        std::chrono::steady_clock::time_point paintedAt;
+        bool another = false; // the page has changed since
+    };
+
+    std::vector<ViewId> toPaint_;        // runtime thread only
+    std::vector<EarlyFrame> earlyFrames_; // runtime thread only, since the last tick
     std::atomic<int> disposals_{0};
     RuntimeThread thread_;
 };

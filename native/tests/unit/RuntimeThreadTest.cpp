@@ -121,6 +121,22 @@ TEST(RuntimeThreadTest, HasRoomForDeepRecursion) {
     EXPECT_EQ(result, 2500);
 }
 
+TEST(RuntimeThreadTest, WakesUpByItselfWhenAsked) {
+    xgu::RuntimeThread thread;
+    std::atomic<int> batches{0};
+    thread.setBatchHandler([&] {
+        if (++batches < 3) {
+            thread.wakeAt(std::chrono::steady_clock::now() + 10ms);
+        }
+    });
+    ASSERT_TRUE(thread.start(false));
+    thread.post([] {});
+    EXPECT_TRUE(waitUntil([&] { return batches == 3; }, 5s));
+    std::this_thread::sleep_for(50ms);
+    EXPECT_EQ(batches, 3) << "once for each time it was asked";
+    thread.stop();
+}
+
 TEST(RuntimeThreadTest, ReportsAStallOnce) {
     xgu::RuntimeThread thread;
     std::atomic<int> reports{0};
@@ -210,6 +226,13 @@ protected:
         });
         holding.wait();
         return gate;
+    }
+
+    // Returns when what was posted before has run and is painted: the thread takes
+    // the second task only after the batch of the first.
+    static void finishBatch() {
+        holdRuntimeThread().set_value();
+        holdRuntimeThread().set_value();
     }
 
     // Not a lambda in the test: MSVC 14.52 takes one with a gtest macro in it for
@@ -382,6 +405,100 @@ TEST_F(ThreadedRuntimeTest, WaitingMessagesArePaintedOnce) {
     ASSERT_TRUE(waitUntil([&] { return framesPublished(view) > before; }));
     holdRuntimeThread().set_value(); // and everything after it
     EXPECT_EQ(framesPublished(view), before + 1);
+}
+
+// Every message and every move of the mouse changes what the page looks like.
+const char* const kCounter = R"html(<div id="box" style="width:10px;height:10px"></div><script>
+  const box = document.getElementById('box');
+  let count = 0;
+  Unity.on('step', function () { ++count; box.style.backgroundColor = 'rgb(' + count % 256 + ',0,0)'; });
+  document.addEventListener('mousemove', function () { ++count; box.style.backgroundColor = 'rgb(' + count % 256 + ',9,0)'; });
+</script>)html";
+
+TEST_F(ThreadedRuntimeTest, MessagesWithPausesBetweenThemPaintOnceUntilTheNextTick) {
+    const xgu_view_id view = load(kCounter);
+    ASSERT_TRUE(waitUntil([view] { return framesPublished(view) > 0; }));
+    double time = 0.0;
+    xgu_tick(time += 1.0 / 60.0);
+    finishBatch();
+    const uint64_t before = framesPublished(view);
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; ++i) {
+        ASSERT_EQ(xgu_view_send_event(view, "step", nullptr), XGU_OK);
+        finishBatch(); // it is delivered, and painted if it is going to be
+        if (i == 0) {
+            EXPECT_EQ(framesPublished(view), before + 1) << "the first is shown without waiting for the tick";
+        }
+    }
+    const auto took = std::chrono::steady_clock::now() - start;
+    if (took < 40ms) { // a busy machine may come past the time a frame waits for a tick
+        EXPECT_EQ(framesPublished(view), before + 1);
+    }
+    xgu_tick(time += 1.0 / 60.0);
+    finishBatch();
+    EXPECT_LE(framesPublished(view), before + 2 + static_cast<uint64_t>(took / 50ms));
+    // And the first after the tick is painted at once again.
+    const uint64_t ticked = framesPublished(view);
+    ASSERT_EQ(xgu_view_send_event(view, "step", nullptr), XGU_OK);
+    finishBatch();
+    EXPECT_EQ(framesPublished(view), ticked + 1);
+}
+
+TEST_F(ThreadedRuntimeTest, AFrameDoesNotWaitForATickThatNeverComes) {
+    const xgu_view_id view = load(kCounter);
+    ASSERT_TRUE(waitUntil([view] { return framesPublished(view) > 0; }));
+    finishBatch();
+    const uint64_t before = framesPublished(view);
+    // Two that change the page, with a frame between them, and then nothing.
+    ASSERT_EQ(xgu_view_send_event(view, "step", nullptr), XGU_OK);
+    finishBatch();
+    ASSERT_EQ(xgu_view_send_event(view, "step", nullptr), XGU_OK);
+    EXPECT_TRUE(waitUntil([&] { return framesPublished(view) == before + 2; }, 2s));
+
+    // Input waits the same way, and so does a view that is paused, which no tick paints.
+    std::this_thread::sleep_for(60ms); // long enough for the next one not to wait
+    sendMouse(view, XGU_INPUT_MOUSE_MOVE, 1.0f);
+    finishBatch();
+    sendMouse(view, XGU_INPUT_MOUSE_MOVE, 2.0f);
+    ASSERT_EQ(xgu_view_set_paused(view, 1), XGU_OK);
+    EXPECT_TRUE(waitUntil([&] { return framesPublished(view) == before + 4; }, 2s));
+}
+
+TEST_F(ThreadedRuntimeTest, ATickPaintsWhatAPausedViewWasSent) {
+    const xgu_view_id view = load(kCounter);
+    ASSERT_TRUE(waitUntil([view] { return framesPublished(view) > 0; }));
+    ASSERT_EQ(xgu_view_set_paused(view, 1), XGU_OK);
+    xgu_tick(1.0);
+    finishBatch();
+    const uint64_t before = framesPublished(view);
+    for (int i = 0; i < 2; ++i) {
+        ASSERT_EQ(xgu_view_send_event(view, "step", nullptr), XGU_OK);
+        finishBatch();
+    }
+    xgu_tick(1.1);
+    finishBatch();
+    EXPECT_EQ(framesPublished(view), before + 2);
+}
+
+TEST_F(ThreadedRuntimeTest, MessagesOfABusyPageQueueOneDelivery) {
+    const xgu_view_id view = load(R"html(<script>
+      let seen = 0;
+      Unity.on('step', function () { ++seen; });
+      Unity.on('last', function () { console.log('seen ' + seen); });
+    </script>)html");
+    std::promise<void> gate = holdRuntimeThread();
+    const size_t waiting = xgu::Runtime::instance().thread().waitingTasks();
+    for (int i = 0; i < 1000; ++i) {
+        ASSERT_EQ(xgu_view_send_event(view, "step", nullptr), XGU_OK);
+    }
+    ASSERT_EQ(xgu_view_send_event(view, "last", nullptr), XGU_OK);
+    EXPECT_EQ(xgu::Runtime::instance().thread().waitingTasks(), waiting + 1);
+    gate.set_value();
+    EXPECT_TRUE(waitUntil([] { return logged("seen 1000"); }));
+    // And the next one is delivered as well.
+    ASSERT_EQ(xgu_view_send_event(view, "step", nullptr), XGU_OK);
+    ASSERT_EQ(xgu_view_send_event(view, "last", nullptr), XGU_OK);
+    EXPECT_TRUE(waitUntil([] { return logged("seen 1001"); }));
 }
 
 TEST_F(ThreadedRuntimeTest, ADeeplyNestedPageFitsOnTheStack) {

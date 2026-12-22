@@ -140,7 +140,11 @@ XGU_API void xgu_set_log_callback(xgu_log_fn fn, void* user);
 /* Advances every view by one frame on the runtime thread: JavaScript timers and
    animation frames, CSS animations, layout and painting. Call once per host
    frame with a monotonic time in seconds. The first tick after a load or a pause
-   only sets the time to count from. */
+   only sets the time to count from.
+
+   Between two ticks a view paints at once for the first message or input that
+   changes it. The ones after that show with the next tick, or 50 ms later when
+   none comes. */
 XGU_API void xgu_tick(double time_seconds);
 
 /* Log queueing. With the queue enabled, log messages (including console.* from

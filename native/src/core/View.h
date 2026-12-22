@@ -171,6 +171,8 @@ public:
     IBridge& bridge() { return bridge_; }
     // Hands the page everything the host queued. Runtime thread.
     void pumpBridge();
+    // True while a task that will do so waits. Any thread.
+    std::atomic<bool>& deliveryQueued() { return deliveryQueued_; }
     // The host's state for the page, Unity.state. Outlives the document as well.
     bridge::StateStore& hostState() { return hostState_; }
     // sessionStorage of its pages: it lasts across reloads, as in a tab of a
@@ -302,6 +304,7 @@ private:
     std::unique_ptr<paint::Painter> painter_;
     std::unique_ptr<input::InputRouter> inputRouter_;
     bridge::QueueBridge bridge_;
+    std::atomic<bool> deliveryQueued_{false};
     bridge::StateStore hostState_;
     StorageArea sessionStorage_;
     uint64_t id_ = 0;
