@@ -12,10 +12,12 @@
 //       Loads, lays out and paints the page, then writes the result as PNG
 //       (used by the golden image tests). With --frames the page first runs for
 //       N frames at 60 Hz, so animations and requestAnimationFrame get somewhere.
-//   xgu_cli bench <page.html> [--frames N] [--width W] [--height H] [--mouse X]
+//   xgu_cli bench <page.html> [--frames N] [--width W] [--height H] [--mouse X] [--threads T]
 //       Ticks the page N times and reports what a frame costs, split into
 //       style, layout, recording and rasterising. With --mouse the pointer goes
-//       down the page at X, 32 pixels a frame.
+//       down the page at X, 32 pixels a frame. The page is rasterised by one
+//       thread; a game without Direct3D 12 uses a quarter of the logical cores,
+//       four at most, which --threads stands for.
 //   xgu_cli serve <page.html> [--port P] [--seconds S] [--width W] [--height H]
 //       Runs the page on the runtime thread with Chrome DevTools on
 //       127.0.0.1:P (9222) until Ctrl+C, or for S seconds: a way to debug a
@@ -73,7 +75,7 @@ void usage() {
                  "  xgu_cli js <script.js> [--origin NAME]\n"
                  "  xgu_cli layout <page.html> [--width W] [--height H] [--dpr F]\n"
                  "  xgu_cli render <page.html> <out.png> [--width W] [--height H] [--dpr F] [--frames N]\n"
-                 "  xgu_cli bench <page.html> [--frames N] [--width W] [--height H] [--mouse X]\n"
+                 "  xgu_cli bench <page.html> [--frames N] [--width W] [--height H] [--mouse X] [--threads T]\n"
                  "  xgu_cli serve <page.html> [--port P] [--seconds S] [--width W] [--height H]\n"
                  "with any of them:\n"
                  "  --no-jit   scripts are interpreted and never compiled to machine code\n",
@@ -372,6 +374,7 @@ int commandBench(int argc, char** argv) {
     uint32_t height = 600;
     int frames = 240;
     int mouseX = -1;
+    int threads = 1;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--width" && i + 1 < argc) {
@@ -382,6 +385,8 @@ int commandBench(int argc, char** argv) {
             frames = std::atoi(argv[++i]);
         } else if (arg == "--mouse" && i + 1 < argc) {
             mouseX = std::atoi(argv[++i]);
+        } else if (arg == "--threads" && i + 1 < argc) {
+            threads = std::atoi(argv[++i]);
         } else if (path.empty()) {
             path = arg;
         } else {
@@ -401,6 +406,7 @@ int commandBench(int argc, char** argv) {
     if (!initialize()) {
         return 4;
     }
+    xgu::Runtime::instance().render().setRasterThreads(threads);
     xgu_view_desc desc{};
     desc.struct_size = sizeof(desc);
     desc.width = width;

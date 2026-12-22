@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -145,6 +146,43 @@ TEST_F(CpuProviderTest, TheHostGetsTheOrderOfColoursThatItAskedFor) {
     const std::array<uint8_t, 4> bgra{0, 0x80, 0xFF, 0xFF};
     EXPECT_TRUE(std::equal(bgra.begin(), bgra.end(), static_cast<const uint8_t*>(data)));
     xgu_view_release_pixels(view);
+}
+
+TEST_F(CpuProviderTest, SeveralThreadsDrawTheSamePicture) {
+    constexpr uint32_t kLarge = 700;
+    std::string html = "<style>html,body{margin:0;background:linear-gradient(#204060,#602040)}"
+                       "div{float:left;width:80px;height:60px;margin:5px;background:#ffffff40;color:#fff;"
+                       "box-shadow:2px 3px 6px #000}div:nth-child(5n){filter:blur(2px)}"
+                       "div:nth-child(7n){backdrop-filter:invert(1);height:200px}</style>";
+    for (int i = 0; i < 60; ++i) {
+        html += "<div>item " + std::to_string(i) + "</div>";
+    }
+    std::vector<uint8_t> drawn[2];
+    for (int i = 0; i < 2; ++i) {
+        xgu::Runtime::instance().render().setRasterThreads(i == 0 ? 1 : 4);
+        xgu_view_desc desc{};
+        desc.struct_size = sizeof(desc);
+        desc.width = kLarge;
+        desc.height = kLarge;
+        desc.device_pixel_ratio = 1.0f;
+        desc.format = XGU_FORMAT_RGBA8;
+        desc.provider = XGU_PROVIDER_CPU;
+        const xgu_view_id view = xgu_view_create(&desc);
+        ASSERT_EQ(xgu_view_load_html(view, html.c_str(), nullptr), XGU_OK);
+        const void* data = nullptr;
+        uint32_t size = 0;
+        ASSERT_TRUE(xgu_view_acquire_pixels(view, &data, &size, nullptr, nullptr, nullptr));
+        drawn[i].assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
+        xgu_view_release_pixels(view);
+        xgu_view_destroy(view);
+    }
+    xgu::Runtime::instance().render().setRasterThreads(1);
+    ASSERT_EQ(drawn[0].size(), drawn[1].size());
+    int furthest = 0;
+    for (size_t i = 0; i < drawn[0].size(); ++i) {
+        furthest = std::max(furthest, std::abs(drawn[0][i] - drawn[1][i]));
+    }
+    EXPECT_LE(furthest, 6) << "a blur is rounded differently in a band";
 }
 
 TEST_F(CpuProviderTest, BorrowedPixelsOutliveAResize) {

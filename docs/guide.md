@@ -821,7 +821,9 @@ times as much.
 - the inspector of the `HtmlView` shows, while the game runs, what the last frame
   cost in style, layout and recording, and which area it redrew;
 - `view.TryGetFrameStats(out var stats)` gives the same numbers in code;
-- `xgu_cli bench page.html` measures a page without Unity;
+- `xgu_cli bench page.html` measures a page without Unity, drawn by the CPU as on
+  Direct3D 11; there a game draws with a quarter of the logical cores, four at most,
+  which `--threads 4` stands for;
 - the Profiler of Chrome DevTools shows what the scripts do.
 
 ## 9. Debugging

@@ -55,6 +55,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - `WebSelectable`, a component beside `WebInput`, makes a view a Selectable of the EventSystem, so that a gamepad works in the page: a move takes the focus one step, submit presses the focused element and cancel is Escape. When the page has nothing in a direction the selection goes on to the uGUI element or the view beside it. The arrow keys take the same steps.
 - `HtmlView.Navigate(WebDirection)` moves the focus of a page one step, and `HtmlView.NavigatedOut` is raised when there is nothing in that direction.
 - `CSS.supports(property, value)` and `CSS.supports(condition)`, with the answers of `@supports`.
+- `xgu_cli bench --threads` measures a page as several threads draw it.
 
 ### Changed
 
@@ -154,6 +155,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - `matches()` and `closest()` with `:nth-child()` and the like, asked for each row of a long
   list, count the rows once and not once for every row: 0.1 ms instead of 3 for 1000 rows.
 - On Direct3D 11 and Vulkan, where the CPU draws the pages, a picture is scaled once for the size it is shown in and copied from then on. A scrolling list with icons is drawn about six times as fast, and a background that slides costs next to nothing. Each view keeps up to twice its own size in memory for it, 16 MB at least.
+- On Direct3D 11 and Vulkan, where the CPU draws the pages, a quarter of the logical cores, four at most, draws a large area together. With four threads a large panel that fades takes about a third of the time.
 
 ### Fixed
 

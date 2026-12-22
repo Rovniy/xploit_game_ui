@@ -258,6 +258,11 @@ bool RenderSystem::paintIfCpu(View& view) {
     return painted;
 }
 
+void RenderSystem::setRasterThreads(int threads) {
+    std::lock_guard lock(mutex_);
+    cpu_->setThreads(threads);
+}
+
 void RenderSystem::expectWarmUpFrames(int count) { warmUpSteps_ = count + 1; }
 
 void RenderSystem::setWarmUpFrames(std::vector<DisplayList> frames) {

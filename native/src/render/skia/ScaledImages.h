@@ -7,6 +7,7 @@
 #include <include/core/SkSamplingOptions.h>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -55,7 +56,9 @@ private:
         size_t operator()(const Key& key) const;
     };
     struct Tile {
-        std::once_flag made;
+        std::once_flag once;
+        std::atomic<bool> claimed{false}; // by the thread that makes the picture
+        std::atomic<bool> made{false};
         sk_sp<SkImage> image; // null when there was no memory for it
         size_t bytes = 0;
         uint64_t lastFrame = 0;

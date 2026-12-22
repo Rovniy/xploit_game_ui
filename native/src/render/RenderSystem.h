@@ -90,6 +90,8 @@ public:
     // Paints immediately on the calling thread (CPU provider only). Returns false
     // for GPU providers, whose frames wait for XGU_EVT_PAINT.
     bool paintIfCpu(View& view);
+    // How many threads the CPU provider may use for a frame, with the one that paints.
+    void setRasterThreads(int threads);
 
     // --- shader warm-up, any thread; see core/WarmUp.h ---
     // Every XGU_EVT_WARM_UP takes one step: the Skia context first, then a frame each.

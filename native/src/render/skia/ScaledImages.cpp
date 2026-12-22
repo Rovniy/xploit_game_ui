@@ -14,7 +14,9 @@
 namespace xgu::render {
 namespace {
 
-constexpr int kTile = 256;
+// Low ones, for the threads that draw a frame divide it from the top down.
+constexpr int kTileWidth = 256;
+constexpr int kTileHeight = 64;
 // How finely the place of a picture between two pixels is told apart. Boxes in a row end up
 // at the same fraction but for the rounding, and are to share what was scaled.
 constexpr float kSteps = 256.0f;
@@ -118,43 +120,59 @@ bool ScaledImages::draw(SkCanvas& canvas, const SkImage& image, const SkRect& so
 
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.resetMatrix();
-    for (int row = visible.top() / kTile; row * kTile < visible.bottom(); ++row) {
-        for (int column = visible.left() / kTile; column * kTile < visible.right(); ++column) {
-            const SkIRect area = SkIRect::MakeLTRB(column * kTile, row * kTile,
-                                                   std::min((column + 1) * kTile, bounds.width()),
-                                                   std::min((row + 1) * kTile, bounds.height()));
-            const SkImageInfo info = SkImageInfo::Make(area.size(), format_, kPremul_SkAlphaType);
+    const auto make = [&](Tile& tile, const SkIRect& area) {
+        SkBitmap bitmap;
+        if (!bitmap.tryAllocPixels(SkImageInfo::Make(area.size(), format_, kPremul_SkAlphaType))) {
+            return;
+        }
+        bitmap.eraseColor(SK_ColorTRANSPARENT);
+        SkCanvas scaled(bitmap);
+        scaled.translate(static_cast<float>(-area.left()), static_cast<float>(-area.top()));
+        SkPaint edges;
+        edges.setAntiAlias(smooth);
+        scaled.drawImageRect(&image, source, placed, sampling, &edges, constraint);
+        if (SkBitmap::ComputeIsOpaque(bitmap)) {
+            bitmap.setAlphaType(kOpaque_SkAlphaType); // copied, not blended
+        }
+        bitmap.setImmutable();
+        tile.image = bitmap.asImage();
+    };
+    const auto drawTile = [&](Tile& tile, const SkIRect& area) {
+        // Waits for a thread that is at it, and does the work of one that has failed.
+        std::call_once(tile.once, [&] {
+            make(tile, area);
+            tile.made = true;
+        });
+        const SkRect place = SkRect::Make(area.makeOffset(bounds.topLeft()));
+        if (tile.image) {
+            // Linear, for a layer that does not lie on whole pixels. On whole pixels, which
+            // is the rule, Skia copies.
+            canvas.drawImage(tile.image, place.left(), place.top(), SkSamplingOptions(SkFilterMode::kLinear), paint);
+        } else {
+            SkAutoCanvasRestore clip(&canvas, true);
+            canvas.clipRect(place);
+            canvas.setMatrix(matrix);
+            canvas.drawImageRect(&image, source, target, sampling, paint, constraint);
+        }
+    };
+    // Tiles that another thread is making. There is other work to do in the meantime.
+    std::vector<std::pair<std::shared_ptr<Tile>, SkIRect>> later;
+    for (int row = visible.top() / kTileHeight; row * kTileHeight < visible.bottom(); ++row) {
+        for (int column = visible.left() / kTileWidth; column * kTileWidth < visible.right(); ++column) {
+            const SkIRect area = SkIRect::MakeLTRB(column * kTileWidth, row * kTileHeight,
+                                                   std::min((column + 1) * kTileWidth, bounds.width()),
+                                                   std::min((row + 1) * kTileHeight, bounds.height()));
             key.tile = {column, row};
-            const std::shared_ptr<Tile> tile = find(key, info.computeMinByteSize());
-            std::call_once(tile->made, [&] {
-                SkBitmap bitmap;
-                if (!bitmap.tryAllocPixels(info)) {
-                    return;
-                }
-                bitmap.eraseColor(SK_ColorTRANSPARENT);
-                SkCanvas scaled(bitmap);
-                scaled.translate(static_cast<float>(-area.left()), static_cast<float>(-area.top()));
-                SkPaint edges;
-                edges.setAntiAlias(smooth);
-                scaled.drawImageRect(&image, source, placed, sampling, &edges, constraint);
-                if (SkBitmap::ComputeIsOpaque(bitmap)) {
-                    bitmap.setAlphaType(kOpaque_SkAlphaType); // copied, not blended
-                }
-                bitmap.setImmutable();
-                tile->image = bitmap.asImage();
-            });
-            const SkRect place = SkRect::Make(area.makeOffset(bounds.topLeft()));
-            if (tile->image) {
-                // Linear, for a layer that does not lie on whole pixels. On whole pixels, which
-                // is the rule, Skia copies.
-                canvas.drawImage(tile->image, place.left(), place.top(), SkSamplingOptions(SkFilterMode::kLinear), paint);
+            std::shared_ptr<Tile> tile = find(key, static_cast<size_t>(area.width()) * area.height() * 4u);
+            if (tile->made || !tile->claimed.exchange(true)) {
+                drawTile(*tile, area);
             } else {
-                SkAutoCanvasRestore clip(&canvas, true);
-                canvas.clipRect(place);
-                canvas.setMatrix(matrix);
-                canvas.drawImageRect(&image, source, target, sampling, paint, constraint);
+                later.emplace_back(std::move(tile), area);
             }
         }
+    }
+    for (const auto& [tile, area] : later) {
+        drawTile(*tile, area);
     }
     return true;
 }

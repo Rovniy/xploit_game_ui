@@ -1,13 +1,15 @@
 #pragma once
 
+#include "core/Crew.h"
 #include "core/interfaces/ITextureProvider.h"
 #include "render/DamageRegion.h"
 #include "render/skia/ScaledImages.h"
 
+#include <include/core/SkBitmap.h>
 #include <include/core/SkRect.h>
-#include <include/core/SkSurface.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -15,7 +17,7 @@ namespace xgu::render {
 
 struct CpuViewSurface final : ViewSurface {
     // --- the painting thread, under the render mutex ---
-    sk_sp<SkSurface> raster;
+    SkBitmap raster;
     // Where each buffer is behind `raster`, in the coordinates of the page. The two
     // take turns, so either one has missed more than the latest frame.
     DamageRegion stale[2];
@@ -38,8 +40,18 @@ struct CpuViewSurface final : ViewSurface {
 // (D3D11, -nographics), for headless tools and for pixel-exact tests.
 //
 // The page is drawn upright and copied into the buffers bottom-up (Unity convention).
+//
+// A large area is drawn in bands, by several threads if it is given them. They sleep while
+// there is nothing to do, and do not exist before there was.
 class CpuTextureProvider final : public ITextureProvider {
 public:
+    CpuTextureProvider();
+    ~CpuTextureProvider() override;
+
+    // With the one that paints; 1, which is how it starts, for no others. Under the render
+    // mutex, as painting is. Ends those there are.
+    void setThreads(int threads);
+
     ProviderKind kind() const override { return ProviderKind::Cpu; }
 
     bool ensureSurface(View& view) override;
@@ -50,6 +62,13 @@ public:
                        uint32_t* outHeight, uint64_t* outFrameId) override;
     void releasePixels(View& view) override;
     void releaseAll(bool) override {}
+
+private:
+    int bandsFor(const SkIRect& area) const;
+    void inParts(int parts, const std::function<void(int)>& work);
+
+    int threads_ = 1;
+    std::unique_ptr<Crew> crew_;
 };
 
 } // namespace xgu::render

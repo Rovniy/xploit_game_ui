@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -99,6 +100,8 @@ bool Runtime::initialize(const RuntimeInitDesc& desc) {
     }
     if (!desc.singleThreaded) {
         paint::ImageCache::instance().startThreads([this] { onPictureDecoded(); });
+        // As many as decode pictures: the game wants its cores too.
+        render_->setRasterThreads(static_cast<int>(std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u)));
     }
     // DevTools messages go to the runtime thread; the single-threaded runtime
     // picks them up in tick() instead, never on the server's own thread.
@@ -125,6 +128,7 @@ void Runtime::shutdown() {
     render_->textures().removeAll();
     paint::ImageCache::instance().stopThreads(); // before the thread they report to
     thread_.stop(); // drains the posted view disposals
+    render_->setRasterThreads(1); // ends the others
     // What the last scripts set.
     LocalStorage::instance().flush();
     initialized_ = false;

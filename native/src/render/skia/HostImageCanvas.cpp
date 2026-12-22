@@ -16,15 +16,12 @@
 namespace xgu::render {
 namespace {
 
-struct Replacement {
-    uint32_t placeholder = 0;
-    sk_sp<SkImage> image;
-};
+using Replacement = FrameDrawing::Replacement;
 
 class HostImageCanvas final : public SkPaintFilterCanvas {
 public:
-    HostImageCanvas(SkCanvas* target, std::vector<Replacement> replacements, ScaledImages* scaled)
-        : SkPaintFilterCanvas(target), target_(*target), replacements_(std::move(replacements)), scaled_(scaled) {}
+    HostImageCanvas(SkCanvas* target, const std::vector<Replacement>& replacements, ScaledImages* scaled)
+        : SkPaintFilterCanvas(target), target_(*target), replacements_(replacements), scaled_(scaled) {}
 
 protected:
     // A repeated background comes as a rectangle with the image in its shader.
@@ -80,52 +77,87 @@ private:
     }
 
     SkCanvas& target_;
-    std::vector<Replacement> replacements_;
+    const std::vector<Replacement>& replacements_;
     ScaledImages* scaled_;
 };
 
 } // namespace
 
-DamageRegion drawFrame(SkCanvas& canvas, const DisplayList& frame, SkISize size, bool everything,
-                       const std::function<sk_sp<SkImage>(HostTexture&)>& contents, ScaledImages* scaled) {
-    const SkIRect whole = SkIRect::MakeSize(size);
+FrameDrawing::FrameDrawing(const DisplayList& frame, SkISize size, const Contents& contents, ScaledImages* scaled)
+    : frame_(frame), size_(size), scaled_(scaled) {
+    replacements_.reserve(frame.hostImages.size());
+    for (const HostImage& image : frame.hostImages) {
+        replacements_.push_back({image.texture->placeholder()->uniqueID(), contents(*image.texture)});
+    }
+}
+
+DamageRegion FrameDrawing::area(bool everything) const {
+    const SkIRect whole = SkIRect::MakeSize(size_);
     // Damage of a frame made for another size says nothing about this surface.
-    const bool sameSize = frame.sizePx == size;
-    DamageRegion painted;
-    if (everything || !sameSize || frame.damage.isEmpty()) {
-        painted = whole;
-    } else {
-        for (SkIRect rect : frame.damage.rects()) {
-            if (rect.intersect(whole)) {
-                painted.add(rect);
+    if (everything || frame_.sizePx != size_ || frame_.damage.isEmpty()) {
+        return whole;
+    }
+    DamageRegion area;
+    for (SkIRect rect : frame_.damage.rects()) {
+        if (rect.intersect(whole)) {
+            area.add(rect);
+        }
+    }
+    return area;
+}
+
+std::vector<SkIRect> FrameDrawing::bands(const SkIRect& area, int count) const {
+    if (count <= 1 || (frame_.sizePx != size_ && !frame_.backdrops.empty())) {
+        return {area};
+    }
+    std::vector<SkIRect> bands;
+    const int height = std::max(1, (area.height() + count - 1) / count);
+    for (int top = area.top(); top < area.bottom();) {
+        int bottom = std::min(top + height, area.bottom());
+        for (bool cut = true; cut;) {
+            cut = false;
+            for (const SkIRect& backdrop : frame_.backdrops) {
+                if (backdrop.top() < bottom && bottom < std::min(backdrop.bottom(), area.bottom()) &&
+                    backdrop.left() < area.right() && area.left() < backdrop.right()) {
+                    bottom = std::min(backdrop.bottom(), area.bottom());
+                    cut = true;
+                }
             }
         }
+        bands.push_back(SkIRect::MakeLTRB(area.left(), top, area.right(), bottom));
+        top = bottom;
     }
-    std::vector<Replacement> replacements;
-    replacements.reserve(frame.hostImages.size());
-    for (const HostImage& image : frame.hostImages) {
-        replacements.push_back({image.texture->placeholder()->uniqueID(), contents(*image.texture)});
+    return bands;
+}
+
+void FrameDrawing::draw(SkCanvas& canvas, const SkIRect& area) const {
+    SkAutoCanvasRestore restore(&canvas, true);
+    canvas.clipIRect(area);
+    canvas.clear(SK_ColorTRANSPARENT);
+    if (!frame_.picture) {
+        return;
     }
-    for (const SkIRect& rect : painted.rects()) {
-        SkAutoCanvasRestore restore(&canvas, true);
-        canvas.clipIRect(rect);
-        canvas.clear(SK_ColorTRANSPARENT);
-        if (!frame.picture) {
-            continue;
-        }
-        if (!sameSize) {
-            // Recorded in the device pixels of a surface that was resized since.
-            canvas.scale(static_cast<float>(size.width()) / static_cast<float>(frame.sizePx.width()),
-                         static_cast<float>(size.height()) / static_cast<float>(frame.sizePx.height()));
-        }
-        if (replacements.empty() && !scaled) {
-            canvas.drawPicture(frame.picture);
-        } else {
-            HostImageCanvas filter(&canvas, replacements, scaled);
-            frame.picture->playback(&filter); // drawPicture would pass the picture on as a whole
-        }
+    if (frame_.sizePx != size_) {
+        // Recorded in the device pixels of a surface that was resized since.
+        canvas.scale(static_cast<float>(size_.width()) / static_cast<float>(frame_.sizePx.width()),
+                     static_cast<float>(size_.height()) / static_cast<float>(frame_.sizePx.height()));
     }
-    return painted;
+    if (replacements_.empty() && !scaled_) {
+        canvas.drawPicture(frame_.picture);
+    } else {
+        HostImageCanvas filter(&canvas, replacements_, scaled_);
+        frame_.picture->playback(&filter); // drawPicture would pass the picture on as a whole
+    }
+}
+
+DamageRegion drawFrame(SkCanvas& canvas, const DisplayList& frame, SkISize size, bool everything,
+                       const FrameDrawing::Contents& contents, ScaledImages* scaled) {
+    const FrameDrawing drawing(frame, size, contents, scaled);
+    const DamageRegion area = drawing.area(everything);
+    for (const SkIRect& rect : area.rects()) {
+        drawing.draw(canvas, rect);
+    }
+    return area;
 }
 
 } // namespace xgu::render

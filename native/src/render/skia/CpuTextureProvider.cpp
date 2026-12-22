@@ -8,8 +8,10 @@
 #include <include/core/SkPixmap.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <mutex>
 #include <utility>
+#include <vector>
 
 namespace xgu::render {
 namespace {
@@ -25,7 +27,36 @@ SkColorType toSkColorType(TextureFormat format) {
     return format == TextureFormat::BGRA8 ? kBGRA_8888_SkColorType : kRGBA_8888_SkColorType;
 }
 
+// A band of fewer pixels than this is done before another thread has woken up.
+constexpr int64_t kLeastPixelsOfABand = 48 * 1024;
+// More bands than threads, for they are not all as much work.
+constexpr int kBandsPerThread = 2;
+
 } // namespace
+
+CpuTextureProvider::CpuTextureProvider() = default;
+CpuTextureProvider::~CpuTextureProvider() = default;
+
+void CpuTextureProvider::setThreads(int threads) {
+    threads_ = std::max(1, threads);
+    crew_.reset();
+}
+
+int CpuTextureProvider::bandsFor(const SkIRect& area) const {
+    const int64_t most = int64_t{area.width()} * area.height() / kLeastPixelsOfABand;
+    return threads_ == 1 ? 1 : static_cast<int>(std::clamp<int64_t>(most, 1, int64_t{threads_} * kBandsPerThread));
+}
+
+void CpuTextureProvider::inParts(int parts, const std::function<void(int)>& work) {
+    if (parts == 1) {
+        work(0);
+        return;
+    }
+    if (!crew_) {
+        crew_ = std::make_unique<Crew>(threads_ - 1); // not before there is work for it
+    }
+    crew_->run(parts, work);
+}
 
 bool CpuTextureProvider::ensureSurface(View& view) {
     const uint32_t width = view.width();
@@ -40,11 +71,11 @@ bool CpuTextureProvider::ensureSurface(View& view) {
     auto fresh = std::make_unique<CpuViewSurface>();
     const SkImageInfo info =
         SkImageInfo::Make(static_cast<int>(width), static_cast<int>(height), kRaster, kPremul_SkAlphaType);
-    fresh->raster = SkSurfaces::Raster(info);
-    if (!fresh->raster) {
-        XGU_LOG_ERROR("CpuTextureProvider: SkSurfaces::Raster(%ux%u) failed", width, height);
+    if (!fresh->raster.tryAllocPixels(info)) {
+        XGU_LOG_ERROR("CpuTextureProvider: no memory for %ux%u pixels", width, height);
         return false;
     }
+    fresh->raster.eraseColor(SK_ColorTRANSPARENT);
     fresh->width = width;
     fresh->height = height;
     fresh->format = view.desc().format;
@@ -67,13 +98,20 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
         return false;
     }
     auto* surface = static_cast<CpuViewSurface*>(view.surface());
-    SkCanvas* canvas = surface->raster->getCanvas();
-    const SkAutoCanvasRestore restore(canvas, true); // whatever happens in between: the next frame starts here
     const int height = static_cast<int>(surface->height);
     surface->scaled->beginFrame();
-    const DamageRegion painted = drawFrame(
-        *canvas, frame, SkISize::Make(static_cast<int>(surface->width), height), surface->needsFullPaint,
+    const FrameDrawing drawing(
+        frame, SkISize::Make(static_cast<int>(surface->width), height),
         [](HostTexture& texture) { return texture.pixels(); }, surface->scaled.get());
+    const DamageRegion painted = drawing.area(surface->needsFullPaint);
+    for (const SkIRect& area : painted.rects()) { // which may overlap, so one after the other
+        const std::vector<SkIRect> bands = drawing.bands(area, bandsFor(area));
+        inParts(static_cast<int>(bands.size()), [&](int i) {
+            const auto canvas = SkCanvas::MakeRasterDirect(surface->raster.info(), surface->raster.getPixels(),
+                                                           surface->raster.rowBytes());
+            drawing.draw(*canvas, bands[static_cast<size_t>(i)]);
+        });
+    }
     surface->needsFullPaint = false;
     surface->stale[0].add(painted);
     surface->stale[1].add(painted);
@@ -86,11 +124,7 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
         back = surface->front < 0 ? 0 : 1 - surface->front;
         surface->pendingSwap = false;
     }
-    SkPixmap raster;
-    if (!surface->raster->peekPixels(&raster)) {
-        XGU_LOG_ERROR("CpuTextureProvider: no pixels to copy");
-        return false;
-    }
+    const SkPixmap& raster = surface->raster.pixmap();
     // Unity's LoadRawTextureData expects the bottom row first. The rows are turned round
     // here, for a copy is made anyway: under a canvas that is upside down Skia has to
     // sample a picture that otherwise is copied as it is.

@@ -3,6 +3,7 @@
 // scratch would have, so a missed invalidation shows up as a difference here and
 // not as a glitch in somebody's game.
 
+#include "core/Crew.h"
 #include "core/HitMap.h"
 #include "css/StyleEngine.h"
 #include "dom/Document.h"
@@ -10,6 +11,7 @@
 #include "html/LexborHtmlParser.h"
 #include "layout/LayoutEngine.h"
 #include "paint/Painter.h"
+#include "render/skia/HostImageCanvas.h"
 
 #include <include/core/SkBitmap.h>
 #include <include/core/SkCanvas.h>
@@ -318,6 +320,14 @@ public:
     }
 };
 
+// The rasteriser smooths curves and turned glyphs a little differently at the edge of a
+// clip. For the tests that draw in parts there are none, the round ends of a scrollbar
+// included.
+constexpr const char* kNothingRound = ".spin { transform: translate(7px, 5px) }"
+                                      ".clip, .tint, button { border-radius: 0 }"
+                                      ".list { scrollbar-width: none }"
+                                      ".cut { clip-path: polygon(5px 0, 90% 0, 90% 100%, 5px 100%) }";
+
 class IncrementalRenderTest : public ::testing::TestWithParam<unsigned> {};
 
 } // namespace
@@ -470,11 +480,7 @@ TEST_P(IncrementalRenderTest, AListWrittenAnewLooksLikeOneThatIsShapedAnew) {
 TEST_P(IncrementalRenderTest, TheDamageAloneBringsTheSurfaceUpToDate) {
     std::mt19937 random(GetParam() + 3000);
     Page page(parse(kStart));
-    // The rasteriser smooths curves and turned glyphs a little differently at the edge
-    // of a clip, so there are none here, the round ends of a scrollbar included.
-    page.style->addStyleSheet(".spin { transform: translate(7px, 5px) } .clip, .tint, button { border-radius: 0 }"
-                              ".list { scrollbar-width: none }"
-                              ".cut { clip-path: polygon(5px 0, 90% 0, 90% 100%, 5px 100%) }");
+    page.style->addStyleSheet(kNothingRound);
     paint::Painter painter(*page.document, *page.layout);
     SkBitmap surface = makeBitmap();
     std::string history;
@@ -497,6 +503,38 @@ TEST_P(IncrementalRenderTest, TheDamageAloneBringsTheSurfaceUpToDate) {
             << history << describe(page);
         history += std::to_string(step) + ": " + mutate(*page.document, random) + "\n";
     }
+}
+
+// The software provider draws a large area in bands, on several threads at once.
+TEST_P(IncrementalRenderTest, InBandsThePictureIsTheSame) {
+    std::mt19937 random(GetParam() + 7000);
+    Page page(parse(kStart));
+    page.style->addStyleSheet(kNothingRound);
+    paint::Painter painter(*page.document, *page.layout);
+    Crew crew(3);
+    const SkISize size = SkISize::Make(kWidth, kHeight);
+    size_t mostBands = 0;
+    std::string history;
+    for (int step = 0; step < 40; ++step) {
+        page.update();
+        const render::DisplayList list =
+            painter.paint(kWidth, kHeight, 1.0f, static_cast<uint64_t>(step) + 1, step == 0);
+        const render::FrameDrawing drawing(list, size, {}, nullptr);
+        SkBitmap whole = makeBitmap();
+        SkCanvas canvas(whole);
+        drawing.draw(canvas, SkIRect::MakeSize(size));
+
+        SkBitmap banded = makeBitmap();
+        const std::vector<SkIRect> bands = drawing.bands(SkIRect::MakeSize(size), 7);
+        mostBands = std::max(mostBands, bands.size());
+        crew.run(static_cast<int>(bands.size()), [&](int i) {
+            SkCanvas part(banded); // each has a canvas of its own
+            drawing.draw(part, bands[static_cast<size_t>(i)]);
+        });
+        ASSERT_EQ(firstMissed(banded, whole, {}, 6), "") << "after\n" << history << describe(page);
+        history += std::to_string(step) + ": " + mutate(*page.document, random) + "\n";
+    }
+    EXPECT_EQ(mostBands, 7u);
 }
 
 // A view keeps the map from frame to frame while nothing says that it is out of date.

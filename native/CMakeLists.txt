@@ -113,6 +113,7 @@ add_library(xgu_core STATIC
     src/core/Atom.cpp
     src/core/AssetLoader.cpp
     src/core/CppRuntime.cpp
+    src/core/Crew.cpp
     src/core/DataUrl.cpp
     src/core/HostTexture.cpp
     src/core/Log.cpp
@@ -355,6 +356,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/AtomTest.cpp
         tests/unit/AssetLoaderTest.cpp
         tests/unit/CppRuntimeTest.cpp
+        tests/unit/CrewTest.cpp
         tests/unit/DomTest.cpp
         tests/unit/HtmlParserTest.cpp
         tests/unit/SelectorTest.cpp
