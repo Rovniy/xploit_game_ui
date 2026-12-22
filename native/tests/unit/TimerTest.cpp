@@ -274,6 +274,21 @@ TEST_F(TimerTest, PerformanceNowAdvancesWithTheClock) {
     EXPECT_TRUE(logged("now=500")) << transcript();
 }
 
+// The clock of the page is that of its frames; Date.now() is there to measure with.
+TEST_F(TimerTest, PerformanceNowStandsStillWithinAScript) {
+    load(R"html(<script>
+      requestAnimationFrame(time => {
+        const start = Date.now(), first = performance.now();
+        while (Date.now() - start < 20) {}
+        console.log('moved ' + (performance.now() - first) + ' off ' + (time - first)
+                    + ' event ' + (new Event('x').timeStamp - first));
+      });
+    </script>)html");
+    xgu_tick(0.0);
+    xgu_tick(0.5);
+    EXPECT_TRUE(logged("moved 0 off 0 event 0")) << transcript();
+}
+
 TEST_F(TimerTest, ATimerThatThrowsDoesNotStopTheOthers) {
     load(R"html(<script>
       setTimeout(function () { throw new Error('boom'); }, 0);
