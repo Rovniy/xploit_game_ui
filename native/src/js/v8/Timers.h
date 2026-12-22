@@ -74,6 +74,9 @@ private:
     uint64_t nextId_ = 1;
     double startTime_;
     double lastTime_;
+    // Whether the page has been told that a string of code is not run, for each call.
+    bool toldOfTimeoutCode_ = false;
+    bool toldOfIntervalCode_ = false;
 };
 
 } // namespace xgu::js

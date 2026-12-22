@@ -465,6 +465,21 @@ TEST_F(TimerTest, DueCallbacksCanGrowTheQueueAndCancelAnotherDueTimer) {
     EXPECT_TRUE(logged("total 256")) << transcript();
 }
 
+TEST_F(TimerTest, AStringOfCodeIsNotRunAndSaysSo) {
+    load(R"html(<body><script>
+      let ran = 0;
+      const ids = [setTimeout("ran++", 0), setTimeout("ran++; tick(2)", 0), setInterval("ran++", 0)];
+      setTimeout(() => console.log('ids ' + ids + ' ran ' + ran), 20);
+      setTimeout(undefined, 0);
+    </script></body>)html");
+    xgu_tick(0.0);
+    xgu_tick(0.030);
+    EXPECT_TRUE(logged("ids 0,0,0 ran 0")) << transcript();
+    EXPECT_EQ(countLogged("setTimeout(\"ran++\")"), 1) << transcript();
+    EXPECT_EQ(countLogged("setInterval(\"ran++\")"), 1) << transcript();
+    EXPECT_EQ(countLogged("takes a function"), 2) << "once for each of the two\n" << transcript();
+}
+
 TEST_F(TimerTest, AnInsertedScriptStartsTimersOnTheCurrentFrameClock) {
     load(R"html(<body><script>
       requestAnimationFrame(() => {

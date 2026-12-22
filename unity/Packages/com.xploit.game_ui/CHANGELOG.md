@@ -162,6 +162,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - `img.decode()` no longer has the page, and every other view with it, wait for the picture. Its
   promise is settled at the start of the first frame that has it, and refused when `src` has
   changed since.
+- `setTimeout` and `setInterval` with a string of code log a warning. The code is not run, as before.
 
 ### Fixed
 

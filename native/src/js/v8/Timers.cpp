@@ -1,5 +1,6 @@
 #include "js/v8/Timers.h"
 
+#include "core/Log.h"
 #include "js/v8/Guarded.h"
 #include "js/v8/V8Runtime.h"
 
@@ -72,10 +73,22 @@ void Timers::dispose() {
 }
 
 uint64_t Timers::addTimer(const v8::FunctionCallbackInfo<v8::Value>& info, bool repeating) {
-    if (info.Length() < 1 || !info[0]->IsFunction()) {
-        return 0; // a string body would need eval, which the runtime does not have
-    }
     v8::Isolate* isolate = info.GetIsolate();
+    if (info[0]->IsString()) {
+        // Once: the code often has data in it, and is another one every time.
+        if (bool& told = repeating ? toldOfIntervalCode_ : toldOfTimeoutCode_; !told) {
+            told = true;
+            const v8::String::Utf8Value text(isolate, info[0]);
+            const std::string code(*text ? *text : "");
+            const char* name = repeating ? "setInterval" : "setTimeout";
+            XGU_LOG_WARNING("%s(\"%s\"): a string of code is not run, %s takes a function", name,
+                            code.substr(0, 60).c_str(), name);
+        }
+        return 0;
+    }
+    if (!info[0]->IsFunction()) {
+        return 0;
+    }
     v8::Local<v8::Context> context = isolate->GetCurrentContext();
 
     double delayMs = 0.0;
