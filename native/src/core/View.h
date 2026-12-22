@@ -200,8 +200,9 @@ public:
     // made again.
     bool picturesArrived() const;
     // True while the document has shown nothing yet because of them. Time stands still
-    // for it, or its first animation would be half over when it appears.
-    bool waitsToAppear() const { return !missingPictures_.empty() && !appeared_; }
+    // for it, or its first animation would be half over when it appears. Not once they are
+    // there: the frame that is made then may fail, and it is the tick that makes another.
+    bool waitsToAppear() const { return !missingPictures_.empty() && !appeared_ && !picturesArrived(); }
 
     // Routes one host input event into the DOM. Returns true when the document
     // changed and a repaint is due.

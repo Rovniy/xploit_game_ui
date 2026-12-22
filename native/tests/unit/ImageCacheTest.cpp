@@ -1,5 +1,6 @@
 #include "core/AssetLoader.h"
 #include "core/Runtime.h"
+#include "js/v8/V8Runtime.h"
 #include "paint/ImageCache.h"
 #include "render/RenderSystem.h"
 
@@ -526,6 +527,36 @@ TEST_F(ImageThreadsTest, APageGoesOnUntilThePictureItListensForIsThere) {
     EXPECT_EQ(logged("came"), 0);
     busy.release();
     EXPECT_TRUE(tickUntil([&] { return logged("came true true") == 1; }));
+}
+
+TEST_F(ImageThreadsTest, APageAppearsAlthoughTheFrameAfterTheWaitFailed) {
+    static std::atomic<int> frames;
+    class ThrowsInTheSecondFrame final : public xgu::IJavaScriptRuntime {
+    public:
+        bool initialize() override { return true; }
+        bool ready() const override { return true; }
+        void evaluate(std::string_view, std::string_view) override {}
+        void tick(double) override {}
+        bool deliverResizeObservations() override {
+            if (++frames == 2) {
+                throw std::bad_alloc();
+            }
+            return false;
+        }
+        void deliverBridgeMessage(const xgu::BridgeMessage&) override {}
+        void terminate() override {}
+        void dispose() override {}
+    };
+    frames = 0;
+    writeImage("a/icon.png", SK_ColorRED);
+    BusyThreads busy;
+    xgu::View::setJavaScriptRuntimeFactory([](xgu::View&) { return std::make_unique<ThrowsInTheSecondFrame>(); });
+    const xgu_view_id view = show("<img src=icon.png>");
+    EXPECT_TRUE(tickUntil([] { return frames == 1; }));
+    xgu::View::setJavaScriptRuntimeFactory(&xgu::js::V8Runtime::create);
+    EXPECT_EQ(framesOf(view), 0u);
+    busy.release();
+    EXPECT_TRUE(tickUntil([&] { return framesOf(view) > 0; }));
 }
 
 TEST_F(ImageCacheTest, AnExceptionOnAThreadCostsNoOtherPicture) {
