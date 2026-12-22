@@ -1,0 +1,37 @@
+<!--
+  Runs the tests of the parts of the package that do not need Unity:
+
+      dotnet run -c Release (project: unity/ManagedTests)
+
+  The sources and the tests are those of the package. Stubs.cs stands in for the few
+  things they take from UnityEngine and NUnit, so nothing is downloaded.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- The framework of whatever SDK is installed: another one would have to be downloaded. -->
+    <TargetFramework>net$(BundledNETCoreAppTargetFrameworkVersion)</TargetFramework>
+    <!-- The version Unity compiles the package with. -->
+    <LangVersion>9.0</LangVersion>
+    <RootNamespace>Xploit.GameUI.ManagedTests</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Type.IsSerializable is what tells a [Serializable] type in Unity. -->
+    <NoWarn>$(NoWarn);SYSLIB0050</NoWarn>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Package>../Packages/com.xploit.game_ui</Package>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="$(Package)/Runtime/WebJson.cs" />
+    <Compile Include="$(Package)/Runtime/WebValue.cs" />
+    <Compile Include="$(Package)/Runtime/WebArguments.cs" />
+    <Compile Include="$(Package)/Tests/Runtime/ValueConversionTests.cs" />
+  </ItemGroup>
+
+</Project>

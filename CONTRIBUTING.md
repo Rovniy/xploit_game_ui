@@ -68,7 +68,7 @@ files puts them in `xgu::test::testDirectory("name")` (`TestDirectory.h`), a
 folder named after the test, and not in a fixed folder under `%TEMP%`, which
 another test running at the same time would empty.
 
-Every change needs a test, and the project has three kinds:
+Every change needs a test, and the project has four kinds:
 
 - **Unit tests** (`native/tests/unit`) for parsing, the cascade, layout,
   hit testing, events and the bridge. Prefer these.
@@ -77,6 +77,16 @@ Every change needs a test, and the project has three kinds:
   **look at the new PNG before committing it** — a golden test that was updated
   without being looked at is worse than no test. On a mismatch the run writes
   `<name>.actual.png` and `<name>.diff.png` next to the reference.
+- **C# tests without Unity** (`unity/ManagedTests`) for the parts of the package that
+  do not need it, such as the JSON of the bridge. The project compiles those sources
+  and their tests from the package, with stand-ins for the few things they take from
+  UnityEngine and NUnit. It needs a .NET SDK, downloads nothing and takes seconds:
+
+  ```powershell
+  dotnet run -c Release --project .\unity\ManagedTests
+  ```
+
+  Unity runs the same tests, except for those in `unity/ManagedTests` itself.
 - **Unity PlayMode tests** (`unity/Packages/com.xploit.game_ui/Tests`) for the
   C# API and the real GPU path. These need Unity and a D3D12 device, so CI does
   not run them; run them locally when you touch C# or the plugin:

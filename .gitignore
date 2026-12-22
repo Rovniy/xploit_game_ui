@@ -27,6 +27,8 @@ unity/Sandbox/[Uu]ser[Ss]ettings/
 unity/Sandbox/*.csproj
 unity/Sandbox/*.sln
 unity/Sandbox/.vsconfig
+unity/ManagedTests/[Bb]in/
+unity/ManagedTests/[Oo]bj/
 unity/Packages/com.xploit.game_ui/Plugins/x86_64/*.dll
 unity/Packages/com.xploit.game_ui/Plugins/x86_64/*.pdb
 unity/Packages/com.xploit.game_ui/Plugins/x86_64/*.dat
