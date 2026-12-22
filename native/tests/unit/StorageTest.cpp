@@ -13,11 +13,14 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -365,6 +368,42 @@ TEST_F(StorageTest, ItIsWrittenBesideTheRuntimeThread) {
     LocalStorage::instance().set(0, "", u"level", u"2");
     xgu_shutdown();
     EXPECT_EQ(level(), u"2") << "the last change is on the disk when the game is gone";
+    xgu::test::removeTestDirectory(directory);
+}
+
+TEST_F(StorageTest, WhatAPageSetsWhileTheFileChangesIsInOneOfTheTwo) {
+    const std::filesystem::path directory = xgu::test::testDirectory("storage");
+    LocalStorage storage;
+    storage.setFile(directory / "first.bin");
+    constexpr xgu::ViewId kListener = 1;
+    storage.takeChanges(kListener);
+    std::atomic<int> count{0};
+    std::thread page([&] {
+        for (bool same = true; same; ++count) {
+            const std::string text = std::to_string(count + 1);
+            storage.set(0, "", u"count", std::u16string(text.begin(), text.end()));
+            // Without an old value it is the first change since the new file, which is empty.
+            same = count == 0 || storage.takeChanges(kListener).back().oldValue.has_value();
+        }
+    });
+    while (count < 10) {
+        std::this_thread::yield();
+    }
+    storage.setFile(directory / "second.bin");
+    page.join();
+    storage.flush();
+
+    const auto countIn = [&directory](const char* name) {
+        std::string error;
+        const std::optional<StorageArea::Entries> entries = xgu::readStorageFile(directory / name, error);
+        std::string text;
+        for (const char16_t digit : entries && !entries->empty() ? (*entries)[0].second : std::u16string()) {
+            text.push_back(static_cast<char>(digit));
+        }
+        return text;
+    };
+    EXPECT_EQ(countIn("second.bin"), std::to_string(count));
+    EXPECT_EQ(countIn("first.bin"), std::to_string(count - 1));
     xgu::test::removeTestDirectory(directory);
 }
 

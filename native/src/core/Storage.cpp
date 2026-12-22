@@ -264,6 +264,11 @@ void LocalStorage::setFile(const std::filesystem::path& file) {
     std::lock_guard one(fileMutex_);
     saveInOrder();
     std::lock_guard lock(mutex_);
+    if (dirty_ && !file_.empty()) {
+        // Changed while the disk was busy. This time the pages wait, or it might never end.
+        std::string error;
+        writeOntoDisk(file_, fileBytes(area_.entries(), area_.size(), area_.used()), error);
+    }
     file_ = file;
     failed_ = false;
     lastSave_ = -std::numeric_limits<double>::infinity();

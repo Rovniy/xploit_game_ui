@@ -238,6 +238,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - A picture, script or page too large for the memory is reported as one that cannot be
   read. The page that named it was not painted at all, and `xgu_view_load_status` stayed at
   1 (queued) for ever.
+- What a page writes to `localStorage` while the game calls
+  `xgu_set_local_storage_file` is no longer lost: it is in the old file or in the new one.
 
 ## [0.17.0] — 2026-12-21
 
