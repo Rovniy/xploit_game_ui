@@ -25,6 +25,8 @@ Full documentation: <https://github.com/Rovniy/xploit_game_ui>. Start with the g
 - Input works with the Input Manager and with the Input System package
   (*Project Settings ▸ Player ▸ Active Input Handling*), and with either UI input
   module on the `EventSystem`.
+- Mono and IL2CPP, with any *Managed Stripping Level*. The package needs no
+  `link.xml`; a type of your own may, see [Values](#values).
 - Gamma and Linear colour space. In a Linear project use the package's own
   shaders: a material of your own has to undo the premultiplication before the
   texture is blended, as they do.
@@ -330,6 +332,20 @@ e.Args.Get<Difficulty>(1);          // "hard" or 2
 e.Args.Get<List<Item>>(2);          // Item is [Serializable]
 e.Args.Get<Dictionary<string, int>>(3);
 e.Args.TryGet<int>(0, out var n);   // false when the page sent something else
+```
+
+With the *Managed Stripping Level* **Medium** or **High**, Unity removes from the player the
+fields that no C# code reads or writes, also those of a `[Serializable]` type. The page
+does not get such a field. Put `[Preserve]` of `UnityEngine.Scripting` on the field, not
+on the type, which does not keep it:
+
+```csharp
+[Serializable]
+public class Item
+{
+    public string name;             // some code reads it
+    [Preserve] public int rarity;   // set in JSON, read by the page only
+}
 ```
 
 ### localStorage

@@ -743,6 +743,9 @@ The whole story is in [Debugging a page](devtools.md).
   (`WebDevTools.Start()`).
 - After you update the package, restart the editor, so that it loads the new
   native runtime.
+- With *Managed Stripping Level* Medium or High a page may miss a field in the player that
+  it has in the editor: Unity removes the fields of a `[Serializable]` type that no C# code
+  uses. Put `[Preserve]` on such a field.
 - Unity 6.7 takes the signed package only after *Accept all signed packages* in
   *Project Settings ▸ Package Manager*.
 - A game that runs pages of other people, as one with mods does, can start V8 without
