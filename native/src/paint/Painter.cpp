@@ -699,12 +699,12 @@ SkRect Painter::paintedBounds(const LayoutBox& box) const {
     const bool insetShadow = std::any_of(style->boxShadow.begin(), style->boxShadow.end(),
                                          [](const css::BoxShadow& shadow) { return shadow.inset; });
     SkRect bounds = SkRect::MakeEmpty();
-    if (hasBackground(*style) || style->hasVisibleBorder() || insetShadow || !style->backdropFilter.empty() ||
+    // The background that fills the view does not move or grow with its box; when it
+    // changes, everything is redrawn.
+    const bool background = hasBackground(*style) && &box != canvasBackground_;
+    if (background || style->hasVisibleBorder() || insetShadow || !style->backdropFilter.empty() ||
         box.kind() == BoxKind::Replaced || box.scrollsHorizontally() || box.scrollsVertically()) {
         bounds = border;
-    }
-    if (&box == canvasBackground_) {
-        bounds.join(SkRect::MakeWH(layout_.viewportWidth(), layout_.viewportHeight()));
     }
     for (const css::BoxShadow& shadow : style->boxShadow) {
         if (!shadow.inset && !shadow.color.isTransparent()) {

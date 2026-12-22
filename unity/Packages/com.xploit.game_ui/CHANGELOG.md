@@ -94,6 +94,8 @@ minor release may contain a breaking change; those are called out explicitly.
   `div:disabled` no longer matches `<div disabled>`: write `div[disabled]`.
 - Elements removed far apart in the same frame redraw only where they were, not everything
   between them.
+- A page with a background on `<body>` that grows or shrinks, a chat or a log for example, redraws
+  only what changed on the screen. It redrew the whole view each time.
 
 ### Fixed
 

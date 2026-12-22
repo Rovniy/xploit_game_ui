@@ -143,6 +143,36 @@ TEST_F(DamageTest, OnlyTheChangedBoxIsRedrawn) {
     EXPECT_LE(after.damage_height, 40);
 }
 
+TEST_F(DamageTest, APageThatGrowsBelowTheFoldRedrawsNothing) {
+    // In both the background fills the view, though the box that has it grows.
+    for (const char* owner : {"body", "html"}) {
+        load(std::string("<style>html,body{height:auto} ") + owner +
+             "{background:linear-gradient(#f00,#00f)} p{height:60px;margin:0;border-bottom:1px solid #fff}</style>"
+             "<p></p><p></p><p></p><p></p><script>const add = () => {"
+             "document.body.append(document.createElement('p')); };</script>");
+        xgu_tick(clock_ += 1.0);
+        run("add()");
+        EXPECT_EQ(stalePixels(), 0u) << owner;
+        const uint64_t published = stats().frames_published;
+        run("add()");
+        xgu_tick(clock_ += 1.0);
+        EXPECT_EQ(stats().frames_published, published) << owner << ": there is nothing new to show";
+        run(std::string("document.querySelector('") + owner + "').style.background = '#0f0'");
+        xgu_tick(clock_ += 1.0);
+        EXPECT_EQ(stats().damage_pixels, 40000u) << owner;
+        run("document.querySelector('p').remove()");
+        EXPECT_EQ(stalePixels(), 0u) << owner;
+        // Borders of the box itself move with it.
+        run(std::string("document.querySelector('") + owner + "').style.border = '5px solid #000'");
+        EXPECT_EQ(stalePixels(), 0u) << owner;
+        run("while (document.querySelector('p')) document.querySelector('p').remove()");
+        EXPECT_EQ(stalePixels(), 0u) << owner;
+        run(std::string("document.querySelector('") + owner + "').style.visibility = 'hidden'");
+        EXPECT_EQ(stalePixels(), 0u) << owner;
+        xgu_view_destroy(view_);
+    }
+}
+
 TEST_F(DamageTest, WhatLiesBetweenTwoRemovedBoxesIsLeftAlone) {
     load(R"html(
       <div id="a" style="position:absolute;left:0;top:0;width:10px;height:10px;background:#ff0000"></div>
