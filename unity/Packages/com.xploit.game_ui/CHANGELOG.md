@@ -91,6 +91,9 @@ minor release may contain a breaking change; those are called out explicitly.
   button that changes its label on `mousedown` keeps `:active` until the release.
 - A second finger on a view moved and released what the first one was dragging. The page now
   follows the finger that came down first until it lifts.
+- The messages that wait between the game and a page take at most 64 MB in each direction. Only
+  their number was bounded, so large ones could take gigabytes when one side did not read. The
+  oldest events are dropped beyond that, with a warning, as before.
 
 ## [0.17.0] — 2026-12-21
 

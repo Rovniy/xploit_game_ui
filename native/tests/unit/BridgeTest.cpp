@@ -428,6 +428,78 @@ TEST(QueueBridgeTest, RefusesWhenOnlyCallsAreQueued) {
     EXPECT_FALSE(bridge.postToHost(std::move(another))) << "a call is never silently lost";
 }
 
+namespace {
+
+xgu::BridgeMessage bigMessage(xgu::BridgeMessageKind kind, const std::string& name) {
+    xgu::BridgeMessage message;
+    message.kind = kind;
+    message.name = name;
+    message.json.assign(xgu::bridge::QueueBridge::kMaxPayloadBytes - name.size(), 'x');
+    return message;
+}
+
+constexpr size_t kBigOnesThatFit =
+    xgu::bridge::QueueBridge::kMaxQueuedBytes / xgu::bridge::QueueBridge::kMaxPayloadBytes;
+
+} // namespace
+
+TEST(QueueBridgeTest, LargeMessagesAreBoundedInBytes) {
+    using xgu::BridgeMessageKind;
+    xgu::bridge::QueueBridge bridge;
+    ASSERT_TRUE(bridge.postToHost(bigMessage(BridgeMessageKind::Call, "call")));
+    for (size_t i = 1; i < kBigOnesThatFit; ++i) {
+        ASSERT_TRUE(bridge.postToHost(bigMessage(BridgeMessageKind::Emit, std::to_string(i))));
+    }
+    EXPECT_EQ(bridge.droppedCount(), 0u);
+
+    // A tiny one more takes the oldest event with it, and not the call before it.
+    xgu::BridgeMessage tiny;
+    tiny.name = "tiny";
+    EXPECT_TRUE(bridge.postToHost(std::move(tiny)));
+    EXPECT_EQ(bridge.droppedCount(), 1u);
+    // There is room for one more large one but for the few bytes of the tiny one.
+    EXPECT_TRUE(bridge.postToHost(bigMessage(BridgeMessageKind::Emit, "last")));
+    EXPECT_EQ(bridge.droppedCount(), 2u);
+
+    std::vector<std::string> names;
+    xgu::BridgeMessage out;
+    while (bridge.pollFromPage(out)) {
+        names.push_back(out.name);
+    }
+    ASSERT_EQ(names.size(), kBigOnesThatFit);
+    EXPECT_EQ(names[0], "call");
+    EXPECT_EQ(names[1], "3");
+    EXPECT_EQ(names.back(), "last");
+
+    // What has been taken makes room again.
+    for (size_t i = 0; i < kBigOnesThatFit; ++i) {
+        ASSERT_TRUE(bridge.postToHost(bigMessage(BridgeMessageKind::Emit, "again")));
+    }
+    EXPECT_EQ(bridge.droppedCount(), 2u);
+}
+
+TEST(QueueBridgeTest, NothingIsDroppedForAMessageThatIsRefused) {
+    using xgu::BridgeMessageKind;
+    xgu::bridge::QueueBridge bridge;
+    xgu::BridgeMessage event;
+    event.kind = BridgeMessageKind::Send;
+    event.name = "event";
+    ASSERT_TRUE(bridge.postToPage(std::move(event)));
+    for (size_t i = 0; i + 1 < kBigOnesThatFit; ++i) {
+        ASSERT_TRUE(bridge.postToPage(bigMessage(BridgeMessageKind::Reply, "")));
+    }
+    xgu::BridgeMessage half = bigMessage(BridgeMessageKind::Reply, "");
+    half.json.resize(half.json.size() / 2);
+    ASSERT_TRUE(bridge.postToPage(std::move(half)));
+    EXPECT_FALSE(bridge.postToPage(bigMessage(BridgeMessageKind::Reply, "")));
+    EXPECT_EQ(bridge.droppedCount(), 0u);
+
+    std::vector<xgu::BridgeMessage> out;
+    bridge.drainToPage(out);
+    EXPECT_EQ(out.size(), kBigOnesThatFit + 1);
+    EXPECT_TRUE(bridge.postToPage(bigMessage(BridgeMessageKind::Reply, ""))) << "the page has taken the others";
+}
+
 TEST_F(BridgeTest, AnOverflowingQueueSaysWhatItDrops) {
     load("<script>for (let i = 0; i < 10005; ++i) { Unity.emit(i < 3 ? 'early' : 'later', i); }</script>");
     EXPECT_TRUE(logged("the oldest are being dropped, \"early\" first")) << transcript();

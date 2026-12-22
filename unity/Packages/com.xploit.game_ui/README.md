@@ -298,8 +298,8 @@ over the manager's.
 refuses one: the Console names the function, and the page's promise is rejected.
 
 A frame delivers up to 1024 messages of a page, and the rest in the next ones. Up to
-10,000 wait in each direction; beyond that the oldest events are dropped, with a
-warning, but never a call or its answer.
+10,000 wait in each direction, and up to 64 MB of names and values; beyond that the
+oldest events are dropped, with a warning, but never a call or its answer.
 
 The events come for every load. A view remembers its document, also one loaded
 from code: disabling the component closes the page, and enabling it loads the
