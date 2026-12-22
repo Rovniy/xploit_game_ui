@@ -95,13 +95,13 @@ TEST_F(LayoutTest, ACalcThatDependsOnTheContentSettlesInTheSameLayout) {
 
 TEST_F(LayoutTest, ACalcDoesNotShrinkTheBoxThatIsAsLargeAsItsContent) {
     // As with a percentage alone: the box is as large as if the calc() were `auto`, and
-    // the calc() is a share of that.
+    // the calc() is a share of that. Of a height it stays `auto`.
     load("<div id=\"p\"><div id=\"c\"><div id=\"w\"></div></div><div id=\"t\"></div></div>",
          "#p { position: absolute; left: 0; top: 0 } #w { width: 300px; height: 50px }"
          "#c { width: calc(100% - 20px); height: calc(100% - 20px) } #t { width: 10px; height: 10px }");
     for (int i = 0; i < 4; ++i) {
         EXPECT_EQ(frame("p"), (Rect{0.0f, 0.0f, 300.0f, 60.0f}));
-        EXPECT_EQ(frame("c"), (Rect{0.0f, 0.0f, 280.0f, 40.0f}));
+        EXPECT_EQ(frame("c"), (Rect{0.0f, 0.0f, 280.0f, 50.0f})) << "nothing to take a height from";
         document_->getElementById("t")->setAttribute(Atom("style"), "width: " + std::to_string(20 + i) + "px");
         relayout();
     }
@@ -637,6 +637,84 @@ TEST_F(LayoutTest, TheLimitOfAFlexItemFollowsItsContent) {
     document_->getElementById("line")->setAttribute(Atom("style"), "");
     relayout();
     EXPECT_FLOAT_EQ(frame("a").width, 170.0f);
+}
+
+// The child with a percentage is #c, and what holds it is #o.
+TEST_F(LayoutTest, APercentageOfAHeightThatFollowsFromTheContentIsAuto) {
+    const std::string css = "i { display: block; height: 20px } ";
+    const auto expectHeights = [&](const std::string& html, float outer, float inner) {
+        load(html, css);
+        EXPECT_FLOAT_EQ(frame("o").height, outer) << html;
+        EXPECT_FLOAT_EQ(frame("c").height, inner) << html;
+    };
+    for (const char* height : {"height: 50%", "min-height: 50%", "max-height: 10%", "height: calc(50% + 10px)",
+                               "min-height: calc(50% - 1px)", "max-height: calc(1% + 1px)"}) {
+        const std::string child = "<div id='c' style='" + std::string(height) + "'><i></i></div>";
+        const std::string box = "<div id='o'>" + child + "</div>";
+        expectHeights(box, 20.0f, 20.0f);
+        expectHeights("<div style='height: 300px; overflow: auto'>" + box + "</div>", 20.0f, 20.0f);
+        expectHeights("<div id='o' style='height: 50%'>" + child + "</div>", 20.0f, 20.0f);
+        expectHeights("<div id='o' style='position: absolute; top: 10px'>" + child + "</div>", 20.0f, 20.0f);
+        expectHeights("<div id='o' style='display: flex; flex-direction: column'>" + child + "</div>", 20.0f, 20.0f);
+        expectHeights("<div style='display: flex; align-items: center; height: 200px'>" + box + "</div>", 20.0f, 20.0f);
+        expectHeights("<div id='o' style='min-height: 100px'>" + child + "</div>", 100.0f, 20.0f);
+        expectHeights("<div style='display: grid; align-items: center; height: 200px'>" + box + "</div>", 20.0f, 20.0f);
+    }
+    load("<div id='o'><img id='c' width='40' height='30' style='display: block; max-height: 1%'></div>", css);
+    EXPECT_FLOAT_EQ(frame("c").height, 30.0f);
+}
+
+TEST_F(LayoutTest, APercentageOfAGivenHeightCounts) {
+    const std::string css = "i { display: block; height: 20px } #c { height: 50% }";
+    const std::string child = "<div id='c'><i></i></div>";
+    const std::string box = "<div id='o'>" + child + "</div>";
+    const auto expectHeights = [&](const std::string& html, float outer) {
+        load(html, css);
+        EXPECT_FLOAT_EQ(frame("o").height, outer) << html;
+        EXPECT_FLOAT_EQ(frame("c").height, outer / 2.0f) << html;
+    };
+    const auto styled = [&](const std::string& style) { return "<div id='o' style='" + style + "'>" + child + "</div>"; };
+    expectHeights(styled("height: 200px"), 200.0f);
+    expectHeights("<div style='height: 400px'>" + styled("height: 25%") + "</div>", 100.0f);
+    expectHeights("<div style='height: 400px'>" + styled("height: calc(25% + 10px)") + "</div>", 110.0f);
+    expectHeights(styled("position: absolute; top: 10px; bottom: 90px"), 500.0f);
+    expectHeights(styled("position: absolute; height: 50%"), 300.0f);
+    expectHeights(styled("position: fixed; inset: 0"), 600.0f);
+    expectHeights(styled("width: 200px; aspect-ratio: 2"), 100.0f);
+    expectHeights("<div style='display: flex; height: 200px'>" + box + "</div>", 200.0f);
+    expectHeights("<div style='display: flex; flex-direction: column; height: 200px'><i></i>" + styled("flex: 1") + "</div>",
+                  180.0f);
+    expectHeights("<div style='display: flex; flex-direction: column; height: 200px'>" + styled("flex: 0 0 120px") + "</div>",
+                  120.0f);
+    expectHeights("<div style='display: grid; height: 200px'>" + box + "</div>", 200.0f);
+    expectHeights("<div style='display: grid; grid-template-rows: 90px'>" + box + "</div>", 90.0f);
+    // A row in a box that scrolls: its items are as high as the highest one.
+    expectHeights("<div style='height: 300px; overflow: auto'><div style='display: flex'><p style='margin: 0; height: 80px'>"
+                  "</p>" + box + "</div></div>", 80.0f);
+    // The root is as high as the view.
+    load("<div id='c'><i></i></div>", css + "body { height: 100% }");
+    EXPECT_FLOAT_EQ(frame("c").height, 300.0f);
+    load("<div id='c'><i></i></div>", css);
+    EXPECT_FLOAT_EQ(frame("c").height, 20.0f) << "body is as high as its content";
+}
+
+TEST_F(LayoutTest, APercentageFollowsTheHeightOfTheBoxesAroundIt) {
+    load("<div id='f'><div id='o'><div id='m'><div id='c'></div></div></div></div>",
+         "#m { height: 100% } #c { height: 50%; min-height: 10px }");
+    const auto set = [&](const char* id, const char* style) {
+        document_->getElementById(id)->setAttribute(Atom("style"), style);
+        relayout();
+        return frame("c").height;
+    };
+    EXPECT_FLOAT_EQ(frame("c").height, 10.0f);
+    EXPECT_FLOAT_EQ(set("o", "height: 200px"), 100.0f);
+    EXPECT_FLOAT_EQ(set("o", "min-height: 200px"), 10.0f);
+    EXPECT_FLOAT_EQ(set("f", "display: flex; height: 300px"), 150.0f);
+    EXPECT_FLOAT_EQ(set("f", "display: flex; height: 300px; align-items: flex-end"), 10.0f);
+    EXPECT_FLOAT_EQ(set("f", "display: flex; height: 80px"), 100.0f) << "#o has its min-height";
+    EXPECT_FLOAT_EQ(set("m", "height: auto"), 10.0f);
+    EXPECT_FLOAT_EQ(set("m", ""), 100.0f);
+    EXPECT_FLOAT_EQ(set("f", ""), 10.0f);
 }
 
 TEST_F(LayoutTest, FlexOneMeansEqualShares) {

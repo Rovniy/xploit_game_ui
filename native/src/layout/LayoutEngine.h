@@ -158,6 +158,9 @@ private:
     bool wholeTreeChanged_ = false;
     // Boxes came or went, so fixedBoxes_ is out of date.
     bool boxesChanged_ = false;
+    // This layout has applied a style or built boxes, so further in a percentage of a
+    // height may count that did not, or the other way round.
+    bool heightsMayDiffer_ = false;
     std::vector<LayoutBox*> fixedBoxes_;
     std::vector<LayoutBox*> measured_;
     uint32_t pass_ = 0;

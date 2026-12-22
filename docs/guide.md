@@ -590,13 +590,15 @@ older layout engines:
 - the white space between inline elements is kept, so buttons on separate lines of
   the HTML stand about 4px apart; use a flex container with `gap`.
 
-**Two things differ from a browser** and are met often:
+**A `height` in per cent needs a parent with a height of its own**, as in a browser.
+Without one it is `auto`, and an empty box with `height: 100%` is not to be seen. So a
+page that fills the view starts with `html, body { height: 100% }`, and the box around
+the fill of a health bar has a height. A parent that is stretched by a flex row, or that
+grows in a flex column, has one when the row or the column has.
 
-- a `height` in per cent needs a parent with a height of its own. Without one a browser
-  takes it for `auto`; here the box gets a height that depends on the rest of the page;
-- a box with `position: absolute` and no `top` or `bottom` stands at the top of the box it
-  is positioned in, not below the text before it. A menu that drops down below its button
-  needs `top: 100%`.
+**One thing differs from a browser** and is met often: a box with `position: absolute`
+and no `top` or `bottom` stands at the top of the box it is positioned in, not below the
+text before it. A menu that drops down below its button needs `top: 100%`.
 
 **Scrolling.** `overflow: auto` and `scroll` scroll with the wheel, which goes on
 to the box around when one reaches its end. `scrollTop`, `scrollTo` and
@@ -981,6 +983,7 @@ behave differently, is [below it](#what-0180-changed).
 | `transitionend` of properties that started together comes in the order of their names | look at `event.propertyName`, not at the count |
 | the length of a colour stop counts, `linear-gradient(red 10px, blue)`, and so does a position below 0% or above 100%; a number without a unit (`red 10`) leaves the declaration out | look at gradients that have such stops: they were ignored before, or moved to the nearest end |
 | content that is replaced under a resting pointer brings no second `mouseenter` | do not wait for one |
+| a `height`, `min-height` or `max-height` in per cent is `auto` in a parent whose height follows from its content | give the parent a height: `html, body { height: 100% }` for a page that fills the view, where `#app { height: 100% }` alone was enough before |
 | `event.currentTarget` of a listener on `window` is `window`, and no longer `document` | compare it with `window` |
 | `window.onerror` is called, and `true` from it keeps the error out of the Unity Console | return nothing from a handler that only reports |
 | each handler of `Unity.on` gets objects of its own | share a variable, not a changed argument |

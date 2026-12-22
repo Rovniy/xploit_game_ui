@@ -167,6 +167,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - `setTimeout` and `setInterval` with a string of code log a warning. The code is not run, as before.
 - A colour stop at a number without a unit, `red 10`, leaves the declaration out, as in a browser.
 - A frame records again only what has changed in it, and what is around that. What stays as it is is drawn from pictures that are kept of it, 64 MB at most for all views. Selecting one of 800 cells of an inventory took 1.6 ms on the runtime thread to record and takes 0.14 ms.
+- `#app { height: 100% }` needs a height on `body` now, as in a browser: `html, body { height: 100% }`.
 
 ### Fixed
 
@@ -322,6 +323,9 @@ minor release may contain a breaking change; those are called out explicitly.
 - Items with `flex: 1` in a column that stands in a row of a grid get equal heights. They kept the difference of their contents.
 - A `unity:` texture in the background or the mask of `::before` or `::after` shows when the game sets it after the page was drawn.
 - An `<input>` or a `<textarea>` with `display: contents` inside a grid crashed the layout. These, `<img>` and `<canvas>` are not shown with `contents`, as in a browser.
+- A `height` in per cent, also in a `calc()`, in a parent whose height follows from its content is
+  `auto`, as in a browser, and such a `min-height` or `max-height` counts for nothing. The parent
+  got a height that depended on the rest of the page.
 
 ## [0.17.0] — 2026-12-21
 

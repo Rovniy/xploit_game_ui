@@ -112,6 +112,16 @@ public:
     void detachLayout(YGConfigRef config);
     YGNodeRef layoutRoot() const { return layoutRoot_; }
 
+    // Whether the percentages in its height, its min-height and its max-height count.
+    // They are `auto` in a box whose height follows from its content. Unknown when it
+    // has none, or when they always count.
+    std::optional<bool> percentHeights() const { return percentHeights_; }
+    void setPercentHeights(std::optional<bool> count) { percentHeights_ = count; }
+    // One of the three as it counts.
+    css::Length usedHeight(const css::Length& height) const {
+        return percentHeights_ == false && height.isRelative() ? css::Length::automatic() : height;
+    }
+
     // --- grid -----------------------------------------------------------------
     // Yoga has no grid. The node of a grid container has one leaf in place of its
     // items, whose measure function runs the grid; the items hang off roots of
@@ -315,6 +325,7 @@ private:
     GridMeasured gridMeasured_;
     bool gridItemsAreTried_ = false;
     std::optional<MixedBasis> mixedBasis_;
+    std::optional<bool> percentHeights_;
     LayoutBox* parent_ = nullptr;
     std::vector<std::unique_ptr<LayoutBox>> children_;
     Rect borderBox_;

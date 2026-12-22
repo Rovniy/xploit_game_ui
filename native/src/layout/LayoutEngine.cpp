@@ -553,6 +553,67 @@ ItemAlignment alignmentOf(const LayoutBox& item, const ComputedStyle& grid) {
     return result;
 }
 
+bool isRow(const ComputedStyle& style) {
+    return style.flexDirection == css::FlexDirection::Row || style.flexDirection == css::FlexDirection::RowReverse;
+}
+
+// Whether Yoga looks for the height of a box with none in hand. Anywhere else it has
+// that of a box further out in hand, and takes the percentages from it meanwhile.
+bool isMeasuredFreely(const LayoutBox& box) {
+    const LayoutBox& parent = *box.parent();
+    if (box.style()->position == css::PositionType::Absolute || parent.isAnonymous()) {
+        return true;
+    }
+    const bool column = parent.kind() == BoxKind::Block || (parent.kind() == BoxKind::Flex && !isRow(*parent.style()));
+    return column && toYogaOverflow(parent.style()->overflowX) == YGOverflowScroll;
+}
+
+// Whether a box has a height that does not follow from what is in it, so that there
+// is something to take a percentage of.
+bool hasGivenHeight(const LayoutBox& box) {
+    const LayoutBox* parent = box.parent();
+    if (!parent) {
+        return true; // the root is as high as the view
+    }
+    const ComputedStyle& style = *box.style();
+    const Length& height = style.height;
+    if (style.aspectRatio > 0.0f || (!height.isAuto() && !height.isRelative())) {
+        return true;
+    }
+    if (isOutOfFlow(style)) {
+        return !height.isAuto() || (!style.inset[css::kTop].isAuto() && !style.inset[css::kBottom].isAuto());
+    }
+    if (isGridItem(box)) {
+        return !height.isAuto() || alignmentOf(box, *parent->style()).stretchesDown;
+    }
+    if (parent->isAnonymous()) {
+        return false; // in a line
+    }
+    const bool given = hasGivenHeight(*parent);
+    if (height.isRelative() && given) {
+        return true;
+    }
+    if (parent->kind() != BoxKind::Flex) {
+        return false;
+    }
+    if (isRow(*parent->style())) {
+        // Stretched, it is as high as the row, once the row has its height.
+        const css::Align align = style.alignSelf == css::Align::Auto ? parent->style()->alignItems : style.alignSelf;
+        return (align == css::Align::Stretch || align == css::Align::Auto) && box.kind() != BoxKind::Replaced &&
+               !style.margin[css::kTop].isAuto() && !style.margin[css::kBottom].isAuto() &&
+               (given || isMeasuredFreely(*parent));
+    }
+    // In a column it is as high as the column leaves it, when it grows or shrinks to that.
+    const bool shrinks = style.flexShrink > 0.0f && (style.clipsOverflow() || !style.minHeight.isAuto());
+    return given && (style.flexGrow > 0.0f || !style.flexBasis.isAuto() || shrinks);
+}
+
+// Whether percentages in the height of a box count. In a line Yoga decides.
+bool percentHeightsCount(const LayoutBox& box) {
+    const LayoutBox* parent = box.parent();
+    return !parent || isOutOfFlow(*box.style()) || isGridItem(box) || parent->isAnonymous() || hasGivenHeight(*parent);
+}
+
 float outerWidth(YGNodeConstRef node) {
     return YGNodeLayoutGetMargin(node, YGEdgeLeft) + YGNodeLayoutGetWidth(node) +
            YGNodeLayoutGetMargin(node, YGEdgeRight);
@@ -875,6 +936,7 @@ void LayoutEngine::rebuildChildren(LayoutBox& box) {
     }
     document_.noteHitAreas();
     boxesChanged_ = true;
+    heightsMayDiffer_ = true;
 }
 
 // --- updating --------------------------------------------------------------------
@@ -1019,10 +1081,6 @@ std::optional<float> borderBoxWidth(const Length& length, const ComputedStyle& s
     return width;
 }
 
-bool isRow(const ComputedStyle& style) {
-    return style.flexDirection == css::FlexDirection::Row || style.flexDirection == css::FlexDirection::RowReverse;
-}
-
 // A child that has a place among its siblings.
 bool isInFlow(const LayoutBox& box) {
     const ComputedStyle* style = box.style();
@@ -1131,10 +1189,10 @@ void LayoutEngine::limitShrinking(LayoutBox& container) {
                 }
             }
         } else if (isText || child->kind() == BoxKind::Replaced ||
-                   (!style.clipsOverflow() && style.height.isAuto() && style.flexBasis.isAuto())) {
+                   (!style.clipsOverflow() && child->usedHeight(style.height).isAuto() && style.flexBasis.isAuto())) {
             // The height follows from the width, which is not known yet. The size
             // the item starts from is the one its content has.
-            if (isText || style.minHeight.isAuto()) {
+            if (isText || child->usedHeight(style.minHeight).isAuto()) {
                 shrink = 0.0f;
             }
         }
@@ -1187,7 +1245,11 @@ void LayoutEngine::update(LayoutBox& box, bool restyleAll) {
         }
         return;
     }
-    if (restyleAll || (pending & LayoutBox::kPendingStyle)) {
+    // The height of a box around it may have been given, or no longer be.
+    const bool percentsChanged =
+        heightsMayDiffer_ && box.percentHeights() && *box.percentHeights() != percentHeightsCount(box);
+    if (restyleAll || (pending & LayoutBox::kPendingStyle) || percentsChanged) {
+        heightsMayDiffer_ = true;
         const YGOverflow before = YGNodeStyleGetOverflow(box.yogaNode());
         applyStyle(box);
         if (before != YGNodeStyleGetOverflow(box.yogaNode())) {
@@ -1230,6 +1292,8 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
     // layout; layout() runs again when they turn out to be others.
     const Rect basis = percentBasis(box);
     const Rect own = box.contentBox();
+    const bool hasPercentHeight = style->height.isRelative() || style->minHeight.isRelative() || style->maxHeight.isRelative();
+    box.setPercentHeights(hasPercentHeight ? std::optional<bool>(percentHeightsCount(box)) : std::nullopt);
     bool mixed = false;
     const auto apply = [&](const Length& value, float along, bool mayBeNegative, auto setPoint, auto setPercent,
                            auto setAuto) {
@@ -1301,20 +1365,20 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
         style->width, basis.width, [&](float v) { YGNodeStyleSetWidth(node, v); },
         [&](float v) { YGNodeStyleSetWidthPercent(node, v); }, [&] { YGNodeStyleSetWidthAuto(node); });
     size(
-        style->height, basis.height, [&](float v) { YGNodeStyleSetHeight(node, v); },
+        box.usedHeight(style->height), basis.height, [&](float v) { YGNodeStyleSetHeight(node, v); },
         [&](float v) { YGNodeStyleSetHeightPercent(node, v); }, [&] { YGNodeStyleSetHeightAuto(node); });
     size(
         style->minWidth, basis.width, [&](float v) { YGNodeStyleSetMinWidth(node, v); },
         [&](float v) { YGNodeStyleSetMinWidthPercent(node, v); }, [&] { YGNodeStyleSetMinWidth(node, YGUndefined); });
     size(
-        style->minHeight, basis.height, [&](float v) { YGNodeStyleSetMinHeight(node, v); },
+        box.usedHeight(style->minHeight), basis.height, [&](float v) { YGNodeStyleSetMinHeight(node, v); },
         [&](float v) { YGNodeStyleSetMinHeightPercent(node, v); },
         [&] { YGNodeStyleSetMinHeight(node, YGUndefined); });
     size(
         style->maxWidth, basis.width, [&](float v) { YGNodeStyleSetMaxWidth(node, v); },
         [&](float v) { YGNodeStyleSetMaxWidthPercent(node, v); }, [&] { YGNodeStyleSetMaxWidth(node, YGUndefined); });
     size(
-        style->maxHeight, basis.height, [&](float v) { YGNodeStyleSetMaxHeight(node, v); },
+        box.usedHeight(style->maxHeight), basis.height, [&](float v) { YGNodeStyleSetMaxHeight(node, v); },
         [&](float v) { YGNodeStyleSetMaxHeightPercent(node, v); },
         [&] { YGNodeStyleSetMaxHeight(node, YGUndefined); });
 
@@ -1515,9 +1579,9 @@ GridRepeatRoom LayoutEngine::repeatRoom(const LayoutBox& box, bool rows) const {
         const float size = css::resolveAgainst(length, along, context);
         return std::max(0.0f, style->boxSizing == css::BoxSizing::BorderBox ? size - edges : size);
     };
-    const std::optional<float> size = content(rows ? style->height : style->width);
-    const std::optional<float> most = content(rows ? style->maxHeight : style->maxWidth);
-    const std::optional<float> least = content(rows ? style->minHeight : style->minWidth);
+    const std::optional<float> size = content(rows ? box.usedHeight(style->height) : style->width);
+    const std::optional<float> most = content(rows ? box.usedHeight(style->maxHeight) : style->maxWidth);
+    const std::optional<float> least = content(rows ? box.usedHeight(style->minHeight) : style->minWidth);
     if (size || most) {
         const float fit = size ? (most ? std::min(*size, *most) : *size) : *most;
         room.fitInto = least ? std::max(fit, *least) : fit;
@@ -1843,6 +1907,7 @@ void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devic
     }
 
     ++pass_;
+    heightsMayDiffer_ = false;
     refresh(*root_, unitsChanged && !rebuild);
     // Yoga has no calc(): a percentage with px added goes in as what it makes of
     // the frames of the last layout. When the frames now are others, it goes in

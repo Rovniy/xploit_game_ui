@@ -618,6 +618,69 @@ TEST_P(IncrementalRenderTest, LayoutMatchesAPageBuiltFromScratch) {
     }
 }
 
+// What a percentage of a height counts and where a positioned box stands depend on the
+// boxes around it, whose styles change without a word to the box itself.
+TEST_P(IncrementalRenderTest, HeightsAndPlacesFollowTheBoxesAround) {
+    constexpr const char* kStyles[] = {"",
+                                       "height: 50%",
+                                       "height: 100%",
+                                       "height: calc(50% - 3px)",
+                                       "height: 70px",
+                                       "min-height: 60px",
+                                       "flex-grow: 1",
+                                       "min-height: 0; overflow: hidden",
+                                       "aspect-ratio: 2; width: 50px",
+                                       "align-self: flex-end",
+                                       "margin: auto",
+                                       "display: flex",
+                                       "display: flex; align-items: center; height: 60px",
+                                       "display: flex; flex-direction: column",
+                                       "display: flex; flex-direction: column; height: 80px",
+                                       "display: inline-block",
+                                       "display: inline",
+                                       "display: none",
+                                       "overflow: auto; height: 90px",
+                                       "position: relative; padding: 3px",
+                                       "position: absolute",
+                                       "position: absolute; height: 50%",
+                                       "position: absolute; top: 5px; bottom: 7px",
+                                       "position: fixed; left: 9px"};
+    std::mt19937 random(GetParam() + 8000);
+    const auto pick = [&random](size_t count) { return static_cast<size_t>(random() % count); };
+    Page page(parse("<body><div>a<div><div>b</div>c</div></div><div><div><div>d</div></div><span>e</span></div></body>"));
+    std::string history;
+    for (int step = 0; step < 60; ++step) {
+        for (size_t edits = 1 + pick(3); edits > 0; --edits) {
+            std::vector<dom::Element*> elements;
+            collectElements(*page.document->body(), elements);
+            dom::Element& target = elements.empty() ? *page.document->body() : *elements[pick(elements.size())];
+            std::string edit = "text";
+            if (const size_t what = pick(12); elements.empty() || (what == 0 && elements.size() < 14)) {
+                RefPtr<dom::Element> child = page.document->createElement(pick(3) == 0 ? "span" : "div");
+                child->appendChild(*page.document->createTextNode("new"));
+                target.insertBefore(*child, target.childAt(pick(target.childCount() + 1)));
+                edit = "insert";
+            } else if (what == 1 && elements.size() > 6) {
+                target.parentNode()->removeChild(target);
+                edit = "remove";
+            } else if (what == 2 && target.firstChild() && target.firstChild()->isText()) {
+                static_cast<dom::CharacterData*>(target.firstChild())->setData(kTexts[pick(std::size(kTexts))]);
+            } else {
+                edit = kStyles[pick(std::size(kStyles))];
+                target.setAttribute(Atom("style"), edit);
+            }
+            history += std::to_string(step) + ": " + edit + " -> " + page.document->body()->outerHTML() + "\n";
+        }
+        page.update();
+
+        RefPtr<dom::Document> copy = parse("<body></body>");
+        copyChildren(*page.document->body(), *copy->body(), *copy);
+        Page fresh(copy);
+        fresh.update();
+        ASSERT_EQ(describe(page), describe(fresh)) << "after\n" << history;
+    }
+}
+
 TEST_P(IncrementalRenderTest, TheDamageCoversEveryPixelThatChanged) {
     std::mt19937 random(GetParam() + 1000);
     Page page(parse(kStart));
