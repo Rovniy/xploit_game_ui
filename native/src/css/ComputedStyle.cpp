@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace xgu::css {
 namespace {
@@ -44,6 +45,33 @@ Transform toMatrix(const TransformOperation& operation) {
 }
 
 } // namespace
+
+std::vector<float> Gradient::positions(float length) const {
+    std::vector<float> result(stops.size());
+    const size_t last = stops.size() - 1;
+    float furthest = -std::numeric_limits<float>::infinity();
+    size_t placed = 0; // the last stop that has its place
+    for (size_t i = 0; i <= last; ++i) {
+        const Length& position = stops[i].position;
+        if (position.isAuto() && i != 0 && i != last) {
+            continue;
+        }
+        float share = i == 0 ? 0.0f : 1.0f;
+        if (!position.isAuto()) {
+            const float px = position.isMixed() ? position.offset : position.isPercent() ? 0.0f : position.value;
+            share = (position.isRelative() ? position.value / 100.0f : 0.0f) + (length > 0.0f ? px / length : 0.0f);
+        }
+        furthest = std::max(furthest, share);
+        result[i] = furthest;
+        // Those in between are spread evenly.
+        for (size_t j = placed + 1; j < i; ++j) {
+            result[j] = result[placed] + (furthest - result[placed]) * static_cast<float>(j - placed) /
+                                             static_cast<float>(i - placed);
+        }
+        placed = i;
+    }
+    return result;
+}
 
 Transform composeTransform(const std::vector<TransformOperation>& operations) {
     Transform result;

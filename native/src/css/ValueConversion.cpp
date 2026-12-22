@@ -288,20 +288,15 @@ Gradient toGradient(const CssValue& value, const ComputedStyle& style, const Len
             i = static_cast<size_t>(at - items.begin()) + 3;
         }
     }
-    // The share of the gradient line, or of the circle, at which a stop is.
-    const auto stopPosition = [&](const Length& length) -> std::optional<float> {
-        if (length.isPercent()) {
-            return std::max(0.0f, length.value / 100.0f);
+    const auto stopPosition = [&](const Length& length) {
+        if (length.value == 0.0f && !length.isRelative()) {
+            return Length::percent(0.0f);
         }
-        if (length.value == 0.0f) {
-            return 0.0f;
+        if (conic) { // degrees or per cent
+            const bool degrees = length.unit == LengthUnit::Number;
+            return Length::percent(std::max(0.0f, degrees ? length.value / 360.0f * 100.0f : length.value));
         }
-        if (conic && length.unit == LengthUnit::Number) { // degrees
-            return std::max(0.0f, length.value / 360.0f);
-        }
-        // A px position needs the length of the gradient line, which is not known
-        // here, so only percentages are honoured.
-        return std::nullopt;
+        return toPxOrPercent(length, context);
     };
 
     for (; i < items.size(); ++i) {
@@ -314,48 +309,13 @@ Gradient toGradient(const CssValue& value, const ComputedStyle& style, const Len
         } else {
             continue; // not a colour: skip it rather than reject the gradient
         }
+        gradient.stops.push_back(stop);
         // A second position repeats the colour there.
-        bool placed = false;
-        for (; i + 1 < items.size() && items[i + 1].isLength(); ++i) {
-            if (const std::optional<float> position = stopPosition(items[i + 1].length)) {
-                stop.position = *position;
+        for (bool first = true; i + 1 < items.size() && items[i + 1].isLength(); ++i, first = false) {
+            if (!first) {
                 gradient.stops.push_back(stop);
-                placed = true;
             }
-        }
-        if (!placed) {
-            gradient.stops.push_back(stop);
-        }
-    }
-
-    // Stops without a position spread evenly between the ones that have one.
-    if (!gradient.stops.empty()) {
-        if (gradient.stops.front().position < 0.0f) {
-            gradient.stops.front().position = 0.0f;
-        }
-        if (gradient.stops.back().position < 0.0f) {
-            gradient.stops.back().position = 1.0f;
-        }
-        for (size_t k = 1; k + 1 < gradient.stops.size(); ++k) {
-            if (gradient.stops[k].position >= 0.0f) {
-                continue;
-            }
-            size_t next = k + 1;
-            while (next < gradient.stops.size() && gradient.stops[next].position < 0.0f) {
-                ++next;
-            }
-            const float from = gradient.stops[k - 1].position;
-            const float to = next < gradient.stops.size() ? gradient.stops[next].position : 1.0f;
-            const size_t gaps = next - k + 1;
-            for (size_t j = k; j < next; ++j) {
-                gradient.stops[j].position =
-                    from + (to - from) * static_cast<float>(j - k + 1) / static_cast<float>(gaps);
-            }
-            k = next - 1;
-        }
-        // Positions never go backwards, as CSS requires.
-        for (size_t k = 1; k < gradient.stops.size(); ++k) {
-            gradient.stops[k].position = std::max(gradient.stops[k].position, gradient.stops[k - 1].position);
+            gradient.stops.back().position = stopPosition(items[i + 1].length);
         }
     }
     return gradient.valid() ? gradient : Gradient{};

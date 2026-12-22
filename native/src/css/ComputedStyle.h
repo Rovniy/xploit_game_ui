@@ -24,9 +24,9 @@ enum class GradientKind : uint8_t { None, Linear, Radial, Conic };
 
 struct GradientStop {
     Color color;
-    // Position along the gradient line, 0..1. Negative means the stop had no
-    // position and is spread evenly between its neighbours.
-    float position = -1.0f;
+    // Px or per cent of the gradient line, or auto: spread evenly between the
+    // neighbours. A conic one has the per cent of the circle.
+    Length position = Length::automatic();
 
     bool operator==(const GradientStop& other) const {
         return color == other.color && position == other.position;
@@ -45,6 +45,10 @@ struct Gradient {
 
     // Two stops is the least that paints anything.
     bool valid() const { return kind != GradientKind::None && stops.size() >= 2; }
+
+    // Where the stops of a valid gradient are on a line of `length` px, as shares of
+    // it. They never go backwards, and may be below 0 or above 1.
+    std::vector<float> positions(float length) const;
 
     bool operator==(const Gradient& other) const {
         return kind == other.kind && angleDegrees == other.angleDegrees && center == other.center &&

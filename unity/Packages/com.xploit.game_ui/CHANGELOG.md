@@ -56,6 +56,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - `HtmlView.Navigate(WebDirection)` moves the focus of a page one step, and `HtmlView.NavigatedOut` is raised when there is nothing in that direction.
 - `CSS.supports(property, value)` and `CSS.supports(condition)`, with the answers of `@supports`.
 - `xgu_cli bench --threads` measures a page as several threads draw it.
+- Lengths in the colour stops of `linear-gradient` and `radial-gradient`: `red 10px`, `blue 2em`,
+  `calc(100% - 8px)`. They were taken and ignored.
 
 ### Changed
 
@@ -163,6 +165,7 @@ minor release may contain a breaking change; those are called out explicitly.
   promise is settled at the start of the first frame that has it, and refused when `src` has
   changed since.
 - `setTimeout` and `setInterval` with a string of code log a warning. The code is not run, as before.
+- A colour stop at a number without a unit, `red 10`, leaves the declaration out, as in a browser.
 
 ### Fixed
 
@@ -309,6 +312,7 @@ minor release may contain a breaking change; those are called out explicitly.
   `HtmlViewManager.RecentLogs`. The lines stay, and their `View` is null.
 - `<input type="hidden">` is not shown. It was an empty text field.
 - `event.currentTarget` is `window` in a listener that was added on `window`. It was `document`.
+- A colour stop below 0% or above 100% is where it says, and no longer at the end of the gradient.
 
 ## [0.17.0] — 2026-12-21
 

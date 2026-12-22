@@ -115,9 +115,21 @@ std::string gradientText(const Gradient& gradient) {
         text = "linear-gradient(" + numberText(gradient.angleDegrees) + "deg, ";
         break;
     }
-    text += listText(gradient.stops, [](const GradientStop& stop) {
-        return colorText(stop.color) + (stop.position < 0.0f ? "" : " " + numberText(stop.position * 100.0f) + "%");
+    // Only the painter knows how long the line is. Without a length among the stops all
+    // of them have a place in per cent, and otherwise each is given as it was written.
+    const bool inPercent = std::all_of(gradient.stops.begin(), gradient.stops.end(), [](const GradientStop& stop) {
+        return stop.position.isPercent() || stop.position.isAuto();
     });
+    const std::vector<float> positions = inPercent ? gradient.positions(0.0f) : std::vector<float>();
+    for (size_t i = 0; i < gradient.stops.size(); ++i) {
+        const GradientStop& stop = gradient.stops[i];
+        text += (i > 0 ? ", " : "") + colorText(stop.color);
+        if (inPercent) {
+            text += " " + numberText(positions[i] * 100.0f) + "%";
+        } else if (!stop.position.isAuto()) {
+            text += " " + length(stop.position);
+        }
+    }
     return text + ")";
 }
 

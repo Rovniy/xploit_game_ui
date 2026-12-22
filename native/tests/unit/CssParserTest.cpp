@@ -907,6 +907,18 @@ TEST(CssParser, SupportsDeclarations) {
     EXPECT_FALSE(supportsDeclaration("color: red; width", "1px"));
 }
 
+TEST(CssParser, StopsOfAGradientAreLengthsOrPercentages) {
+    for (const char* stop : {"red 10px", "red 1em 20%", "red -5px", "red calc(50% - 1px)", "red min(1px, 2em)", "red 0", "red"}) {
+        EXPECT_TRUE(supportsDeclaration("background", "linear-gradient(" + std::string(stop) + ", blue)")) << stop;
+        EXPECT_TRUE(supportsDeclaration("mask-image", "radial-gradient(" + std::string(stop) + ", blue)")) << stop;
+    }
+    for (const char* stop : {"red 10", "red 1s", "red 90deg", "red 1fr"}) {
+        EXPECT_FALSE(supportsDeclaration("background", "linear-gradient(" + std::string(stop) + ", blue)")) << stop;
+        EXPECT_FALSE(supportsDeclaration("mask-image", "radial-gradient(" + std::string(stop) + ", blue)")) << stop;
+    }
+    EXPECT_FALSE(supportsDeclaration("background", "conic-gradient(red 10px, blue)")) << "an angle there";
+}
+
 TEST(CssParser, SupportsConditions) {
     const auto holds = [](std::string_view text) { return supportsCondition(text); };
     EXPECT_EQ(holds("(display: grid)"), true);

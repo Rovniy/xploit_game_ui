@@ -211,6 +211,13 @@ TEST_F(EffectsTest, ABackdropFollowsOpacityMaskAndRoundCorners) {
     EXPECT_TRUE(isNear(at(51, 1), kRed)) << "outside of the corner";
 }
 
+TEST_F(EffectsTest, AMaskFadesOverALength) {
+    load("<div style='background:#ff0000;mask-image:linear-gradient(to right, #000 10px, transparent 30px)'></div>");
+    EXPECT_TRUE(isNear(at(5, 20), kRed));
+    EXPECT_TRUE(isNear(at(20, 20), {128, 0, 0, 128}, 8));
+    EXPECT_TRUE(isNear(at(32, 20), {0, 0, 0, 0}));
+}
+
 TEST_F(EffectsTest, WhatIsNextToTheElementDoesNotShowInItsBackdrop) {
     load("<div style='background:#ff0000'></div><div style='left:40px;background:#0000ff'></div>"
          "<div style='left:40px;backdrop-filter:blur(6px)'></div>");
@@ -416,6 +423,10 @@ TEST_F(EffectsTest, ScriptsReadTheEffectsBack) {
     expect("filter", "blur(10px) brightness(0.5) drop-shadow(rgb(0, 255, 0) 1px 2px 0px)");
     expect("clipPath", "circle(50% at 0% 5px)");
     expect("maskImage", "conic-gradient(from 0deg, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)");
+    run("document.getElementById('box').style.maskImage = 'linear-gradient(red 1em, blue, lime calc(50% + 2px))'");
+    expect("maskImage", "linear-gradient(180deg, rgb(255, 0, 0) 10px, rgb(0, 0, 255), rgb(0, 255, 0) calc(50% + 2px))");
+    run("document.getElementById('box').style.maskImage = ''; "
+        "document.getElementById('box').style.mask = 'conic-gradient(red, blue) no-repeat'");
     expect("webkitMaskRepeat", "no-repeat");
     expect("backdropFilter", "hue-rotate(90deg)");
     run("document.getElementById('box').style.webkitFilter = 'none';"

@@ -977,6 +977,7 @@ behave differently, is [below it](#what-0180-changed).
 | `z-index: 2.5` is left out | a whole number |
 | `onload` of a picture that a script makes, and the end of `decode()`, come in the frame that has the picture; `decode()` is rejected when `src` has changed since | draw or measure in the handler, not in the next timer |
 | `transitionend` of properties that started together comes in the order of their names | look at `event.propertyName`, not at the count |
+| the length of a colour stop counts, `linear-gradient(red 10px, blue)`, and so does a position below 0% or above 100%; a number without a unit (`red 10`) leaves the declaration out | look at gradients that have such stops: they were ignored before, or moved to the nearest end |
 | content that is replaced under a resting pointer brings no second `mouseenter` | do not wait for one |
 | `event.currentTarget` of a listener on `window` is `window`, and no longer `document` | compare it with `window` |
 | `window.onerror` is called, and `true` from it keeps the error out of the Unity Console | return nothing from a handler that only reports |

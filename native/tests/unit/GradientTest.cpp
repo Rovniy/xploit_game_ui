@@ -127,6 +127,70 @@ TEST_F(GradientTest, StopPositionsMoveTheTransition) {
     EXPECT_GT(at(97, 50).b, 200);
 }
 
+TEST_F(GradientTest, AStopMayBeALengthFromTheStart) {
+    paint("linear-gradient(to right, #ff0000 30px, #0000ff 30px)");
+    EXPECT_EQ(at(28, 50).r, 255);
+    EXPECT_EQ(at(28, 50).b, 0);
+    EXPECT_EQ(at(31, 50).r, 0);
+    EXPECT_EQ(at(31, 50).b, 255);
+
+    // To the top: the line starts at the bottom.
+    paint("linear-gradient(to top, #ff0000 2em, #0000ff 0)");
+    EXPECT_EQ(at(50, 70).r, 255) << "2em are 32px";
+    EXPECT_EQ(at(50, 65).b, 255);
+
+    // Across, the line is as long as the diagonal of the square, 141px.
+    paint("linear-gradient(135deg, #ff0000 70px, #0000ff 0)");
+    EXPECT_EQ(at(47, 47).r, 255);
+    EXPECT_EQ(at(52, 52).b, 255);
+
+    // One without a position is halfway between its neighbours: at 40px.
+    paint("linear-gradient(to right, #ff0000 20px, #00ff00, #0000ff 60px)");
+    EXPECT_GT(at(40, 50).g, 245);
+    EXPECT_EQ(at(18, 50).r, 255);
+    EXPECT_EQ(at(62, 50).b, 255);
+
+    // Per cent and px together.
+    paint("linear-gradient(to right, #ff0000 calc(100% - 20px), #0000ff 0)");
+    EXPECT_EQ(at(78, 50).r, 255);
+    EXPECT_EQ(at(81, 50).b, 255);
+
+    // A stop before the one in front of it moves up to that one.
+    paint("linear-gradient(to right, #ff0000 60%, #00ff00 10px, #0000ff 100%)");
+    EXPECT_EQ(at(58, 50).r, 255);
+    EXPECT_GT(at(61, 50).g, 230);
+}
+
+TEST_F(GradientTest, StopsMayBeOutsideOfTheBox) {
+    // The right edge is halfway to blue, whichever way that is written.
+    for (const char* stop : {"200px", "200%"}) {
+        paint("linear-gradient(to right, #ff0000, #0000ff " + std::string(stop) + ")");
+        EXPECT_NEAR(at(99, 50).r, 128, 4) << stop;
+        EXPECT_NEAR(at(99, 50).b, 127, 4) << stop;
+        EXPECT_GT(at(1, 50).r, 250) << stop;
+    }
+    for (const char* stop : {"-100px", "-100%"}) {
+        paint("linear-gradient(to right, #ff0000 " + std::string(stop) + ", #0000ff)");
+        EXPECT_NEAR(at(0, 50).r, 128, 4) << stop;
+        EXPECT_GT(at(98, 50).b, 250) << stop;
+    }
+    // The circle reaches the corner at 71px.
+    paint("radial-gradient(#ff0000, #0000ff 100px)");
+    EXPECT_NEAR(at(99, 50).r, 128, 5) << "50px from the centre";
+    paint("radial-gradient(#ff0000 -50px, #0000ff 50px)");
+    EXPECT_NEAR(at(50, 50).r, 128, 5) << "half of the way is before the centre";
+    EXPECT_GT(at(97, 50).b, 245);
+    paint("radial-gradient(#ff0000 -50px, #0000ff -10px)");
+    EXPECT_EQ(at(50, 50).b, 255) << "all of them are";
+}
+
+TEST_F(GradientTest, ARadialStopMayBeALength) {
+    paint("radial-gradient(circle at 50px 50px, #ff0000 20px, #0000ff 20px)");
+    EXPECT_EQ(at(68, 50).r, 255);
+    EXPECT_EQ(at(71, 50).b, 255);
+    EXPECT_EQ(at(50, 71).b, 255);
+}
+
 TEST_F(GradientTest, ThreeStopsPutTheMiddleColourInTheMiddle) {
     paint("linear-gradient(to right, #ff0000, #00ff00, #0000ff)");
 

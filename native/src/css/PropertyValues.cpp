@@ -380,6 +380,13 @@ bool normalizeImage(const CssValue& value, CssValue& out) {
     if (name != "linear-gradient" && name != "radial-gradient") {
         return false;
     }
+    // The positions of the stops. What comes before the first colour is taken as it is.
+    const auto stops = std::find_if(value.items.begin(), value.items.end(), isGradientColor);
+    if (std::any_of(stops, value.items.end(), [](const CssValue& item) {
+            return item.isLength() && !acceptsLength(item, false, true);
+        })) {
+        return false;
+    }
     out = value;
     if (name == "radial-gradient" && !normalizeGradientCenter(out.items)) {
         out = value; // an unusual position is ignored, like the size keywords

@@ -2,6 +2,7 @@
 
 #include "core/HostTexture.h"
 #include "core/Log.h"
+#include "css/Blend.h"
 #include "css/ComputedStyle.h"
 #include "dom/Document.h"
 #include "css/SelectorMatcher.h"
@@ -156,38 +157,15 @@ sk_sp<SkImageFilter> makeFilter(const std::vector<css::FilterOperation>& operati
 
 // A gradient that fills `frame`.
 sk_sp<SkShader> gradientShader(const css::Gradient& gradient, const Rect& frame) {
-    std::vector<SkColor4f> colors;
-    std::vector<float> positions;
-    colors.reserve(gradient.stops.size());
-    positions.reserve(gradient.stops.size());
-    for (const css::GradientStop& stop : gradient.stops) {
-        colors.push_back(SkColor4f::FromColor(toSkColor(stop.color)));
-        positions.push_back(std::clamp(stop.position, 0.0f, 1.0f));
-    }
-
-    SkGradient::Interpolation interpolation;
-    interpolation.fInPremul = SkGradient::Interpolation::InPremul::kYes; // "transparent" is not black
-    const SkGradient description(SkGradient::Colors(SkSpan<const SkColor4f>(colors),
-                                                    SkSpan<const float>(positions), SkTileMode::kClamp),
-                                 interpolation);
-    if (gradient.kind != css::GradientKind::Linear) {
-        const auto offset = [&gradient](size_t axis, float extent) {
-            const css::Length& length = gradient.center[axis];
-            return css::resolveAgainst(length, extent, css::LengthContext{}, length.value);
-        };
-        const float x = offset(0, frame.width);
-        const float y = offset(1, frame.height);
-        const SkPoint centre = SkPoint::Make(frame.x + x, frame.y + y);
-        if (gradient.kind == css::GradientKind::Radial) {
-            // farthest-corner, which is what an unqualified radial-gradient means.
-            const float radius = std::hypot(std::max(std::fabs(x), std::fabs(frame.width - x)),
-                                            std::max(std::fabs(y), std::fabs(frame.height - y)));
-            return SkShaders::RadialGradient(centre, radius, description);
-        }
-        // Skia starts on the right, CSS at the top. Both go clockwise.
-        const SkMatrix turn = SkMatrix::RotateDeg(gradient.angleDegrees - 90.0f, centre);
-        return SkShaders::SweepGradient(centre, description, &turn);
-    }
+    const bool linear = gradient.kind == css::GradientKind::Linear;
+    const bool radial = gradient.kind == css::GradientKind::Radial;
+    const auto offset = [&](size_t axis, float extent) {
+        const css::Length& length = gradient.center[axis];
+        return linear ? extent * 0.5f : css::resolveAgainst(length, extent, css::LengthContext{}, length.value);
+    };
+    const float x = offset(0, frame.width);
+    const float y = offset(1, frame.height);
+    const SkPoint centre = SkPoint::Make(frame.x + x, frame.y + y);
     // The CSS gradient line runs through the centre at `angle`, with 0deg
     // pointing up and growing clockwise, and is long enough that the corners
     // land exactly on its ends.
@@ -195,10 +173,57 @@ sk_sp<SkShader> gradientShader(const css::Gradient& gradient, const Rect& frame)
     const float dirX = std::sin(radians);
     const float dirY = -std::cos(radians);
     const float halfLength = (std::fabs(frame.width * dirX) + std::fabs(frame.height * dirY)) * 0.5f;
-    const SkPoint centre = SkPoint::Make(frame.x + frame.width * 0.5f, frame.y + frame.height * 0.5f);
+    // farthest-corner, which is what an unqualified radial-gradient means.
+    const float radius = std::hypot(std::max(std::fabs(x), std::fabs(frame.width - x)),
+                                    std::max(std::fabs(y), std::fabs(frame.height - y)));
+
+    std::vector<float> positions = gradient.positions(linear ? halfLength * 2.0f : radius);
+    std::vector<css::Color> stops;
+    stops.reserve(gradient.stops.size());
+    for (const css::GradientStop& stop : gradient.stops) {
+        stops.push_back(stop.color);
+    }
+    if (radial && positions.front() < 0.0f) {
+        // The circles start at the centre, with the colour that has been reached there.
+        const auto inside = std::find_if(positions.begin(), positions.end(), [](float p) { return p > 0.0f; });
+        const size_t next = static_cast<size_t>(inside - positions.begin());
+        if (inside != positions.end()) {
+            const float before = positions[next - 1];
+            stops[next - 1] = css::blendColor(stops[next - 1], stops[next], -before / (*inside - before));
+        }
+        positions[next - 1] = 0.0f;
+        positions.erase(positions.begin(), positions.begin() + static_cast<ptrdiff_t>(next - 1));
+        stops.erase(stops.begin(), stops.begin() + static_cast<ptrdiff_t>(next - 1));
+    }
+    // Skia takes shares from 0 to 1, so a stop outside of them moves an end of the line.
+    const bool movesEnds = linear || radial;
+    const float start = movesEnds ? std::min(0.0f, positions.front()) : 0.0f;
+    const float end = movesEnds ? std::max(1.0f, positions.back()) : 1.0f;
+    std::vector<SkColor4f> colors;
+    colors.reserve(stops.size());
+    for (size_t i = 0; i < stops.size(); ++i) {
+        colors.push_back(SkColor4f::FromColor(toSkColor(stops[i])));
+        positions[i] = std::clamp((positions[i] - start) / (end - start), 0.0f, 1.0f);
+    }
+
+    SkGradient::Interpolation interpolation;
+    interpolation.fInPremul = SkGradient::Interpolation::InPremul::kYes; // "transparent" is not black
+    const SkGradient description(SkGradient::Colors(SkSpan<const SkColor4f>(colors),
+                                                    SkSpan<const float>(positions), SkTileMode::kClamp),
+                                 interpolation);
+    if (radial) {
+        return SkShaders::RadialGradient(centre, radius * end, description);
+    }
+    if (!linear) {
+        // Skia starts on the right, CSS at the top. Both go clockwise.
+        const SkMatrix turn = SkMatrix::RotateDeg(gradient.angleDegrees - 90.0f, centre);
+        return SkShaders::SweepGradient(centre, description, &turn);
+    }
+    const float toStart = halfLength * (1.0f - 2.0f * start);
+    const float toEnd = halfLength * (2.0f * end - 1.0f);
     const SkPoint ends[2] = {
-        SkPoint::Make(centre.fX - dirX * halfLength, centre.fY - dirY * halfLength),
-        SkPoint::Make(centre.fX + dirX * halfLength, centre.fY + dirY * halfLength),
+        SkPoint::Make(centre.fX - dirX * toStart, centre.fY - dirY * toStart),
+        SkPoint::Make(centre.fX + dirX * toEnd, centre.fY + dirY * toEnd),
     };
     return SkShaders::LinearGradient(ends, description);
 }
