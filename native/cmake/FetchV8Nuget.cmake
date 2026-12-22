@@ -14,7 +14,14 @@ set(XGU_V8_NUGET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/v8/${XGU_V8_VERSIO
     "Directory where the V8 NuGet packages are downloaded and extracted")
 set(XGU_V8_NUGET_BASE_URL "https://www.nuget.org/api/v2/package" CACHE STRING "NuGet v2 download endpoint")
 
-function(_xgu_fetch_nupkg id)
+# The packages hold DLLs that go to every player, so what is unpacked is exactly what was
+# tested and released with. A new version needs new sums: certutil -hashfile <file> SHA256.
+set(XGU_V8_SHA256 "ecc0c861324daa683dae32be3f6e517af9741b2174ce48a98999a5c3a1b902ed" CACHE STRING
+    "SHA-256 of the v8-v143-x64 package")
+set(XGU_V8_REDIST_SHA256 "6ae157305deb3e0136fc66e0d72df4904117d8fb2b10a6b492150e306ee61055" CACHE STRING
+    "SHA-256 of the v8.redist-v143-x64 package")
+
+function(_xgu_fetch_nupkg id sha256)
     set(dest "${XGU_V8_NUGET_DIR}/${id}")
     if(EXISTS "${dest}/.extracted")
         return()
@@ -31,13 +38,23 @@ function(_xgu_fetch_nupkg id)
             message(FATAL_ERROR "Failed to download ${id} ${XGU_V8_VERSION}: ${reason}")
         endif()
     endif()
+    file(SHA256 "${nupkg}" actual)
+    string(TOLOWER "${sha256}" sha256)
+    if(NOT actual STREQUAL sha256)
+        message(FATAL_ERROR
+            "${nupkg} is not the package this version was released with, so it was not unpacked.\n"
+            "  expected SHA-256 ${sha256}\n"
+            "  actual   SHA-256 ${actual}\n"
+            "Delete the file to download it again: a broken download is the usual reason. If you "
+            "changed XGU_V8_VERSION on purpose, set XGU_V8_SHA256 and XGU_V8_REDIST_SHA256 as well.")
+    endif()
     message(STATUS "Extracting ${id} ${XGU_V8_VERSION} ...")
     file(ARCHIVE_EXTRACT INPUT "${nupkg}" DESTINATION "${dest}")
     file(TOUCH "${dest}/.extracted")
 endfunction()
 
-_xgu_fetch_nupkg(v8-v143-x64)
-_xgu_fetch_nupkg(v8.redist-v143-x64)
+_xgu_fetch_nupkg(v8-v143-x64 "${XGU_V8_SHA256}")
+_xgu_fetch_nupkg(v8.redist-v143-x64 "${XGU_V8_REDIST_SHA256}")
 
 set(_xgu_v8_dev "${XGU_V8_NUGET_DIR}/v8-v143-x64")
 set(_xgu_v8_redist "${XGU_V8_NUGET_DIR}/v8.redist-v143-x64")
