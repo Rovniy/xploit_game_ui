@@ -52,6 +52,8 @@ minor release may contain a breaking change; those are called out explicitly.
   collection that something else causes. A page that made ten of 1024 by 1024 in every frame
   went over 2 GB in a second. The same goes for a `CanvasPattern`.
 - Messages to a page that is busy no longer pile up as tasks beside the 10,000 that are kept.
+- `xgu_cli` draws a page with more than about 500 nested elements, up to the 1024 that the
+  engine shows, instead of ending without a message.
 
 ## [0.17.0] — 2026-12-21
 

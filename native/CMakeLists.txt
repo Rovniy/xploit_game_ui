@@ -266,6 +266,14 @@ if(XGU_BUILD_UNITY_PLUGIN AND XGU_UNITY_PLUGIN_API_FOUND)
         PREFIX "")
 endif()
 
+# In the tools and the tests a page can run on the main thread, which then needs as much
+# stack as RuntimeThread::kStackBytes gives it in the game.
+function(xgu_set_page_stack target)
+    if(MSVC)
+        target_link_options(${target} PRIVATE /STACK:16777216)
+    endif()
+endfunction()
+
 # ---------------------------------------------------------------------------
 # Tools
 # ---------------------------------------------------------------------------
@@ -276,6 +284,7 @@ if(XGU_BUILD_TOOLS)
     target_compile_definitions(xgu_cli PRIVATE XGU_STATIC)
     target_link_libraries(xgu_cli PRIVATE xgu_runtime)
     add_dependencies(xgu_cli xgu_v8_runtime)
+    xgu_set_page_stack(xgu_cli)
 
     add_executable(xgu_host WIN32
         ${XGU_CAPI_SOURCES}
@@ -283,6 +292,7 @@ if(XGU_BUILD_TOOLS)
     target_compile_definitions(xgu_host PRIVATE XGU_STATIC)
     target_link_libraries(xgu_host PRIVATE xgu_runtime)
     add_dependencies(xgu_host xgu_v8_runtime)
+    xgu_set_page_stack(xgu_host)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -308,9 +318,9 @@ if(XGU_BUILD_TESTS)
         tests/unit/StyleInvalidationTest.cpp
         tests/unit/LayoutTest.cpp
         tests/unit/GridTest.cpp
-    tests/unit/StorageTest.cpp
-    tests/unit/CanvasTest.cpp
-    tests/unit/ImageEventsTest.cpp
+        tests/unit/StorageTest.cpp
+        tests/unit/CanvasTest.cpp
+        tests/unit/ImageEventsTest.cpp
         tests/unit/StyleLayoutPipelineTest.cpp
         tests/unit/BoxGeometryTest.cpp
         tests/unit/PaintTest.cpp
@@ -348,6 +358,7 @@ if(XGU_BUILD_TESTS)
         XGU_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata")
     target_link_libraries(xgu_tests PRIVATE xgu_runtime GTest::gtest GTest::gtest_main)
     add_dependencies(xgu_tests xgu_v8_runtime)
+    xgu_set_page_stack(xgu_tests)
     include(GoogleTest)
     gtest_discover_tests(xgu_tests)
 endif()

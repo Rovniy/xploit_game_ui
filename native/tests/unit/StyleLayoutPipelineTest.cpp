@@ -342,6 +342,49 @@ TEST_F(PipelineTest, ElementsAddedFromJavaScriptAreLaidOut) {
     EXPECT_FLOAT_EQ(frameOf(view, "list").height, 60.0f);
 }
 
+// The runtime thread has 16 MB of stack for this. Without that thread the page runs on the
+// stack of the program, and 600 levels were more than the usual megabyte holds.
+TEST_F(PipelineTest, AThousandNestedElementsFitOnTheStackOfTheProgram) {
+    write("UI/index.html", R"(<html><head><style>
+      html, body { margin: 0; height: 100% }
+      .flex div { display: flex }
+      .grid div { display: grid }
+      .inline div { display: inline-block }
+      .layer div { position: relative; z-index: 1; overflow: hidden; opacity: 0.99 }
+      #inner { width: 40px; height: 20px; background: #f00 }
+      #inner:hover { background: #0f0 }
+    </style></head><body><div id="outer"></div>
+      <script>
+        const outer = document.getElementById('outer');
+        let parent = outer;
+        for (let i = 0; i < 1000; i++) {
+          parent = parent.appendChild(document.createElement('div'));
+        }
+        parent.id = 'inner';
+        parent.onclick = () => console.log('clicked in', outer.className, document.body.innerHTML.length > 10000);
+      </script></body></html>)");
+
+    const xgu_view_id view = createView();
+    ASSERT_EQ(xgu_view_load(view, "UI/index.html"), XGU_OK);
+    double time = 0.0;
+    for (const std::string kind : {"plain", "flex", "grid", "inline", "layer"}) {
+        SCOPED_TRACE(kind);
+        ASSERT_EQ(xgu_view_execute_js(view, ("outer.className = '" + kind + "'").c_str(), nullptr), XGU_OK);
+        xgu_tick(time += 0.016);
+        EXPECT_FLOAT_EQ(frameOf(view, "inner").width, 40.0f);
+
+        xgu_input_event event{};
+        event.struct_size = sizeof(event);
+        event.x = event.y = 5.0f;
+        for (const xgu_input_type type : {XGU_INPUT_MOUSE_MOVE, XGU_INPUT_MOUSE_DOWN, XGU_INPUT_MOUSE_UP}) {
+            event.type = type;
+            xgu_view_send_input(view, &event);
+        }
+        xgu_tick(time += 0.016);
+        EXPECT_TRUE(logContains("clicked in " + kind + " true"));
+    }
+}
+
 TEST_F(PipelineTest, ResizeRelaysOutViewportUnits) {
     write("UI/index.html", "<html><head><style>html, body { margin: 0 } "
                             "#d { width: 50vw; height: 10vh }</style></head><body><div id=\"d\"></div></body></html>");
