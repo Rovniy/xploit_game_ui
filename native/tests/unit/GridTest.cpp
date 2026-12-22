@@ -440,6 +440,16 @@ TEST_F(GridTest, AGridThatWasOnlyMeasuredPutsItsItemsBack) {
     EXPECT_EQ(frame("x").height, frame("y").height);
 }
 
+TEST_F(GridTest, AFlexColumnInARowSharesTheRowAndNotItsContent) {
+    // The grid asks for the height of the content first, and a flex-basis says nothing
+    // about that. In the row, 200px high, it counts.
+    load("<div id=\"g\"><div id=\"column\"><div id=\"a\"><i></i></div><div id=\"b\"><i></i></div></div></div>",
+         "#g { display: grid; grid-template-rows: 200px } #column { display: flex; flex-direction: column }"
+         "#a, #b { flex: 1 1 0; min-height: 0 } i { display: block; height: 20px } #b i { height: 60px }");
+    EXPECT_EQ(frame("a").height, 100.0f);
+    EXPECT_EQ(frame("b").height, 100.0f);
+}
+
 TEST_F(GridTest, AGridThatScrollsReachesItsLastRow) {
     load("<div id=\"g\"><i></i><i></i><i></i><i></i><i id=\"last\"></i></div>",
          "#g { display: grid; grid-template-rows: repeat(5, 50px); height: 100px; width: 50px; overflow: auto }");

@@ -581,6 +581,10 @@ LayoutEngine::LayoutEngine(dom::Document& document)
     : document_(document), texts_(std::make_shared<text::ShapedTexts>(document.fonts(), devicePixelRatio_)) {
     config_ = YGConfigNew();
     YGConfigSetUseWebDefaults(config_, true);
+    // Without it Yoga works a flex-basis out once and keeps it until the style changes:
+    // 50% of the width that a container had, or the size of the content from a layout
+    // that only asked for that.
+    YGConfigSetExperimentalFeatureEnabled(config_, YGExperimentalFeatureWebFlexBasis, true);
     YGConfigSetContext(config_, this);
     // Yoga rounds the positions of the whole tree after every run, including the
     // parts it did not touch, so a partial layout would drift away from a full

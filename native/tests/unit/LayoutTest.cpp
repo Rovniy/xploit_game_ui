@@ -832,3 +832,14 @@ TEST_F(LayoutTest, AButtonCentresItsText) {
     load("<button id='b' style='height: 10px; line-height: 40px'><i id='t'>one<br>two<br>three</i></button>", css);
     EXPECT_GE(textFrame("t").y, frame("b").y) << "what does not fit starts at the top";
 }
+
+TEST_F(LayoutTest, AFlexBasisInPerCentFollowsItsContainer) {
+    const std::string items = "<b id='a' style='flex: 0 0 50%'></b><b id='b' style='flex: 0 0 10px; padding: 0 10%'></b>";
+    load("<div>" + items + "</div>", "div { display: flex } b { height: 10px; box-sizing: content-box }", 400.0f);
+    EXPECT_FLOAT_EQ(frame("a").width, 200.0f);
+    EXPECT_FLOAT_EQ(frame("b").width, 90.0f);
+    // Nothing in the page has changed, only the window.
+    relayout(600.0f);
+    EXPECT_FLOAT_EQ(frame("a").width, 300.0f);
+    EXPECT_FLOAT_EQ(frame("b").width, 130.0f);
+}

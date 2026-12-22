@@ -317,6 +317,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - A `calc()` of a percentage and pixels in a size, as `width: calc(100% - 20px)`, in a box that is as large as its content (a popup, an inline-block) no longer makes that box narrower with every layout.
 - More than three such `calc()` in one another are right in the first frame.
 - The items of a grid inside another grid could lose their stretched size when something was added to the outer grid.
+- A `flex-basis` in per cent (`flex: 0 0 50%`) follows the width of its container, for example when the window changes. It stayed at the share of the first layout.
+- Items with `flex: 1` in a column that stands in a row of a grid get equal heights. They kept the difference of their contents.
 
 ## [0.17.0] — 2026-12-21
 
