@@ -294,6 +294,10 @@ minor release may contain a breaking change; those are called out explicitly.
   for ever.
 - A call from a script that runs out of memory inside the engine is an `Error` in the script and
   a line in the log. Before, it could end the game.
+- `HtmlViewManager.ClearLocalStorage()` no longer throws when another program has the file
+  open or the file is write-protected. The pages start from nothing at once, and the file is
+  emptied when it can be written. Before the first view, where nothing could do that later,
+  a warning says that the file stays.
 
 ## [0.17.0] — 2026-12-21
 

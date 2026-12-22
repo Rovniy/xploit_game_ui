@@ -379,7 +379,10 @@ damaged file is renamed to `.broken`, with a warning. A file that another progra
 open is never written over: until it can be read the pages have an empty
 `localStorage` that is not saved, with an error in the console. It is tried again
 every second, and then its entries come back, also in place of what the pages have set
-under the same keys, with a `storage` event for each. `sessionStorage` is
+under the same keys, with a `storage` event for each. `ClearLocalStorage` gives up what
+is in such a file and never throws because of it: the pages start from nothing at once,
+and the file is emptied when it can be written. Before the first view it can only leave
+the file as it is, with a warning. `sessionStorage` is
 each view's own, lasts across its reloads and never goes to disk. *Window ▸ Xploit ▸
 Clear Local Storage* empties it from the editor.
 

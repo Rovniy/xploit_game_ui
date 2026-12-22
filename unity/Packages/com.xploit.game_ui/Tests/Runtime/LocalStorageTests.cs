@@ -97,5 +97,27 @@ namespace Xploit.GameUI.Tests
             Assert.IsFalse(File.Exists(m_file), "the file is still there");
             CollectionAssert.AreEqual(new[] { "null 0" }, m_seen, "the page that set a value is not told of it");
         }
+
+        [UnityTest]
+        public IEnumerator AFileThatIsInUseIsEmptiedLater()
+        {
+            OpenView("localStorage.volume = '7';");
+            yield return TestFrames.Settle(SettleFrames);
+            HtmlViewManager.LocalStorageFile = m_file; // writes it now
+            var full = new FileInfo(m_file).Length;
+
+            using (new FileStream(m_file, FileMode.Open, FileAccess.Read, FileShare.None)) // a virus scanner
+            {
+                HtmlViewManager.ClearLocalStorage();
+            }
+            yield return TestFrames.Until(() => new FileInfo(m_file).Length < full);
+
+            HtmlViewManager.LocalStorageFile = null;
+            HtmlViewManager.LocalStorageFile = m_file; // reads it, as the next run of the game does
+            Object.Destroy(m_object);
+            OpenView("Unity.emit('seen', String(localStorage.length));");
+            yield return TestFrames.Settle(SettleFrames);
+            CollectionAssert.AreEqual(new[] { "0" }, m_seen);
+        }
     }
 }

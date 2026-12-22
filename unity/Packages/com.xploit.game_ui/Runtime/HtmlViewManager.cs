@@ -222,19 +222,41 @@ namespace Xploit.GameUI
         /// <summary>
         /// Empties the localStorage of the pages and deletes its file. Pages that
         /// listen get a <c>storage</c> event with a null key. For a "reset settings"
-        /// button of the game, or to start a test from nothing.
+        /// button of the game, or to start a test from nothing. While another program has
+        /// the file open the pages start from nothing all the same, and the file is
+        /// emptied when it can be written. Before the first view nobody would do that: a
+        /// warning says then that the file stays.
         /// </summary>
-        public static void ClearLocalStorage()
+        public static void ClearLocalStorage() => TryClearLocalStorage();
+
+        /// <summary>Whether the pages find an empty localStorage from now on.</summary>
+        internal static bool TryClearLocalStorage()
         {
-            if (s_instance != null && s_instance.m_nativeReady)
+            var isReady = s_instance != null && s_instance.m_nativeReady;
+            if (isReady)
             {
                 Native.xgu_clear_local_storage();
                 Native.xgu_flush_local_storage();
             }
             var file = LocalStorageFile;
-            if (file != null && System.IO.File.Exists(file))
+            if (file == null || !System.IO.File.Exists(file))
+            {
+                return true;
+            }
+            try
             {
                 System.IO.File.Delete(file);
+                return true;
+            }
+            catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException)
+            {
+                // The runtime writes the empty storage over it, now or as soon as that works.
+                if (!isReady)
+                {
+                    Debug.LogWarning($"[xploit_game_ui] localStorage is not cleared, because {file} cannot be deleted: " +
+                                     $"{error.Message} The file stays as it is.");
+                }
+                return isReady;
             }
         }
 

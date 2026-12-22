@@ -37,8 +37,10 @@ namespace Xploit.GameUI.Editor
             {
                 return;
             }
-            HtmlViewManager.ClearLocalStorage();
-            Debug.Log($"[xploit_game_ui] localStorage cleared ({where})");
+            if (HtmlViewManager.TryClearLocalStorage())
+            {
+                Debug.Log($"[xploit_game_ui] localStorage cleared ({where})");
+            }
         }
 
         /// <summary>The Web~ folder of the installed package.</summary>
