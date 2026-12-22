@@ -30,6 +30,7 @@ namespace Xploit.GameUI.EditorTests
             { "Native.s_noJsAvailable", "the DLL stays loaded" },
             { "Native.s_noTextInputFocused", "the DLL stays loaded" },
             { "Native.s_noHitTest", "the DLL stays loaded" },
+            { "Native.s_noNavigate", "the DLL stays loaded" },
             { "PageTextures.s_stagingId", "the id of a shader property" },
             { "PageTextures.s_mainTexId", "the id of a shader property" },
             { "PageTextures.s_alphaId", "the id of a shader property" },

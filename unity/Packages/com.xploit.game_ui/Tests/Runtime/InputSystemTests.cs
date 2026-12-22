@@ -85,7 +85,7 @@ namespace Xploit.GameUI.Tests
             return device;
         }
 
-        IEnumerator Open()
+        IEnumerator Open(string page = Page, bool selectable = false)
         {
             var events = new GameObject("EventSystem");
             events.SetActive(false);
@@ -102,6 +102,10 @@ namespace Xploit.GameUI.Tests
             go.GetComponent<RectTransform>().sizeDelta = new Vector2(200f, 200f);
             m_view = go.AddComponent<HtmlView>();
             go.AddComponent<WebInput>();
+            if (selectable)
+            {
+                go.AddComponent<WebSelectable>();
+            }
             m_view.SizeFromRectTransform = false;
             m_view.Size = new Vector2Int(200, 200);
             m_view.On("event", e =>
@@ -115,7 +119,7 @@ namespace Xploit.GameUI.Tests
                 m_scrollTop = e.Args.GetNumber(1);
             });
             go.SetActive(true);
-            m_view.LoadHtml(Page);
+            m_view.LoadHtml(page);
             yield return Settle();
         }
 
@@ -232,6 +236,61 @@ namespace Xploit.GameUI.Tests
             yield return Ask();
             Assert.AreEqual("x", m_value);
             Assert.AreEqual(1, Count("keydown:x:KeyX"));
+        }
+
+        [UnityTest]
+        public IEnumerator AGamepadAndTheArrowKeysMoveTheFocus()
+        {
+            var gamepad = Add<Gamepad>();
+            var keyboard = Add<Keyboard>();
+            yield return Open(
+                "<style>body { margin: 0 } button { display: block; width: 100px; height: 30px }</style>" +
+                "<button id=a></button><button id=b></button><button id=c></button><script>" +
+                "for (const type of ['focusin', 'click', 'keydown'])" +
+                "  document.addEventListener(type, e => Unity.emit('event', type + ' ' + (e.key || e.target.id)));" +
+                "</script>", true);
+            var below = new GameObject("below", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
+            below.transform.SetParent(m_view.transform.parent, false);
+            below.GetComponent<RectTransform>().anchoredPosition = new Vector2(0f, -200f);
+            IEnumerator Press(GamepadButton button)
+            {
+                InputSystem.QueueStateEvent(gamepad, new GamepadState(button));
+                yield return null;
+                yield return null;
+                InputSystem.QueueStateEvent(gamepad, new GamepadState());
+                yield return Settle();
+            }
+            m_view.SetFocus("a");
+            yield return Settle();
+            m_events.Clear();
+
+            yield return Press(GamepadButton.DpadDown);
+            CollectionAssert.AreEqual(new[] { "focusin b" }, m_events);
+            yield return Press(GamepadButton.South);
+            CollectionAssert.AreEqual(new[] { "focusin b", "keydown Enter", "click b" }, m_events);
+            yield return Press(GamepadButton.East);
+            Assert.AreEqual("keydown Escape", m_events[m_events.Count - 1]);
+            m_events.Clear();
+
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.DownArrow));
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return Settle();
+            CollectionAssert.AreEqual(new[] { "focusin c" }, m_events, "one step, and no keydown");
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Enter));
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return Settle();
+            CollectionAssert.AreEqual(new[] { "focusin c", "keydown Enter", "click c" }, m_events, "one click");
+
+            yield return Press(GamepadButton.DpadDown);
+            Assert.AreSame(below, EventSystem.current.currentSelectedGameObject);
+            m_events.Clear();
+            yield return Press(GamepadButton.DpadUp);
+            Assert.AreSame(m_view.gameObject, EventSystem.current.currentSelectedGameObject);
+            CollectionAssert.AreEqual(new[] { "focusin c" }, m_events, "back where the player was");
         }
 
         [UnityTest]

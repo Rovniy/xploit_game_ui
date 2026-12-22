@@ -331,13 +331,17 @@ namespace Xploit.GameUI
             for (int i = 0; i < maxPerFrame && IsCreated && Native.xgu_view_poll_message(m_handle, ref message); i++)
             {
                 var name = Utf8Text.Name(message.Name);
-                if (message.Kind == Native.MessageKind.Emit)
+                switch (message.Kind)
                 {
-                    DispatchEmit(name, message.Json);
-                }
-                else
-                {
-                    DispatchCall(message.Id, name, WebArguments.FromJson(Utf8Text.Decode(message.Json)));
+                    case Native.MessageKind.Emit:
+                        DispatchEmit(name, message.Json);
+                        break;
+                    case Native.MessageKind.Call:
+                        DispatchCall(message.Id, name, WebArguments.FromJson(Utf8Text.Decode(message.Json)));
+                        break;
+                    case Native.MessageKind.NavigateOut:
+                        DispatchNavigatedOut(name);
+                        break;
                 }
             }
         }

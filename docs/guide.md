@@ -409,10 +409,50 @@ given it with `WebInput.Focus()`. While no view has it, all of them hear the key
 so hotkeys of a page work without a click. Tab walks through the buttons and
 fields of the view that has the keyboard.
 
-**Input of your own**, a gamepad or a VR controller, goes in through
-`view.SendInput(...)`, `view.SetFocus(id)`, `RayToView` and `HitToView`.
+**Input of your own**, a VR controller for example, goes in through
+`view.SendInput(...)`, `view.SetFocus(id)`, `RayToView` and `HitToView`. A gamepad
+needs none of it, see below.
 
 ### Gamepad and keyboard
+
+**In the game, add `Web Selectable`** (`WebSelectable`) beside `WebInput` on every view
+that is a menu. For uGUI the view is then a Selectable, like a Button. While it is the
+selected one, the gamepad works in the page, through the EventSystem: with the Input
+Manager and the Input System, and with the bindings of your project.
+
+| The player | The page |
+|---|---|
+| D-pad or stick | the focus goes to the next button or field in that direction, or the list around it scrolls |
+| submit (A) | the focused element is pressed: a `keydown` of `Enter` whose `code` is empty, which clicks buttons and links, and checkboxes and radio buttons too |
+| cancel (B) | a `keydown` of `Escape`; the page closes its window on it |
+
+Leave it off a HUD. A view that nobody has to press anything in would otherwise be a
+neighbour of the buttons of the game, and take the gamepad from them.
+
+**When a menu opens, give it the focus**, or the gamepad stays where it was:
+
+```csharp
+menu.SetActive(true);
+view.SetFocus("play");                  // the id of the first button
+view.GetComponent<WebInput>().Focus();  // or: the page focuses its button itself
+```
+
+Both select the view and give it the keyboard. The key that opened the menu does not
+reach the page, so an Enter on a uGUI button does not press `play` as well. A view that is
+closed gives the selection up; select something of the game then.
+
+**From the page to uGUI and back.** When the page has nothing in a direction, the
+selection goes on to the Selectable beside the view, a uGUI button or another view. A
+step back into the view shows the element that had the focus last. The **Navigation** field
+of `Web Selectable` works as on a Button. *Automatic* looks beyond the edge of the view, so
+it does not find a button that lies on top of the page: name that one with *Explicit*, on
+both sides. With *None* the view keeps the gamepad, which is right for a menu that covers
+the screen. `view.NavigatedOut` tells the game the direction.
+
+**The arrow keys take the same steps** as the D-pad. The page gets no `keydown` for them
+then, so that one press is one step. The exception is a text field: there they are keys and
+move the caret, and Tab leaves the field. Every other key goes to the page as a key, also W, A, S
+and D, which the EventSystem takes for moves as well.
 
 **Where the focus is.** Style `:focus-visible`, not `:focus`. It matches after
 Tab, the arrow keys, `navigate` or `view.SetFocus`, and not after a click, so a
@@ -429,8 +469,9 @@ ring of an item in a list is not cut off by the next item.
 **Up, down, left and right.** `navigate('down')` moves the focus to the next
 button or field below the one that has it; `'up'`, `'left'` and `'right'` do the
 same. The page does not have to say which button is next to which: the engine looks
-at where they are on the screen, transforms included. Nothing calls it by itself. A
-page that is played with the arrow keys does so:
+at where they are on the screen, transforms included. `Web Selectable` takes this step,
+and so does `view.Navigate(WebDirection.Down)` in C#. Without them nothing does. A page
+that wants the arrow keys in a view without `Web Selectable` calls it itself:
 
 ```js
 const directions = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
@@ -857,6 +898,7 @@ since. What to drop:
 | waits for a picture with a timer, or reads `naturalWidth` again and again, because an `<img>` fired no `load` | 0.17.0 | `onload`, or `await img.decode()` |
 | puts the labels of a chart over the canvas as positioned elements, because a canvas drew no text | 0.17.0 | `fillText` and `measureText` |
 | writes `#ee82ee` for `violet`, or the hex of another colour name, because a declaration with the name was left out | 0.17.0 | the name |
+| finds the next button for a gamepad itself and moves the focus with `SetFocus` | 0.18.0 | **Web Selectable** beside `WebInput` |
 | sets a hover class from a script, or avoids `innerHTML`, because a panel blinked or fired `mouseenter` again when its content was rebuilt under the pointer | 0.18.0 | `:hover` and `mouseenter` |
 | keeps rules out of `@supports` or `@layer`, because their blocks were always left out | 0.18.0 | `@supports` and `@layer` |
 | makes selectors longer, or adds `!important`, so that the rules of the page win over those of a library | 0.18.0 | the library in a layer: `@layer library { }` |

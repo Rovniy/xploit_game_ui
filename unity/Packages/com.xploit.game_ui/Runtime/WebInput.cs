@@ -21,6 +21,8 @@ namespace Xploit.GameUI
     /// when a menu opens that is to be used with the keyboard. See also
     /// <see cref="HtmlViewManager.AnyTextInputFocused"/>.
     ///
+    /// For a gamepad add a <see cref="WebSelectable"/> beside it.
+    ///
     /// On a canvas the GameObject needs a Graphic with Raycast Target on (the
     /// RawImage the view draws into). On a mesh (<see cref="HtmlView.TargetRenderer"/>)
     /// it needs a Collider, and the camera a PhysicsRaycaster; a non-convex
@@ -193,22 +195,30 @@ namespace Xploit.GameUI
         /// <summary>
         /// Gives this view the keyboard and takes it from the others, as a click on
         /// the view does. What the document focuses is up to the page, or to
-        /// <see cref="HtmlView.SetFocus"/>.
+        /// <see cref="HtmlView.SetFocus"/>. A view with a <see cref="WebSelectable"/> is also
+        /// selected in the EventSystem, for a gamepad.
         /// </summary>
         public void Focus()
         {
-            if (s_focused == this || !m_captureKeyboard || !isActiveAndEnabled)
+            if (!isActiveAndEnabled)
             {
                 return;
             }
-            s_focused = this;
-            // All of them: without a focused view any page may have focused a field.
-            for (int i = 0; i < s_inputs.Count; i++)
+            if (s_focused != this && m_captureKeyboard)
             {
-                if (s_inputs[i] != this)
+                s_focused = this;
+                // All of them: without a focused view any page may have focused a field.
+                for (int i = 0; i < s_inputs.Count; i++)
                 {
-                    s_inputs[i].Blur();
+                    if (s_inputs[i] != this)
+                    {
+                        s_inputs[i].Blur();
+                    }
                 }
+            }
+            if (TryGetComponent<WebSelectable>(out var selectable))
+            {
+                selectable.FollowFocus(true);
             }
         }
 
@@ -223,8 +233,71 @@ namespace Xploit.GameUI
                 s_focused = null;
             }
             ReleaseKeys();
-            SendSimple(WebInputType.WindowBlur);
+            LeaveFocus();
+            if (TryGetComponent<WebSelectable>(out var selectable))
+            {
+                selectable.FollowFocus(false);
+            }
         }
+
+        /// <summary>The element of the page loses the focus, and the next step shows it again.</summary>
+        internal void LeaveFocus() => SendSimple(WebInputType.WindowBlur);
+
+        // ---- the EventSystem, by way of WebSelectable ----------------------
+
+        int m_selectedFrame = -1;
+
+        internal void OnSelected()
+        {
+            // The key that brought the player here was meant for what was selected before:
+            // the Enter that opened a menu must not press its first button as well.
+            m_selectedFrame = Time.frameCount;
+            Focus();
+        }
+
+        /// <summary>
+        /// Whether the page gets the key that is down now. The EventSystem makes a move, a
+        /// submit and a cancel from the keyboard too, and one press must not count twice.
+        /// </summary>
+        internal bool HearsPressedKey
+        {
+            get
+            {
+                if (!CanListen || (s_focused != null && s_focused != this))
+                {
+                    return false;
+                }
+                var source = Source;
+                var steps = StepsWithArrows;
+                for (int i = 0; i < WebKey.All.Length; i++)
+                {
+                    if (!WebKey.All[i].IsModifier &&
+                        (IsHeld(i) || (source.WasKeyPressed(i) && !(steps && IsArrow(WebKey.All[i].Code)))))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        /// <summary>A press of the focused element that comes from no key, so the page sees no code.</summary>
+        internal void Press(string key)
+        {
+            var evt = WebInputEvent.Keyboard(WebInputType.KeyDown, key);
+            evt.Code = null; // that is how the engine knows, and checks a checkbox too
+            evt.Time = Time.realtimeSinceStartupAsDouble;
+            m_view.SendInput(evt);
+            evt.Type = WebInputType.KeyUp;
+            m_view.SendInput(evt);
+        }
+
+        // The arrow keys then come as moves of the EventSystem. In a text field they move the caret.
+        bool StepsWithArrows =>
+            TryGetComponent<WebSelectable>(out var selectable) && selectable.isActiveAndEnabled && !m_view.IsTextInputFocused;
+
+        static bool IsArrow(string code) =>
+            code == "ArrowUp" || code == "ArrowDown" || code == "ArrowLeft" || code == "ArrowRight";
 
         bool CanListen => m_captureKeyboard && m_view != null && m_view.IsCreated;
 
@@ -279,6 +352,7 @@ namespace Xploit.GameUI
             if (editing != null)
             {
                 editing.Focus();
+                editing.m_selectedFrame = -1; // it was typed into this page
             }
             // With the Input System updating in FixedUpdate one press can be reported
             // for several frames; only the first of them came with an OnPointerDown.
@@ -488,6 +562,10 @@ namespace Xploit.GameUI
                 m_repeatKey = -1;
                 return;
             }
+            if (m_selectedFrame == Time.frameCount)
+            {
+                return;
+            }
             var anyKey = source.AnyKey;
             if (!anyKey && text == null && m_heldKeys.Count == 0)
             {
@@ -537,6 +615,7 @@ namespace Xploit.GameUI
             }
             var repeats = false;
             var altGraph = source.AltGraph;
+            var steps = s_pressed.Count > 0 && StepsWithArrows;
             // One character and one key that can have produced it: that is its value,
             // whatever the layout. With more there is no telling which made what.
             var typed = printable == 1 && IsOneCharacter(text) ? text : null;
@@ -550,6 +629,10 @@ namespace Xploit.GameUI
                 // Tab focuses a button of the page, which Space then clicks. A game
                 // that uses both keys itself must not do that to its HUD.
                 if (s_focused == null && key.Code == "Tab")
+                {
+                    continue;
+                }
+                if (steps && IsArrow(key.Code))
                 {
                     continue;
                 }

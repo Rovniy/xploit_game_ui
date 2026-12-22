@@ -32,7 +32,7 @@ namespace Xploit.GameUI.Tests
             "  document.getElementById('scroll').scrollTop));" +
             "</script></body></html>";
 
-        sealed class FakeSource : IWebInputSource
+        internal sealed class FakeSource : IWebInputSource
         {
             readonly HashSet<string> m_held = new HashSet<string>();
             readonly HashSet<string> m_pressed = new HashSet<string>();
@@ -71,6 +71,9 @@ namespace Xploit.GameUI.Tests
 
             public void Type(string text) => m_text += text;
 
+            // Asked once a frame, when it is settled which view has the keyboard.
+            public System.Func<string> Typing;
+
             public bool WasKeyPressed(int key) => Pressed.Contains(WebKey.All[key].Code);
 
             public bool IsKeyHeld(int key) => m_held.Contains(WebKey.All[key].Code);
@@ -79,7 +82,7 @@ namespace Xploit.GameUI.Tests
 
             public string ReadText()
             {
-                var text = m_text;
+                var text = m_text ?? Typing?.Invoke();
                 m_text = null;
                 return text;
             }

@@ -162,6 +162,16 @@ buttons and fields, needs a view that has the keyboard: call `Focus()` on its
 `WebInput` when you open a menu that is to work without a mouse, and `Blur()` when
 you are done.
 
+**A gamepad** works in a page that has `WebSelectable` (*Xploit > Game UI > Web
+Selectable*) beside `WebInput`. The view is then a Selectable of the EventSystem, with the
+bindings of the project and either input system: a move takes the focus to the next button
+in that direction, submit presses it, and cancel is Escape for the page. When the page has
+nothing in a direction the selection goes on to the uGUI element or the view beside it, as
+its **Navigation** says, and a step back returns to where the focus was. The arrow keys
+take the same steps, so the page gets them as `keydown` only in a text field. Select the
+view when a menu opens, with `view.SetFocus("play")` or `Focus()` on its `WebInput`. Views
+without the component behave as before; leave it off a HUD.
+
 **Typing must not walk the player.** Skip the game's own keys while a text field
 has the caret:
 
@@ -250,6 +260,7 @@ DevTools panel can do, is [docs/devtools.md](https://github.com/Rovniy/xploit_ga
 | `HtmlView` | one view: loading, state, the texture, the bridge, input |
 | `HtmlViewManager` | one per process: runtime start-up, the frame, draining logs, state for every view, `localStorage` |
 | `WebInput` | Unity input → the document, through uGUI events and the keyboard |
+| `WebSelectable` | the view as a Selectable of the EventSystem, for a gamepad |
 | `WebEvent`, `WebArguments`, `WebValue` | what arrived from the page |
 | `WebJson` | serialising and parsing bridge payloads |
 | `WebLogMessage` | a line from the runtime, with its level and the view that produced it |
@@ -279,6 +290,8 @@ view.RemoveTexture("minimap");
 
 view.SendInput(WebInputEvent.Mouse(WebInputType.MouseDown, point));
 view.SetFocus("search");                // also gives the view the keyboard; matches :focus-visible
+view.Navigate(WebDirection.Down);       // the focus goes to the next element below, as `navigate('down')` in the page
+view.NavigatedOut += (v, direction) => { };   // ...and there was nothing in that direction
 view.Resize(1280, 720);
 view.IsTextInputFocused                 // a text field has the caret
 view.TextInputFocusChanged += (v, focused) => { };   // ...and when that changes

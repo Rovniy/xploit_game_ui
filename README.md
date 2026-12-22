@@ -169,7 +169,7 @@ System fonts plus your own `@font-face` files, `line-height`, `text-align`,
 `text-overflow: ellipsis`.
 
 **Interaction** — the full mouse event set with `hover`/`active`/`focus` states,
-keyboard events, focus and Tab order, moving the focus up, down, left and right,
+keyboard events, focus and Tab order, moving the focus up, down, left and right with a gamepad,
 checkboxes, radio buttons and labels, and editable `<input>` and `<textarea>` with
 selection, caret placement and password masking.
 

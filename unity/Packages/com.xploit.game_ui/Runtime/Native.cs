@@ -317,12 +317,39 @@ namespace Xploit.GameUI
         public static extern Status xgu_view_set_focus(ulong view,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string elementId);
 
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        static extern Status xgu_view_navigate(ulong view, int direction);
+
+        static bool s_noNavigate;
+
+        /// <summary>Unsupported with an older DLL.</summary>
+        public static Status Navigate(ulong view, WebDirection direction)
+        {
+            if (s_noNavigate)
+            {
+                return Status.Unsupported;
+            }
+            try
+            {
+                return xgu_view_navigate(view, (int)direction);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                s_noNavigate = true;
+                UnityEngine.Debug.LogWarning("[xploit_game_ui] the loaded xploit_game_ui.dll is older than the package and cannot " +
+                                 "move the focus of a page; restart the editor");
+                return Status.Unsupported;
+            }
+        }
+
         // ---- bridge --------------------------------------------------------
 
         public enum MessageKind
         {
             Emit = 0,
             Call = 1,
+            /// <summary>A step of the focus found nothing; Name is the direction.</summary>
+            NavigateOut = 2,
         }
 
         /// <summary>
