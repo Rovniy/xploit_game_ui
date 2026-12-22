@@ -54,8 +54,27 @@ $bin = ".\native\out\x64-windows-release\bin"
 & $bin\xgu_cli.exe bench page.html --frames 300
 ```
 
-`xgu_host.exe --debug` opens a window driving the real D3D12 path without an
-editor, which is the right place to debug a rendering problem.
+`xgu_cli` draws with the processor. `xgu_host` opens a page in a window and draws
+it as the game does: on a D3D12 device, with the page on the runtime thread and
+the drawing on a submission thread. It is the right place to debug a rendering
+problem, and to see what a page costs Unity's render thread:
+
+```powershell
+& $bin\xgu_host.exe page.html                    # a window; the mouse works in it, the keyboard does not
+& $bin\xgu_host.exe page.html --debug            # with the D3D12 debug layer
+& $bin\xgu_host.exe page.html --screenshot out.png --frames 30
+& $bin\xgu_host.exe page.html --bench 300        # what the PAINT events cost, then exits
+& $bin\xgu_host.exe page.html --bench 300 --warm-up
+```
+
+`--bench` prints the time of the first `XGU_EVT_PAINT`, the median and the longest.
+The first is the one that compiles shaders: for a page with one moving box it took
+24 to 40 ms, and 0.2 to 0.3 ms after `--warm-up`, with a median of 0.1 to 0.2 ms
+either way.
+The page has to change something in every frame, with an animation for example. One
+that stands still is painted once, and the bench ends 2 s later. The page's clock
+goes on by 1/60 s a frame, so two builds paint the same frames. Run them in turns a
+few times and compare the ratio: what else the machine does changes the times.
 
 ## Tests
 

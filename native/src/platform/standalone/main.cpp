@@ -1,16 +1,28 @@
 // xgu_host — standalone Win32/D3D12 host for developing and debugging the
-// renderer without Unity. Mirrors the Unity integration: the runtime paints into
-// a plugin-owned D3D12 texture through the same RenderSystem/event path, and the
-// host copies that texture into the swap chain back buffer every frame.
+// renderer without Unity. Mirrors the Unity integration: pages run on the runtime
+// thread, a submission thread paints into a plugin-owned D3D12 texture through the
+// same RenderSystem/event path, and the host copies that texture into the swap chain
+// back buffer every frame.
 //
-// Usage: xgu_host [--debug] [--width W] [--height H] [--screenshot out.png [--frames N]]
-//   --screenshot: after N frames (default 3) read the view texture back from the
-//                 GPU, write it as PNG and exit. Used to validate the D3D12 path
-//                 without Unity.
+//   xgu_host [page.html] [--width W] [--height H] [--debug]
+//       Opens a window with the page, or with the built-in test frame. The mouse
+//       works in it, the keyboard does not. Escape closes it.
+//   --bench [N]        Paints N frames of the page (300), prints what the PAINT events
+//                      cost the submission thread, and exits. The page's clock goes on by
+//                      1/60 s a frame, so every run paints the same animation.
+//   --warm-up          Compiles the usual shaders before the page is loaded, as a
+//                      game does during its loading screen.
+//   --screenshot out.png [--frames N]
+//                      Reads the view texture back from the GPU N frames (3) after the
+//                      first one, writes it as PNG and exits.
+//   --debug            Turns the D3D12 debug layer on.
+//
+// Exit code 0; 1 when something failed, and when the page logged an error.
 
 #include "core/Log.h"
 #include "core/Runtime.h"
 #include "render/RenderSystem.h"
+#include "render/skia/D3D12GrContext.h"
 
 #include <xploit_game_ui/xgu.h>
 
@@ -23,14 +35,22 @@
 
 #include <d3d12.h>
 #include <dxgi1_6.h>
-#include <shellapi.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
+#include <filesystem>
+#include <functional>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -39,6 +59,61 @@ namespace {
 
 constexpr UINT kBackBufferCount = 2;
 
+using Clock = std::chrono::steady_clock;
+
+double millisecondsSince(Clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+// Does what Unity's submission thread does for the plugin, one frame at a time.
+class SubmissionThread {
+public:
+    SubmissionThread() : thread_([this] { run(); }) {}
+    ~SubmissionThread() {
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        changed_.notify_all();
+        thread_.join();
+    }
+
+    // Waits for the work before it.
+    void post(std::function<void()> work) {
+        std::unique_lock lock(mutex_);
+        changed_.wait(lock, [this] { return !work_; });
+        work_ = std::move(work);
+        changed_.notify_all();
+    }
+
+    void finish() {
+        std::unique_lock lock(mutex_);
+        changed_.wait(lock, [this] { return !work_; });
+    }
+
+private:
+    void run() {
+        std::unique_lock lock(mutex_);
+        for (;;) {
+            changed_.wait(lock, [this] { return stopping_ || work_; });
+            if (!work_) {
+                return;
+            }
+            lock.unlock();
+            work_();
+            lock.lock();
+            work_ = nullptr;
+            changed_.notify_all();
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::function<void()> work_; // empty once it is done
+    bool stopping_ = false;
+    std::thread thread_; // last: it uses the others
+};
+
 struct HostState {
     HWND hwnd = nullptr;
     UINT width = 1280;
@@ -46,10 +121,12 @@ struct HostState {
     bool resized = false;
     bool running = true;
     bool debugLayer = false;
-    std::string screenshotPath; // UTF-8; empty = interactive mode
+    std::filesystem::path page; // empty = the test frame
+    std::string screenshotPath; // UTF-8; empty = no screenshot
     int framesBeforeScreenshot = 3;
-    int framesRendered = 0;
-    int exitCode = 0;
+    int benchFrames = 0; // 0 = no bench
+    bool warmUp = false;
+    std::atomic<int> errors{0};
 
     ComPtr<ID3D12Device> device;
     ComPtr<ID3D12CommandQueue> queue;
@@ -59,9 +136,14 @@ struct HostState {
     ComPtr<ID3D12GraphicsCommandList> commandList;
     ComPtr<ID3D12Fence> fence;
     HANDLE fenceEvent = nullptr;
-    uint64_t fenceValue = 0;
+    std::atomic<uint64_t> fenceValue{0};
 
     xgu_view_id view = XGU_INVALID_VIEW;
+    float devicePixelRatio = 1.0f;
+
+    // Written by the submission thread, read when it has finished.
+    std::vector<double> paintMs; // one for every frame painted
+    Clock::time_point lastPaint{};
 };
 
 HostState g_host;
@@ -70,8 +152,81 @@ void fail(const char* what, HRESULT hr) {
     char buffer[256];
     std::snprintf(buffer, sizeof(buffer), "%s failed (0x%08lX)", what, static_cast<unsigned long>(hr));
     XGU_LOG_ERROR("%s", buffer);
-    MessageBoxA(nullptr, buffer, "xgu_host", MB_ICONERROR);
-    std::exit(1);
+    std::fflush(nullptr);
+    std::_Exit(1); // from any thread, and the others are still running
+}
+
+void usage() {
+    std::fprintf(stderr,
+                 "xgu_host %s\n"
+                 "usage:\n"
+                 "  xgu_host [page.html] [--width W] [--height H] [--debug] [--warm-up]\n"
+                 "  xgu_host page.html --bench [N] [--width W] [--height H] [--warm-up]\n"
+                 "  xgu_host [page.html] --screenshot out.png [--frames N] [--width W] [--height H]\n",
+                 xgu_version());
+}
+
+void logToConsole(void*, int level, const char* message) {
+    if (level == XGU_LOG_ERROR) {
+        ++g_host.errors;
+    }
+    std::fprintf(level >= XGU_LOG_WARNING ? stderr : stdout, "%s\n", message);
+}
+
+void sendMouse(xgu_input_type type, float x, float y, int button, WPARAM keys, float wheel = 0.0f) {
+    xgu_input_event event{};
+    event.struct_size = sizeof(event);
+    event.type = type;
+    event.x = x / g_host.devicePixelRatio;
+    event.y = y / g_host.devicePixelRatio;
+    event.delta_y = wheel;
+    event.button = button;
+    event.buttons = ((keys & MK_LBUTTON) ? XGU_BUTTONS_LEFT : 0u) | ((keys & MK_RBUTTON) ? XGU_BUTTONS_RIGHT : 0u) |
+                    ((keys & MK_MBUTTON) ? XGU_BUTTONS_MIDDLE : 0u);
+    event.modifiers = ((keys & MK_CONTROL) ? XGU_MOD_CTRL : 0u) | ((keys & MK_SHIFT) ? XGU_MOD_SHIFT : 0u);
+    event.time = static_cast<double>(GetTickCount64()) / 1000.0;
+    xgu_view_send_input(g_host.view, &event);
+}
+
+// False when the message is not one of the mouse.
+bool handleMouse(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    POINT point{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    const auto send = [&](xgu_input_type type, int button, float wheel = 0.0f) {
+        sendMouse(type, static_cast<float>(point.x), static_cast<float>(point.y), button, LOWORD(wParam), wheel);
+    };
+    switch (msg) {
+    case WM_MOUSEMOVE: {
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
+        TrackMouseEvent(&track);
+        send(XGU_INPUT_MOUSE_MOVE, XGU_BUTTON_NONE);
+        return true;
+    }
+    case WM_MOUSELEAVE:
+        sendMouse(XGU_INPUT_POINTER_LEAVE, 0.0f, 0.0f, XGU_BUTTON_NONE, 0);
+        return true;
+    case WM_LBUTTONDOWN:
+        SetCapture(hwnd);
+        send(XGU_INPUT_MOUSE_DOWN, XGU_BUTTON_LEFT);
+        return true;
+    case WM_LBUTTONUP:
+        ReleaseCapture();
+        send(XGU_INPUT_MOUSE_UP, XGU_BUTTON_LEFT);
+        return true;
+    case WM_RBUTTONDOWN:
+        send(XGU_INPUT_MOUSE_DOWN, XGU_BUTTON_RIGHT);
+        return true;
+    case WM_RBUTTONUP:
+        send(XGU_INPUT_MOUSE_UP, XGU_BUTTON_RIGHT);
+        return true;
+    case WM_MOUSEWHEEL:
+        ScreenToClient(hwnd, &point);
+        // 100 CSS pixels a notch, as in browsers; positive scrolls down.
+        send(XGU_INPUT_WHEEL, XGU_BUTTON_NONE,
+             -100.0f * static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA);
+        return true;
+    default:
+        return false;
+    }
 }
 
 #define CHECK(expr)                                                                                                    \
@@ -102,6 +257,9 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         PostQuitMessage(0);
         return 0;
     default:
+        if (g_host.view != XGU_INVALID_VIEW && handleMouse(hwnd, msg, wParam, lParam)) {
+            return 0;
+        }
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 }
@@ -269,34 +427,47 @@ bool saveViewTexturePng(ID3D12Resource* texture, uint32_t width, uint32_t height
     return true;
 }
 
-void renderFrame() {
+void renderEvent(xgu_render_event event, xgu_view_id view = XGU_INVALID_VIEW) {
+    xgu_get_render_event_func()(xgu_render_event_base() + event, reinterpret_cast<void*>(view));
+}
+
+// What the main thread found out about the frame, as Unity's does before it issues events.
+struct Frame {
+    bool paint = false;
+    ID3D12Resource* texture = nullptr;
+    uint32_t width = 0;
+    uint32_t height = 0;
+};
+
+// Submission thread.
+void renderFrame(const Frame& frame) {
     // 1. Let the runtime paint into the view texture (same path as Unity's PAINT event).
-    if (xgu_view_has_pending_frame(g_host.view)) {
-        xgu_get_render_event_func()(xgu_render_event_base() + XGU_EVT_PAINT, reinterpret_cast<void*>(g_host.view));
+    if (frame.paint) {
+        const Clock::time_point start = Clock::now();
+        renderEvent(XGU_EVT_PAINT, g_host.view);
+        g_host.paintMs.push_back(millisecondsSince(start));
+        g_host.lastPaint = Clock::now();
     }
 
     // 2. Copy the view texture into the back buffer.
-    uint32_t texWidth = 0;
-    uint32_t texHeight = 0;
-    auto* viewTexture = static_cast<ID3D12Resource*>(xgu_view_get_native_texture(g_host.view, &texWidth, &texHeight));
-
     const UINT backIndex = g_host.swapChain->GetCurrentBackBufferIndex();
     ID3D12Resource* backBuffer = g_host.backBuffers[backIndex].Get();
 
     CHECK(g_host.allocator->Reset());
     CHECK(g_host.commandList->Reset(g_host.allocator.Get(), nullptr));
     transition(g_host.commandList.Get(), backBuffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
-    if (viewTexture && (xgu_view_status(g_host.view) & XGU_ST_TEXTURE_READY)) {
+    if (frame.texture) {
         // The view texture sits in COMMON (simultaneous access) and promotes to COPY_SOURCE implicitly.
         D3D12_TEXTURE_COPY_LOCATION dst{};
         dst.pResource = backBuffer;
         dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
         D3D12_TEXTURE_COPY_LOCATION src{};
-        src.pResource = viewTexture;
+        src.pResource = frame.texture;
         src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        const D3D12_RESOURCE_DESC target = backBuffer->GetDesc();
         D3D12_BOX box{};
-        box.right = std::min<UINT>(texWidth, g_host.width);
-        box.bottom = std::min<UINT>(texHeight, g_host.height);
+        box.right = std::min<UINT>(frame.width, static_cast<UINT>(target.Width));
+        box.bottom = std::min<UINT>(frame.height, target.Height);
         box.back = 1;
         g_host.commandList->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
     }
@@ -304,22 +475,86 @@ void renderFrame() {
     CHECK(g_host.commandList->Close());
     ID3D12CommandList* lists[] = {g_host.commandList.Get()};
     g_host.queue->ExecuteCommandLists(1, lists);
-    CHECK(g_host.swapChain->Present(1, 0));
+    const HRESULT presented = g_host.swapChain->Present(1, 0);
+    CHECK(presented);
+    if (presented == DXGI_STATUS_OCCLUDED) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(16)); // nothing waits for the screen then
+    }
 
     // 3. Signal the frame fence (the value retire() asked for) and keep it simple: wait.
     waitForGpu();
-    xgu_get_render_event_func()(xgu_render_event_base() + XGU_EVT_GC, nullptr);
-
-    // 4. Screenshot mode: read the view texture back and exit.
-    g_host.framesRendered++;
-    if (!g_host.screenshotPath.empty() && g_host.framesRendered >= g_host.framesBeforeScreenshot) {
-        const bool ready = viewTexture && (xgu_view_status(g_host.view) & XGU_ST_TEXTURE_READY);
-        if (!ready || !saveViewTexturePng(viewTexture, texWidth, texHeight, g_host.screenshotPath)) {
-            XGU_LOG_ERROR("xgu_host: screenshot failed (texture ready: %d)", ready ? 1 : 0);
-            g_host.exitCode = 2;
-        }
-        PostQuitMessage(0);
+    if (xgu_has_pending_garbage()) {
+        renderEvent(XGU_EVT_GC);
     }
+}
+
+// Submission thread. What Skia's context costs is in no PAINT event then.
+void prepareSkia() {
+    const Clock::time_point start = Clock::now();
+    xgu::Runtime::instance().render().grContext()->ensureContext();
+    std::printf("Skia's context: %.1f ms\n", millisecondsSince(start));
+    if (!g_host.warmUp) {
+        return;
+    }
+    std::vector<double> steps;
+    for (int32_t left = xgu_warm_up_remaining(); left > 0;) {
+        const Clock::time_point step = Clock::now();
+        renderEvent(XGU_EVT_WARM_UP);
+        const double ms = millisecondsSince(step);
+        waitForGpu();
+        const int32_t before = std::exchange(left, xgu_warm_up_remaining());
+        if (left < before) {
+            steps.push_back(ms);
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1)); // its pictures are still being made
+        }
+    }
+    double total = 0.0;
+    for (const double ms : steps) {
+        total += ms;
+    }
+    std::printf("warm-up: %zu events, %.0f ms\n", steps.size(), total);
+}
+
+void reportBench() {
+    std::vector<double> sorted = g_host.paintMs;
+    std::sort(sorted.begin(), sorted.end());
+    std::printf("PAINT, %zu frames of %ux%u: first %.2f ms, median %.2f ms, longest %.2f ms\n", sorted.size(),
+                g_host.width, g_host.height, g_host.paintMs.front(), sorted[sorted.size() / 2], sorted.back());
+    if (sorted.size() < static_cast<size_t>(g_host.benchFrames)) {
+        std::printf("the page stands still: no new frame for 2 s\n");
+    }
+}
+
+// Main thread, between two frames. True when a bench or a screenshot has what it wants.
+bool isDone(int& framesAfterFirst) {
+    if (g_host.benchFrames <= 0 && g_host.screenshotPath.empty()) {
+        return false;
+    }
+    if (!g_host.page.empty() && xgu_view_load_status(g_host.view) == 3) {
+        return true; // the log says why, and that is an error
+    }
+    if (g_host.paintMs.empty()) {
+        return false;
+    }
+    if (g_host.benchFrames > 0) {
+        if (g_host.paintMs.size() < static_cast<size_t>(g_host.benchFrames) &&
+            Clock::now() - g_host.lastPaint < std::chrono::seconds(2)) {
+            return false;
+        }
+        reportBench();
+    } else if (++framesAfterFirst < g_host.framesBeforeScreenshot) {
+        return false;
+    }
+    if (!g_host.screenshotPath.empty()) {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        auto* texture = static_cast<ID3D12Resource*>(xgu_view_get_native_texture(g_host.view, &width, &height));
+        if (!texture || !saveViewTexturePng(texture, width, height, g_host.screenshotPath)) {
+            XGU_LOG_ERROR("xgu_host: screenshot failed");
+        }
+    }
+    return true;
 }
 
 std::string toUtf8(const std::wstring& wide) {
@@ -335,29 +570,40 @@ std::string toUtf8(const std::wstring& wide) {
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
-    int argc = 0;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+int wmain(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; ++i) {
-        std::wstring arg = argv[i];
+        const std::wstring arg = argv[i];
+        const bool hasValue = i + 1 < argc;
         if (arg == L"--debug") {
             g_host.debugLayer = true;
-        } else if (arg == L"--width" && i + 1 < argc) {
+        } else if (arg == L"--warm-up") {
+            g_host.warmUp = true;
+        } else if (arg == L"--width" && hasValue) {
             g_host.width = static_cast<UINT>(_wtoi(argv[++i]));
-        } else if (arg == L"--height" && i + 1 < argc) {
+        } else if (arg == L"--height" && hasValue) {
             g_host.height = static_cast<UINT>(_wtoi(argv[++i]));
-        } else if (arg == L"--screenshot" && i + 1 < argc) {
+        } else if (arg == L"--screenshot" && hasValue) {
             g_host.screenshotPath = toUtf8(argv[++i]);
-        } else if (arg == L"--frames" && i + 1 < argc) {
+        } else if (arg == L"--frames" && hasValue) {
             g_host.framesBeforeScreenshot = std::max(1, _wtoi(argv[++i]));
+        } else if (arg == L"--bench") {
+            g_host.benchFrames = hasValue && _wtoi(argv[i + 1]) > 0 ? _wtoi(argv[++i]) : 300;
+        } else if (g_host.page.empty() && !arg.starts_with(L"--")) {
+            g_host.page = std::filesystem::absolute(arg);
+        } else {
+            usage();
+            return 1;
         }
     }
-    LocalFree(argv);
+    if (g_host.width == 0 || g_host.height == 0 || (g_host.benchFrames > 0 && g_host.page.empty())) {
+        usage();
+        return 1;
+    }
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = windowProc;
-    wc.hInstance = instance;
+    wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.lpszClassName = L"XguHostWindow";
     RegisterClassExW(&wc);
@@ -365,12 +611,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     RECT rect{0, 0, static_cast<LONG>(g_host.width), static_cast<LONG>(g_host.height)};
     AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
     g_host.hwnd = CreateWindowExW(0, wc.lpszClassName, L"xploit_game_ui host — Skia Ganesh D3D12",
-                                  WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
-                                  rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, instance, nullptr);
+                                  WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left,
+                                  rect.bottom - rect.top, nullptr, nullptr, wc.hInstance, nullptr);
+    // A window that closes on its own does not take the keyboard from the one in use.
+    const bool closesItself = g_host.benchFrames > 0 || !g_host.screenshotPath.empty();
+    ShowWindow(g_host.hwnd, closesItself ? SW_SHOWNOACTIVATE : SW_SHOW);
 
     xgu_init_desc init{};
     init.struct_size = sizeof(init);
-    xgu_initialize(&init);
+    init.log_fn = &logToConsole;
+    if (xgu_initialize(&init) != XGU_OK) {
+        return 1;
+    }
 
     createDevice();
 
@@ -382,17 +634,32 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     xgu::Runtime::instance().render().setEventBase(0);
     xgu::Runtime::instance().render().setD3D12Device(handles);
 
+    SubmissionThread submission;
+    submission.post(&prepareSkia);
+    submission.finish();
+
+    const std::u8string uiRoot = g_host.page.parent_path().u8string();
+    const std::u8string pageName = g_host.page.filename().u8string();
+    g_host.devicePixelRatio = static_cast<float>(GetDpiForWindow(g_host.hwnd)) / 96.0f;
     xgu_view_desc viewDesc{};
     viewDesc.struct_size = sizeof(viewDesc);
     viewDesc.width = g_host.width;
     viewDesc.height = g_host.height;
-    viewDesc.device_pixel_ratio = static_cast<float>(GetDpiForWindow(g_host.hwnd)) / 96.0f;
+    viewDesc.device_pixel_ratio = g_host.devicePixelRatio;
     viewDesc.format = XGU_FORMAT_BGRA8;
     viewDesc.provider = XGU_PROVIDER_D3D12_EXTERNAL;
+    viewDesc.ui_root = g_host.page.empty() ? nullptr : reinterpret_cast<const char*>(uiRoot.c_str());
     viewDesc.name = "host";
     g_host.view = xgu_view_create(&viewDesc);
-    xgu_view_draw_test_frame(g_host.view);
+    if (g_host.page.empty()) {
+        xgu_view_draw_test_frame(g_host.view);
+    } else {
+        xgu_view_load(g_host.view, reinterpret_cast<const char*>(pageName.c_str()));
+    }
 
+    const Clock::time_point start = Clock::now();
+    uint64_t ticks = 0;
+    int framesAfterFirst = 0;
     MSG msg{};
     while (g_host.running) {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -402,25 +669,41 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        if (!g_host.running) {
+        submission.finish();
+        if (!g_host.running || isDone(framesAfterFirst)) {
             break;
         }
         if (g_host.resized) {
             g_host.resized = false;
             resizeSwapChain();
-            xgu_view_resize(g_host.view, g_host.width, g_host.height, viewDesc.device_pixel_ratio);
-            xgu_view_draw_test_frame(g_host.view);
+            xgu_view_resize(g_host.view, g_host.width, g_host.height, g_host.devicePixelRatio);
+            if (g_host.page.empty()) {
+                xgu_view_draw_test_frame(g_host.view);
+            }
         }
-        renderFrame();
+        ++ticks;
+        xgu_tick(g_host.benchFrames > 0 ? static_cast<double>(ticks) / 60.0 : millisecondsSince(start) / 1000.0);
+        Frame frame;
+        frame.paint = xgu_view_has_pending_frame(g_host.view);
+        if (xgu_view_status(g_host.view) & XGU_ST_TEXTURE_READY) {
+            frame.texture = static_cast<ID3D12Resource*>(
+                xgu_view_get_native_texture(g_host.view, &frame.width, &frame.height));
+        }
+        submission.post([frame] { renderFrame(frame); });
     }
 
+    submission.finish();
     xgu_view_destroy(g_host.view);
-    xgu_get_render_event_func()(xgu_render_event_base() + XGU_EVT_GC, nullptr);
-    waitForGpu();
-    xgu::Runtime::instance().render().shutdownDevice(true);
+    g_host.view = XGU_INVALID_VIEW;
+    submission.post([] {
+        renderEvent(XGU_EVT_GC);
+        waitForGpu();
+        xgu::Runtime::instance().render().shutdownDevice(true);
+    });
+    submission.finish();
     xgu_shutdown();
     if (g_host.fenceEvent) {
         CloseHandle(g_host.fenceEvent);
     }
-    return g_host.exitCode;
+    return g_host.errors > 0 ? 1 : 0;
 }

@@ -304,7 +304,7 @@ if(XGU_BUILD_TOOLS)
     add_dependencies(xgu_cli xgu_v8_runtime)
     xgu_set_page_stack(xgu_cli)
 
-    add_executable(xgu_host WIN32
+    add_executable(xgu_host
         ${XGU_CAPI_SOURCES}
         src/platform/standalone/main.cpp)
     target_compile_definitions(xgu_host PRIVATE XGU_STATIC)

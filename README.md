@@ -266,8 +266,9 @@ $bin = ".\native\out\x64-windows-release\bin"
 & $bin\xgu_cli.exe js script.js                                       # run JS, console.* to stdout
 & $bin\xgu_cli.exe bench page.html --frames 300                       # per-phase frame cost
 
-& $bin\xgu_host.exe --debug                        # a window showing a live D3D12 frame
-& $bin\xgu_host.exe --screenshot out.png --frames 3 # D3D12 without Unity, read back to PNG
+& $bin\xgu_host.exe page.html                      # the page in a window, drawn with D3D12
+& $bin\xgu_host.exe page.html --screenshot out.png # the same, read back to PNG
+& $bin\xgu_host.exe page.html --bench 300          # what painting it costs the render thread
 ```
 
 ### Tests
