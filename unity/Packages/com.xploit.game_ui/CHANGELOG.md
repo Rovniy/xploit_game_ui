@@ -302,6 +302,7 @@ minor release may contain a breaking change; those are called out explicitly.
   Now none of the fonts in `fonts` are read while there is one, and an error in the log names it.
 - A game that crashed while it saved its `localStorage` left a `.tmp` file beside it for ever. The
   next start deletes it.
+- The thumb of a scrollbar gets wide and narrow when the list moves under a pointer that rests, and is not left wide when the list is put somewhere else in the page.
 
 ## [0.17.0] — 2026-12-21
 

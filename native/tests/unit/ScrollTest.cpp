@@ -477,6 +477,29 @@ TEST_F(ScrollTest, TheThumbUnderThePointerIsPaintedWider) {
     EXPECT_EQ(away.b, 0) << "narrow again";
 }
 
+TEST_F(ScrollTest, AThumbThatComesUnderTheRestingPointerIsPaintedWider) {
+    load(kScrollPage);
+    double time = 0.0;
+    const auto place = [this, &time](const char* top) {
+        const std::string script = std::string("document.getElementById('list').style.top = '") + top + "'";
+        ASSERT_EQ(xgu_view_execute_js(view_, script.c_str(), nullptr), XGU_OK);
+        xgu_tick(time += 0.016);
+    };
+    place("50px");
+    send(XGU_INPUT_MOUSE_MOVE, 96.0f, 10.0f, XGU_BUTTON_NONE);
+
+    place("0");
+    EXPECT_GT(pixelAt(93, 10).b, 0) << "the pointer has not moved, the box has";
+    place("20px");
+    EXPECT_EQ(pixelAt(93, 30).b, 0) << "narrow again, below the pointer";
+
+    place("0");
+    EXPECT_GT(pixelAt(93, 10).b, 0);
+    ASSERT_EQ(xgu_view_execute_js(view_, "document.body.append(document.getElementById('list'))", nullptr), XGU_OK);
+    place("20px");
+    EXPECT_EQ(pixelAt(93, 30).b, 0) << "also when it was put somewhere else in the page";
+}
+
 TEST_F(ScrollTest, APressBesideTheThumbOrWithoutABarReachesThePage) {
     load(std::string(kScrollPage) + R"html(
       <style>#plain { position: absolute; left: 0; top: 100px; width: 100px; height: 100px;

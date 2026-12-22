@@ -228,11 +228,11 @@ void InputRouter::subtreeWillDetach(dom::Node& subtree) {
         spaceTarget_ = nullptr;
         setActiveChain(nullptr); // the release of the key has nowhere to go
     }
-    if (isRemoved(activeBar_.element)) {
-        activeBar_ = {};
-    }
     if (isRemoved(draggedBar_.element)) {
         draggedBar_ = {};
+    }
+    if (isRemoved(activeBar_.element)) {
+        setActiveScrollbar({}); // a box that is only moved in the page is kept
     }
 }
 
@@ -526,7 +526,10 @@ bool InputRouter::refreshHover() {
     InputEvent event = syntheticEvent();
     event.x = lastX_;
     event.y = lastY_;
-    return updateHover(hitTestAt(lastX_, lastY_), event);
+    Element* hit = hitTestAt(lastX_, lastY_);
+    RefPtr<Element> keepHit(hit);
+    const bool changed = updateHover(hit, event);
+    return setActiveScrollbar(scrollbarAt(hit, lastX_, lastY_)) || changed;
 }
 
 namespace {
@@ -811,6 +814,7 @@ bool InputRouter::handleMouseUp(const InputEvent& event) {
         if (event.button == dom::kMouseButtonLeft) {
             endScrollbarDrag();
             Element* hit = hitTestAt(event.x, event.y);
+            RefPtr<Element> keepHit(hit);
             updateHover(hit, event);
             setActiveScrollbar(scrollbarAt(hit, event.x, event.y));
         }
