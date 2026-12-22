@@ -8,6 +8,7 @@
 #include "dom/Event.h"
 #include "dom/EventTarget.h"
 #include "js/v8/BindingSupport.h"
+#include "js/v8/ExternalMemory.h"
 #include "js/v8/ResizeObservers.h"
 #include "js/v8/Timers.h"
 #include "js/v8/V8Runtime.h"
@@ -225,7 +226,8 @@ private:
     dom::MutationSink* next_;
 };
 
-DomBindings::DomBindings(V8Runtime& runtime, v8::Isolate* isolate) : runtime_(runtime), isolate_(isolate) {}
+DomBindings::DomBindings(V8Runtime& runtime, v8::Isolate* isolate)
+    : runtime_(runtime), isolate_(isolate), memory_(makeRef<ExternalMemory>(isolate)) {}
 
 DomBindings::~DomBindings() { dispose(); }
 
@@ -261,6 +263,7 @@ void DomBindings::dispose() {
     document_ = nullptr;
     release(std::exchange(wrappers_, nullptr));
     release(std::exchange(collected_, nullptr));
+    memory_->close();
 }
 
 void DomBindings::release(WrapperData* list) {

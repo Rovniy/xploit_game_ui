@@ -35,6 +35,9 @@ minor release may contain a breaking change; those are called out explicitly.
   folder of its web build into `StreamingAssets` has to build into it instead; the log names the
   file that was not read.
 - Files whose path is longer than 260 characters are read.
+- The memory of a `<canvas>` that a page has dropped comes back soon, not with the next garbage
+  collection that something else causes. A page that made ten of 1024 by 1024 in every frame
+  went over 2 GB in a second. The same goes for a `CanvasPattern`.
 
 ## [0.17.0] — 2026-12-21
 

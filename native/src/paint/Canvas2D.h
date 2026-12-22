@@ -5,6 +5,7 @@
 // context. Painting takes a snapshot of the bitmap, which a later drawing does
 // not change, so the frame that shows it is never torn.
 
+#include "core/MemoryAccount.h"
 #include "css/CssValue.h"
 #include "dom/Canvas.h"
 #include "paint/CanvasPath.h"
@@ -126,7 +127,8 @@ public:
         float ideographicBaseline = 0.0f;
     };
 
-    explicit Canvas2D(dom::Element& canvas);
+    // `memory` is told how much the bitmap takes.
+    explicit Canvas2D(dom::Element& canvas, RefPtr<MemoryAccount> memory = nullptr);
     ~Canvas2D() override;
 
     // dom::CanvasContext
@@ -205,6 +207,7 @@ public:
 
 private:
     void allocate(dom::CanvasSize size);
+    void charge();
     void changed();
     SkPaint paintFor(const Style& style) const;
     SkPaint strokePaint() const;
@@ -232,6 +235,8 @@ private:
     CanvasPath path_;
     TextShaper shaper_;
     std::unordered_map<uint32_t, sk_sp<SkImage>> mipmapped_; // by the id of the picture
+    size_t mipmappedBytes_ = 0;
+    MemoryCharge charge_;
     bool drawn_ = false;
     bool warnedTooLarge_ = false;
 };

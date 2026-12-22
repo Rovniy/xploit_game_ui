@@ -27,6 +27,8 @@ float degrees(float radians) {
     return radians * 180.0f / std::numbers::pi_v<float>;
 }
 
+constexpr size_t kMaxMipmappedBytes = 64u * 1024u * 1024u;
+
 struct CompositeInfo {
     std::string_view name;
     SkBlendMode mode;
@@ -92,8 +94,10 @@ std::string_view Canvas2D::compositeName(Composite composite) {
     return kComposites[static_cast<size_t>(composite)].name;
 }
 
-Canvas2D::Canvas2D(dom::Element& canvas) : element_(canvas), states_(1) {
+Canvas2D::Canvas2D(dom::Element& canvas, RefPtr<MemoryAccount> memory)
+    : element_(canvas), states_(1), charge_(std::move(memory)) {
     allocate(dom::canvasSize(canvas));
+    charge();
 }
 
 Canvas2D::~Canvas2D() = default;
@@ -120,6 +124,11 @@ void Canvas2D::allocate(dom::CanvasSize size) {
     }
 }
 
+void Canvas2D::charge() {
+    const size_t bitmap = surface_ ? surface_->imageInfo().computeMinByteSize() : 0;
+    charge_.set(static_cast<int64_t>(bitmap + mipmappedBytes_));
+}
+
 void Canvas2D::changed() {
     drawn_ = true;
     element_.markDirty(dom::kDirtyPaintSelf);
@@ -138,6 +147,7 @@ void Canvas2D::reset(dom::CanvasSize size) {
     if (showed) {
         element_.markDirty(dom::kDirtyPaintSelf); // the picture it showed is gone
     }
+    charge();
 }
 
 void Canvas2D::resetContext() {
@@ -506,18 +516,23 @@ sk_sp<SkImage> Canvas2D::withMipmaps(const sk_sp<SkImage>& image) {
         return image;
     }
     // Skia makes none of its own for a picture in memory. A canvas drawn on gets
-    // a new id each time, so the map is emptied before it grows without end.
+    // a new id each time, so the map is emptied before it grows without end, or
+    // holds more than a few large ones.
     if (const auto found = mipmapped_.find(image->uniqueID()); found != mipmapped_.end()) {
         return found->second;
     }
-    if (mipmapped_.size() >= 32) {
+    const size_t bytes = image->imageInfo().computeMinByteSize() / 3 * 4;
+    if (mipmapped_.size() >= 32 || mipmappedBytes_ + bytes > kMaxMipmappedBytes) {
         mipmapped_.clear();
+        mipmappedBytes_ = 0;
     }
     sk_sp<SkImage> made = image->withDefaultMipmaps();
     if (!made) {
         return image;
     }
     mipmapped_.emplace(image->uniqueID(), made);
+    mipmappedBytes_ += bytes;
+    charge();
     return made;
 }
 

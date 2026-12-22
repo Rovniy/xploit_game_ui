@@ -54,7 +54,9 @@ class CanvasPattern final : public RefCounted {
 public:
     enum class Repeat : uint8_t { Both, X, Y, None };
 
-    CanvasPattern(sk_sp<SkImage> image, Repeat repeat) : image_(std::move(image)), repeat_(repeat) {}
+    // `charge` is held along with the picture: what tells the collector of it.
+    CanvasPattern(sk_sp<SkImage> image, Repeat repeat, RefPtr<RefCounted> charge = nullptr)
+        : image_(std::move(image)), charge_(std::move(charge)), repeat_(repeat) {}
 
     void setTransform(const SkMatrix& matrix) { transform_ = matrix; }
     const SkMatrix& transform() const { return transform_; }
@@ -65,6 +67,7 @@ public:
 
 private:
     sk_sp<SkImage> image_;
+    RefPtr<RefCounted> charge_;
     mutable sk_sp<SkImage> mipmapped_; // made when a sampling first needs it
     Repeat repeat_;
     SkMatrix transform_;

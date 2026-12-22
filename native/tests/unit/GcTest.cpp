@@ -187,6 +187,41 @@ TEST_F(GcTest, WhatAnElementHandsOutKeepsTheElement) {
     EXPECT_TRUE(logged("width: 5px; a b 7")) << transcript();
 }
 
+// Without gc(): the collector has to come by itself, which it does by the memory it
+// knows of. A canvas is a few bytes to it and a megabyte to the engine.
+TEST_F(GcTest, TheBitmapsOfDroppedCanvasesAreCollected) {
+    load(R"html(<script>
+        const canvases = [];
+        const patterns = [];
+        const alive = list => list.filter(r => r.deref()).length;
+      </script>)html");
+    for (int frame = 0; frame < 40; ++frame) {
+        run(R"js((function () {
+          for (let i = 0; i < 5; ++i) {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 512;
+            const context = canvas.getContext('2d');
+            context.fillRect(0, 0, 9, 9);
+            canvases.push(new WeakRef(canvas));
+          }
+        })();)js");
+        xgu_tick(1.0 + frame / 60.0);
+    }
+    run("console.log('canvases ' + (alive(canvases) < 150 ? 'go' : 'stay: ' + alive(canvases)));");
+    EXPECT_TRUE(logged("canvases go")) << transcript();
+
+    // One canvas, and a pattern of what it shows in each frame.
+    run("const source = document.createElement('canvas'); source.width = source.height = 512;"
+        "const drawn = source.getContext('2d');");
+    for (int frame = 0; frame < 200; ++frame) {
+        run("drawn.fillRect(patterns.length, 0, 1, 1);"
+            "patterns.push(new WeakRef(drawn.createPattern(source, 'repeat')));");
+        xgu_tick(2.0 + frame / 60.0);
+    }
+    run("console.log('patterns ' + (alive(patterns) < 150 ? 'go' : 'stay: ' + alive(patterns)));");
+    EXPECT_TRUE(logged("patterns go")) << transcript();
+}
+
 TEST_F(GcTest, AnEventKeepsItsTarget) {
     load(R"html(<script>
         let last = null;

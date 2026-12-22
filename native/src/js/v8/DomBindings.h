@@ -23,6 +23,7 @@ class Node;
 
 namespace xgu::js {
 
+class ExternalMemory;
 class ResizeObservers;
 class V8Runtime;
 
@@ -163,6 +164,9 @@ public:
     bool imagePending(const dom::Element& image) const;
     void deliverImageEvents();
 
+    // What the bitmaps that scripts keep alive are charged to.
+    ExternalMemory& memory() const { return *memory_; }
+
     // Logs a warning the first time it comes up in this page.
     void warnOnce(const std::string& message);
 
@@ -215,6 +219,7 @@ private:
 
     V8Runtime& runtime_;
     v8::Isolate* isolate_;
+    RefPtr<ExternalMemory> memory_;
     dom::Document* document_ = nullptr;
     std::unique_ptr<TreeObserver> observer_;
     std::unique_ptr<ResizeObservers> resizeObservers_;

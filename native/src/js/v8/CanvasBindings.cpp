@@ -5,6 +5,7 @@
 #include "css/StyleSheet.h"
 #include "dom/Element.h"
 #include "js/v8/BindingSupport.h"
+#include "js/v8/ExternalMemory.h"
 #include "layout/LayoutBox.h"
 #include "paint/Canvas2D.h"
 #include "paint/CanvasPath.h"
@@ -838,7 +839,9 @@ void createPatternCallback(const Args& info) {
         info.GetReturnValue().SetNull(); // nothing to repeat yet
         return;
     }
-    const RefPtr<paint::CanvasPattern> pattern = makeRef<paint::CanvasPattern>(*image, repeat);
+    DomBindings* bindings = bindingsOf(isolate);
+    const RefPtr<paint::CanvasPattern> pattern = makeRef<paint::CanvasPattern>(
+        *image, repeat, bindings ? bindings->memory().hold(**image) : RefPtr<RefCounted>());
     info.GetReturnValue().Set(wrapPattern(isolate, *pattern));
 }
 
@@ -1615,7 +1618,8 @@ void getContextCallback(const Args& info) {
         return;
     }
     if (!element->canvasContext()) {
-        element->setCanvasContext(std::make_unique<Canvas2D>(*element));
+        element->setCanvasContext(
+            std::make_unique<Canvas2D>(*element, bindings ? &bindings->memory() : RefPtr<MemoryAccount>()));
     }
     if (bindings) {
         info.GetReturnValue().Set(
