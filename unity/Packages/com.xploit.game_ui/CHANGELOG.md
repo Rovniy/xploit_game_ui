@@ -28,6 +28,7 @@ minor release may contain a breaking change; those are called out explicitly.
   the Visual C++ runtime, a missing DLL, or a build that is not 64-bit.
 - In the editor a warning when the loaded DLL is not of the version of the package, which
   is so after an update until the editor is restarted.
+- `animationstart`, with `onanimationstart`, when the delay of an animation is over.
 
 ### Changed
 
@@ -125,6 +126,8 @@ minor release may contain a breaking change; those are called out explicitly.
   new client waiting; now each is closed after ten seconds, or when its place is needed.
 - `HtmlViewManager.Provider` and `HtmlViewManager.NativeVersion` threw when the DLL could not
   be loaded.
+- An animation with a duration of `0s` was ignored. It waits for its delay, applies
+  `forwards` and `backwards`, and fires `animationstart` and `animationend`.
 
 ## [0.17.0] — 2026-12-21
 

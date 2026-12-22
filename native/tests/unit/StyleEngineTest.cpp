@@ -1098,3 +1098,70 @@ TEST_F(StyleEngineTest, ARuleAboutSiblingsReachesOnlyAsFarAsItsCombinators) {
     EXPECT_EQ(marked("i:last-child { color: red }", [&] { element("e")->remove(); }), "d");
     EXPECT_EQ(marked("p:first-child { color: red }", [&] { element("b")->remove(); }), "");
 }
+
+TEST_F(StyleEngineTest, AnAnimationWithoutADurationIsOverAtOnce) {
+    // What the animation shows at a time, and the events up to then.
+    std::string events;
+    const auto leftAt = [&](const char* animation, std::initializer_list<double> times) {
+        load("<div id=\"d\"></div>", std::string("@keyframes go { from { left: 10px } to { left: 90px } }"
+                                               "#d { left: 1px } #d.on { animation: go ") +
+                                       animation + "}");
+        element("d")->addClass("on");
+        events.clear();
+        float left = 0.0f;
+        for (const double time : times) {
+            left = at(time).inset[kLeft].value;
+            for (const AnimationEvent& event : engine_->takeAnimationEvents()) {
+                events += (events.empty() ? "" : " ") + event.type.string() + "@" + std::to_string(int(time * 10));
+                EXPECT_DOUBLE_EQ(event.elapsedSeconds, 0.0);
+            }
+        }
+        return left;
+    };
+    EXPECT_FLOAT_EQ(leftAt("0s", {0.0}), 1.0f);
+    EXPECT_EQ(events, "animationstart@0 animationend@0");
+    EXPECT_FALSE(engine_->hasRunningAnimations());
+    EXPECT_FLOAT_EQ(leftAt("0s forwards", {0.0, 1.0}), 90.0f);
+    EXPECT_EQ(events, "animationstart@0 animationend@0");
+    EXPECT_FLOAT_EQ(leftAt("0s reverse forwards", {0.0}), 10.0f);
+    EXPECT_FLOAT_EQ(leftAt("0s 2 alternate forwards", {0.0}), 10.0f);
+
+    // It waits for its delay, and one below zero is over already.
+    EXPECT_FLOAT_EQ(leftAt("0s .5s both", {0.0}), 10.0f);
+    EXPECT_EQ(events, "");
+    EXPECT_TRUE(engine_->hasRunningAnimations());
+    EXPECT_FLOAT_EQ(leftAt("0s .5s forwards", {0.0, 0.4}), 1.0f);
+    EXPECT_FLOAT_EQ(leftAt("0s .5s forwards", {0.0, 0.4, 0.5, 0.9}), 90.0f);
+    EXPECT_EQ(events, "animationstart@5 animationend@5");
+    EXPECT_FALSE(engine_->hasRunningAnimations());
+    EXPECT_FLOAT_EQ(leftAt("0s -1s forwards", {0.0}), 90.0f);
+    EXPECT_EQ(events, "animationstart@0 animationend@0");
+
+    // Without an end, but without a length either.
+    EXPECT_FLOAT_EQ(leftAt("0s infinite forwards", {0.0, 1.0, 2.0}), 90.0f);
+    EXPECT_EQ(events, "animationstart@0 animationend@0");
+    EXPECT_FALSE(engine_->hasRunningAnimations());
+    EXPECT_FLOAT_EQ(leftAt("0s infinite alternate forwards", {0.0}), 90.0f);
+    EXPECT_FLOAT_EQ(leftAt("0s infinite reverse forwards", {0.0}), 10.0f);
+}
+
+TEST_F(StyleEngineTest, AnAnimationReportsWhenItsDelayIsOver) {
+    load("<div id=\"d\"></div>", "@keyframes go { to { left: 9px } } #d { animation: go 2s 1s }");
+    at(0.5);
+    EXPECT_TRUE(engine_->takeAnimationEvents().empty());
+    at(1.5);
+    std::vector<AnimationEvent> events = engine_->takeAnimationEvents();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].type, Atom("animationstart"));
+    EXPECT_EQ(events[0].name, "go");
+    EXPECT_DOUBLE_EQ(events[0].elapsedSeconds, 0.0);
+    at(2.0);
+    EXPECT_TRUE(engine_->takeAnimationEvents().empty());
+
+    // Half of it has passed when it starts.
+    element("d")->setAttribute(Atom("style"), "animation: go 4s -2s");
+    at(2.1);
+    events = engine_->takeAnimationEvents();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_DOUBLE_EQ(events[0].elapsedSeconds, 2.0);
+}

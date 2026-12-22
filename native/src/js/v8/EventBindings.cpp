@@ -409,7 +409,7 @@ constexpr const char* kHandlers[] = {
     "onmouseout", "onmouseenter", "onmouseleave", "oncontextmenu", "onwheel",         "onkeydown",
     "onkeyup",    "onbeforeinput", "oninput",     "onchange",      "onscroll",        "onfocus",
     "onblur",     "onload",       "onerror",      "onresize",      "ontransitionend", "onanimationend",
-    "onstorage"};
+    "onanimationstart", "onstorage"};
 constexpr const char* kWindowHandlers[] = {"onunhandledrejection", "onrejectionhandled"};
 
 // --- event objects ---------------------------------------------------------------------------

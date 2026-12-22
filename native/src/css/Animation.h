@@ -4,6 +4,7 @@
 #include "css/Properties.h"
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -66,7 +67,16 @@ struct AnimationSpec {
     AnimationFillMode fill = AnimationFillMode::None;
     TimingFunction timing;
 
-    bool empty() const { return name.view().empty() || durationSeconds <= 0.0f; }
+    // One without a duration is not empty: it is over as soon as it starts, which
+    // `forwards` shows and the events tell.
+    bool empty() const { return name.empty(); }
+    // What all runs take together; infinite when they never end.
+    double activeSeconds() const {
+        if (durationSeconds <= 0.0f) {
+            return 0.0; // however many there are
+        }
+        return iterations < 0.0f ? std::numeric_limits<double>::infinity() : double{iterations} * durationSeconds;
+    }
 
     bool operator==(const AnimationSpec& other) const {
         return name == other.name && durationSeconds == other.durationSeconds &&

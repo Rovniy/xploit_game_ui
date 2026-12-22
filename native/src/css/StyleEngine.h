@@ -159,7 +159,8 @@ public:
     // True when a transition or an animation is still moving, so the next frame
     // has to restyle even if nothing else changed.
     bool hasRunningAnimations() const { return animator_.hasRunning(); }
-    // The transitions and animations that ended in the last recalcStyles(). Take
+    // The transitions and animations that ended, and the animations that began, in
+    // the last recalcStyles(). Take
     // them before the next one: what nobody wants is dropped there.
     std::vector<AnimationEvent> takeAnimationEvents() { return animator_.takeEvents(); }
     // Forces a full recalculation on the next recalcStyles().

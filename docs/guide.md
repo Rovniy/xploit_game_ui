@@ -751,3 +751,4 @@ since. What to drop:
 | puts the labels of a chart over the canvas as positioned elements, because a canvas drew no text | 0.17.0 | `fillText` and `measureText` |
 | writes `#ee82ee` for `violet`, or the hex of another colour name, because a declaration with the name was left out | 0.17.0 | the name |
 | sets a hover class from a script, or avoids `innerHTML`, because a panel blinked or fired `mouseenter` again when its content was rebuilt under the pointer | 0.18.0 | `:hover` and `mouseenter` |
+| gives an animation a duration of `0.001s`, because one of `0s` never applied and never ended | 0.18.0 | `animation: hide 0s 2s forwards` |

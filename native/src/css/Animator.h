@@ -16,7 +16,8 @@
 
 namespace xgu::css {
 
-// Something that ran to its end, for `transitionend` and `animationend`.
+// Something that began or ran to its end: `animationstart`, `animationend` and
+// `transitionend`.
 struct AnimationEvent {
     RefPtr<dom::Element> target;
     Atom type;        // the DOM event type
@@ -71,7 +72,7 @@ public:
     void forget(const dom::Element& element);
     void clear();
 
-    // What has ended since the events were last taken or dropped.
+    // What has begun and ended since the events were last taken or dropped.
     std::vector<AnimationEvent> takeEvents() { return std::exchange(events_, {}); }
     void dropEvents() { events_.clear(); }
 
@@ -107,6 +108,7 @@ private:
         std::vector<RunningTransition> transitions;
         AnimationSpec animation;
         double animationStart = 0.0;
+        bool animationStarted = false; // its delay is over
         bool animationFinished = false;
         bool keyframesMissing = false;
     };
@@ -116,7 +118,7 @@ private:
     // Where everything on the element stands now, on top of its previousBase.
     RefPtr<ComputedStyle> advance(dom::Element& element, ElementState& state, const StyleResolver& resolve);
     // Where in its keyframes the animation stands, 0 to 1, or nothing when it
-    // does not show at this time. Also notices that the animation has ended.
+    // does not show at this time. Also notices that it has begun and has ended.
     std::optional<float> keyframeOffset(ElementState& state) const;
     void applyKeyframes(const Keyframes& keyframes, float offset, ElementState& state, const StyleResolver& resolve,
                         StyleValues& values) const;

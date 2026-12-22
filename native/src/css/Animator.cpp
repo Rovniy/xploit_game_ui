@@ -120,18 +120,25 @@ void Animator::startTransitions(ElementState& state, const RefPtr<ComputedStyle>
 
 std::optional<float> Animator::keyframeOffset(ElementState& state) const {
     const AnimationSpec& spec = state.animation;
-    const double runs = (now_ - state.animationStart - spec.delaySeconds) / spec.durationSeconds;
-    const bool finished = spec.iterations >= 0.0f && runs >= spec.iterations;
+    const double active = now_ - state.animationStart - spec.delaySeconds;
+    const bool started = active >= 0.0;
+    const bool finished = started && active >= spec.activeSeconds();
+    state.animationStarted = started;
     state.animationFinished = finished;
 
     const bool fillsBackwards = spec.fill == AnimationFillMode::Backwards || spec.fill == AnimationFillMode::Both;
     const bool fillsForwards = spec.fill == AnimationFillMode::Forwards || spec.fill == AnimationFillMode::Both;
-    if ((runs < 0.0 && !fillsBackwards) || (finished && !fillsForwards)) {
+    if ((!started && !fillsBackwards) || (finished && !fillsForwards)) {
         return std::nullopt;
+    }
+    if (finished && spec.iterations < 0.0f) {
+        // Without a duration even endless runs are over. No run is the last one
+        // then, and only `reverse` ends at the start.
+        return spec.direction == AnimationDirection::Reverse ? 0.0f : 1.0f;
     }
 
     // Where inside one run we are, and which way that run goes.
-    const double position = finished ? spec.iterations : std::max(0.0, runs);
+    const double position = finished ? spec.iterations : started ? active / spec.durationSeconds : 0.0;
     double run = std::floor(position);
     double progress = position - run;
     if (finished && progress == 0.0 && run > 0.0) {
@@ -215,6 +222,7 @@ RefPtr<ComputedStyle> Animator::apply(dom::Element& element, RefPtr<ComputedStyl
         // sheet that brings the keyframes it was waiting for.
         state.animation = base->animation;
         state.animationStart = now_;
+        state.animationStarted = false;
         state.animationFinished = false;
     }
     state.keyframesMissing = missing;
@@ -234,6 +242,7 @@ RefPtr<ComputedStyle> Animator::tick(dom::Element& element, const StyleResolver&
 
 RefPtr<ComputedStyle> Animator::advance(dom::Element& element, ElementState& state, const StyleResolver& resolve) {
     static const Atom transitionEnd("transitionend");
+    static const Atom animationStart("animationstart");
     static const Atom animationEnd("animationend");
 
     // Held, because the state may be gone at the end.
@@ -249,14 +258,22 @@ RefPtr<ComputedStyle> Animator::advance(dom::Element& element, ElementState& sta
 
     if (const auto found = state.animation.empty() ? keyframes_.end() : keyframes_.find(state.animation.name);
         found != keyframes_.end()) {
+        const bool wasStarted = state.animationStarted;
         const bool wasFinished = state.animationFinished;
         if (const std::optional<float> offset = keyframeOffset(state)) {
             applyKeyframes(found->second, *offset, state, resolve, values());
         }
+        const auto report = [&](const Atom& type, double elapsedSeconds) {
+            events_.push_back(AnimationEvent{RefPtr<dom::Element>(&element), type, state.animation.name.string(),
+                                             elapsedSeconds});
+        };
+        const double activeSeconds = state.animation.activeSeconds();
+        if (state.animationStarted && !wasStarted) {
+            // A negative delay starts it in the middle.
+            report(animationStart, std::clamp(-double{state.animation.delaySeconds}, 0.0, activeSeconds));
+        }
         if (state.animationFinished && !wasFinished) {
-            events_.push_back(AnimationEvent{RefPtr<dom::Element>(&element), animationEnd,
-                                             state.animation.name.string(),
-                                             double{state.animation.iterations} * state.animation.durationSeconds});
+            report(animationEnd, activeSeconds);
         }
     }
 

@@ -173,7 +173,7 @@ their names with `-webkit-`.
 | Text: `beforeinput`, `input`, `change` | done | `change` fires on blur, and on Enter in a single-line field |
 | Focus: `focus`, `blur`, `focusin`, `focusout` | done | a press moves focus to the nearest focusable ancestor; Tab and Shift+Tab walk through the focusable elements, `tabindex` included, and the arrow keys through the radio buttons of a group; only an element that is shown takes the focus, and one that gets hidden or disabled gives it up |
 | Page: `DOMContentLoaded`, `load`, `resize`, `scroll` | done | `scroll` is fired at the box and does not bubble; what scripts scroll is reported at the beginning of the next frame, once for each box |
-| `transitionend`, `animationend` | done | with `propertyName` or `animationName`, and `elapsedTime` |
+| `transitionend`, `animationstart`, `animationend` | done | with `propertyName` or `animationName`, and `elapsedTime`; `ontransitionend`, `onanimationstart` and `onanimationend` too |
 | `:hover`, `:active`, `:focus`, `:focus-within`, `:focus-visible` | done | the state is set on the whole ancestor chain, `:focus-visible` only on the focused element |
 | Editing in `input`/`textarea` | done | insertion, Backspace/Delete, arrows, Home/End, word by word with Ctrl, Shift selection, Ctrl+A, caret placement by mouse, drag selection, a word with a double and everything with a triple click, password masking, placeholder; text that does not fit scrolls along with the caret; an emoji or a letter with its accents counts as one character; the text of a `readonly` field can be selected |
 | Touch | partial | the first finger is mirrored to the mouse; multi-touch and `TouchEvent` are not delivered |
@@ -234,7 +234,7 @@ works as long as it is one file and not an ES module.
 26. Scrolling is instant: `behavior: 'smooth'` in `scrollTo`/`scrollBy`/`scrollIntoView` is ignored, and smoothness is left to your own animation.
 27. `getBoundingClientRect` and `getClientRects` return plain objects with fields rather than `DOMRect`s, computed at the moment of the call.
 28. Animations and transitions advance per frame, recomputed once a frame on the host clock, with no separate thread. Their resolution is one frame, and a `transition` shorter than a frame takes effect immediately.
-29. Of the animation events there are `transitionend` and `animationend`, fired in the frame the animation ends in; there are no `transitionstart`, `animationiteration` and the like. `animation-play-state` is not supported.
+29. Of the animation events there are `transitionend`, `animationstart` and `animationend`, fired in the frame it happens in; there are no `transitionstart`, `animationiteration`, `animationcancel` and the like. `animation-play-state` is not supported.
 30. One animation per element: of a comma-separated list in `animation` the first is used. A list in `transition` is supported.
 31. `transform` is interpolated function by function when both ends list the same functions, or one of them is `none`, as in a browser. Otherwise the two matrices are blended element-wise rather than decomposed into translation, rotation and scale, which shows when the ends also rotate by different angles.
 32. Lengths in different units (`10px` → `50%`) are not mixed: the value switches at the midpoint of the transition. Zero goes with every unit (`0` → `50%`). `filter` is interpolated function by function, and `clip-path` between two shapes of one kind, with the same number of points in a `polygon`; anything else switches at the midpoint too. `steps()` easing is not supported.
