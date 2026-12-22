@@ -18,7 +18,8 @@ class V8Runtime;
 //
 // A handler of these events may fail itself. An error in a handler of `error`, and
 // a rejection in one of `unhandledrejection`, is logged and makes no event, or a
-// broken handler would be called for ever.
+// broken handler would be called for ever. One that fails later, in a microtask it
+// has queued, is an error like any other: the number of events in a frame ends that.
 class ErrorReports {
 public:
     ErrorReports(V8Runtime& runtime, v8::Isolate* isolate) : runtime_(runtime), isolate_(isolate) {}
@@ -26,6 +27,7 @@ public:
     // reportError(), and what the built-in errors.js registers itself with.
     void install(v8::Local<v8::Context> context);
     void dispose();
+    void beginFrame() { errorEvents_ = 0; }
 
     // An error that has ended a script or a callback.
     void uncaught(v8::Local<v8::Context> context, v8::Local<v8::Value> error, v8::Local<v8::Message> message);
@@ -65,6 +67,7 @@ private:
     v8::Global<v8::Function> handlerArguments_;
     bool firingError_ = false;
     bool firingRejection_ = false;
+    int errorEvents_ = 0; // in this frame
 
     std::vector<Rejection> pending_;
     // Reported, and still without a handler. Weak: nobody can add one to a promise

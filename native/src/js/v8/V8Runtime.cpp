@@ -360,6 +360,9 @@ void V8Runtime::tick(double timeSeconds) {
     if (timers_) {
         timers_->beginFrame(timeSeconds);
     }
+    if (errors_) {
+        errors_->beginFrame();
+    }
     // A newly inserted script must see the same clock as the rest of this frame.
     view_.runInsertedScripts();
     if (terminated_) {

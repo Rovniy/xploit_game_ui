@@ -17,6 +17,8 @@ namespace {
 // Rejections that were reported and could still be handled. A page that makes more
 // hears nothing of the oldest.
 constexpr size_t kMaxReported = 256;
+// The `error` events of one frame. The errors after them are only logged.
+constexpr int kMaxErrorEvents = 100;
 
 ErrorReports* reportsOf(v8::Isolate* isolate) {
     V8Runtime* runtime = V8Runtime::forScript(isolate);
@@ -119,8 +121,11 @@ void ErrorReports::uncaught(v8::Local<v8::Context> context, v8::Local<v8::Value>
         // What the script queued before it failed runs after the handlers, when an
         // error in it is one of its own again.
         const V8Runtime::MicrotaskHold hold(runtime_);
-        if (fire(context, "error", makeErrorEvent_, firingError_, 5, argv)) {
-            return;
+        if (errorEvents_ < kMaxErrorEvents) {
+            ++errorEvents_;
+            if (fire(context, "error", makeErrorEvent_, firingError_, 5, argv)) {
+                return;
+            }
         }
     }
     Log::write(LogLevel::Error, "Uncaught " + text);

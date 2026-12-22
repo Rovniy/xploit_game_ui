@@ -262,6 +262,21 @@ TEST_F(ErrorEventsTest, AHandlerOfRejectionsThatRejectsIsNotCalledForEver) {
     EXPECT_EQ(count("Unhandled promise rejection: Error: in the handler of errors"), 1) << transcript();
 }
 
+// A reporter that fails after its handler has returned would run for ever inside of
+// one frame, and hold up every view.
+TEST_F(ErrorEventsTest, AHandlerThatFailsInAMicrotaskDoesNotStopTheFrame) {
+    load(R"html(<script>
+      let calls = 0;
+      window.onerror = () => { ++calls; queueMicrotask(() => { throw new Error('the reporter'); }); return true; };
+    </script>)html");
+    run("throw new Error('first');");
+    run("window.onerror = () => { log('heard'); return true; }; log('calls', calls);");
+    EXPECT_EQ(count("saw: calls 100"), 1) << transcript();
+    EXPECT_EQ(count("Uncaught Error: the reporter"), 1) << "the one after the last event";
+    run("throw new Error('later');");
+    EXPECT_EQ(count("saw: heard"), 1) << "the next frame starts anew";
+}
+
 // What a script has queued before it fails is not the doing of the error handler.
 TEST_F(ErrorEventsTest, TheMicrotasksOfAFailedScriptHaveErrorsOfTheirOwn) {
     load(R"html(<script>
