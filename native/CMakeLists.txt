@@ -17,6 +17,9 @@ project(xploit_game_ui
 # ---------------------------------------------------------------------------
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# There are no modules to look for. With the scan ninja 1.13 skips an object whose list of
+# headers it has lost, says that the build is done, and links the old object.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_C_STANDARD 11)
 
