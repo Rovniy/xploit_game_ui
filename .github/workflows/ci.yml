@@ -13,6 +13,8 @@ concurrency:
 permissions:
   contents: read
 
+# Actions are pinned to a commit, because a tag can be moved to another one. To update one,
+# take the commit of its new release and change the version in the comment with it.
 jobs:
   native:
     name: Native runtime and tests
@@ -22,22 +24,22 @@ jobs:
     timeout-minutes: 180
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # The Unity Native Plugin API headers are not redistributed here, so the
       # runner has no Unity and CMake skips xploit_game_ui.dll. Everything the
       # engine is made of — the core, the tools and all the tests — still builds,
       # which is what this job is for. The DLL is built in release.yml.
       - name: Restore the vcpkg binary cache
-        uses: actions/cache@v4
+        id: restored
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: build/vcpkg-cache
-          key: vcpkg-x64-windows-static-md-${{ hashFiles('native/vcpkg.json') }}-${{ github.run_id }}
-          restore-keys: |
-            vcpkg-x64-windows-static-md-${{ hashFiles('native/vcpkg.json') }}-
-            vcpkg-x64-windows-static-md-
+          key: vcpkg-x64-windows-static-md-newest
+          restore-keys: vcpkg-x64-windows-static-md-
 
       - name: Build and test
+        id: build
         shell: pwsh
         env:
           # The references are drawn on another machine, with other fonts and
@@ -46,6 +48,34 @@ jobs:
         run: |
           $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
           .\tools\build.ps1 -SkipCopy
+
+      # A cache entry cannot be changed, and one of this cache is 1 GB of the 10 that a
+      # repository has. So its key names what is in it, and a new one is saved only when
+      # vcpkg built something: after a change of vcpkg.json, or of the compiler of the
+      # runner. vcpkg names an archive after the hash (ABI) of everything it was built from.
+      - name: Look for new packages in the vcpkg cache
+        id: packages
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $archives = Get-ChildItem build/vcpkg-cache -Recurse -Filter *.zip
+          if ('${{ steps.build.outcome }}' -eq 'success') {
+            $used = Select-String native/vcpkg_installed/vcpkg/status -Pattern '^Abi: (\w+)' |
+              ForEach-Object { $_.Matches[0].Groups[1].Value }
+            $archives | Where-Object BaseName -notin $used | Remove-Item
+            $archives = $archives | Where-Object BaseName -in $used
+          }
+          if (-not $archives) { exit 0 }
+          $names = [Text.Encoding]::ASCII.GetBytes(($archives.BaseName | Sort-Object) -join ' ')
+          $hash = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($names) | ForEach-Object ToString x2)
+          "key=vcpkg-x64-windows-static-md-$hash" >> $env:GITHUB_OUTPUT
+
+      - name: Save the vcpkg binary cache
+        if: ${{ !cancelled() && steps.packages.outputs.key != '' && steps.packages.outputs.key != steps.restored.outputs.cache-matched-key }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build/vcpkg-cache
+          key: ${{ steps.packages.outputs.key }}
 
       # The budgets are relative to the speed of the runner, see
       # native/tests/bench/README.md.
@@ -58,7 +88,7 @@ jobs:
       # from here.
       - name: Upload golden test output
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: golden-failures
           path: |
@@ -69,8 +99,19 @@ jobs:
 
       - name: Upload the command-line tools
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: xgu-tools-x64
           path: native/out/x64-windows-release/bin/
           retention-days: 7
+
+  managed:
+    name: C# tests without Unity
+    runs-on: windows-2022
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build and run the tests
+        run: dotnet run -c Release --project unity/ManagedTests

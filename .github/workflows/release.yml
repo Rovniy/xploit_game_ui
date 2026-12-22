@@ -15,18 +15,17 @@ jobs:
     timeout-minutes: 180
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
+      # Saved by ci.yml: what the run of a tag saves, no other run can read.
       - name: Restore the vcpkg binary cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: build/vcpkg-cache
-          key: vcpkg-x64-windows-static-md-${{ hashFiles('native/vcpkg.json') }}-${{ github.run_id }}
-          restore-keys: |
-            vcpkg-x64-windows-static-md-${{ hashFiles('native/vcpkg.json') }}-
-            vcpkg-x64-windows-static-md-
+          key: vcpkg-x64-windows-static-md-newest
+          restore-keys: vcpkg-x64-windows-static-md-
 
       - name: Check that the tag matches package.json
         id: version
