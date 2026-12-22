@@ -17,6 +17,8 @@ minor release may contain a breaking change; those are called out explicitly.
   A path is made with the transformation after its arguments were read, `href` and `src` no
   longer read an attribute that is gone, and `classList.add()` and `remove()` keep a change
   that reading their arguments made to the class.
+- `Third Party Licences.md` has the licences of V8 and of the Abseil, ICU and zlib that come
+  with it, which were missing, and the native zip carries the licence files as well.
 
 ## [0.17.0] — 2026-12-21
 

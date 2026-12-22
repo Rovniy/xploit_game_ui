@@ -8,7 +8,7 @@
     produces:
 
         dist/com.xploit.game_ui-<version>.tgz     install through Package Manager
-        dist/xploit_game_ui-native-win-x64.zip    the DLLs alone
+        dist/xploit_game_ui-native-win-x64.zip    the DLLs alone, with the licences
 
     The plugin DLL must already be built and copied into the package, which
     tools/build.ps1 does. Run that first, or pass -Build to have this script do it.
@@ -74,13 +74,50 @@ if ($OrganizationId) {
 
 # --- The native runtime has to be in place ------------------------------------
 $plugins = Join-Path $package 'Plugins\x86_64'
-$required = @('xploit_game_ui.dll', 'v8.dll', 'v8_libbase.dll', 'v8_libplatform.dll', 'icudtl.dat')
-$missing = $required | Where-Object { -not (Test-Path (Join-Path $plugins $_)) }
+# What each file is made of. Whoever receives the binary has to receive these licences
+# with it, so a file that is not in this list, or a text that is not there, is an error.
+# A name is a file in native/third_party/licences or else a vcpkg port.
+$madeOf = [ordered]@{
+    'xploit_game_ui.dll'               = 'skia', 'lexbor', 'yoga', 'harfbuzz', 'freetype', 'icu', 'libpng',
+                                         'libspng', 'libjpeg-turbo', 'libwebp', 'expat', 'zlib', 'brotli', 'bzip2'
+    'v8.dll'                           = 'v8'
+    'v8_libbase.dll'                   = 'v8'
+    'v8_libplatform.dll'               = 'v8'
+    'third_party_abseil-cpp_absl.dll'  = 'v8-abseil'
+    'third_party_icu_icui18n.dll'      = 'v8-icu'
+    'icuuc.dll'                        = 'v8-icu'
+    'icudtl.dat'                       = 'v8-icu'
+    'third_party_zlib.dll'             = 'v8-zlib'
+}
+# Ports that a build installs and that end up in no shipped file.
+$notShipped = 'abseil', 'dlfcn-win32', 'egl-registry', 'gtest', 'nlohmann-json', 'opengl', 'opengl-registry'
+
+$missing = $madeOf.Keys | Where-Object { -not (Test-Path (Join-Path $plugins $_)) }
 if ($missing) {
     throw @"
 The native runtime is not in the package: $($missing -join ', ')
 Run .\tools\build.ps1 first (or pass -Build to this script).
 "@
+}
+$binaries = @(Get-ChildItem -Path $plugins -File | Where-Object { $_.Extension -in '.dll', '.dat', '.bin' })
+$unknown = $binaries.Name | Where-Object { -not $madeOf.Contains($_) }
+if ($unknown) { throw "No licence is assigned to $($unknown -join ', '): add it to `$madeOf in this script." }
+
+$vcpkgShare = Join-Path $root 'native\vcpkg_installed\x64-windows-static-md\share'
+$components = $madeOf.Values | ForEach-Object { $_ } | Select-Object -Unique
+$licenceTexts = [ordered]@{}
+foreach ($component in $components) {
+    $text = @((Join-Path $root "native\third_party\licences\$component.txt"),
+              (Join-Path $vcpkgShare "$component\copyright")) |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $text) { throw "The licence text of $component is missing, and it is part of the release." }
+    $licenceTexts[$component] = [IO.File]::ReadAllText($text) # Get-Content takes UTF-8 for ANSI in PowerShell 5
+}
+$unassigned = Get-ChildItem -Path $vcpkgShare -Filter 'copyright' -Recurse -File |
+    ForEach-Object { $_.Directory.Name } |
+    Where-Object { $_ -notin $components -and $_ -notin $notShipped }
+if ($unassigned) {
+    throw "New vcpkg ports: $($unassigned -join ', '). Say in this script whether they are shipped."
 }
 
 # --- Stage ---------------------------------------------------------------------
@@ -114,24 +151,15 @@ Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stagedPackage 'LICENSE.md') -F
 Copy-Item (Join-Path $root 'docs\THIRD-PARTY-NOTICES.md') `
           (Join-Path $stagedPackage 'Third Party Notices.md') -Force
 
-# The copyright lines shipped with each vcpkg port, concatenated, so the binary
-# package carries the attributions its dependencies require.
-$vcpkgShare = Join-Path $root 'native\vcpkg_installed\x64-windows-static-md\share'
-if (Test-Path $vcpkgShare) {
-    $notices = New-Object System.Text.StringBuilder
-    [void]$notices.AppendLine("# Licence texts of the bundled components`n")
-    [void]$notices.AppendLine("Collected from the vcpkg ports built into this release.`n")
-    foreach ($copyright in Get-ChildItem -Path $vcpkgShare -Filter 'copyright' -Recurse -File | Sort-Object FullName) {
-        $port = Split-Path -Leaf (Split-Path -Parent $copyright.FullName)
-        [void]$notices.AppendLine("`n## $port`n")
-        [void]$notices.AppendLine('```')
-        [void]$notices.AppendLine((Get-Content $copyright.FullName -Raw))
-        [void]$notices.AppendLine('```')
-    }
-    $notices.ToString() | Set-Content (Join-Path $stagedPackage 'Third Party Licences.md') -Encoding utf8
-} else {
-    Write-Warning "vcpkg_installed not found; 'Third Party Licences.md' is not included."
+# The full texts, which the licences ask to be passed on together with the binaries.
+$notices = New-Object System.Text.StringBuilder
+[void]$notices.Append("# Licence texts of the bundled components`n`n| File | Made of |`n|---|---|`n")
+foreach ($name in $madeOf.Keys) { [void]$notices.Append("| ``$name`` | $($madeOf[$name] -join ', ') |`n") }
+foreach ($component in $licenceTexts.Keys) {
+    $text = $licenceTexts[$component].Replace("`r`n", "`n").Trim("`n")
+    [void]$notices.Append("`n## $component`n`n```````n$text`n```````n")
 }
+[IO.File]::WriteAllText((Join-Path $stagedPackage 'Third Party Licences.md'), $notices.ToString())
 
 # Unity cannot write a .meta into an installed package, so it ignores a file that
 # comes without one and warns. The GUIDs stay the same from release to release.
@@ -142,7 +170,6 @@ $licenceGuids = @{
 }
 foreach ($name in $licenceGuids.Keys) {
     $file = Join-Path $stagedPackage $name
-    if (-not (Test-Path $file)) { continue }
     $meta = "fileFormatVersion: 2`nguid: $($licenceGuids[$name])`nTextScriptImporter:`n" +
         "  externalObjects: {}`n  userData: `n  assetBundleName: `n  assetBundleVariant: `n"
     [IO.File]::WriteAllText("$file.meta", $meta)
@@ -195,9 +222,8 @@ if ($OrganizationId) {
 # --- The native runtime on its own, for anyone not using UPM -------------------
 $zip = Join-Path $dist 'xploit_game_ui-native-win-x64.zip'
 if (Test-Path $zip) { Remove-Item $zip -Force }
-$binaries = Get-ChildItem -Path $plugins -File |
-    Where-Object { $_.Extension -in '.dll', '.dat', '.bin' }
-Compress-Archive -Path $binaries.FullName -DestinationPath $zip -CompressionLevel Optimal
+$licenceFiles = $licenceGuids.Keys | ForEach-Object { Join-Path $stagedPackage $_ }
+Compress-Archive -Path (@($binaries.FullName) + $licenceFiles) -DestinationPath $zip -CompressionLevel Optimal
 
 Remove-Item -Recurse -Force $staging
 
