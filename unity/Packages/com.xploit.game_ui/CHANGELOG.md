@@ -54,6 +54,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - An Enter sent without a `code` is the button of a gamepad: it clicks checkboxes and radio buttons too, not only buttons and links.
 - `WebSelectable`, a component beside `WebInput`, makes a view a Selectable of the EventSystem, so that a gamepad works in the page: a move takes the focus one step, submit presses the focused element and cancel is Escape. When the page has nothing in a direction the selection goes on to the uGUI element or the view beside it. The arrow keys take the same steps.
 - `HtmlView.Navigate(WebDirection)` moves the focus of a page one step, and `HtmlView.NavigatedOut` is raised when there is nothing in that direction.
+- `CSS.supports(property, value)` and `CSS.supports(condition)`, with the answers of `@supports`.
 
 ### Changed
 

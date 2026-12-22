@@ -33,7 +33,8 @@ std::string_view trimmed(std::string_view text) {
     return text;
 }
 
-bool supportsDeclaration(std::string_view text) {
+// "display: grid", with an !important or without.
+bool supportsWrittenDeclaration(std::string_view text) {
     const size_t colon = text.find(':');
     if (colon == std::string_view::npos) {
         return false;
@@ -43,12 +44,7 @@ bool supportsDeclaration(std::string_view text) {
                                               lowered(trimmed(value.substr(mark + 1))) == "important") {
         value = trimmed(value.substr(0, mark));
     }
-    std::string_view name = trimmed(text.substr(0, colon));
-    // The case of a custom property counts.
-    const std::string property = name.starts_with("--") ? std::string(name) : lowered(name);
-    DeclarationBlock block;
-    std::vector<std::string> warnings;
-    return parseDeclaration(property, value, block, &warnings) && !block.empty();
+    return supportsDeclaration(trimmed(text.substr(0, colon)), value);
 }
 
 bool supportsSelector(std::string_view text) {
@@ -105,7 +101,7 @@ private:
                 return nested;
             }
         }
-        return supportsDeclaration(*content);
+        return supportsWrittenDeclaration(*content);
     }
 
     // What the parentheses at this place hold, which it steps over.
@@ -161,5 +157,15 @@ private:
 } // namespace
 
 std::optional<bool> supportsCondition(std::string_view text) { return ConditionParser(text).whole(); }
+
+bool supportsDeclaration(std::string_view property, std::string_view value) {
+    // The parser would take the space around a name away.
+    if (property != trimmed(property)) {
+        return false;
+    }
+    DeclarationBlock block;
+    std::vector<std::string> warnings; // asking is no mistake, so nothing goes to the log
+    return parseDeclaration(property, value, block, &warnings) && !block.empty() && !block.front().important;
+}
 
 } // namespace xgu::css

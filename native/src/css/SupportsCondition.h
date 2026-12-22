@@ -12,4 +12,8 @@ namespace xgu::css {
 // rule with one is left out, whatever it says.
 std::optional<bool> supportsCondition(std::string_view text);
 
+// Whether the parser takes the value for the property, a shorthand or a custom one
+// too. The value stands alone: with an !important it is none.
+bool supportsDeclaration(std::string_view property, std::string_view value);
+
 } // namespace xgu::css

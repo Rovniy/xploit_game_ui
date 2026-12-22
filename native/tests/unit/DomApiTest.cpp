@@ -332,6 +332,19 @@ TEST_F(DomApiTest, AnInheritedBackgroundKeepsTheColourOfFullTransparency) {
     EXPECT_EQ(eval("getComputedStyle(document.getElementById('d')).backgroundColor"), "rgba(9, 8, 7, 0)");
 }
 
+TEST_F(DomApiTest, CssSupportsAnswersAsTheAtRuleDoes) {
+    load("<div></div>");
+    EXPECT_EQ(eval("[CSS.supports('display', 'grid'), CSS.supports('float', 'left'), CSS.supports('--x', '1'),"
+                   " CSS.supports('width', 10), CSS.supports('color', 'red !important')].join()"),
+              "true,false,true,false,false");
+    EXPECT_EQ(eval("[CSS.supports('(display: grid) and (not (float: left))'), CSS.supports('display: grid'),"
+                   " CSS.supports('selector(a > b)'), CSS.supports('selector(:has(a))'), CSS.supports('(float: left)'),"
+                   " CSS.supports('grid'), CSS.supports('')].join()"),
+              "true,true,true,false,false,false,false");
+    EXPECT_EQ(eval("(() => { try { CSS.supports(); return 'none'; } catch (e) { return e.name; } })()"), "TypeError");
+    EXPECT_EQ(eval("Object.keys(window).includes('CSS')"), "false");
+}
+
 TEST_F(DomApiTest, NormalAlignmentReadsBackAsNormal) {
     load(R"html(<div id="d" style="align-items: normal; align-content: normal; align-self: auto"></div>
       <script>const s = getComputedStyle(document.getElementById('d'));</script>)html");

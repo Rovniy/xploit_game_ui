@@ -122,7 +122,8 @@ lays out and paints.
 
 | Rule | Status | Notes |
 |---|---|---|
-| `@supports` | done | `not`, `and`, `or`, parentheses, `(property: value)` and `selector()`; a declaration is supported when the engine takes it, so `(float: left)` is not; an unknown function, as `font-tech()`, is not supported either; a condition that cannot be parsed leaves the rule out, with a warning. There is no `CSS.supports()` |
+| `@supports` | done | `not`, `and`, `or`, parentheses, `(property: value)` and `selector()`; a declaration is supported when the engine takes it, so `(float: left)` is not; an unknown function, as `font-tech()`, is not supported either; a condition that cannot be parsed leaves the rule out, with a warning |
+| `CSS.supports(property, value)`, `CSS.supports(condition)` | done | the same answers for a script; a condition may be a declaration without parentheses, `CSS.supports('display: grid')`. `CSS` has nothing else: no `CSS.escape()` |
 | `@layer` | done | a statement that gives the order (`@layer reset, base, theme;`), blocks, blocks without a name, layers in layers (`@layer menu { @layer buttons { } }` is `@layer menu.buttons { }`); one order for all sheets of the page, a layer stands where it is named first; rules in no layer win over all of them, `!important` turns the order round; `@keyframes` follow their layers, `@font-face` does not. There is no `revert-layer` |
 | `@import` | not supported | left out, with a warning: give the page a `<link>` for each sheet |
 | nested rules, `&` | not supported | `.menu { & .item { } }` leaves the inner rule out, with a warning; the declarations of `.menu` count |
@@ -158,7 +159,7 @@ their names with `-webkit-`.
 | `addEventListener`/`removeEventListener`/`dispatchEvent`, `Event` (`preventDefault`, `stopPropagation`, `stopImmediatePropagation`, `target`, `currentTarget`, `eventPhase`, `composedPath`), `CustomEvent`, `MouseEvent`, `KeyboardEvent`, `InputEvent`, `FocusEvent`, `WheelEvent`, `TransitionEvent`, `AnimationEvent`, `NavigationEvent` and their constructors, `document.createEvent` with `initEvent`, the `capture` and `once` options, listener objects with `handleEvent` | done |
 | `onclick` and the other `on*` handlers, as attributes and as properties, `<body onload>` included | done |
 | `error`, `unhandledrejection` and `rejectionhandled` of the window, `window.onerror` with its five arguments, `ErrorEvent`, `PromiseRejectionEvent`, `reportError` | done, for the errors of scripts, listeners, handlers, timers, animation frames, observers and `Unity.on` alike; `preventDefault()`, or `true` from `window.onerror`, keeps the error out of the Unity Console (see 53) |
-| `window`: `innerWidth`, `innerHeight`, `devicePixelRatio`, `self`, `navigator.userAgent`, `queueMicrotask`, `structuredClone`, `matchMedia` | done; `matchMedia` is in [Media queries](#media-queries) |
+| `window`: `innerWidth`, `innerHeight`, `devicePixelRatio`, `self`, `navigator.userAgent`, `queueMicrotask`, `structuredClone`, `matchMedia`, `CSS.supports` | done; `matchMedia` is in [Media queries](#media-queries), `CSS.supports` in [Other at-rules](#other-at-rules) |
 | `URL` (`searchParams`, `canParse`, `parse`, every setter) and `URLSearchParams` | done, as the URL standard has them; a host that is not ASCII is written in Punycode without the rest of the IDNA mapping; no `URL.createObjectURL` |
 | `localStorage`, `sessionStorage`, the `storage` event, `StorageEvent` | done; one `localStorage` for the whole game, kept in a file the game names, and a `sessionStorage` for each view (see 49) |
 | `setTimeout`/`setInterval`/`clearTimeout`/`clearInterval`, `requestAnimationFrame`/`cancelAnimationFrame`, `performance.now` | done |

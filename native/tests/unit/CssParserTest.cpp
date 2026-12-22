@@ -888,12 +888,32 @@ TEST(CssParser, GridShorthands) {
     EXPECT_FLOAT_EQ(lengthPx(parse("grid-column-gap: 3px"), PropertyId::ColumnGap), 3.0f);
 }
 
+TEST(CssParser, SupportsDeclarations) {
+    EXPECT_TRUE(supportsDeclaration("display", "grid"));
+    EXPECT_TRUE(supportsDeclaration("DISPLAY", " Grid "));
+    EXPECT_TRUE(supportsDeclaration("margin", "1px 2px")) << "a shorthand";
+    EXPECT_TRUE(supportsDeclaration("width", "calc(1px + 2em)"));
+    EXPECT_TRUE(supportsDeclaration("width", "var(--w)"));
+    EXPECT_TRUE(supportsDeclaration("--accent", "anything at all"));
+    EXPECT_TRUE(supportsDeclaration("color", "inherit"));
+
+    EXPECT_FALSE(supportsDeclaration("float", "left"));
+    EXPECT_FALSE(supportsDeclaration("display", "ruby"));
+    EXPECT_FALSE(supportsDeclaration("display", ""));
+    EXPECT_FALSE(supportsDeclaration("", "red"));
+    EXPECT_FALSE(supportsDeclaration(" color", "red")) << "the name is taken as it is";
+    EXPECT_FALSE(supportsDeclaration("color", "red !important"));
+    EXPECT_FALSE(supportsDeclaration("color", "red; width: 1px"));
+    EXPECT_FALSE(supportsDeclaration("color: red; width", "1px"));
+}
+
 TEST(CssParser, SupportsConditions) {
     const auto holds = [](std::string_view text) { return supportsCondition(text); };
     EXPECT_EQ(holds("(display: grid)"), true);
     EXPECT_EQ(holds("(display: ruby)"), false);
     EXPECT_EQ(holds("(float: left)"), false) << "a property the engine does not have";
     EXPECT_EQ(holds("(margin: 1px 2px !important)"), true) << "a shorthand";
+    EXPECT_EQ(holds("(color: red !important !important)"), false);
     EXPECT_EQ(holds("(--accent: red)"), true);
     EXPECT_EQ(holds("(width: calc(1px + (2px * 3)))"), true);
     EXPECT_EQ(holds("(background-image: url(\"a)b.png\"))"), true);

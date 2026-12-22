@@ -7,6 +7,7 @@
 #include "core/Storage.h"
 #include "core/View.h"
 #include "css/MediaQuery.h"
+#include "css/SupportsCondition.h"
 #include "dom/Document.h"
 #include "dom/TextControl.h"
 #include "input/SpatialNavigation.h"
@@ -288,6 +289,24 @@ void evaluateMediaCallback(const Args& info) {
     info.GetReturnValue().Set(result);
 }
 
+// CSS.supports(property, value) and CSS.supports(condition).
+void supportsCallback(const Args& info) {
+    if (info.Length() < 1) {
+        throwTypeError(info.GetIsolate(), "CSS.supports expects a condition, or a property and a value");
+        return;
+    }
+    const std::optional<std::string> first = textArgument(info, 0);
+    const std::optional<std::string> value =
+        first && info.Length() > 1 ? textArgument(info, 1) : std::optional<std::string>();
+    if (!first || (info.Length() > 1 && !value)) {
+        return;
+    }
+    // A condition may be a declaration without its parentheses.
+    info.GetReturnValue().Set(value ? css::supportsDeclaration(*first, *value)
+                                    : css::supportsCondition(*first).value_or(false) ||
+                                          css::supportsCondition("(" + *first + ")").value_or(false));
+}
+
 void devicePixelRatioCallback(const Args& info) {
     if (const V8Runtime* runtime = V8Runtime::forScript(info.GetIsolate())) {
         info.GetReturnValue().Set(static_cast<double>(runtime->view().devicePixelRatio()));
@@ -478,6 +497,12 @@ void installWindow(DomBindings& bindings, v8::Local<v8::Context> context) {
             define(global, name, function);
         }
     }
+
+    v8::Local<v8::Object> css = v8::Object::New(isolate);
+    if (v8::Local<v8::Function> supports = functionOf(supportsCallback, {}); !supports.IsEmpty()) {
+        define(css, "supports", supports);
+    }
+    define(global, "CSS", css);
 
     v8::Local<v8::Object> navigator = v8::Object::New(isolate);
     define(navigator, "userAgent", toV8(isolate, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) xploit_game_ui"));
