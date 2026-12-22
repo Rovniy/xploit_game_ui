@@ -6,6 +6,7 @@
 #include "css/StyleSheet.h"
 #include "dom/Document.h"
 
+#include <array>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -35,6 +36,27 @@ struct SelectorFeatures {
     bool reacts(const dom::Element& element, const dom::AttributeChange& change) const;
 };
 
+// The tags, ids and classes of all ancestors of an element, folded into a few
+// bits. It can say yes to a name none of them has, never no to one that is there.
+class AncestorNames {
+public:
+    // Bit 0 is always set, for a rule that asks for fewer names than it can hold.
+    static uint16_t bitOf(const Atom& name) { return static_cast<uint16_t>(1 + name.hash() % (kBits - 1)); }
+
+    void add(const dom::Element& element);
+    bool has(uint16_t bit) const { return (words_[bit / 64] >> (bit % 64) & 1) != 0; }
+
+private:
+    void add(const Atom& name) {
+        const uint16_t bit = bitOf(name);
+        words_[bit / 64] |= uint64_t{1} << (bit % 64);
+    }
+
+    // A page nested 20 deep with three names on each level sets 60 of them.
+    static constexpr size_t kBits = 1024;
+    std::array<uint64_t, kBits / 64> words_{1};
+};
+
 // Buckets the rules of all active stylesheets by the rightmost compound so a
 // candidate lookup touches a handful of rules instead of all of them.
 class RuleIndex {
@@ -43,7 +65,9 @@ public:
     void clear();
 
     // Appends the rules that could match `element` (still needs full matching).
-    void collect(const dom::Element& element, std::vector<const StyleRule*>& out) const;
+    // With the names above it, not those that ask for an ancestor there is not:
+    // most of a game's stylesheet is about the other screens (".shop .item").
+    void collect(const dom::Element& element, const AncestorNames* above, std::vector<const StyleRule*>& out) const;
 
     size_t ruleCount() const { return ruleCount_; }
 
@@ -76,10 +100,18 @@ private:
     void note(const Selector& selector, SelectorFeatures& rightmost);
     void note(const CompoundSelector& compound, SelectorFeatures& features);
 
-    std::unordered_map<Atom, std::vector<const StyleRule*>> byId_;
-    std::unordered_map<Atom, std::vector<const StyleRule*>> byClass_;
-    std::unordered_map<Atom, std::vector<const StyleRule*>> byTag_;
-    std::vector<const StyleRule*> universal_;
+    struct Entry {
+        const StyleRule* rule = nullptr;
+        // Names some ancestor must have, as bits of AncestorNames.
+        std::array<uint16_t, 3> above{};
+    };
+    using Bucket = std::vector<Entry>;
+    static Entry entryFor(const StyleRule& rule);
+
+    std::unordered_map<Atom, Bucket> byId_;
+    std::unordered_map<Atom, Bucket> byClass_;
+    std::unordered_map<Atom, Bucket> byTag_;
+    Bucket universal_;
     size_t ruleCount_ = 0;
     SelectorFeatures subject_;
     SelectorFeatures ancestors_;
@@ -223,6 +255,9 @@ private:
     std::vector<StyleSheet> addedSheets_;
     RuleIndex index_;
     SelectorMatcher matcher_;
+    // One for every level recalcSubtree() is in, with the names above it. Empty
+    // when a single element is styled: collecting them would cost more than it saves.
+    std::vector<AncestorNames> above_;
     Animator animator_;
     std::vector<std::string> warnings_;
     std::unordered_map<std::string, Substituted> substituted_; // by "name:value"

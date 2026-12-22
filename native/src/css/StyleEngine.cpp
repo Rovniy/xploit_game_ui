@@ -1249,6 +1249,45 @@ void RuleIndex::note(const Selector& selector, SelectorFeatures& rightmost) {
     }
 }
 
+void AncestorNames::add(const dom::Element& element) {
+    add(element.tagName());
+    if (!element.id().empty()) {
+        add(element.id());
+    }
+    for (const Atom& name : element.classList()) {
+        add(name);
+    }
+}
+
+RuleIndex::Entry RuleIndex::entryFor(const StyleRule& rule) {
+    Entry entry{&rule};
+    size_t count = 0;
+    const auto ask = [&](const Atom& name) {
+        if (!name.empty() && count < entry.above.size()) {
+            entry.above[count++] = AncestorNames::bitOf(name);
+        }
+    };
+    // The combinator to the right of a compound tells whether it is about an
+    // ancestor. One of an earlier sibling is not; what is above that sibling is
+    // above the element too.
+    const auto forEachAbove = [&](auto&& visit) {
+        const std::vector<CompoundSelector>& compounds = rule.selector.compounds;
+        for (size_t i = 0; i + 1 < compounds.size(); ++i) {
+            const Combinator combinator = compounds[i + 1].combinatorToLeft;
+            if (combinator == Combinator::Descendant || combinator == Combinator::Child) {
+                visit(compounds[i]);
+            }
+        }
+    };
+    // Tags last: every page has a <div> above everything.
+    forEachAbove([&](const CompoundSelector& compound) {
+        ask(compound.id);
+        std::for_each(compound.classes.begin(), compound.classes.end(), ask);
+    });
+    forEachAbove([&](const CompoundSelector& compound) { ask(compound.tagName); });
+    return entry;
+}
+
 void RuleIndex::add(const StyleRule& rule) {
     if (rule.selector.empty()) {
         return;
@@ -1257,18 +1296,18 @@ void RuleIndex::add(const StyleRule& rule) {
     note(rule.selector, subject_);
     const CompoundSelector& rightmost = rule.selector.rightmost();
     if (!rightmost.id.empty()) {
-        byId_[rightmost.id].push_back(&rule);
+        byId_[rightmost.id].push_back(entryFor(rule));
         return;
     }
     if (!rightmost.classes.empty()) {
-        byClass_[rightmost.classes.front()].push_back(&rule);
+        byClass_[rightmost.classes.front()].push_back(entryFor(rule));
         return;
     }
     if (!rightmost.tagName.empty()) {
-        byTag_[rightmost.tagName].push_back(&rule);
+        byTag_[rightmost.tagName].push_back(entryFor(rule));
         return;
     }
-    universal_.push_back(&rule);
+    universal_.push_back(entryFor(rule));
 }
 
 void RuleIndex::clear() {
@@ -1285,21 +1324,29 @@ void RuleIndex::clear() {
     siblingRules_ = false;
 }
 
-void RuleIndex::collect(const dom::Element& element, std::vector<const StyleRule*>& out) const {
+void RuleIndex::collect(const dom::Element& element, const AncestorNames* above,
+                        std::vector<const StyleRule*>& out) const {
+    const auto take = [&](const Bucket& bucket) {
+        for (const Entry& entry : bucket) {
+            if (!above || (above->has(entry.above[0]) && above->has(entry.above[1]) && above->has(entry.above[2]))) {
+                out.push_back(entry.rule);
+            }
+        }
+    };
     if (!element.id().empty()) {
         if (const auto it = byId_.find(element.id()); it != byId_.end()) {
-            out.insert(out.end(), it->second.begin(), it->second.end());
+            take(it->second);
         }
     }
     for (const Atom& className : element.classList()) {
         if (const auto it = byClass_.find(className); it != byClass_.end()) {
-            out.insert(out.end(), it->second.begin(), it->second.end());
+            take(it->second);
         }
     }
     if (const auto it = byTag_.find(element.tagName()); it != byTag_.end()) {
-        out.insert(out.end(), it->second.begin(), it->second.end());
+        take(it->second);
     }
-    out.insert(out.end(), universal_.begin(), universal_.end());
+    take(universal_);
 }
 
 // --- StyleEngine ---------------------------------------------------------------
@@ -1866,7 +1913,7 @@ StyleEngine::CascadeContents StyleEngine::collectCascade(const dom::Element& ele
         pseudoContent_ = 0;
     }
 
-    index_.collect(element, candidates_);
+    index_.collect(element, above_.empty() ? nullptr : &above_.back(), candidates_);
     for (const StyleRule* rule : candidates_) {
         const PseudoElement target = rule->selector.pseudoElement;
         if (target != pseudo) {
@@ -2711,13 +2758,18 @@ void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& pare
         return;
     }
     recalcPseudoElements(element, self, withContent);
+    dom::Element* child = element.firstElementChild();
+    if (!child) {
+        return;
+    }
     const ComputedStyle& style = *element.computedStyle();
     ++depth_;
-    for (dom::Node* child = element.firstChild(); child; child = child->nextSibling()) {
-        if (child->isElement()) {
-            recalcSubtree(static_cast<dom::Element&>(*child), style, forChildren);
-        }
+    above_.push_back(above_.back());
+    above_.back().add(element);
+    for (; child; child = child->nextElementSibling()) {
+        recalcSubtree(*child, style, forChildren);
     }
+    above_.pop_back();
     --depth_;
 }
 
@@ -2773,7 +2825,9 @@ void StyleEngine::recalcStyles(float viewportWidth, float viewportHeight, double
         force = force || lengthContext_.rootFontSize != before;
     }
 
+    above_.assign(1, AncestorNames());
     recalcSubtree(*root, ComputedStyle::initial(), force ? Recalc::Subtree : Recalc::IfDirty);
+    above_.clear();
     document_.clearDirty(dom::kDirtyStyleMask);
     forceFullRecalc_ = false;
 }

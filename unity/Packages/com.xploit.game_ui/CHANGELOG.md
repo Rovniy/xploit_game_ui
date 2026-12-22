@@ -27,6 +27,9 @@ minor release may contain a breaking change; those are called out explicitly.
 - Messages and input between two frames of the game are painted at most twice, once at once and
   once with the frame, however many there are. Before, 30 `Send` calls spread over a frame could
   make 30 frames of the page. They are still delivered as soon as they are sent.
+- Rules about an ancestor that an element does not have (`.shop .item .name` while
+  the inventory is open) are skipped without a walk up the tree. A full restyle of
+  2000 elements with 150 such rules takes 1.6 ms instead of 8.
 
 ### Fixed
 
