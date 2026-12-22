@@ -194,7 +194,8 @@ target_link_libraries(xgu_devtools PUBLIC xgu_core PRIVATE ws2_32)
 set(XGU_BUILTIN_SCRIPTS ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/url.js
                         ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/media.js
                         ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/storage.js
-                        ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/image.js)
+                        ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/image.js
+                        ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/errors.js)
 set(XGU_BUILTINS_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/js/BuiltinScripts.h)
 add_custom_command(
     OUTPUT ${XGU_BUILTINS_HEADER}
@@ -213,6 +214,7 @@ add_library(xgu_js STATIC
     src/js/v8/CanvasBindings.cpp
     src/js/v8/ComputedStyleText.cpp
     src/js/v8/DomBindings.cpp
+    src/js/v8/ErrorReports.cpp
     src/js/v8/EventBindings.cpp
     src/js/v8/FormBindings.cpp
     src/js/v8/GeometryBindings.cpp
@@ -345,6 +347,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/FontManagerTest.cpp
         tests/unit/DevToolsTest.cpp
         tests/unit/DomApiTest.cpp
+        tests/unit/ErrorEventsTest.cpp
         tests/unit/ResizeObserverTest.cpp
         tests/unit/MediaQueryTest.cpp
         tests/unit/UnityMockTest.cpp

@@ -5,6 +5,7 @@
 #include "core/View.h"
 #include "dom/Document.h"
 #include "js/v8/DomBindings.h"
+#include "js/v8/ErrorReports.h"
 #include "js/v8/Inspector.h"
 #include "js/v8/ResizeObservers.h"
 #include "js/v8/Timers.h"
@@ -118,6 +119,7 @@ bool V8Runtime::initialize() {
         inspector_ = std::make_unique<Inspector>(*this, view_.id(), view_.desc().name,
                                                  document ? document->url() : std::string());
     }
+    errors_ = std::make_unique<ErrorReports>(*this, isolate_);
     dom_ = std::make_unique<DomBindings>(*this, isolate_);
     unity_ = std::make_unique<UnityBindings>(*this, isolate_, view_.bridge(), view_.hostState());
     timers_ = std::make_unique<Timers>(*this, isolate_, view_.frameTime());
@@ -125,6 +127,7 @@ bool V8Runtime::initialize() {
         // V8 bootstraps its own no-op `console`; replace it after context creation.
         v8::Context::Scope contextScope(context);
         installGlobals(context);
+        errors_->install(context);
         unity_->install(context);
         timers_->install(context);
         inspector_->contextCreated(context);
@@ -235,6 +238,22 @@ void V8Runtime::callFunction(v8::Local<v8::Function> function, v8::Local<v8::Val
     }
 }
 
+v8::MaybeLocal<v8::Value> V8Runtime::callBuiltin(v8::Local<v8::Function> function, int argc,
+                                                 v8::Local<v8::Value> argv[]) {
+    if (terminated_) {
+        return {};
+    }
+    v8::TryCatch guard(isolate_);
+    ++callDepth_;
+    const v8::MaybeLocal<v8::Value> result =
+        function->Call(isolate_->GetCurrentContext(), v8::Undefined(isolate_), argc, argv);
+    --callDepth_;
+    if (guard.HasTerminated() && callDepth_ > 0) {
+        isolate_->TerminateExecution(); // the script that called us has to end as well
+    }
+    return result;
+}
+
 void V8Runtime::deliverBridgeMessage(const BridgeMessage& message) {
     const LogViewScope logScope(view_.id());
     if (unity_ && !terminated_) {
@@ -317,6 +336,7 @@ void V8Runtime::evaluate(std::string_view source, std::string_view originName) {
     v8::Local<v8::Script> script;
     if (!v8::Script::Compile(context, sourceString, &origin).ToLocal(&script)) {
         reportException(tryCatch, context);
+        performMicrotaskCheckpoint(); // of the handlers that heard of it
         return;
     }
     v8::Local<v8::Value> result;
@@ -434,6 +454,9 @@ void V8Runtime::installDom(dom::Document& document) {
     v8::Local<v8::Context> context = context_.Get(isolate_);
     v8::Context::Scope contextScope(context);
     dom_->install(context, document);
+    // First, so that an error in what follows can be heard as well.
+    evaluate(std::string_view(reinterpret_cast<const char*>(builtins::k_errors), builtins::k_errorsSize),
+             "xgu://builtins/errors.js");
     // matchMedia listens to the resize of the window, which is here from now on.
     evaluate(std::string_view(reinterpret_cast<const char*>(builtins::k_media), builtins::k_mediaSize),
              "xgu://builtins/media.js");
@@ -471,7 +494,9 @@ void V8Runtime::dispose() {
             inspector_->shutdown();
             inspector_->contextDestroyed(context_.Get(isolate_));
         }
-        pendingRejections_.clear();
+        if (errors_) {
+            errors_->dispose();
+        }
         emptyFunction_.Reset();
         urlConstructor_.Reset();
         context_.Reset();
@@ -479,6 +504,7 @@ void V8Runtime::dispose() {
     timers_.reset();
     unity_.reset();
     dom_.reset();
+    errors_.reset();
     {
         v8::Isolate::Scope isolateScope(isolate_);
         inspector_.reset();
@@ -546,25 +572,10 @@ void V8Runtime::reportException(v8::TryCatch& tryCatch, v8::Local<v8::Context> c
         }
         return;
     }
-    std::string text;
-    v8::Local<v8::Value> stack;
-    if (tryCatch.StackTrace(context).ToLocal(&stack) && stack->IsString()) {
-        text = toUtf8(isolate_, stack);
-    } else {
-        text = formatValue(context, tryCatch.Exception());
-    }
-    v8::Local<v8::Message> message = tryCatch.Message();
-    if (!message.IsEmpty() && text.find("\n    at ") == std::string::npos) {
-        const std::string resource = toUtf8(isolate_, message->GetScriptResourceName());
-        const int line = message->GetLineNumber(context).FromMaybe(0);
-        const int column = message->GetStartColumn(context).FromMaybe(-1) + 1;
-        text += " (" + resource + ":" + std::to_string(line) + ":" + std::to_string(column) + ")";
-    }
-    Log::write(LogLevel::Error, "Uncaught " + text);
-    if (inspector_) {
-        inspector_->exceptionThrown(context, "Uncaught", tryCatch.Exception(), message, text);
-    }
-    tryCatch.Reset();
+    const v8::Local<v8::Value> error = tryCatch.Exception();
+    const v8::Local<v8::Message> message = tryCatch.Message();
+    tryCatch.Reset(); // the handlers of the page are about to run
+    errors_->uncaught(context, error, message);
 }
 
 void V8Runtime::consoleCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
@@ -613,25 +624,9 @@ void V8Runtime::consoleCallback(const v8::FunctionCallbackInfo<v8::Value>& info)
 void V8Runtime::promiseRejectCallback(v8::PromiseRejectMessage message) {
     v8::Isolate* isolate = message.GetPromise()->GetIsolate();
     v8::HandleScope handleScope(isolate);
-    auto* self = static_cast<V8Runtime*>(isolate->GetData(kIsolateDataSlot));
-    if (!self) {
-        return;
+    if (const V8Runtime* self = fromIsolate(isolate); self && self->errors_) {
+        self->errors_->promiseChanged(message);
     }
-    v8::Local<v8::Promise> promise = message.GetPromise();
-    if (message.GetEvent() == v8::kPromiseHandlerAddedAfterReject) {
-        std::erase_if(self->pendingRejections_,
-                      [&](const PendingRejection& pending) { return pending.promise == promise; });
-        return;
-    }
-    if (message.GetEvent() != v8::kPromiseRejectWithNoHandler) {
-        return;
-    }
-    PendingRejection pending;
-    pending.promise.Reset(isolate, promise);
-    pending.reason.Reset(isolate, message.GetValue());
-    // Made now, while the stack is the one that rejected.
-    pending.message.Reset(isolate, v8::Exception::CreateMessage(isolate, message.GetValue()));
-    self->pendingRejections_.push_back(std::move(pending));
 }
 
 void V8Runtime::performMicrotaskCheckpoint() {
@@ -641,22 +636,13 @@ void V8Runtime::performMicrotaskCheckpoint() {
     ++callDepth_; // a reaction that dispatches an event is inside script too
     isolate_->PerformMicrotaskCheckpoint();
     --callDepth_;
-    if (terminated_ || pendingRejections_.empty() || context_.IsEmpty()) {
+    if (terminated_ || !errors_ || context_.IsEmpty()) {
         return;
     }
     v8::HandleScope handleScope(isolate_);
     v8::Local<v8::Context> context = context_.Get(isolate_);
     v8::Context::Scope contextScope(context);
-    std::vector<PendingRejection> unhandled;
-    unhandled.swap(pendingRejections_);
-    for (PendingRejection& pending : unhandled) {
-        v8::Local<v8::Value> reason = pending.reason.Get(isolate_);
-        const std::string text = formatValue(context, reason);
-        Log::write(LogLevel::Error, "Unhandled promise rejection: " + text);
-        if (inspector_) {
-            inspector_->exceptionThrown(context, "Uncaught (in promise)", reason, pending.message.Get(isolate_), text);
-        }
-    }
+    errors_->deliverRejections(context);
 }
 
 } // namespace xgu::js

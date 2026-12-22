@@ -315,18 +315,26 @@ void getComputedStyleCallback(const Args& info) {
     info.GetReturnValue().Set(bindings->computedStyleOf(info.GetIsolate()->GetCurrentContext(), target));
 }
 
+// A promise reaction that runs what queueMicrotask was given. An error in there is
+// an uncaught one, not a rejected promise.
+void runMicrotaskCallback(const Args& info) {
+    if (V8Runtime* runtime = V8Runtime::forScript(info.GetIsolate())) {
+        runtime->callFunction(info.Data().As<v8::Function>(), v8::Undefined(info.GetIsolate()), 0, nullptr);
+    }
+}
+
 void queueMicrotaskCallback(const Args& info) {
     if (!info[0]->IsFunction()) {
         throwTypeError(info.GetIsolate(), "queueMicrotask expects a function");
         return;
     }
-    // Through a promise, so that an error in the function is reported like one in
-    // any other promise reaction.
     v8::Local<v8::Context> context = info.GetIsolate()->GetCurrentContext();
     v8::Local<v8::Promise::Resolver> resolver;
-    if (v8::Promise::Resolver::New(context).ToLocal(&resolver) &&
+    v8::Local<v8::Function> run;
+    if (v8::Function::New(context, runMicrotaskCallback, info[0], 0, v8::ConstructorBehavior::kThrow).ToLocal(&run) &&
+        v8::Promise::Resolver::New(context).ToLocal(&resolver) &&
         resolver->Resolve(context, v8::Undefined(info.GetIsolate())).FromMaybe(false)) {
-        (void)resolver->GetPromise()->Then(context, info[0].As<v8::Function>());
+        (void)resolver->GetPromise()->Then(context, run);
     }
 }
 

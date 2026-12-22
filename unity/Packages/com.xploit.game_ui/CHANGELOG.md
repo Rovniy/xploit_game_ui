@@ -11,6 +11,12 @@ minor release may contain a breaking change; those are called out explicitly.
 
 - `RegisterFunctionAsync` takes handlers that return `Task<T>`, `Task`, `Awaitable<T>` and
   `Awaitable`, not only `Task<object>`.
+- The window hears of the errors nobody caught: `error` with an `ErrorEvent`,
+  `window.onerror(message, source, line, column, error)`, `unhandledrejection` and
+  `rejectionhandled` with a `PromiseRejectionEvent`, and `reportError()`. They come for scripts,
+  listeners, timers, observers and the handlers of `Unity.on` alike. The Unity Console shows the
+  error as before, unless the page calls `preventDefault()` or returns `true` from
+  `window.onerror`.
 
 ### Changed
 
@@ -70,6 +76,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - With domain reload off, handlers of `HtmlViewManager.Log` and
   `HtmlViewManager.AnyTextInputFocusedChanged` stayed subscribed from one Play Mode session
   to the next, and so did `SuppressConsoleOutput`, `HtmlView.EnableDebug` and `RecentLogs`.
+- An error thrown by a `handleEvent` getter of a listener object is reported; it was swallowed.
+  One in a `queueMicrotask` callback is an uncaught error, no longer a promise rejection.
 
 ## [0.17.0] — 2026-12-21
 

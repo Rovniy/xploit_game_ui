@@ -676,6 +676,17 @@ whole frame of the game.
 - `console.*` and the errors of a page go to the Unity Console, with the name of
   the view.
 - `xgu_cli serve page.html` runs a page without Unity, for DevTools.
+- In a build nobody reads the console. The window hears of every error nobody
+  caught, as in a browser, so a page can hand them to the game, which writes them
+  where you find them:
+
+  ```js
+  const report = error => Unity.emit('page-error', String(error?.stack ?? error));
+  window.addEventListener('error', e => report(e.error));
+  window.addEventListener('unhandledrejection', e => report(e.reason));
+  ```
+
+  They still go to the Unity Console. `e.preventDefault()` keeps one out of it.
 - *Window ▸ Xploit ▸ Clear Local Storage* starts the pages from an empty
   `localStorage`; the editor and a build on the same machine share it.
 

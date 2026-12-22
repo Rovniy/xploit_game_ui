@@ -6,6 +6,7 @@
 #include "dom/Event.h"
 #include "dom/EventTarget.h"
 #include "input/ElementGeometry.h"
+#include "js/v8/ErrorReports.h"
 #include "js/v8/V8Runtime.h"
 
 #include <algorithm>
@@ -17,7 +18,10 @@ namespace xgu::js {
 namespace {
 
 // Events of the window. <body onload="..."> sets the window's handler, too.
-bool isWindowEvent(std::string_view type) { return type == "load" || type == "resize" || type == "storage"; }
+bool isWindowEvent(std::string_view type) {
+    return type == "load" || type == "resize" || type == "storage" || type == "error" ||
+           type == "unhandledrejection" || type == "rejectionhandled";
+}
 
 // --- listeners --------------------------------------------------------------------------
 
@@ -144,6 +148,7 @@ void JsEventListener::handleEvent(dom::Event& event) {
         v8::TryCatch guard(isolate);
         v8::Local<v8::Value> method;
         if (!callback->Get(context, toV8(isolate, "handleEvent")).ToLocal(&method) || !method->IsFunction()) {
+            runtime.reportException(guard, context); // when a getter threw
             return;
         }
         callback = method.As<v8::Object>();
@@ -263,6 +268,11 @@ void dispatchEventCallback(const Args& info) {
 
 // --- on* handlers --------------------------------------------------------------------------
 
+// window.onerror, which takes the parts of an ErrorEvent as arguments.
+bool isWindowErrorHandler(v8::Isolate* isolate, v8::Local<v8::String> key) {
+    return key->StringEquals(v8::String::NewFromUtf8Literal(isolate, "window.onerror"));
+}
+
 // The function behind a handler: what a script has assigned, or the attribute,
 // compiled when it is first needed. Throws what the compiler throws.
 v8::MaybeLocal<v8::Function> handlerOf(v8::Local<v8::Context> context, DomBindings& bindings, dom::Node& node,
@@ -286,9 +296,11 @@ v8::MaybeLocal<v8::Function> handlerOf(v8::Local<v8::Context> context, DomBindin
     }
     v8::ScriptOrigin origin(toV8(isolate, name + " attribute"));
     v8::ScriptCompiler::Source code(toV8(isolate, *source), origin);
-    v8::Local<v8::String> parameter = toV8(isolate, "event");
+    v8::Local<v8::String> parameters[] = {toV8(isolate, "event"), toV8(isolate, "source"), toV8(isolate, "lineno"),
+                                          toV8(isolate, "colno"), toV8(isolate, "error")};
+    const size_t count = isWindowErrorHandler(isolate, key) ? std::size(parameters) : 1;
     v8::Local<v8::Function> function;
-    if (!v8::ScriptCompiler::CompileFunction(context, &code, 1, &parameter).ToLocal(&function)) {
+    if (!v8::ScriptCompiler::CompileFunction(context, &code, count, parameters).ToLocal(&function)) {
         return {};
     }
     listeners = bindings.listenersOf(context, node, true);
@@ -307,11 +319,22 @@ void callHandlerCallback(const Args& info) {
     if (!bindings || !event || !event->currentTarget()) {
         return;
     }
+    const v8::Local<v8::String> key = info[1].As<v8::String>();
     v8::Local<v8::Function> handler;
-    v8::Local<v8::Value> argument = info[0];
+    if (!handlerOf(context, *bindings, *event->currentTarget(), key).ToLocal(&handler)) {
+        return;
+    }
+    v8::Local<v8::Value> arguments[5];
+    ErrorReports* errors = isWindowErrorHandler(info.GetIsolate(), key) ? bindings->runtime().errors() : nullptr;
+    const bool isErrorEvent = errors && errors->handlerArguments(context, info[0], arguments);
+    if (!isErrorEvent) {
+        arguments[0] = info[0];
+    }
     v8::Local<v8::Value> result;
-    if (handlerOf(context, *bindings, *event->currentTarget(), info[1].As<v8::String>()).ToLocal(&handler) &&
-        handler->Call(context, info.This(), 1, &argument).ToLocal(&result) && result->IsFalse()) {
+    // True says that window.onerror has seen to the error, where false prevents
+    // the default everywhere else.
+    if (handler->Call(context, info.This(), isErrorEvent ? 5 : 1, arguments).ToLocal(&result) &&
+        (isErrorEvent ? result->IsTrue() : result->IsFalse())) {
         event->preventDefault();
     }
 }
@@ -387,6 +410,7 @@ constexpr const char* kHandlers[] = {
     "onkeyup",    "onbeforeinput", "oninput",     "onchange",      "onscroll",        "onfocus",
     "onblur",     "onload",       "onerror",      "onresize",      "ontransitionend", "onanimationend",
     "onstorage"};
+constexpr const char* kWindowHandlers[] = {"onunhandledrejection", "onrejectionhandled"};
 
 // --- event objects ---------------------------------------------------------------------------
 
@@ -814,14 +838,16 @@ void installWindowEvents(v8::Local<v8::Context> context) {
             (void)global->Set(context, toV8(isolate, name), function);
         }
     }
-    for (const char* name : kHandlers) {
+    const auto handler = [&](const char* name) {
         v8::Local<v8::String> key = toV8(isolate, name);
         v8::Local<v8::Function> getter = functionOf(getHandlerCallback, key);
         v8::Local<v8::Function> setter = functionOf(setHandlerCallback, key);
         if (!getter.IsEmpty() && !setter.IsEmpty()) {
             global->SetAccessorProperty(key, getter, setter, v8::DontEnum);
         }
-    }
+    };
+    std::for_each(std::begin(kHandlers), std::end(kHandlers), handler);
+    std::for_each(std::begin(kWindowHandlers), std::end(kWindowHandlers), handler);
 }
 
 } // namespace xgu::js

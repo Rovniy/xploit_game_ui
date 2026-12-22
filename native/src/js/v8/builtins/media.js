@@ -23,7 +23,7 @@
 
     // An exception in a listener is reported and the other listeners still run,
     // as in a browser.
-    const report = (error) => console.error('Uncaught ' + (error && error.stack ? error.stack : String(error)));
+    const report = global.reportError;
 
     class MediaQueryListEvent extends Event {
         #media;

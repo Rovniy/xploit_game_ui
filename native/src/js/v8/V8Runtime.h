@@ -23,6 +23,7 @@ class Document;
 namespace xgu::js {
 
 class DomBindings;
+class ErrorReports;
 class Inspector;
 class Timers;
 class UnityBindings;
@@ -50,6 +51,7 @@ public:
     UnityBindings* unityBindings() const { return unity_.get(); }
     Timers* timers() const { return timers_.get(); }
     Inspector* inspector() const { return inspector_.get(); }
+    ErrorReports* errors() const { return errors_.get(); }
     // The view's context; empty before initialize() or after dispose().
     v8::Local<v8::Context> context() const;
 
@@ -60,6 +62,26 @@ public:
     // of its caller's statement.
     void callFunction(v8::Local<v8::Function> function, v8::Local<v8::Value> thisValue, int argc,
                       v8::Local<v8::Value> argv[]);
+
+    // Calls a function of the engine's own scripts, in the context that is entered.
+    // Empty when it threw or the page was stopped: nothing is reported, and no
+    // promise reaction runs.
+    v8::MaybeLocal<v8::Value> callBuiltin(v8::Local<v8::Function> function, int argc, v8::Local<v8::Value> argv[]);
+
+    // While there is one, no promise reaction runs after a callback, as inside of a script.
+    class MicrotaskHold {
+    public:
+        explicit MicrotaskHold(V8Runtime& runtime) : runtime_(runtime) { ++runtime_.callDepth_; }
+        ~MicrotaskHold() { --runtime_.callDepth_; }
+        MicrotaskHold(const MicrotaskHold&) = delete;
+        MicrotaskHold& operator=(const MicrotaskHold&) = delete;
+
+    private:
+        V8Runtime& runtime_;
+    };
+
+    // Reports what `tryCatch` has caught as an uncaught error, and clears it.
+    void reportException(v8::TryCatch& tryCatch, v8::Local<v8::Context> context);
 
     // Runs the queued promise reactions, then reports every rejection that is
     // still without a handler. Browsers wait for the microtasks the same way,
@@ -99,7 +121,6 @@ private:
     void installGlobals(v8::Local<v8::Context> context);
     // URL and URLSearchParams, which are scripts of their own (builtins/*.js).
     void runBuiltins();
-    void reportException(v8::TryCatch& tryCatch, v8::Local<v8::Context> context);
     static void consoleCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void promiseRejectCallback(v8::PromiseRejectMessage message);
 
@@ -119,12 +140,7 @@ private:
     std::unique_ptr<UnityBindings> unity_;
     std::unique_ptr<Timers> timers_;
     std::unique_ptr<Inspector> inspector_;
-    struct PendingRejection {
-        v8::Global<v8::Promise> promise;
-        v8::Global<v8::Value> reason;
-        v8::Global<v8::Message> message;
-    };
-    std::vector<PendingRejection> pendingRejections_;
+    std::unique_ptr<ErrorReports> errors_;
 };
 
 } // namespace xgu::js
