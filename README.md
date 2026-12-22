@@ -93,12 +93,12 @@ list of 50 rows, the large one a list of 1000 rows, which is 4000 elements:
 | What changes in every frame | Small page | 1000 rows |
 |---|---|---|
 | Nothing: an idle menu, or a script that sets what is already there | **0.001 ms**, and no frame is published | the same |
-| `transform` of one element | **0.1 ms** | **1.6 ms** |
-| The width of a health bar | **0.2 ms** | |
-| The text of a counter | **0.2 ms** | **2.7 ms** |
-| Hover moving through a list | **0.2 ms** | **2.1 ms** |
-| A class on `<body>` that gives every row another colour | **1.9 ms** | **46 ms** |
-| The whole list, made again with `innerHTML` | **2.5 ms** | **65 ms** |
+| `transform` of one element | **0.05 ms** | **0.3 ms** |
+| The width of a health bar | **0.15 ms** | |
+| The text of a counter | **0.1 ms** | **1.2 ms** |
+| Hover moving through a list | **0.1 ms** | **0.5 ms** |
+| A class on `<body>` that gives every row another colour | **1.1 ms** | **5 ms** |
+| The whole list, made again with `innerHTML` | **1.9 ms** | **29 ms** |
 
 `tools/bench.ps1` measures them and checks them against budgets, as CI does.
 
