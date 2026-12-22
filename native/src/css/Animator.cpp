@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace xgu::css {
 namespace {
@@ -80,6 +81,7 @@ void Animator::startTransitions(ElementState& state, const RefPtr<ComputedStyle>
     if (specs.empty() || !state.previousBase) {
         return;
     }
+    std::vector<RunningTransition> started;
     const auto start = [&](PropertyId property) {
         if (!isAnimatable(property) || propertyEquals(property, *state.previousBase, *base)) {
             return;
@@ -100,22 +102,27 @@ void Animator::startTransitions(ElementState& state, const RefPtr<ComputedStyle>
         running.startTime = now_ + spec->delaySeconds;
         running.durationSeconds = spec->durationSeconds;
         running.timing = spec->timing;
-        state.transitions.push_back(std::move(running));
+        started.push_back(std::move(running));
     };
     if (std::any_of(specs.begin(), specs.end(), [](const TransitionSpec& spec) { return spec.all; })) {
         for (const PropertyId property : animatableProperties()) {
             start(property);
         }
-        return;
-    }
-    for (size_t i = 0; i < specs.size(); ++i) {
-        const PropertyId property = specs[i].property;
-        const bool repeated = std::any_of(specs.begin(), specs.begin() + static_cast<std::ptrdiff_t>(i),
-                                          [&](const TransitionSpec& earlier) { return earlier.property == property; });
-        if (!repeated) {
-            start(property);
+    } else {
+        for (size_t i = 0; i < specs.size(); ++i) {
+            const PropertyId property = specs[i].property;
+            const bool repeated = std::any_of(specs.begin(), specs.begin() + static_cast<std::ptrdiff_t>(i),
+                                              [&](const TransitionSpec& earlier) { return earlier.property == property; });
+            if (!repeated) {
+                start(property);
+            }
         }
     }
+    // Those that start together end in the order of their names, as in a browser.
+    std::sort(started.begin(), started.end(), [](const RunningTransition& a, const RunningTransition& b) {
+        return propertyName(a.property) < propertyName(b.property);
+    });
+    std::move(started.begin(), started.end(), std::back_inserter(state.transitions));
 }
 
 std::optional<float> Animator::keyframeOffset(ElementState& state) const {

@@ -1343,3 +1343,17 @@ TEST_F(StyleEngineTest, AutoTakesAnOffsetBack) {
         EXPECT_TRUE(side.isAuto());
     }
 }
+
+TEST_F(StyleEngineTest, TransitionsThatStartTogetherAreReportedByName) {
+    for (const char* transition : {"all 1s", "width 1s, opacity 1s, top 1s"}) {
+        load("<div id=d></div>", std::string("#d { top: 1px; width: 1px; transition: ") + transition + " }");
+        element("d")->setAttribute(Atom("style"), "width: 9px; opacity: 0; top: 4px");
+        at(0.0);
+        at(2.0);
+        std::string names;
+        for (const AnimationEvent& event : engine_->takeAnimationEvents()) {
+            names += event.name + ' ';
+        }
+        EXPECT_EQ(names, "opacity top width ") << transition;
+    }
+}

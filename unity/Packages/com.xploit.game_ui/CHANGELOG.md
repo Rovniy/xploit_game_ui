@@ -227,7 +227,10 @@ minor release may contain a breaking change; those are called out explicitly.
   drawn anew every time its block was measured.
 - The scrollbar of a box that is narrower than the bar no longer sticks out of the box, where it could
   stay on the screen after the box was gone.
-- `top: auto`, `right: auto`, `bottom: auto` and `left: auto` were `0`. A class that
+- `top: auto`, `right: auto`, `bottom: auto` and `left: auto` were `0`. A class that takes an
+  offset back with `auto` works.
+- `transitionend` of several properties that started together comes in the order
+  of their names, as in a browser.
 
 ## [0.17.0] — 2026-12-21
 
