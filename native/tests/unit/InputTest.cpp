@@ -1253,6 +1253,34 @@ TEST_F(InputTest, EnterAndSpacePressTheFocusedButton) {
     EXPECT_TRUE(logged("click 2")) << transcript();
 }
 
+// A gamepad has one button for all of them, and the host cannot see which it is on.
+TEST_F(InputTest, EnterThatComesFromNoKeyAlsoChecks) {
+    const xgu_view_id view = load(R"html(
+      <input type="checkbox" id="box"><input type="radio" id="radio"><button id="b">Go</button>
+      <script>
+        const $ = id => document.getElementById(id);
+        $('b').addEventListener('click', () => { console.log('button'); });
+        const state = label => console.log(label + '=' + $('box').checked + $('radio').checked);
+      </script>)html");
+    const auto pressOn = [&](const char* id, const char* code) {
+        ASSERT_EQ(xgu_view_set_focus(view, id), XGU_OK);
+        press(view, "Enter", code);
+    };
+    pressOn("box", "Enter");
+    pressOn("radio", "NumpadEnter");
+    run(view, "state('keyboard');");
+    EXPECT_TRUE(logged("keyboard=falsefalse")) << "as in a browser" << transcript();
+    pressOn("box", nullptr);
+    pressOn("radio", nullptr);
+    pressOn("b", nullptr);
+    run(view, "state('gamepad');");
+    EXPECT_TRUE(logged("gamepad=truetrue")) << transcript();
+    EXPECT_TRUE(logged("button")) << transcript();
+    pressOn("box", nullptr);
+    run(view, "state('again');");
+    EXPECT_TRUE(logged("again=falsetrue")) << transcript();
+}
+
 TEST_F(InputTest, TabWalksThroughTheFocusableElements) {
     const xgu_view_id view = load(R"html(
       <button id="second">2</button>

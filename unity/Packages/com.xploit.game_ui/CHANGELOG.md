@@ -51,6 +51,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - `xgu_host page.html` opens a page in a window, drawn with D3D12 on threads like those of the
   game, and `--bench N` prints what painting it costs the render thread. No Unity is needed
   (CONTRIBUTING.md).
+- An Enter sent without a `code` is the button of a gamepad: it clicks checkboxes and radio buttons too, not only buttons and links.
 
 ### Changed
 

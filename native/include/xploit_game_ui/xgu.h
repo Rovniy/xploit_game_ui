@@ -357,7 +357,9 @@ typedef struct xgu_input_event {
     uint32_t buttons; /* XGU_BUTTONS_* */
     uint32_t modifiers; /* XGU_MOD_* */
     /* Key events: `key` is the produced value ("a", "Enter", "ArrowLeft"),
-       `code` the physical key ("KeyA"). UTF-8, may be NULL. */
+       `code` the physical key ("KeyA"). UTF-8, may be NULL. "Enter" without a code is
+       the button of a gamepad: it clicks what Enter clicks, and checkboxes and radio
+       buttons too. */
     const char* key;
     const char* code;
     /* XGU_INPUT_TEXT: the UTF-8 text to insert. */

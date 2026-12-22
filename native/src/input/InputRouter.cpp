@@ -1136,7 +1136,10 @@ void InputRouter::handleKeyDefault(Element& target, const InputEvent& event) {
         }
     }
     // Holding the key must not click again and again.
-    if (event.key == "Enter" && !event.repeat && enterClicks(target)) {
+    // Without a code no key of a keyboard was pressed: it is the button of a gamepad, which
+    // has no Space beside it.
+    const bool presses = enterClicks(target) || (event.code.empty() && dom::isCheckable(target));
+    if (event.key == "Enter" && !event.repeat && presses) {
         click(target);
     } else if (isSpaceKey(event) && !event.repeat && spaceClicks(target)) {
         spaceTarget_ = &target; // the click comes with the release
