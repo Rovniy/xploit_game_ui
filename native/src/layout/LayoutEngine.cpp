@@ -1638,12 +1638,20 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
                  {YGNodeLayoutGetPadding(node, YGEdgeTop), YGNodeLayoutGetPadding(node, YGEdgeRight),
                   YGNodeLayoutGetPadding(node, YGEdgeBottom), YGNodeLayoutGetPadding(node, YGEdgeLeft)});
 
+    // Yoga says "new layout" of all the children of a box that it went through, the ones
+    // that stay as they were included. What was painted of those is still known.
+    bool reachChanged = false;
+    const auto transferInside = [&](LayoutBox& child, float childX, float childY) {
+        transferFrames(child, childX, childY);
+        reachChanged = reachChanged || !child.paintReach();
+    };
     Rect content{}; // what is inside, wherever it reaches
     if (text::InlineContent* inlineContent = box.inlineContent(); inlineContent && !inlineContent->empty()) {
         const Rect frame = box.borderBox();
         const text::InlineContent::Size size = settleText(box);
         if (inlineContent->takeReshaped()) {
             box.requestRepaint(); // the box may be where it was, the glyphs are not
+            reachChanged = true;
             if (inlineContent->hasInlineElements()) {
                 document_.noteHitAreas(); // nor is a link among them
             }
@@ -1651,7 +1659,7 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
         content = unite(content, Rect{frame.x, frame.y, inlineContent->lineExtent(), size.height});
         for (const text::InlinePlaceholder& placeholder : inlineContent->placeholders()) {
             if (placeholder.box) {
-                transferFrames(*placeholder.box, frame.x + placeholder.x, frame.y + placeholder.y);
+                transferInside(*placeholder.box, frame.x + placeholder.x, frame.y + placeholder.y);
                 content = unite(content, placeholder.box->overflowRect());
             }
         }
@@ -1663,7 +1671,7 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
         const float gridY = y + YGNodeLayoutGetTop(grid);
         for (LayoutBox* item : gridItemsOf(box)) {
             const Rect area = item->gridArea().value_or(Rect{});
-            transferFrames(*item, gridX + area.x, gridY + area.y);
+            transferInside(*item, gridX + area.x, gridY + area.y);
             content = unite(content, item->overflowRect());
         }
     }
@@ -1671,7 +1679,7 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
         if (child->layoutRoot()) {
             continue; // fixed, or a grid item: laid out on its own
         }
-        transferFrames(*child, x, y);
+        transferInside(*child, x, y);
         content = unite(content, child->overflowRect());
     }
 
@@ -1690,6 +1698,7 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
         }
         if (box.setScrollSize(right, bottom)) {
             box.requestRepaint(); // the thumb has another size, or has come or gone
+            reachChanged = true;
         }
         box.setOverflowRect(box.borderBox());
     } else {
@@ -1699,6 +1708,10 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
     if (!(borderBefore == box.borderBox()) || !(paddingBefore == box.paddingBox()) ||
         (isText && !(overflowBefore == box.overflowRect()))) {
         document_.noteHitAreas();
+        reachChanged = true;
+    }
+    if (reachChanged) {
+        box.forgetPaintReach();
     }
 }
 
@@ -1743,6 +1756,12 @@ void LayoutEngine::layoutFixed() {
         const bool placedX = !style->inset[css::kLeft].isAuto() || !style->inset[css::kRight].isAuto();
         const bool placedY = !style->inset[css::kTop].isAuto() || !style->inset[css::kBottom].isAuto();
         transferFrames(*box, placedX ? 0.0f : parent.x, placedY ? 0.0f : parent.y);
+        if (!box->paintReach()) {
+            // The boxes around it may have no part in this layout.
+            for (LayoutBox* around = box->parent(); around; around = around->parent()) {
+                around->forgetPaintReach();
+            }
+        }
     }
 }
 

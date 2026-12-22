@@ -215,6 +215,22 @@ public:
         paintedBefore_ = true;
     }
 
+    // --- what painting found out ----------------------------------------------
+    // Around everything that was painted with this box, in the coordinates its border
+    // box is in: a list of a thousand rows is not walked to find the twenty that show.
+    // Unknown after a layout has touched the box or anything in it; a change of a style
+    // is told by the dirty bits. What leaves the tree order counts for the box that
+    // paints it, see paint::stackedBoxes().
+    const std::optional<Rect>& paintReach() const { return paintReach_; }
+    void setPaintReach(const Rect& reach) { paintReach_ = reach; }
+    void forgetPaintReach() { paintReach_.reset(); }
+    // Whether any of it was on the surface.
+    bool wasOnSurface() const { return onSurface_; }
+    void setOnSurface(bool on) { onSurface_ = on; }
+    // Whether something in here leaves the tree order. Good for as long as paintReach().
+    bool hasStackedInside() const { return stackedInside_; }
+    void setStackedInside(bool inside) { stackedInside_ = inside; }
+
     // --- scrolling -----------------------------------------------------------
     // How far the content is scrolled, in CSS pixels. Applied when painting and
     // hit testing rather than baked into the frames, so scrolling never has to
@@ -289,6 +305,9 @@ private:
     Rect lastPaintedPosition_;
     Rect lastPaintedBounds_;
     bool paintedBefore_ = false;
+    bool onSurface_ = false;
+    bool stackedInside_ = false;
+    std::optional<Rect> paintReach_;
 };
 
 } // namespace xgu::layout

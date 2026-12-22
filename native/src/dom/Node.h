@@ -53,15 +53,19 @@ enum DirtyBits : uint16_t {
     // The box and everything it contains: opacity, stacking, scrolling.
     kDirtyPaintChildren = 1 << 8,
     // A script drew into this <canvas>, which knows where; see CanvasContext::takeDrawn.
-    kDirtyPaintCanvas = 1 << 10,
+    kDirtyPaintCanvas = 1 << 9,
+    // Somewhere below there is one of the three above. Set on ancestors, so that the
+    // painter can leave out what is off the surface and has not changed.
+    kDirtyPaintBelow = 1 << 10,
 
     // Time passed for a transition or an animation of this element. What the
     // cascade said about it still holds.
-    kDirtyStyleClock = 1 << 9,
+    kDirtyStyleClock = 1 << 11,
 };
 
 constexpr uint16_t kDirtyStyleMask = kDirtyStyleSelf | kDirtyStyleChildren | kDirtyStyleSubtree | kDirtyStyleClock;
 constexpr uint16_t kDirtyLayoutMask = kDirtyLayoutTree | kDirtyLayout | kDirtyText | kDirtyLayoutChildren;
+constexpr uint16_t kDirtyPaintMask = kDirtyPaintSelf | kDirtyPaintChildren | kDirtyPaintCanvas | kDirtyPaintBelow;
 
 // The children of a node: an array with free room at either end, so that a child
 // comes and goes at the front as cheaply as at the back. A script that empties a list

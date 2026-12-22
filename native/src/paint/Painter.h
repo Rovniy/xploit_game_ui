@@ -117,10 +117,15 @@ private:
     SkIRect deviceBounds(const SkCanvas& canvas, const SkRect& area) const;
     // The same for an area that is in device pixels already.
     SkIRect visibleDeviceBounds(const SkRect& mapped) const;
-    // Notes where a box landed this frame and adds it to the damage when that
-    // differs from where it was, or when a repaint was asked for. False when the
-    // box draws nothing on the surface.
-    bool trackDamage(SkCanvas& canvas, layout::LayoutBox& box, bool repaint);
+    // Notes where a box that draws in `painted` landed this frame and adds it to the
+    // damage when that differs from where it was, or when a repaint was asked for.
+    // False when the box draws nothing on the surface.
+    bool trackDamage(SkCanvas& canvas, layout::LayoutBox& box, const SkRect& painted, bool repaint);
+    // True when a box and all that is painted with it is outside the clip and has not
+    // changed since it was painted, so there is nothing to do for it.
+    bool isOffSurface(const SkCanvas& canvas, layout::LayoutBox& box, bool isContext);
+    // Damages where a box that is off the surface now was in the last frame.
+    void leaveSurface(layout::LayoutBox& box, bool isContext);
     // Puts the clip of the canvas back to what it was, as SkAutoCanvasRestore does for
     // the canvas.
     class ClipScope {
@@ -150,6 +155,16 @@ private:
     // it, and the canvas takes longer to work it out than to record a small box, so it
     // is asked only where the clip changes.
     SkIRect clip_ = SkIRect::MakeEmpty();
+    // What has been painted so far of the box that is being painted, without the box
+    // itself: around it, in the coordinates of the content of that box, and whether any
+    // of it is on the surface.
+    struct Inside {
+        SkRect reach = SkRect::MakeEmpty();
+        bool onSurface = false;
+    };
+    Inside inside_;
+    // Off for a frame in which what the boxes know of the last one does not hold.
+    bool leavesOut_ = false;
     std::vector<render::HostImage> hostImages_; // of this frame
     std::vector<SkIRect> backdrops_;            // of this frame, see DisplayList
     std::vector<sk_sp<SkImage>> pictures_;      // from files, of this frame

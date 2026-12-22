@@ -87,6 +87,10 @@ constexpr const char* kStyleSheet = R"css(
     div:nth-of-type(3) { background: #f0f0f0 }
     .line { text-decoration: underline }
     .warm { color: #c04000 }
+    .list { overflow: auto; height: 40px }
+    .far { position: relative; left: 400px }
+    .below { margin-top: 170px }
+    .away { transform: translateY(-300px) }
     :is(.pad, .big) b { color: #804000 }
     :where(.row, .half) > p { padding-top: 2px }
 )css";
@@ -94,7 +98,8 @@ constexpr const char* kStyleSheet = R"css(
 constexpr const char* kClasses[] = {"row",  "pad",  "narrow", "half",  "big",    "theme", "sel",   "hide",   "ghost",
                                     "abs",  "fix",  "rel",    "fade",  "gone",   "spin",  "shadow", "clip",  "top",
                                     "under", "ib",  "nowrap", "contents", "centred", "inset", "tint", "vars",  "wide",
-                                    "blur", "drop", "glass",  "mask",  "cut",    "pie",   "line",  "warm"};
+                                    "blur", "drop", "glass",  "mask",  "cut",    "pie",   "line",  "warm",
+                                    "list", "far",  "below",  "away",  "list"};
 constexpr const char* kTags[] = {"div", "div", "div", "p", "span", "span", "b", "button"};
 constexpr const char* kTexts[] = {"a", "two words", "a longer piece of text that has to wrap somewhere", " ", "",
                                   "  spaced  "};
@@ -125,6 +130,7 @@ void copyChildren(const dom::Node& from, dom::Node& to, dom::Document& document)
             for (const dom::Attribute& attribute : element.attributes()) {
                 copy->setAttribute(attribute.name, attribute.value);
             }
+            copy->saveScroll(element.savedScrollLeft(), element.savedScrollTop());
             to.appendChild(*copy);
             copyChildren(element, *copy, document);
         }
@@ -191,7 +197,7 @@ std::string mutate(dom::Document& document, std::mt19937& random) {
     const std::string where = target.tagName().string() + "." + target.getAttributeOrEmpty(Atom("class"));
     const char* name = kClasses[pick(std::size(kClasses))];
 
-    switch (elements.size() < 6 ? 0 : pick(9)) {
+    switch (elements.size() < 6 ? 0 : pick(10)) {
     case 0:
     case 1: { // a new element, with some text in it
         dom::Element& parent = pick(3) == 0 ? body : target;
@@ -227,6 +233,17 @@ std::string mutate(dom::Document& document, std::mt19937& random) {
         const char* style = kStyles[pick(std::size(kStyles))];
         target.setAttribute(Atom("style"), style);
         return "style of " + where + ": " + style;
+    }
+    case 6: { // scroll something, as the input router does
+        const float top = static_cast<float>(pick(60));
+        for (dom::Element* element : elements) {
+            if (element->layoutBox() && element->layoutBox()->setScroll(0.0f, top)) {
+                element->markDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
+                return "scroll " + element->tagName().string() + "." + element->getAttributeOrEmpty(Atom("class")) +
+                       " to " + std::to_string(top);
+            }
+        }
+        return "nothing to scroll";
     }
     default: { // toggle a class
         std::string classes = target.getAttributeOrEmpty(Atom("class"));
@@ -535,6 +552,79 @@ TEST(IncrementalRenderTest, ScrollingMovesWhereThePageTakesThePointer) {
     EXPECT_TRUE(page.document->takeHitAreasChanged());
     map.rebuild(page.layout->root());
     EXPECT_TRUE(map.contains(5.0f, 35.0f));
+}
+
+// The painter leaves out what is off the surface and has not changed. These come into
+// view by a change somewhere else.
+TEST(IncrementalRenderTest, WhatComesOntoTheSurfaceIsPainted) {
+    const auto inked = [](const render::DisplayList& list) {
+        SkBitmap bitmap = makeBitmap();
+        SkCanvas(bitmap).drawPicture(list.picture);
+        int count = 0;
+        for (int y = 0; y < kHeight; ++y) {
+            for (int x = 0; x < kWidth; ++x) {
+                count += SkColorGetA(bitmap.getColor(x, y)) > 0 ? 1 : 0;
+            }
+        }
+        return count;
+    };
+    // The text of a fixed box, inside a context that is off the surface itself.
+    Page page(parse("<body><div class='off'><div id='fixed'>i</div></div><div id='faded'><div><p></p></div></div></body>"));
+    page.style->addStyleSheet(".off { position: absolute; top: -500px; opacity: 0.9 }"
+                              "#fixed { position: fixed; left: -30px; top: 20px }"
+                              "#faded { opacity: 0 } p { height: 10px; background: red }");
+    paint::Painter painter(*page.document, *page.layout);
+    page.update();
+    EXPECT_EQ(inked(painter.paint(kWidth, kHeight, 1.0f, 1, true)), 0);
+    page.update();
+    EXPECT_EQ(inked(painter.paint(kWidth, kHeight, 1.0f, 2)), 0);
+    static_cast<dom::CharacterData*>(page.document->getElementById("fixed")->firstChild())->setData("a longer text now");
+    page.update();
+    render::DisplayList list = painter.paint(kWidth, kHeight, 1.0f, 3);
+    EXPECT_GT(inked(list), 0);
+    EXPECT_FALSE(list.damage.isEmpty());
+    page.document->getElementById("fixed")->setAttribute(Atom("style"), "display: none");
+    page.document->getElementById("faded")->setAttribute(Atom("style"), "opacity: 1");
+    page.update();
+    EXPECT_GT(inked(painter.paint(kWidth, kHeight, 1.0f, 4)), kWidth * 9) << "the paragraph, 10 px high";
+}
+
+TEST(IncrementalRenderTest, AContextLeavesTheSurfaceAndComesBackWithWhatIsStackedInIt) {
+    Page page(parse("<body><div id='mover'><div class='context'><div class='clips'><div class='stacked'></div></div>"
+                    "</div></div></body>"));
+    page.style->addStyleSheet("div { border: 0 !important; padding: 0 !important } .context { opacity: 0.99 }"
+                              ".clips { overflow: hidden; height: 20px }"
+                              ".stacked { position: relative; height: 40px; background: #ff0000 }");
+    paint::Painter painter(*page.document, *page.layout);
+    dom::Element& mover = *page.document->getElementById("mover");
+    const auto frame = [&](uint64_t id) {
+        page.update();
+        render::DisplayList list = painter.paint(kWidth, kHeight, 1.0f, id, id == 1);
+        SkBitmap bitmap = makeBitmap();
+        SkCanvas(bitmap).drawPicture(list.picture);
+        return std::pair(SkColorGetA(bitmap.getColor(50, 10)) > 0, list.damage.contains(50, 10));
+    };
+    EXPECT_EQ(frame(1), std::pair(true, true));
+    mover.setAttribute(Atom("style"), "transform: translateY(-300px)");
+    EXPECT_EQ(frame(2), std::pair(false, true)) << "where it was has to be redrawn";
+    mover.setAttribute(Atom("style"), "transform: translateY(-400px)");
+    EXPECT_EQ(frame(3), std::pair(false, false)) << "but only once";
+    mover.setAttribute(Atom("style"), "");
+    EXPECT_EQ(frame(4), std::pair(true, true));
+}
+
+TEST(IncrementalRenderTest, ABodyThatNoLongerLendsItsBackgroundPaintsItItself) {
+    Page page(parse("<body></body>"));
+    page.style->addStyleSheet("body { height: 50px; background: #00ff00 }");
+    paint::Painter painter(*page.document, *page.layout);
+    page.update();
+    painter.paint(kWidth, kHeight, 1.0f, 1, true);
+    page.document->documentElement()->setAttribute(Atom("style"), "background: #ff0000");
+    page.update();
+    SkBitmap bitmap = makeBitmap();
+    SkCanvas(bitmap).drawPicture(painter.paint(kWidth, kHeight, 1.0f, 2).picture);
+    EXPECT_EQ(bitmap.getColor(10, 10), SK_ColorGREEN) << "nothing on <body> has changed";
+    EXPECT_EQ(bitmap.getColor(10, 100), SK_ColorRED);
 }
 
 TEST(IncrementalRenderTest, AnUnchangedPageIsNotLaidOutAgain) {

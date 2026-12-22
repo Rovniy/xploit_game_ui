@@ -131,6 +131,8 @@ minor release may contain a breaking change; those are called out explicitly.
   something other than the theme changes: about 1.6 times with 500 variables.
 - New text costs less: the line breaks of plain text in Latin, Greek and Cyrillic letters
   are found without ICU. A list of 1000 rows that is written anew takes 15 % less time.
+- What is scrolled out of a list or lies outside the view costs next to nothing in a frame: a list of
+  2000 rows scrolls in half the time, and a hover in it takes a fifth of what it did.
 
 ### Fixed
 

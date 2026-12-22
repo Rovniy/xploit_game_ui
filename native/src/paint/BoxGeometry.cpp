@@ -248,7 +248,13 @@ void collectStacked(const layout::LayoutBox& parent, bool damaged, std::vector<S
             }
         }
         const dom::Element* element = child.element();
+        if (element && child.paintReach() && !child.hasStackedInside() &&
+            (element->dirtyBits() & dom::kDirtyPaintMask) == 0) {
+            return; // there was nothing in here when it was painted, and nothing has changed
+        }
+        const size_t before = out.size();
         collectStacked(child, damaged || (element && (element->dirtyBits() & dom::kDirtyPaintChildren) != 0), out);
+        child.setStackedInside(out.size() > before);
     };
     for (const std::unique_ptr<layout::LayoutBox>& child : parent.atomicInlines()) {
         visit(*child);

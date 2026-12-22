@@ -338,14 +338,16 @@ void Node::markDirty(uint16_t bits) {
         // all", without walking the tree to find out.
         document_->noteDirty();
     }
-    // Tell the ancestors there is work below, which is how the style and layout
-    // passes find it. Paint has no such flag: it walks every box anyway.
+    // Tell the ancestors there is work below, which is how the passes find it.
     uint16_t propagate = kDirtyNone;
     if (bits & kDirtyStyleMask) {
         propagate |= kDirtyStyleChildren;
     }
     if (bits & kDirtyLayoutMask) {
         propagate |= kDirtyLayoutChildren;
+    }
+    if (bits & kDirtyPaintMask) {
+        propagate |= kDirtyPaintBelow;
     }
     if (propagate == kDirtyNone) {
         return;
