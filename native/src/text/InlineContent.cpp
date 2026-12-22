@@ -53,7 +53,8 @@ std::vector<SkString> toFontFamilies(const css::StyleValues& style) {
     return families;
 }
 
-// Without the line height, which placeLines() takes care of.
+// Without the line height, which placeLines() takes care of. The colour is for the
+// shadows; the letters get theirs in paint().
 TextStyle toTextStyle(const css::StyleValues& style) {
     TextStyle textStyle;
     textStyle.setColor(toSkColor(style.color));
@@ -500,6 +501,8 @@ void InlineContent::ensureParagraph() {
 
     size_t position = 0;
     size_t byte = 0;
+    const dom::Element* painted = nullptr; // the source of the text just before
+    ParagraphPainter::PaintID paint = 0;
     for (Item& item : items_) {
         item.paragraphStart = position;
         item.byteStart = byte;
@@ -509,9 +512,16 @@ void InlineContent::ensureParagraph() {
                                                      toPlaceholderAlignment(placeholder.align), TextBaseline::kAlphabetic,
                                                      placeholder.baseline));
             item.paragraphLength = 1; // the object replacement character
+            painted = nullptr;
         } else {
             const std::string_view piece = std::string_view(text_).substr(item.start, item.length);
-            builder->pushStyle(toTextStyle(*item.style));
+            if (item.source.get() != painted) {
+                painted = item.source.get();
+                paint = static_cast<ParagraphPainter::PaintID>(&item - items_.data());
+            }
+            TextStyle textStyle = toTextStyle(*item.style);
+            textStyle.setForegroundPaintID(paint); // see paint()
+            builder->pushStyle(textStyle);
             builder->addText(piece.data(), piece.size());
             builder->pop();
             item.paragraphLength = utf16Units(piece);
@@ -967,7 +977,30 @@ void InlineContent::paint(SkCanvas* canvas, float x, float y) {
     // Skia puts a baseline halfway between two pixels on the upper one, a browser
     // on the lower one.
     constexpr float kHalfGoesDown = 1.0f / 256.0f;
-    CanvasParagraphPainter painter(canvas);
+    // The paragraph knows the letters by the item they belong to, and they get the
+    // colour that its element has now. Hovering a row or a theme for the whole page
+    // would otherwise shape every text again, only to have the same letters in the
+    // same places.
+    class ColoringPainter final : public CanvasParagraphPainter {
+    public:
+        ColoringPainter(SkCanvas* canvas, const std::vector<Item>& items) : CanvasParagraphPainter(canvas), items_(items) {}
+        void drawTextBlob(const sk_sp<SkTextBlob>& blob, SkScalar x, SkScalar y, const SkPaintOrID& paint) override {
+            const PaintID* id = std::get_if<PaintID>(&paint);
+            if (!id) {
+                CanvasParagraphPainter::drawTextBlob(blob, x, y, paint);
+                return;
+            }
+            const Item& item = items_[static_cast<size_t>(*id)];
+            const css::ComputedStyle* now = item.source->computedStyle();
+            SkPaint letters;
+            letters.setColor(toSkColor((now ? now : item.style.get())->color));
+            CanvasParagraphPainter::drawTextBlob(blob, x, y, letters);
+        }
+
+    private:
+        const std::vector<Item>& items_;
+    };
+    ColoringPainter painter(canvas, items_);
     SkSpan<TextLine> lines = implementationOf(*paragraph_).lines();
     for (size_t i = 0; i < lines.size() && i < lines_.size(); ++i) {
         lines[i].paint(&painter, x - lines_[i].letterShift, y + kHalfGoesDown);

@@ -432,7 +432,7 @@ public:
         // layout in another way: display, leaving or entering the flow.
         bool boxes = false;
         bool layout = false; // needs a new layout pass
-        bool text = false;   // the text it contains has to be shaped or coloured again
+        bool text = false;   // the text it contains has to be shaped again
         bool paint = false;  // has to be redrawn
         // Everything inside has to be redrawn with it, because it is composited,
         // ordered or clipped together with the element.

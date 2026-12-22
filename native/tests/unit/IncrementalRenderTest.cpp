@@ -84,6 +84,8 @@ constexpr const char* kStyleSheet = R"css(
     p:first-of-type { margin-left: 3px }
     span:last-of-type { letter-spacing: 1px }
     div:nth-of-type(3) { background: #f0f0f0 }
+    .line { text-decoration: underline }
+    .warm { color: #c04000 }
     :is(.pad, .big) b { color: #804000 }
     :where(.row, .half) > p { padding-top: 2px }
 )css";
@@ -91,7 +93,7 @@ constexpr const char* kStyleSheet = R"css(
 constexpr const char* kClasses[] = {"row",  "pad",  "narrow", "half",  "big",    "theme", "sel",   "hide",   "ghost",
                                     "abs",  "fix",  "rel",    "fade",  "gone",   "spin",  "shadow", "clip",  "top",
                                     "under", "ib",  "nowrap", "contents", "centred", "inset", "tint", "vars",  "wide",
-                                    "blur", "drop", "glass",  "mask",  "cut",    "pie"};
+                                    "blur", "drop", "glass",  "mask",  "cut",    "pie",   "line",  "warm"};
 constexpr const char* kTags[] = {"div", "div", "div", "p", "span", "span", "b", "button"};
 constexpr const char* kTexts[] = {"a", "two words", "a longer piece of text that has to wrap somewhere", " ", "",
                                   "  spaced  "};
@@ -352,6 +354,31 @@ TEST_P(IncrementalRenderTest, TheDamageCoversEveryPixelThatChanged) {
     }
 }
 
+// Boxes and paragraphs are kept from frame to frame, and what a change does not touch
+// is not looked at. None of that may show.
+TEST_P(IncrementalRenderTest, ThePictureIsThatOfAPageBuiltFromScratch) {
+    std::mt19937 random(GetParam() + 4000);
+    Page page(parse(kStart));
+    paint::Painter painter(*page.document, *page.layout);
+    std::string history;
+    for (int step = 0; step < 60; ++step) {
+        page.update();
+        SkBitmap kept = makeBitmap();
+        SkCanvas(kept).drawPicture(
+            painter.paint(kWidth, kHeight, 1.0f, static_cast<uint64_t>(step) + 1, step == 0).picture);
+
+        RefPtr<dom::Document> copy = parse("<body></body>");
+        copyChildren(*page.document->body(), *copy->body(), *copy);
+        Page fresh(copy);
+        fresh.update();
+        SkBitmap expected = makeBitmap();
+        SkCanvas(expected).drawPicture(
+            paint::Painter(*fresh.document, *fresh.layout).paint(kWidth, kHeight, 1.0f, 1, true).picture);
+        ASSERT_EQ(firstMissed(expected, kept, {}), "") << "after\n" << history << describe(page);
+        history += std::to_string(step) + ": " + mutate(*page.document, random) + "\n";
+    }
+}
+
 // What a provider does: every frame is drawn over the one before it, and only where
 // the damage is. Blurs and backdrops read pixels around the ones they write.
 TEST_P(IncrementalRenderTest, TheDamageAloneBringsTheSurfaceUpToDate) {
@@ -462,6 +489,24 @@ TEST(IncrementalRenderTest, AnUnchangedPageIsNotLaidOutAgain) {
     EXPECT_EQ(before & (dom::kDirtyStyleMask | dom::kDirtyLayoutMask), 0);
     page.update();
     EXPECT_FALSE(page.layout->takeRebuiltTree());
+}
+
+TEST(IncrementalRenderTest, AnotherColourIsNoLayout) {
+    Page page(parse("<body><p id='plain'>a</p><p id='shadow' style='text-shadow: 1px 1px #000'>b</p>"
+                    "<p id='line' class='line'>c</p><p id='cast' style='text-shadow: 1px 1px'>d</p></body>"));
+    page.update();
+    const auto asksForLayout = [&page](const char* id) {
+        page.document->getElementById(id)->setAttribute(Atom("class"), "warm");
+        page.style->recalcStyles(static_cast<float>(kWidth), static_cast<float>(kHeight));
+        const bool asks = (page.document->dirtyBits() & dom::kDirtyLayoutMask) != 0;
+        page.update();
+        return asks;
+    };
+    EXPECT_FALSE(asksForLayout("plain"));
+    EXPECT_FALSE(asksForLayout("shadow")) << "it has a colour of its own";
+    // The paragraph carries the colours of these.
+    EXPECT_TRUE(asksForLayout("line"));
+    EXPECT_TRUE(asksForLayout("cast"));
 }
 
 TEST(IncrementalRenderTest, AddingARowKeepsTheBoxesOfTheOthers) {

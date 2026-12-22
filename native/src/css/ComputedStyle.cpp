@@ -1,5 +1,6 @@
 #include "css/ComputedStyle.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace xgu::css {
@@ -190,13 +191,19 @@ ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const Compu
 
     result.layout = boxModelChanged || textMetricsChanged;
 
-    // The paragraph carries the colours of its runs, so a colour is a text
-    // change even though nothing moves.
-    result.text = textMetricsChanged || before.color != after.color ||
-                  before.textDecorationLine != after.textDecorationLine ||
-                  before.textDecorationColor != after.textDecorationColor || before.textShadow != after.textShadow;
+    // The letters take their colour when they are painted, so another one is no text
+    // change. The paragraph does carry the colours of its lines and of its shadows,
+    // some of which are that of the text.
+    const bool colorChanged = before.color != after.color;
+    const bool shadowColorChanged =
+        colorChanged && std::any_of(after.textShadow.begin(), after.textShadow.end(),
+                                    [](const TextShadow& shadow) { return shadow.currentColor; });
+    result.text = textMetricsChanged || before.textDecorationLine != after.textDecorationLine ||
+                  (after.textDecorationLine != kDecorationNone &&
+                   before.textDecorationColor != after.textDecorationColor) ||
+                  before.textShadow != after.textShadow || shadowColorChanged;
 
-    result.paint = result.layout || result.text || before.backgroundColor != after.backgroundColor ||
+    result.paint = result.layout || result.text || colorChanged || before.backgroundColor != after.backgroundColor ||
                    !(before.background == after.background) || before.lowerBackgrounds != after.lowerBackgrounds ||
                    before.boxShadow != after.boxShadow || before.visibility != after.visibility ||
                    before.outlineWidth != after.outlineWidth || before.outlineStyle != after.outlineStyle ||

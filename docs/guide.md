@@ -632,6 +632,9 @@ only the rectangles that look different are drawn again.
 
 - `transform` and `opacity` of an element;
 - the width of a bar, the text of a counter;
+- another `color`, also for the text of a whole page: nothing is laid out again.
+  Text with `text-decoration`, or with a `text-shadow` that names no colour, is the
+  exception;
 - hover moving through a list;
 - many `Send` calls in one frame of the game: the page is painted at most twice for
   all of them.

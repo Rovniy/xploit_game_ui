@@ -1220,10 +1220,19 @@ void Painter::paintReplaced(SkCanvas& canvas, const LayoutBox& box) {
 }
 
 void Painter::paintChildren(SkCanvas& canvas, LayoutBox& box, bool repaintText) {
+    constexpr uint16_t kAsksForPaint = dom::kDirtyPaintSelf | dom::kDirtyPaintChildren;
+    // The text of an element with display: contents is in here, but the element has no
+    // box to look at its bits for it.
+    const auto isOfAnother = [&box](const LayoutBox& child) {
+        return child.isAnonymous() && !box.isAnonymous() && &child.owner() != &box.owner();
+    };
+    bool answered = false;
     const auto paintChild = [&](LayoutBox& child) {
         if (child.isAnonymous()) {
             // Its style is the container's, and so is what makes it dirty.
-            paintBoxAndDescendants(canvas, child, repaintText);
+            const bool repaint = repaintText || (isOfAnother(child) && (child.owner().dirtyBits() & kAsksForPaint) != 0);
+            answered = answered || (repaint && !repaintText);
+            paintBoxAndDescendants(canvas, child, repaint);
         } else if (!leavesTreeOrder(child)) {
             paintBoxAndDescendants(canvas, child);
         }
@@ -1233,6 +1242,14 @@ void Painter::paintChildren(SkCanvas& canvas, LayoutBox& box, bool repaintText) 
     }
     for (const std::unique_ptr<LayoutBox>& child : box.children()) {
         paintChild(*child);
+    }
+    if (answered) {
+        // Not before: one element may have several pieces of text in here.
+        for (const std::unique_ptr<LayoutBox>& child : box.children()) {
+            if (isOfAnother(*child)) {
+                child->owner().clearDirty(kAsksForPaint);
+            }
+        }
     }
 }
 

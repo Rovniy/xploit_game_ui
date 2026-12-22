@@ -45,6 +45,10 @@ minor release may contain a breaking change; those are called out explicitly.
   cost the square of the number of siblings: with `.row:nth-child(even)` a restyle
   of 8000 rows takes 17 ms instead of 236, and `querySelectorAll()` 1.3 ms instead
   of 223.
+- A change of `color` no longer lays the text out again, whether it comes from `:hover`, a
+  class, a transition or an animation. Text with `text-decoration` or with a `text-shadow`
+  that takes the colour of the text is the exception. A theme class on a page with a thousand
+  rows went from 39 to 4 ms a frame.
 
 ### Fixed
 
