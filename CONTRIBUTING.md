@@ -32,8 +32,8 @@ tests.
 
 The first run builds Skia from source through vcpkg and takes 30–60 minutes.
 It is cached in `build/vcpkg-cache`, so the second run takes minutes. If a vcpkg
-port fails, delete `native/out` and reconfigure before assuming the failure is
-yours.
+port fails, run `.\tools\build.ps1 -Reconfigure`, which starts from an empty build
+directory, before assuming the failure is yours.
 
 The Unity Native Plugin API headers are not in this repository — they belong to
 Unity under the Unity Companion License. CMake finds them in any Unity Hub
@@ -52,6 +52,7 @@ $bin = ".\native\out\x64-windows-release\bin"
 & $bin\xgu_cli.exe layout page.html --width 800 --height 600
 & $bin\xgu_cli.exe js  script.js
 & $bin\xgu_cli.exe bench page.html --frames 300
+& $bin\xgu_cli.exe serve page.html      # for Chrome DevTools
 ```
 
 `xgu_cli` draws with the processor. `xgu_host` opens a page in a window and draws
@@ -79,7 +80,9 @@ few times and compare the ratio: what else the machine does changes the times.
 ## Tests
 
 ```powershell
+cd native   # where the presets are
 ctest --preset x64-windows-release --output-on-failure -j
+cd ..
 ```
 
 ctest starts every test in a process of its own, and `-j` runs as many at a
@@ -129,6 +132,15 @@ Every change needs a test, and the project has four kinds:
   `TestFrames.UntilLogged(seconds, regex)`, or `TestFrames.Settle(frames)`, which
   lets some real time pass as well, when the test checks that nothing happens.
 
+  The Sandbox uses the Input Manager. `InputSystemTests` covers the Input System with
+  devices that exist only for the test, and is compiled when a project uses nothing
+  else. After a change to `WebInputSource`, run all the tests in a copy of the Sandbox
+  with `com.unity.inputsystem` in its manifest and *Active Input Handling* set to
+  *Input System Package*.
+
+  `Tests/Editor` has the tests of the editor code: the same command with
+  `-testPlatform EditMode`.
+
 **What a frame costs** is checked too. `tools\bench.ps1` runs the pages of
 `native/tests/bench` and fails when one is over its budget, and CI runs it after
 the tests. The budgets are relative, so they hold on a slow machine; the
@@ -142,12 +154,6 @@ compare it with a build without it and put the numbers into the commit message:
 The two builds take turns, so other programs slow both down alike: trust the ratio,
 not the milliseconds. When a page got cheaper, lower its budget in
 `native/tests/bench/budgets.json`.
-
-  The Sandbox uses the Input Manager. `InputSystemTests` covers the Input System with
-  devices that exist only for the test, and is compiled when a project uses nothing
-  else. After a change to `WebInputSource`, run all the tests in a copy of the Sandbox
-  with `com.unity.inputsystem` in its manifest and *Active Input Handling* set to
-  *Input System Package*.
 
 When you find yourself fixing a bug, write the failing test first. Several of
 the trickiest bugs in this engine's history were cases where the *test* was
@@ -181,9 +187,9 @@ touch:
 6. A test, and the row in [docs/css-support.md](docs/css-support.md).
 
 A property without a row does not compile, and neither does a row at the wrong place, or one
-without a name or a function to parse, apply, compare, copy or print the value. `PropertyTableTest` finds a row that writes into the
-member of another property. It takes its values from `kSamples`; add one there when
-none of them is a value of the new property.
+without a name or a function to parse, apply, compare, copy or print the value.
+`PropertyTableTest` finds a row that writes into the member of another property. It takes
+its values from `kSamples`; add one there when none of them is a value of the new property.
 
 ## Style
 
@@ -215,7 +221,8 @@ docs: describe the damage-tracking rules
 ```
 
 Scopes match the source directories: `core`, `dom`, `css`, `layout`, `text`,
-`paint`, `js`, `bridge`, `input`, `render`, `unity`, `build`.
+`paint`, `js`, `bridge`, `input`, `render`, `devtools`, `capi`, `unity`, and also
+`storage`, `tools`, `build` and `release`.
 
 A pull request should:
 
