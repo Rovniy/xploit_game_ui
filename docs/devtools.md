@@ -55,7 +55,8 @@ It behaves like the DevTools console, not like `ExecuteJS`:
   `await Unity.call('getBuildInfo')`;
 - `let` and `const` may be declared again, so running a line twice does not fail;
 - an error comes back as the answer (✕), not as an "Uncaught" in the Unity Console;
-- the console helpers `keys(obj)` and `values(obj)` are there.
+- `$_` is the last answer, and the console helpers `keys(obj)` and `values(obj)` are
+  there.
 
 Everything runs in the page's global scope. Changes you make (to the DOM, to
 variables) are real, and the view repaints as usual.

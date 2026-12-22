@@ -88,6 +88,9 @@ namespace Xploit.GameUI.Tests
 
             var awaited = view.EvaluateAsync("await Promise.resolve(5)");
             yield return Await(awaited);
+            var last = view.EvaluateAsync("$_ + 1");
+            yield return Await(last);
+            Assert.AreEqual("6", last.Result.Text);
             Assert.AreEqual("5", awaited.Result.Text);
         }
 

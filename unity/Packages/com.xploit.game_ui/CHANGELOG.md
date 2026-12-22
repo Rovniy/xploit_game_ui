@@ -303,6 +303,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - A game that crashed while it saved its `localStorage` left a `.tmp` file beside it for ever. The
   next start deletes it.
 - The thumb of a scrollbar gets wide and narrow when the list moves under a pointer that rests, and is not left wide when the list is put somewhere else in the page.
+- `$_` is the last answer in the JS Console, as in the console of Chrome DevTools.
 
 ## [0.17.0] — 2026-12-21
 

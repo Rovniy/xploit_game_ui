@@ -106,11 +106,12 @@ namespace Xploit.GameUI
             var id = s_nextRequestId++;
             var source = new TaskCompletionSource<WebEvalResult>();
             // replMode lets the console redeclare `let` and use top-level await,
-            // the way the DevTools console does.
+            // the way the DevTools console does. V8 keeps the last answer as $_ for the
+            // object group with the name "console" only.
             var request = "{\"id\":" + id.ToString(CultureInfo.InvariantCulture) +
                           ",\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":" + WebJson.Serialize(expression) +
                           ",\"replMode\":true,\"awaitPromise\":true,\"generatePreview\":true,\"includeCommandLineAPI\":true," +
-                          "\"objectGroup\":\"xgu-console\"}}";
+                          "\"objectGroup\":\"console\"}}";
             var status = Native.xgu_view_devtools_send(view.Handle, request);
             if (status != Native.Status.Ok)
             {
