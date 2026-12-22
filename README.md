@@ -211,6 +211,9 @@ Being explicit about this is more useful than a longer feature list.
   game should also start on old and on many integrated GPUs, where Unity does not
   use Direct3D 12
 - Windows 11 x64
+- For players of a game built with Unity before 6.7: the Microsoft Visual C++ runtime,
+  14.38 or newer, see [Shipping](docs/guide.md#10-shipping). Unity 6.7 puts it into the
+  build
 - The Input Manager or the Input System package, whichever the project uses
 
 To build from source you also need Visual Studio 2022 or 2026 with the

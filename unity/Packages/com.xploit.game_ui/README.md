@@ -17,6 +17,11 @@ Full documentation: <https://github.com/Rovniy/xploit_game_ui>. Start with the g
   them, so large animations are slow. The Console says so once when a game starts in
   this mode. Keep Direct3D 11 second if the game should also start on old and on many
   integrated GPUs, where Unity does not use Direct3D 12.
+- A game built with Unity before 6.7 has to bring the **Microsoft Visual C++ runtime**,
+  14.38 or newer, for players who do not have it: let the installer run
+  `vc_redist.x64.exe`, or put its DLLs next to the `.exe`, see
+  [Shipping](https://github.com/Rovniy/xploit_game_ui/blob/main/docs/guide.md#10-shipping).
+  Unity 6.7 puts them into the build itself.
 - Input works with the Input Manager and with the Input System package
   (*Project Settings ▸ Player ▸ Active Input Handling*), and with either UI input
   module on the `EventSystem`.

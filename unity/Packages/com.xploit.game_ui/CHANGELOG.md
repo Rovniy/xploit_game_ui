@@ -7,6 +7,11 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Changed
+
+- The guide and the README say that a game built with Unity before 6.7 has to install the
+  Visual C++ runtime, 14.38 or newer, with the game.
+
 ### Fixed
 
 - An element moved into an element that is not displayed, deeper than its direct

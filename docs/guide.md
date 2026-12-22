@@ -657,8 +657,17 @@ The whole story is in [Debugging a page](devtools.md).
 
 ## 10. Shipping
 
-- A Windows x64 player needs nothing more: the pages go along with
-  `StreamingAssets`, and the package adds its shaders and the data file of V8.
+- The pages go along with `StreamingAssets`, and the package adds its shaders and the
+  data file of V8.
+- **With Unity before 6.7, install the Visual C++ runtime with the game.** The native
+  runtime and V8 need `msvcp140.dll`, `msvcp140_atomic_wait.dll`, `vcruntime140.dll` and
+  `vcruntime140_1.dll`, version 14.38 or newer. Your machine has them, a player's may not:
+  without them the native runtime does not load, and with a version up to 14.36 the game
+  crashes when the first page starts. Let the installer run Microsoft's
+  [vc_redist.x64.exe](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
+  (on Steam, tick the Visual C++ 2022 redistributable in the settings of the app), or put
+  the four files next to the `.exe` of the game. A player built by Unity 6.7 has them there
+  already.
 - DevTools open in a player only in a Development Build, and only when asked for
   (`WebDevTools.Start()`).
 - After you update the package, restart the editor, so that it loads the new
