@@ -4,6 +4,7 @@
 // the D3D12 plugin events (queue access on the submission thread) and hands the
 // Unity device/queue/frame fence to the RenderSystem.
 
+#include "capi/Boundary.h"
 #include "core/Log.h"
 #include "core/Runtime.h"
 #include "render/RenderSystem.h"
@@ -125,7 +126,7 @@ void initializeDevice() {
     render.setD3D12Device(handles);
 }
 
-void UNITY_INTERFACE_API onGraphicsDeviceEvent(UnityGfxDeviceEventType eventType) {
+void UNITY_INTERFACE_API onGraphicsDeviceEvent(UnityGfxDeviceEventType eventType) try {
     xgu::render::RenderSystem& render = xgu::Runtime::instance().render();
     switch (eventType) {
     case kUnityGfxDeviceEventInitialize:
@@ -144,12 +145,13 @@ void UNITY_INTERFACE_API onGraphicsDeviceEvent(UnityGfxDeviceEventType eventType
         break;
     }
 }
+XGU_CATCH()
 
 } // namespace
 
 extern "C" {
 
-void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginLoad(IUnityInterfaces* unityInterfaces) {
+void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginLoad(IUnityInterfaces* unityInterfaces) try {
     g_unity = unityInterfaces;
     g_log = g_unity->Get<IUnityLog>();
     g_graphics = g_unity->Get<IUnityGraphics>();
@@ -167,8 +169,9 @@ void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginLoad(IUnityInterfaces
     // recommends running the Initialize path once by hand.
     onGraphicsDeviceEvent(kUnityGfxDeviceEventInitialize);
 }
+XGU_CATCH()
 
-void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginUnload() {
+void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginUnload() try {
     if (g_graphics) {
         g_graphics->UnregisterDeviceEventCallback(onGraphicsDeviceEvent);
     }
@@ -182,5 +185,6 @@ void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginUnload() {
     g_log = nullptr;
     g_unity = nullptr;
 }
+XGU_CATCH()
 
 } // extern "C"

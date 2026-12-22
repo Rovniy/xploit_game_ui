@@ -712,6 +712,21 @@ TEST(WarmUpTest, EveryFrameDrawsSomething) {
     }
 }
 
+TEST_P(D3D12ProviderTest, AFrameThatThrowsIsAskedForAgain) {
+    xgu::render::D3D12Handles failing = handles();
+    failing.nextFenceValue = []() -> uint64_t { throw std::bad_alloc(); };
+    render().setD3D12Device(failing);
+    recolour(1, 2);
+    ASSERT_EQ(xgu_view_resize(view_, kWidth + 1, kHeight, 1.0f), XGU_OK);
+    signalAndWait(); // or the texture that is lost on the way may still be in use
+    EXPECT_NO_THROW(frame());
+
+    setDevice();
+    ASSERT_EQ(xgu_view_resize(view_, kWidth, kHeight, 1.0f), XGU_OK);
+    frame();
+    EXPECT_EQ(wrongPixels(), 0);
+}
+
 TEST_P(D3D12ProviderTest, AFrameThatFailedIsAskedForAgain) {
     const auto start = std::chrono::steady_clock::now();
     // Wider than a texture can be, so there is nothing to paint the frame into.

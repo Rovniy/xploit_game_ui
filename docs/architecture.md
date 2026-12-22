@@ -81,6 +81,6 @@ DOM listeners do not depend on the JavaScript engine: `dom::EventListener` is vi
 
 ## Conventions
 
-- C++20, `/W4 /permissive- /utf-8`. Parsing and loading report failures through `Result<T>` rather than exceptions, and V8 exceptions never cross the C ABI boundary.
+- C++20, `/W4 /permissive- /utf-8`. Parsing and loading report failures through `Result<T>` rather than exceptions, and V8 exceptions never cross the C ABI boundary. Neither does one of the standard library, for want of memory say: every function of the C ABI, the render event and the plugin's entry points end in `XGU_CATCH`, which logs it and returns an error.
 - Naming: namespace `xgu`, files `PascalCase.h/.cpp`, C ABI `xgu_snake_case`, C# `Xploit.GameUI`.
 - Logging: `ILogSink` with Debug/Info/Warning/Error levels, routed through `IUnityLog` inside Unity, prefixed `[xploit_game_ui]`.

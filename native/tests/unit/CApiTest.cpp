@@ -1,15 +1,19 @@
 #include "core/Runtime.h"
+#include "core/View.h"
 #include "render/RenderSystem.h"
 
 #include <xploit_game_ui/xgu.h>
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -185,6 +189,38 @@ TEST_F(CApiViewTest, TheSoftwareProviderLeavesNoGarbageForARenderEvent) {
 }
 
 TEST_F(CApiViewTest, TheSoftwareProviderHasNoShadersToWarmUp) { EXPECT_EQ(xgu_warm_up_remaining(), 0); }
+
+TEST(CApi, WhatFailsInsideComesBackAsAStatus) {
+    // Not UTF-8, which std::filesystem answers with an exception.
+    xgu_status status = XGU_OK;
+    EXPECT_NO_THROW(status = xgu_set_local_storage_file("caf\xE9.bin"));
+    EXPECT_EQ(status, XGU_ERR_INTERNAL);
+}
+
+TEST(CApi, NoChangeOfAStatusIsMissed) {
+    constexpr int kChanges = 200000;
+    xgu::View view(xgu::ViewDesc{});
+    std::atomic<int> seen{0};
+    std::atomic<bool> lost{false};
+    // The render thread sets the flag again once the host has seen it, which is while
+    // the host asks the next time.
+    std::thread render([&] {
+        for (int i = 0; i < kChanges && !lost; ++i) {
+            view.setStatus(xgu::kStatusTextureRecreated);
+            const auto start = std::chrono::steady_clock::now();
+            while (seen <= i && !lost) {
+                lost = std::chrono::steady_clock::now() - start > std::chrono::seconds(2);
+            }
+        }
+    });
+    while (seen < kChanges && !lost) {
+        if (view.readStatus(xgu::kStatusTextureRecreated) & xgu::kStatusTextureRecreated) {
+            ++seen;
+        }
+    }
+    render.join();
+    EXPECT_EQ(seen, kChanges);
+}
 
 TEST(CApi, CreateRejectsBadDescriptors) {
     EXPECT_EQ(xgu_view_create(nullptr), XGU_INVALID_VIEW);

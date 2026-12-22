@@ -215,8 +215,15 @@ public:
         int32_t damageHeight = 0;
         uint64_t damagePixels = 0;
     };
-    const FrameStats& frameStats() const { return stats_; }
-    void recordRasterMs(double milliseconds) { stats_.rasterMs = milliseconds; }
+    // Any thread.
+    FrameStats frameStats() const {
+        std::lock_guard lock(statsMutex_);
+        return stats_;
+    }
+    void recordRasterMs(double milliseconds) {
+        std::lock_guard lock(statsMutex_);
+        stats_.rasterMs = milliseconds;
+    }
 
     // Recomputes styles and lays the document out for the current size.
     // Returns false when there is nothing to lay out. The DOM calls it too, when
@@ -287,6 +294,8 @@ private:
     void fireAnimationEvents();
     // Lays out again what shows a name that got another texture, or lost it.
     void applyHostTextures();
+    // False, for updateAndPaint to return.
+    bool skipFrame();
     // True once when a frame that failed is due again.
     bool takeRetry();
     // Ends the Queued phase of one load.
@@ -330,7 +339,8 @@ private:
     bool clockRunning_ = false;
     // Ended since the last frame, and not told to the page yet.
     std::vector<css::AnimationEvent> animationEvents_;
-    FrameStats stats_;
+    mutable std::mutex statsMutex_;
+    FrameStats stats_; // guarded by statsMutex_
     // Style and layout can run several times for one frame; their cost adds up.
     double pendingStyleMs_ = 0.0;
     double pendingLayoutMs_ = 0.0;

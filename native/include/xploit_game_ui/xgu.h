@@ -1,4 +1,4 @@
-// xploit_game_ui — public C ABI (v0, Stage 1).
+// xploit_game_ui — public C ABI.
 //
 // All strings are UTF-8. Unless stated otherwise every function must be called
 // from the host application's main thread (the Unity main thread). Functions
@@ -7,6 +7,13 @@
 // View handles are 64-bit ids composed of {slot index, generation}. A stale id
 // (destroyed view) is rejected by every function; it never dereferences freed
 // memory.
+//
+// A struct that starts with struct_size may get more fields at its end. Set it to
+// sizeof the struct in the header you compile with: a newer library takes the
+// smaller one of an older header.
+//
+// No function throws. What fails inside, for want of memory say, is logged as an
+// error, and the function returns XGU_ERR_INTERNAL, or false, 0 or NULL.
 
 #ifndef XPLOIT_GAME_UI_XGU_H
 #define XPLOIT_GAME_UI_XGU_H
@@ -117,7 +124,7 @@ typedef struct xgu_view_desc {
     float device_pixel_ratio;
     xgu_texture_format format;
     xgu_provider provider;
-    const char* ui_root; /* absolute directory that confines asset access; may be NULL until Stage 3 */
+    const char* ui_root; /* absolute directory that confines asset access; NULL: the view reads no files */
     const char* name;    /* optional debug name */
 } xgu_view_desc;
 
@@ -129,7 +136,7 @@ typedef void (*xgu_render_event_fn)(int event_id, void* data);
 
 XGU_API const char* xgu_version(void);
 
-/* Round-trip smoke test used by the Unity Hello World stage. Always returns 42. */
+/* Always returns 42: shows that the library is loaded and can be called. */
 XGU_API int xgu_ping(void);
 
 /* Writes a message through the active log sink (IUnityLog in Unity). Any thread. */
@@ -174,7 +181,7 @@ XGU_API uint32_t xgu_log_dropped_count(void);
 /* The provider chosen for this process (after the graphics device initialised). */
 XGU_API xgu_provider xgu_render_provider(void);
 
-/* Base event id reserved from IUnityGraphics; add xgu_render_event offsets. -1 outside Unity. */
+/* Base event id reserved from IUnityGraphics; add xgu_render_event offsets. 0 outside Unity. */
 XGU_API int xgu_render_event_base(void);
 
 /* Callback for CommandBuffer.IssuePluginEventAndData; pass the view id as `data`. */
@@ -487,8 +494,8 @@ XGU_API xgu_view_state xgu_view_get_state(xgu_view_id view);
 /* Destroys every view and texture; call from AssemblyReloadEvents.beforeAssemblyReload. */
 XGU_API void xgu_views_destroy_all(void);
 
-/* Stage 1 spike only: records a built-in test picture (rounded rect, image, text) as the next frame.
-   Removed when the HTML pipeline lands in Stage 5. */
+/* Records a built-in test picture (rounded rect, image, text) as the next frame, to
+   try the way to the screen without a page. */
 XGU_API xgu_status xgu_view_draw_test_frame(xgu_view_id view);
 
 /* -------------------------------------------------------------------------- */

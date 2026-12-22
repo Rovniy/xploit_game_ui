@@ -3,6 +3,7 @@
 #include <xploit_game_ui/xgu.h>
 
 #include "bridge/QueueBridge.h"
+#include "capi/Boundary.h"
 #include "core/Log.h"
 #include "core/Runtime.h"
 #include "core/Storage.h"
@@ -21,10 +22,13 @@ using namespace xgu;
 
 namespace {
 
-void XGU_RENDER_EVENT_CALLBACK(int eventId, void* data) { Runtime::instance().render().handleRenderEvent(eventId, data); }
+void XGU_RENDER_EVENT_CALLBACK(int eventId, void* data) try {
+    Runtime::instance().render().handleRenderEvent(eventId, data);
+}
+XGU_CATCH()
 
 // Without the registry lock: only the host's main thread, which is the caller,
-// removes views, and `fn` may wait for a frame that is being painted.
+// removes views.
 template <typename Function>
 bool withView(xgu_view_id id, const Function& fn) {
     View* view = Runtime::instance().views().resolve(static_cast<ViewId>(id));
@@ -39,7 +43,9 @@ bool withView(xgu_view_id id, const Function& fn) {
 std::mutex g_polledMutex;
 std::unordered_map<xgu_view_id, BridgeMessage> g_polled;
 
-// True when `desc->struct_size` covers `field` (forward-compatible struct growth).
+// True when `desc->struct_size` covers `field`. A struct may grow at its end, and a
+// host built with an older header passes the smaller one: what it has to contain is
+// asked for by the last field of its first version, never by sizeof.
 template <typename Struct, typename Field>
 bool hasField(const Struct* desc, Field Struct::*field) {
     const auto offset = reinterpret_cast<const char*>(&(desc->*field)) - reinterpret_cast<const char*>(desc);
@@ -54,11 +60,12 @@ XGU_API const char* xgu_version(void) { return XGU_VERSION_STRING; }
 
 XGU_API int xgu_ping(void) { return 42; }
 
-XGU_API void xgu_log_test(const char* message) {
+XGU_API void xgu_log_test(const char* message) try {
     Log::write(LogLevel::Info, message ? message : "xgu_log_test");
 }
+XGU_CATCH()
 
-XGU_API xgu_status xgu_initialize(const xgu_init_desc* desc) {
+XGU_API xgu_status xgu_initialize(const xgu_init_desc* desc) try {
     RuntimeInitDesc init;
     if (desc) {
         if (desc->struct_size < sizeof(uint32_t)) {
@@ -80,22 +87,36 @@ XGU_API xgu_status xgu_initialize(const xgu_init_desc* desc) {
     }
     return Runtime::instance().initialize(init) ? XGU_OK : XGU_ERR_INTERNAL;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API void xgu_shutdown(void) {
+XGU_API void xgu_shutdown(void) try {
     Runtime::instance().shutdown();
     std::lock_guard lock(g_polledMutex);
     g_polled.clear();
 }
+XGU_CATCH()
 
-XGU_API bool xgu_is_initialized(void) { return Runtime::instance().initialized(); }
+XGU_API bool xgu_is_initialized(void) try {
+    return Runtime::instance().initialized();
+}
+XGU_CATCH(false)
 
-XGU_API void xgu_set_log_callback(xgu_log_fn fn, void* user) { Log::setCallback(fn, user); }
+XGU_API void xgu_set_log_callback(xgu_log_fn fn, void* user) try {
+    Log::setCallback(fn, user);
+}
+XGU_CATCH()
 
-XGU_API void xgu_tick(double time_seconds) { Runtime::instance().tick(time_seconds); }
+XGU_API void xgu_tick(double time_seconds) try {
+    Runtime::instance().tick(time_seconds);
+}
+XGU_CATCH()
 
-XGU_API void xgu_log_queue_enable(bool enabled) { Log::setQueueEnabled(enabled); }
+XGU_API void xgu_log_queue_enable(bool enabled) try {
+    Log::setQueueEnabled(enabled);
+}
+XGU_CATCH()
 
-XGU_API bool xgu_log_poll(int* out_level, const char** out_message, xgu_view_id* out_view) {
+XGU_API bool xgu_log_poll(int* out_level, const char** out_message, xgu_view_id* out_view) try {
     static thread_local std::string buffer;
     LogLevel level = LogLevel::Info;
     uint64_t viewId = 0;
@@ -113,10 +134,14 @@ XGU_API bool xgu_log_poll(int* out_level, const char** out_message, xgu_view_id*
     }
     return true;
 }
+XGU_CATCH(false)
 
-XGU_API uint32_t xgu_log_dropped_count(void) { return static_cast<uint32_t>(Log::takeDroppedCount()); }
+XGU_API uint32_t xgu_log_dropped_count(void) try {
+    return static_cast<uint32_t>(Log::takeDroppedCount());
+}
+XGU_CATCH(0u)
 
-XGU_API xgu_provider xgu_render_provider(void) {
+XGU_API xgu_provider xgu_render_provider(void) try {
     switch (Runtime::instance().render().activeProvider()) {
     case ProviderKind::D3D12External:
         return XGU_PROVIDER_D3D12_EXTERNAL;
@@ -130,13 +155,17 @@ XGU_API xgu_provider xgu_render_provider(void) {
     }
     return XGU_PROVIDER_NONE;
 }
+XGU_CATCH(XGU_PROVIDER_NONE)
 
-XGU_API int xgu_render_event_base(void) { return Runtime::instance().render().eventBase(); }
+XGU_API int xgu_render_event_base(void) try {
+    return Runtime::instance().render().eventBase();
+}
+XGU_CATCH(0)
 
 XGU_API xgu_render_event_fn xgu_get_render_event_func(void) { return &XGU_RENDER_EVENT_CALLBACK; }
 
-XGU_API xgu_view_id xgu_view_create(const xgu_view_desc* desc) {
-    if (!desc || desc->struct_size < sizeof(xgu_view_desc) || desc->width == 0 || desc->height == 0) {
+XGU_API xgu_view_id xgu_view_create(const xgu_view_desc* desc) try {
+    if (!desc || !hasField(desc, &xgu_view_desc::name) || desc->width == 0 || desc->height == 0) {
         XGU_LOG_ERROR("xgu_view_create: invalid view description");
         return XGU_INVALID_VIEW;
     }
@@ -169,16 +198,18 @@ XGU_API xgu_view_id xgu_view_create(const xgu_view_desc* desc) {
     }
     return static_cast<xgu_view_id>(Runtime::instance().createView(std::move(view)));
 }
+XGU_CATCH(XGU_INVALID_VIEW)
 
-XGU_API xgu_status xgu_view_destroy(xgu_view_id view) {
+XGU_API xgu_status xgu_view_destroy(xgu_view_id view) try {
     {
         std::lock_guard lock(g_polledMutex);
         g_polled.erase(view);
     }
     return Runtime::instance().destroyView(static_cast<ViewId>(view)) ? XGU_OK : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API xgu_status xgu_view_resize(xgu_view_id view, uint32_t width, uint32_t height, float dpr) {
+XGU_API xgu_status xgu_view_resize(xgu_view_id view, uint32_t width, uint32_t height, float dpr) try {
     if (width == 0 || height == 0) {
         return XGU_ERR_INVALID_ARGUMENT;
     }
@@ -187,8 +218,9 @@ XGU_API xgu_status xgu_view_resize(xgu_view_id view, uint32_t width, uint32_t he
     });
     return ok ? XGU_OK : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API void* xgu_view_get_native_texture(xgu_view_id view, uint32_t* out_width, uint32_t* out_height) {
+XGU_API void* xgu_view_get_native_texture(xgu_view_id view, uint32_t* out_width, uint32_t* out_height) try {
     void* result = nullptr;
     withView(view, [&](View& v) { result = Runtime::instance().render().nativeTexture(v, out_width, out_height); });
     if (!result) {
@@ -197,33 +229,38 @@ XGU_API void* xgu_view_get_native_texture(xgu_view_id view, uint32_t* out_width,
     }
     return result;
 }
+XGU_CATCH(nullptr)
 
-XGU_API bool xgu_view_has_pending_frame(xgu_view_id view) {
+XGU_API bool xgu_view_has_pending_frame(xgu_view_id view) try {
     bool pending = false;
     withView(view, [&](View& v) { pending = v.mailbox().hasPending(); });
     return pending;
 }
+XGU_CATCH(false)
 
-XGU_API uint32_t xgu_view_status(xgu_view_id view) {
+XGU_API uint32_t xgu_view_status(xgu_view_id view) try {
     uint32_t status = 0;
     withView(view, [&](View& v) { status = v.readStatus(kStatusTextureRecreated); });
     return status;
 }
+XGU_CATCH(0u)
 
 XGU_API bool xgu_view_acquire_pixels(xgu_view_id view, const void** out_data, uint32_t* out_size,
-                                     uint32_t* out_width, uint32_t* out_height, uint64_t* out_frame_id) {
+                                     uint32_t* out_width, uint32_t* out_height, uint64_t* out_frame_id) try {
     bool ok = false;
     withView(view, [&](View& v) {
         ok = Runtime::instance().render().acquirePixels(v, out_data, out_size, out_width, out_height, out_frame_id);
     });
     return ok;
 }
+XGU_CATCH(false)
 
-XGU_API void xgu_view_release_pixels(xgu_view_id view) {
+XGU_API void xgu_view_release_pixels(xgu_view_id view) try {
     withView(view, [&](View& v) { Runtime::instance().render().releasePixels(v); });
 }
+XGU_CATCH()
 
-XGU_API xgu_texture_id xgu_texture_create(uint32_t width, uint32_t height) {
+XGU_API xgu_texture_id xgu_texture_create(uint32_t width, uint32_t height) try {
     constexpr uint32_t kMaxSize = 16384; // D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION
     if (width == 0 || height == 0 || width > kMaxSize || height > kMaxSize) {
         XGU_LOG_ERROR("xgu_texture_create: %ux%u is not a size a texture can have", width, height);
@@ -231,18 +268,21 @@ XGU_API xgu_texture_id xgu_texture_create(uint32_t width, uint32_t height) {
     }
     return Runtime::instance().render().createTexture(width, height)->id();
 }
+XGU_CATCH(XGU_INVALID_TEXTURE)
 
-XGU_API xgu_status xgu_texture_destroy(xgu_texture_id texture) {
+XGU_API xgu_status xgu_texture_destroy(xgu_texture_id texture) try {
     return Runtime::instance().render().textures().remove(texture) ? XGU_OK : XGU_ERR_INVALID_ARGUMENT;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API void* xgu_texture_get_native(xgu_texture_id texture) {
+XGU_API void* xgu_texture_get_native(xgu_texture_id texture) try {
     render::RenderSystem& render = Runtime::instance().render();
     const std::shared_ptr<HostTexture> found = render.textures().find(texture);
     return found ? render.nativeTexture(*found) : nullptr;
 }
+XGU_CATCH(nullptr)
 
-XGU_API xgu_status xgu_texture_set_pixels(xgu_texture_id texture, const void* pixels, uint32_t size) {
+XGU_API xgu_status xgu_texture_set_pixels(xgu_texture_id texture, const void* pixels, uint32_t size) try {
     if (!Runtime::instance().initialized()) {
         return XGU_ERR_NOT_INITIALIZED;
     }
@@ -252,8 +292,9 @@ XGU_API xgu_status xgu_texture_set_pixels(xgu_texture_id texture, const void* pi
     }
     return Runtime::instance().setTexturePixels(found, pixels, size) ? XGU_OK : XGU_ERR_INVALID_ARGUMENT;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API xgu_status xgu_view_set_texture(xgu_view_id view, const char* name, xgu_texture_id texture) {
+XGU_API xgu_status xgu_view_set_texture(xgu_view_id view, const char* name, xgu_texture_id texture) try {
     if (!name || name[0] == 0) {
         return XGU_ERR_INVALID_ARGUMENT;
     }
@@ -268,8 +309,9 @@ XGU_API xgu_status xgu_view_set_texture(xgu_view_id view, const char* name, xgu_
     const bool ok = withView(view, [&](View& v) { v.hostTextures().set(name, std::move(found)); });
     return ok ? XGU_OK : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API int32_t xgu_view_shows_texture(xgu_view_id view, xgu_texture_id texture) {
+XGU_API int32_t xgu_view_shows_texture(xgu_view_id view, xgu_texture_id texture) try {
     const std::shared_ptr<HostTexture> found = Runtime::instance().render().textures().find(texture);
     bool shows = false;
     if (found) {
@@ -277,8 +319,9 @@ XGU_API int32_t xgu_view_shows_texture(xgu_view_id view, xgu_texture_id texture)
     }
     return shows ? 1 : 0;
 }
+XGU_CATCH(0)
 
-XGU_API bool xgu_view_poll_texture_request(xgu_view_id view, const char** out_name) {
+XGU_API bool xgu_view_poll_texture_request(xgu_view_id view, const char** out_name) try {
     static thread_local std::string buffer;
     bool taken = false;
     withView(view, [&](View& v) { taken = v.hostTextures().takeRequest(buffer); });
@@ -287,8 +330,9 @@ XGU_API bool xgu_view_poll_texture_request(xgu_view_id view, const char** out_na
     }
     return taken;
 }
+XGU_CATCH(false)
 
-XGU_API xgu_status xgu_view_load(xgu_view_id view, const char* path) {
+XGU_API xgu_status xgu_view_load(xgu_view_id view, const char* path) try {
     if (!path || path[0] == 0) {
         return XGU_ERR_INVALID_ARGUMENT;
     }
@@ -298,8 +342,9 @@ XGU_API xgu_status xgu_view_load(xgu_view_id view, const char* path) {
     return Runtime::instance().loadDocument(static_cast<ViewId>(view), std::string(path)) ? XGU_OK
                                                                                           : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API xgu_status xgu_view_load_html(xgu_view_id view, const char* html, const char* base_path) {
+XGU_API xgu_status xgu_view_load_html(xgu_view_id view, const char* html, const char* base_path) try {
     if (!html) {
         return XGU_ERR_INVALID_ARGUMENT;
     }
@@ -310,13 +355,15 @@ XGU_API xgu_status xgu_view_load_html(xgu_view_id view, const char* html, const 
                                                  base_path ? std::string(base_path) : std::string());
     return ok ? XGU_OK : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API xgu_status xgu_view_reload(xgu_view_id view) {
+XGU_API xgu_status xgu_view_reload(xgu_view_id view) try {
     if (!Runtime::instance().initialized()) {
         return XGU_ERR_NOT_INITIALIZED;
     }
     return Runtime::instance().reloadDocument(static_cast<ViewId>(view)) ? XGU_OK : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
 namespace {
 
@@ -346,11 +393,11 @@ extern "C++" input::InputEvent toInputEvent(const xgu_input_event& source) {
 
 } // namespace
 
-XGU_API xgu_status xgu_view_send_input(xgu_view_id view, const xgu_input_event* event) {
+XGU_API xgu_status xgu_view_send_input(xgu_view_id view, const xgu_input_event* event) try {
     if (!Runtime::instance().initialized()) {
         return XGU_ERR_NOT_INITIALIZED;
     }
-    if (!event || event->struct_size < sizeof(xgu_input_event)) {
+    if (!event || !hasField(event, &xgu_input_event::repeat)) {
         return XGU_ERR_INVALID_ARGUMENT;
     }
     if (event->type < XGU_INPUT_MOUSE_MOVE || event->type > XGU_INPUT_WINDOW_BLUR) {
@@ -359,18 +406,19 @@ XGU_API xgu_status xgu_view_send_input(xgu_view_id view, const xgu_input_event* 
     return Runtime::instance().sendInput(static_cast<ViewId>(view), toInputEvent(*event)) ? XGU_OK
                                                                                          : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API xgu_status xgu_view_set_focus(xgu_view_id view, const char* element_id) {
+XGU_API xgu_status xgu_view_set_focus(xgu_view_id view, const char* element_id) try {
     if (!Runtime::instance().initialized()) {
         return XGU_ERR_NOT_INITIALIZED;
     }
     return Runtime::instance().setFocus(static_cast<ViewId>(view), element_id ? element_id : "") ? XGU_OK
                                                                                                  : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API bool xgu_view_poll_message(xgu_view_id view, xgu_message* out_message) {
-    if (!Runtime::instance().initialized() || !out_message ||
-        out_message->struct_size < sizeof(xgu_message)) {
+XGU_API bool xgu_view_poll_message(xgu_view_id view, xgu_message* out_message) try {
+    if (!Runtime::instance().initialized() || !out_message || !hasField(out_message, &xgu_message::json)) {
         return false;
     }
     BridgeMessage message;
@@ -386,8 +434,9 @@ XGU_API bool xgu_view_poll_message(xgu_view_id view, xgu_message* out_message) {
     out_message->json = held.json.empty() ? nullptr : held.json.c_str();
     return true;
 }
+XGU_CATCH(false)
 
-XGU_API xgu_status xgu_view_send_event(xgu_view_id view, const char* name, const char* json) {
+XGU_API xgu_status xgu_view_send_event(xgu_view_id view, const char* name, const char* json) try {
     if (!Runtime::instance().initialized()) {
         return XGU_ERR_NOT_INITIALIZED;
     }
@@ -397,8 +446,9 @@ XGU_API xgu_status xgu_view_send_event(xgu_view_id view, const char* name, const
     return Runtime::instance().sendEvent(static_cast<ViewId>(view), name, json ? json : "") ? XGU_OK
                                                                                            : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API xgu_status xgu_view_reply(xgu_view_id view, uint64_t id, bool ok, const char* json) {
+XGU_API xgu_status xgu_view_reply(xgu_view_id view, uint64_t id, bool ok, const char* json) try {
     if (!Runtime::instance().initialized()) {
         return XGU_ERR_NOT_INITIALIZED;
     }
@@ -408,8 +458,9 @@ XGU_API xgu_status xgu_view_reply(xgu_view_id view, uint64_t id, bool ok, const 
     return Runtime::instance().reply(static_cast<ViewId>(view), id, ok, json ? json : "") ? XGU_OK
                                                                                          : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API xgu_status xgu_view_set_state(xgu_view_id view, const char* key, const char* json) {
+XGU_API xgu_status xgu_view_set_state(xgu_view_id view, const char* key, const char* json) try {
     if (!Runtime::instance().initialized()) {
         return XGU_ERR_NOT_INITIALIZED;
     }
@@ -423,16 +474,18 @@ XGU_API xgu_status xgu_view_set_state(xgu_view_id view, const char* key, const c
     return Runtime::instance().setState(static_cast<ViewId>(view), key, std::move(value)) ? XGU_OK
                                                                                         : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API uint64_t xgu_view_bridge_dropped(xgu_view_id view) {
+XGU_API uint64_t xgu_view_bridge_dropped(xgu_view_id view) try {
     if (!Runtime::instance().initialized()) {
         return 0;
     }
     View* resolved = Runtime::instance().views().resolve(static_cast<ViewId>(view));
     return resolved ? static_cast<uint64_t>(resolved->bridge().droppedCount()) : 0;
 }
+XGU_CATCH(0u)
 
-XGU_API bool xgu_view_get_stats(xgu_view_id view, xgu_frame_stats* out_stats) {
+XGU_API bool xgu_view_get_stats(xgu_view_id view, xgu_frame_stats* out_stats) try {
     if (!Runtime::instance().initialized() || !out_stats || !hasField(out_stats, &xgu_frame_stats::damage_height)) {
         return false;
     }
@@ -440,7 +493,7 @@ XGU_API bool xgu_view_get_stats(xgu_view_id view, xgu_frame_stats* out_stats) {
     if (!resolved) {
         return false;
     }
-    const View::FrameStats& stats = resolved->frameStats();
+    const View::FrameStats stats = resolved->frameStats();
     out_stats->frames_published = stats.published;
     out_stats->frames_skipped = stats.skipped;
     out_stats->style_ms = stats.styleMs;
@@ -456,15 +509,17 @@ XGU_API bool xgu_view_get_stats(xgu_view_id view, xgu_frame_stats* out_stats) {
     }
     return true;
 }
+XGU_CATCH(false)
 
-XGU_API xgu_status xgu_view_repaint(xgu_view_id view) {
+XGU_API xgu_status xgu_view_repaint(xgu_view_id view) try {
     if (!Runtime::instance().initialized()) {
         return XGU_ERR_NOT_INITIALIZED;
     }
     return Runtime::instance().repaintView(static_cast<ViewId>(view)) ? XGU_OK : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API xgu_status xgu_view_execute_js(xgu_view_id view, const char* source, const char* origin) {
+XGU_API xgu_status xgu_view_execute_js(xgu_view_id view, const char* source, const char* origin) try {
     if (!source) {
         return XGU_ERR_INVALID_ARGUMENT;
     }
@@ -475,16 +530,24 @@ XGU_API xgu_status xgu_view_execute_js(xgu_view_id view, const char* source, con
                                                           origin ? std::string(origin) : std::string("<execute_js>"));
     return ok ? XGU_OK : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API xgu_status xgu_devtools_start(uint16_t port) {
+XGU_API xgu_status xgu_devtools_start(uint16_t port) try {
     return devtools::DevToolsHub::instance().start(port) ? XGU_OK : XGU_ERR_INTERNAL;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API void xgu_devtools_stop(void) { devtools::DevToolsHub::instance().stop(); }
+XGU_API void xgu_devtools_stop(void) try {
+    devtools::DevToolsHub::instance().stop();
+}
+XGU_CATCH()
 
-XGU_API uint16_t xgu_devtools_port(void) { return devtools::DevToolsHub::instance().port(); }
+XGU_API uint16_t xgu_devtools_port(void) try {
+    return devtools::DevToolsHub::instance().port();
+}
+XGU_CATCH(uint16_t{0})
 
-XGU_API uint32_t xgu_view_devtools_url(xgu_view_id view, char* buffer, uint32_t capacity) {
+XGU_API uint32_t xgu_view_devtools_url(xgu_view_id view, char* buffer, uint32_t capacity) try {
     const std::string url = devtools::DevToolsHub::instance().frontendUrl(static_cast<devtools::TargetId>(view));
     if (buffer && capacity > 0) {
         const size_t count = std::min<size_t>(url.size(), capacity - 1);
@@ -493,8 +556,9 @@ XGU_API uint32_t xgu_view_devtools_url(xgu_view_id view, char* buffer, uint32_t 
     }
     return static_cast<uint32_t>(url.size());
 }
+XGU_CATCH(0u)
 
-XGU_API xgu_status xgu_view_devtools_send(xgu_view_id view, const char* message) {
+XGU_API xgu_status xgu_view_devtools_send(xgu_view_id view, const char* message) try {
     if (!message) {
         return XGU_ERR_INVALID_ARGUMENT;
     }
@@ -507,8 +571,9 @@ XGU_API xgu_status xgu_view_devtools_send(xgu_view_id view, const char* message)
     devtools::DevToolsHub::instance().sendFromHost(static_cast<devtools::TargetId>(view), message);
     return XGU_OK;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API bool xgu_devtools_poll(xgu_view_id* out_view, const char** out_message) {
+XGU_API bool xgu_devtools_poll(xgu_view_id* out_view, const char** out_message) try {
     static thread_local std::string buffer;
     devtools::TargetId target = 0;
     if (!devtools::DevToolsHub::instance().pollHost(target, buffer)) {
@@ -522,37 +587,48 @@ XGU_API bool xgu_devtools_poll(xgu_view_id* out_view, const char** out_message) 
     }
     return true;
 }
+XGU_CATCH(false)
 
-XGU_API xgu_status xgu_view_set_paused(xgu_view_id view, bool paused) {
+XGU_API xgu_status xgu_view_set_paused(xgu_view_id view, bool paused) try {
     const bool ok = withView(view, [&](View& v) { v.setPaused(paused); });
     return ok ? XGU_OK : XGU_ERR_INVALID_VIEW;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API xgu_view_state xgu_view_get_state(xgu_view_id view) {
+XGU_API xgu_view_state xgu_view_get_state(xgu_view_id view) try {
     xgu_view_state state = XGU_STATE_DESTROYED;
     withView(view, [&](View& v) {
         state = v.paused() ? XGU_STATE_PAUSED : static_cast<xgu_view_state>(static_cast<int>(v.state()));
     });
     return state;
 }
+XGU_CATCH(XGU_STATE_DESTROYED)
 
-XGU_API xgu_status xgu_set_local_storage_file(const char* utf8_path) {
+XGU_API xgu_status xgu_set_local_storage_file(const char* utf8_path) try {
     LocalStorage::instance().setFile(utf8_path && *utf8_path ? pathFromUtf8(utf8_path) : std::filesystem::path());
     return XGU_OK;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API void xgu_clear_local_storage(void) { LocalStorage::instance().clear(XGU_INVALID_VIEW, {}); }
+XGU_API void xgu_clear_local_storage(void) try {
+    LocalStorage::instance().clear(XGU_INVALID_VIEW, {});
+}
+XGU_CATCH()
 
-XGU_API void xgu_flush_local_storage(void) { LocalStorage::instance().flush(); }
+XGU_API void xgu_flush_local_storage(void) try {
+    LocalStorage::instance().flush();
+}
+XGU_CATCH()
 
-XGU_API void xgu_views_destroy_all(void) {
+XGU_API void xgu_views_destroy_all(void) try {
     Runtime::instance().destroyAllViews();
     Runtime::instance().render().textures().removeAll();
     std::lock_guard lock(g_polledMutex);
     g_polled.clear();
 }
+XGU_CATCH()
 
-XGU_API xgu_status xgu_view_draw_test_frame(xgu_view_id view) {
+XGU_API xgu_status xgu_view_draw_test_frame(xgu_view_id view) try {
     xgu_status status = XGU_ERR_INVALID_VIEW;
     withView(view, [&](View& v) {
         render::DisplayList frame = render::recordTestFrame(static_cast<int>(v.width()), static_cast<int>(v.height()),
@@ -567,33 +643,44 @@ XGU_API xgu_status xgu_view_draw_test_frame(xgu_view_id view) {
     });
     return status;
 }
+XGU_CATCH(XGU_ERR_INTERNAL)
 
-XGU_API int32_t xgu_view_is_text_input_focused(xgu_view_id view) {
+XGU_API int32_t xgu_view_is_text_input_focused(xgu_view_id view) try {
     int32_t focused = 0;
     withView(view, [&](View& v) { focused = v.textInputFocused() ? 1 : 0; });
     return focused;
 }
+XGU_CATCH(0)
 
-XGU_API int32_t xgu_view_hit_test(xgu_view_id view, float x, float y) {
+XGU_API int32_t xgu_view_hit_test(xgu_view_id view, float x, float y) try {
     int32_t hit = 0;
     withView(view, [&](View& v) { hit = v.wantsPointerAt(x, y) ? 1 : 0; });
     return hit;
 }
+XGU_CATCH(0)
 
-XGU_API int32_t xgu_view_load_status(xgu_view_id view) {
+XGU_API int32_t xgu_view_load_status(xgu_view_id view) try {
     int32_t status = 0;
     withView(view, [&](View& v) { status = static_cast<int32_t>(v.loadStatus()); });
     return status;
 }
+XGU_CATCH(0)
 
-XGU_API int32_t xgu_view_js_available(xgu_view_id view) {
+XGU_API int32_t xgu_view_js_available(xgu_view_id view) try {
     int32_t available = 0;
     withView(view, [&](View& v) { available = v.javaScriptAvailable() ? 1 : 0; });
     return available;
 }
+XGU_CATCH(0)
 
-XGU_API int32_t xgu_has_pending_garbage(void) { return Runtime::instance().hasPendingGarbage() ? 1 : 0; }
+XGU_API int32_t xgu_has_pending_garbage(void) try {
+    return Runtime::instance().hasPendingGarbage() ? 1 : 0;
+}
+XGU_CATCH(0)
 
-XGU_API int32_t xgu_warm_up_remaining(void) { return Runtime::instance().warmUpRemaining(); }
+XGU_API int32_t xgu_warm_up_remaining(void) try {
+    return Runtime::instance().warmUpRemaining();
+}
+XGU_CATCH(0)
 
 } // extern "C"

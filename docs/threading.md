@@ -65,7 +65,7 @@ Create → Initialize → Load → DOM Ready → JS Ready → Interactive ⇄ Pa
 
 ## Rules for contributors
 
-1. Every C ABI function documents which thread may call it. The default is the Unity main thread.
+1. Every C ABI function documents which thread may call it. The default is the Unity main thread. Its body is a try block that ends in `XGU_CATCH`.
 2. C# callbacks (`Action<WebEvent>`, `Func<WebArguments, object>`) only ever run from `HtmlViewManager.LateUpdate()`. One that throws is logged and costs neither the other handlers nor the other views their frame.
 3. The runtime thread never blocks on the GPU, and the submission thread never waits on the runtime thread.
 4. All Skia GPU work — `GrDirectContext`, an `SkSurface` over a D3D12 resource — happens on the submission thread. Raster `SkImage`s and `SkPicture`s may be created on the runtime thread.

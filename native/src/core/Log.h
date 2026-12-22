@@ -64,6 +64,9 @@ private:
     uint64_t previous_;
 };
 
+// For a catch block: writes down what was caught, as an error.
+void logException(const char* where) noexcept;
+
 } // namespace xgu
 
 #define XGU_LOG_DEBUG(...) ::xgu::Log::writef(::xgu::LogLevel::Debug, __VA_ARGS__)

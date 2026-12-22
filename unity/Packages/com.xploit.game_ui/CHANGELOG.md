@@ -203,6 +203,10 @@ minor release may contain a breaking change; those are called out explicitly.
   `HierarchyRequestError`.
 - A power cut while `localStorage` is saved leaves the old file or the new one, never an empty one,
   and the editor and a build of the game that run at the same time do not keep each other from saving.
+- An error inside the library, such as running out of memory or a `LocalStorageFile` with an invalid
+  name, is logged and returned as an error instead of ending the game.
+- A view that is resized while a frame of it is painted no longer stays with its old texture now
+  and then.
 
 ## [0.17.0] — 2026-12-21
 

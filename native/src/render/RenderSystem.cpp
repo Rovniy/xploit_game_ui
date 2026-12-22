@@ -12,6 +12,20 @@
 #include <xploit_game_ui/xgu.h>
 
 namespace xgu::render {
+namespace {
+
+// A frame that ends with an exception, out of memory say, is one that failed: what it
+// should have changed is still missing from the surface.
+bool paintFrame(ITextureProvider& provider, View& view, const DisplayList& frame) {
+    try {
+        return provider.paint(view, frame);
+    } catch (...) {
+        logException("painting a frame");
+        return false;
+    }
+}
+
+} // namespace
 
 RenderSystem::RenderSystem(ViewRegistry& views)
     : views_(views), context_(std::make_unique<D3D12GrContext>()),
@@ -190,7 +204,7 @@ bool RenderSystem::paintIfCpu(View& view) {
         return false;
     }
     const auto start = std::chrono::steady_clock::now();
-    const bool painted = cpu_->paint(view, *frame);
+    const bool painted = paintFrame(*cpu_, view, *frame);
     if (!painted) {
         if (ViewSurface* surface = view.surface()) surface->needsFullPaint = true;
     }
@@ -286,7 +300,7 @@ bool RenderSystem::paintView(View& view) {
         provider->ensureSurface(view);
         return true;
     }
-    const bool ok = provider->paint(view, *frame);
+    const bool ok = paintFrame(*provider, view, *frame);
     if (provider == d3d12_.get()) {
         drewWithSkia();
     }

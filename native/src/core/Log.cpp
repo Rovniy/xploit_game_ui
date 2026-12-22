@@ -3,6 +3,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <deque>
+#include <exception>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -159,6 +160,20 @@ bool Log::poll(LogLevel& level, std::string& message, uint64_t& viewId) {
 size_t Log::takeDroppedCount() {
     std::lock_guard lock(g_mutex);
     return std::exchange(g_dropped, size_t{0});
+}
+
+void logException(const char* where) noexcept {
+    try {
+        try {
+            throw;
+        } catch (const std::exception& error) {
+            XGU_LOG_ERROR("%s: %s", where, error.what());
+        } catch (...) {
+            XGU_LOG_ERROR("%s: unknown exception", where);
+        }
+    } catch (...) {
+        // There is no memory for the message either.
+    }
 }
 
 } // namespace xgu

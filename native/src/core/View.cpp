@@ -106,11 +106,9 @@ bool View::takeRetry() {
 }
 
 uint32_t View::readStatus(uint32_t clearMask) {
-    uint32_t current = status_.load(std::memory_order_acquire);
-    if (clearMask != 0) {
-        status_.fetch_and(~clearMask, std::memory_order_acq_rel);
-    }
-    return current;
+    // In one step: a flag that another thread sets in between must not be cleared
+    // without anybody having seen it.
+    return status_.fetch_and(~clearMask, std::memory_order_acq_rel);
 }
 
 void View::setJavaScriptRuntimeFactory(JavaScriptRuntimeFactory factory) { jsFactory() = std::move(factory); }
@@ -414,8 +412,7 @@ void View::publishFocus() {
 
 bool View::updateAndPaint() {
     if (!document_ || !painter_) {
-        ++stats_.skipped;
-        return false;
+        return skipFrame();
     }
     // An idle document costs nothing: no restyle, no layout, no recording and
     // no rasterising. Animations keep asking for frames on their own.
@@ -428,15 +425,13 @@ bool View::updateAndPaint() {
     // Layout is up to date when nothing has changed, so the observed sizes can be
     // compared: one that was not reported yet still needs this frame.
     if (unchanged && !(js_ && js_->resizeObservationsDue())) {
-        ++stats_.skipped;
-        return false;
+        return skipFrame();
     }
     if (!updateStyleAndLayout()) {
         if (invalid) {
             invalidateFrame();
         }
-        ++stats_.skipped;
-        return false;
+        return skipFrame();
     }
     if (!animationEvents_.empty()) {
         fireAnimationEvents();
@@ -471,35 +466,46 @@ bool View::updateAndPaint() {
     render::DisplayList frame =
         painter_->paint(static_cast<int>(laidOut_.width), static_cast<int>(laidOut_.height),
                         laidOut_.devicePixelRatio, nextFrameId(), wholeFrame);
-    stats_.paintMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - paintStart).count();
-    stats_.styleMs = std::exchange(pendingStyleMs_, 0.0);
-    stats_.layoutMs = std::exchange(pendingLayoutMs_, 0.0);
+    const std::chrono::duration<double, std::milli> paintTime = std::chrono::steady_clock::now() - paintStart;
+    {
+        std::lock_guard lock(statsMutex_);
+        stats_.paintMs = paintTime.count();
+        stats_.styleMs = std::exchange(pendingStyleMs_, 0.0);
+        stats_.layoutMs = std::exchange(pendingLayoutMs_, 0.0);
+    }
     if (!frame.valid()) {
         invalidateFrame(); // the painter may have taken note of damage nobody will see
-        ++stats_.skipped;
-        return false;
+        return skipFrame();
     }
     painted_ = laidOut_;
     if (frame.damage.isEmpty()) {
         // What changed does not show. In the mailbox no damage would mean the
         // opposite, the whole surface.
         document_->clearDirtyFlag();
-        ++stats_.skipped;
-        return false;
+        return skipFrame();
     }
-    ++stats_.published;
-    const SkIRect damage = frame.damage.bounds();
-    stats_.damageX = damage.left();
-    stats_.damageY = damage.top();
-    stats_.damageWidth = damage.width();
-    stats_.damageHeight = damage.height();
-    stats_.damagePixels = static_cast<uint64_t>(frame.damage.area());
+    {
+        const SkIRect damage = frame.damage.bounds();
+        std::lock_guard lock(statsMutex_);
+        ++stats_.published;
+        stats_.damageX = damage.left();
+        stats_.damageY = damage.top();
+        stats_.damageWidth = damage.width();
+        stats_.damageHeight = damage.height();
+        stats_.damagePixels = static_cast<uint64_t>(frame.damage.area());
+    }
     document_->clearDirtyFlag();
     mailbox_.publish(std::move(frame));
     if (state() == ViewState::JsReady) {
         setState(ViewState::Interactive);
     }
     return true;
+}
+
+bool View::skipFrame() {
+    std::lock_guard lock(statsMutex_);
+    ++stats_.skipped;
+    return false;
 }
 
 void View::resetDocument() {
