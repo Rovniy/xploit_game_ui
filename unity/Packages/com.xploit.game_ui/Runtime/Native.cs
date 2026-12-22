@@ -448,6 +448,9 @@ namespace Xploit.GameUI
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         static extern int xgu_has_pending_garbage();
 
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        static extern uint xgu_view_pixels_damage(ulong view, [Out] int[] rects, uint capacity);
+
         // ---- textures in a page: all or none of these are there ----
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -526,6 +529,7 @@ namespace Xploit.GameUI
         static bool s_noJsAvailable;
         static bool s_noTextInputFocused;
         static bool s_noHitTest;
+        static bool s_noPixelsDamage;
 
         /// <summary>Whether textures of closed or resized views wait for a GC event to be freed.</summary>
         public static bool HasPendingGarbage()
@@ -616,6 +620,27 @@ namespace Xploit.GameUI
             {
                 s_noHitTest = true;
                 return true;
+            }
+        }
+
+        /// <summary>
+        /// Where the borrowed pixels differ from the ones before: x, y, width and height of each
+        /// place, and how many there are. 0 when the DLL cannot tell.
+        /// </summary>
+        public static int PixelsDamage(ulong view, int[] rects)
+        {
+            if (s_noPixelsDamage)
+            {
+                return 0;
+            }
+            try
+            {
+                return (int)xgu_view_pixels_damage(view, rects, (uint)(rects.Length / 4));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                s_noPixelsDamage = true;
+                return 0;
             }
         }
 

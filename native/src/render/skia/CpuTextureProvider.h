@@ -29,6 +29,8 @@ struct CpuViewSurface final : ViewSurface {
     // What the host borrowed and has not released. It may belong to a surface
     // that was replaced since; sharing it keeps the memory alive.
     Pixels held;
+    DamageRegion unseen;      // painted since the host borrowed pixels the last time
+    DamageRegion heldDamage;  // where `held` differs from what it borrowed before, in rows of the buffer
     int front = -1;           // index of the buffer the host may read; -1 = none yet
     bool fresh = false;       // a frame newer than the last acquire is available
     bool pendingSwap = false; // a frame was painted while the host held `front`
@@ -61,6 +63,9 @@ public:
     bool acquirePixels(View& view, const void** outData, uint32_t* outSize, uint32_t* outWidth,
                        uint32_t* outHeight, uint64_t* outFrameId) override;
     void releasePixels(View& view) override;
+    // Where the borrowed pixels differ from those that were borrowed before them, with y
+    // counted from the first row of the buffer. False when none are borrowed.
+    bool heldDamage(View& view, DamageRegion& outDamage) const;
     void releaseAll(bool) override {}
 
 private:

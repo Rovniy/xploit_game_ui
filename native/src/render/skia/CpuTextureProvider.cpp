@@ -86,6 +86,7 @@ bool CpuTextureProvider::ensureSurface(View& view) {
     std::lock_guard lock(view.pixelsMutex());
     if (current) {
         fresh->held = std::move(current->held);
+        fresh->heldDamage = std::move(current->heldDamage);
         view.clearStatus(kStatusPixelsReady); // of the surface that goes away
         view.setStatus(kStatusTextureRecreated);
     }
@@ -141,6 +142,7 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
 
     std::lock_guard lock(view.pixelsMutex());
     surface->frameId = frame.frameId;
+    surface->unseen.add(painted);
     if (surface->held && surface->front >= 0 && surface->held == surface->buffers[surface->front]) {
         // Host still reads `front`; publish the new frame when it releases.
         surface->pendingSwap = true;
@@ -163,6 +165,13 @@ bool CpuTextureProvider::acquirePixels(View& view, const void** outData, uint32_
     }
     surface->held = surface->buffers[surface->front];
     surface->fresh = false;
+    surface->heldDamage = {};
+    for (const SkIRect& rect : surface->unseen.rects()) {
+        const int height = static_cast<int>(surface->height);
+        surface->heldDamage.add(
+            SkIRect::MakeLTRB(rect.left(), height - rect.bottom(), rect.right(), height - rect.top()));
+    }
+    surface->unseen = {};
     const std::vector<uint8_t>& buffer = *surface->held;
     if (outData) *outData = buffer.data();
     if (outSize) *outSize = static_cast<uint32_t>(buffer.size());
@@ -170,6 +179,16 @@ bool CpuTextureProvider::acquirePixels(View& view, const void** outData, uint32_
     if (outHeight) *outHeight = surface->height;
     if (outFrameId) *outFrameId = surface->frameId;
     view.clearStatus(kStatusPixelsReady);
+    return true;
+}
+
+bool CpuTextureProvider::heldDamage(View& view, DamageRegion& outDamage) const {
+    std::lock_guard lock(view.pixelsMutex());
+    const auto* surface = static_cast<const CpuViewSurface*>(view.surface());
+    if (!surface || !surface->held) {
+        return false;
+    }
+    outDamage = surface->heldDamage;
     return true;
 }
 

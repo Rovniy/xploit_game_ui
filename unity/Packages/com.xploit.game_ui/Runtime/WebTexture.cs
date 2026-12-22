@@ -6,7 +6,8 @@ namespace Xploit.GameUI
     /// <summary>
     /// Unity-side texture of one native view. For the D3D12 provider it wraps
     /// the plugin-owned ID3D12Resource with <see cref="Texture2D.CreateExternalTexture"/>;
-    /// for the CPU provider it uploads the pixel buffer with LoadRawTextureData.
+    /// for the CPU provider it uploads the pixel buffer with LoadRawTextureData, or with
+    /// <see cref="PartialUpload"/> what has changed in it.
     /// </summary>
     public sealed class WebTexture : IDisposable
     {
@@ -17,6 +18,8 @@ namespace Xploit.GameUI
         IntPtr m_nativePointer;
         uint m_width;
         uint m_height;
+        readonly PartialUpload m_changes = new PartialUpload();
+        bool m_complete; // the texture has all pixels of the page that were borrowed so far
 
         internal WebTexture(ulong handle, RenderProvider provider, Native.TextureFormat format)
         {
@@ -27,6 +30,8 @@ namespace Xploit.GameUI
 
         /// <summary>The texture to display; may be null until the first frame arrives.</summary>
         public Texture Texture => m_texture;
+
+        internal int PartialUploads => m_changes.Uploads;
 
         public int Width => (int)m_width;
         public int Height => (int)m_height;
@@ -112,9 +117,16 @@ namespace Xploit.GameUI
                     m_nativePointer = IntPtr.Zero;
                     m_width = width;
                     m_height = height;
+                    m_complete = false;
                 }
-                m_texture.LoadRawTextureData(data, (int)size);
-                m_texture.Apply(false, false);
+                var changesAreEnough = m_complete;
+                m_complete = false; // until this is through
+                if (!changesAreEnough || !m_changes.TryUpload(m_handle, data, m_texture))
+                {
+                    m_texture.LoadRawTextureData(data, (int)size);
+                    m_texture.Apply(false, false);
+                }
+                m_complete = true;
             }
             finally
             {
@@ -147,6 +159,7 @@ namespace Xploit.GameUI
                 }
                 m_texture = null;
             }
+            m_changes.Release();
             m_nativePointer = IntPtr.Zero;
         }
     }

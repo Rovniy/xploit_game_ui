@@ -156,6 +156,9 @@ minor release may contain a breaking change; those are called out explicitly.
   list, count the rows once and not once for every row: 0.1 ms instead of 3 for 1000 rows.
 - On Direct3D 11 and Vulkan, where the CPU draws the pages, a picture is scaled once for the size it is shown in and copied from then on. A scrolling list with icons is drawn about six times as fast, and a background that slides costs next to nothing. Each view keeps up to twice its own size in memory for it, 16 MB at least.
 - On Direct3D 11 and Vulkan, where the CPU draws the pages, a quarter of the logical cores, four at most, draws a large area together. With four threads a large panel that fades takes about a third of the time.
+- On Direct3D 11, where the CPU draws the pages, only the changed places of a page are sent to
+  the GPU instead of all of its texture. For a HUD of 1920×1080 that saves about 0.45 ms of the
+  main thread in a frame in which something changes, for 3840×2160 more than 2 ms.
 
 ### Fixed
 

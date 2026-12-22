@@ -213,6 +213,13 @@ XGU_API bool xgu_view_acquire_pixels(xgu_view_id view, const void** out_data, ui
                                      uint32_t* out_width, uint32_t* out_height, uint64_t* out_frame_id);
 XGU_API void xgu_view_release_pixels(xgu_view_id view);
 
+/* Between the two: where the borrowed pixels differ from those that were borrowed before
+   them, for a host that keeps a copy and does not want to take over all of it again. Writes
+   up to `capacity` rectangles of x, y, width and height, with y counted from the first row
+   of the buffer, which is the bottom one. Returns how many there are: 8 at most, one as
+   large as the buffer for the first pixels of a size, and 0 without borrowed pixels. */
+XGU_API uint32_t xgu_view_pixels_damage(xgu_view_id view, int32_t* out_rects, uint32_t capacity);
+
 /* -------------------------------------------------------------------------- */
 /* Textures of the host in a page                                              */
 /* -------------------------------------------------------------------------- */

@@ -78,6 +78,8 @@ public:
     bool acquirePixels(View& view, const void** outData, uint32_t* outSize, uint32_t* outWidth, uint32_t* outHeight,
                        uint64_t* outFrameId);
     void releasePixels(View& view);
+    // See CpuTextureProvider::heldDamage.
+    bool borrowedDamage(View& view, DamageRegion& outDamage) const;
 
     // --- textures of the host, main thread ---
     // Null for an empty size.

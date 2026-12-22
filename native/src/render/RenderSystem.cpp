@@ -239,6 +239,10 @@ void RenderSystem::releasePixels(View& view) {
     }
 }
 
+bool RenderSystem::borrowedDamage(View& view, DamageRegion& outDamage) const {
+    return view.provider() == ProviderKind::Cpu && cpu_->heldDamage(view, outDamage);
+}
+
 bool RenderSystem::paintIfCpu(View& view) {
     if (providerFor(view) != cpu_.get()) {
         return false; // before the lock, or the page would wait for the GPU

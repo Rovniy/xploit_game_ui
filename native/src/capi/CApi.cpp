@@ -260,6 +260,22 @@ XGU_API void xgu_view_release_pixels(xgu_view_id view) try {
 }
 XGU_CATCH()
 
+XGU_API uint32_t xgu_view_pixels_damage(xgu_view_id view, int32_t* out_rects, uint32_t capacity) try {
+    render::DamageRegion damage;
+    withView(view, [&](View& v) { Runtime::instance().render().borrowedDamage(v, damage); });
+    const auto count = static_cast<uint32_t>(damage.rects().size());
+    for (uint32_t i = 0; out_rects && i < std::min(count, capacity); ++i) {
+        const SkIRect& rect = damage.rects()[i];
+        int32_t* out = out_rects + i * 4;
+        out[0] = rect.left();
+        out[1] = rect.top();
+        out[2] = rect.width();
+        out[3] = rect.height();
+    }
+    return count;
+}
+XGU_CATCH(0u)
+
 XGU_API xgu_texture_id xgu_texture_create(uint32_t width, uint32_t height) try {
     constexpr uint32_t kMaxSize = 16384; // D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION
     if (width == 0 || height == 0 || width > kMaxSize || height > kMaxSize) {

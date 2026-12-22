@@ -131,6 +131,45 @@ TEST_F(CpuProviderTest, EveryFrameIsCompleteWhateverTheHostTakes) {
     }
 }
 
+// A host that takes over only the damage has the whole picture all the same.
+TEST_F(CpuProviderTest, TheDamageOfWhatIsBorrowedIsAllThatTheHostHasMissed) {
+    std::array<int32_t, 32> rects{};
+    EXPECT_EQ(xgu_view_pixels_damage(view_, rects.data(), 8), 0u) << "nothing is borrowed";
+    std::vector<uint8_t> copy(kSize * kSize * 4);
+    const auto takeOver = [&](const uint8_t* pixels) {
+        uint32_t taken = 0;
+        const uint32_t count = xgu_view_pixels_damage(view_, rects.data(), 8);
+        for (uint32_t i = 0; i < std::min(count, 8u); ++i) {
+            const int32_t* rect = &rects[i * 4];
+            for (int32_t y = rect[1]; y < rect[1] + rect[3]; ++y) {
+                const size_t start = (static_cast<size_t>(y) * kSize + static_cast<size_t>(rect[0])) * 4;
+                std::copy_n(pixels + start, static_cast<size_t>(rect[2]) * 4, copy.data() + start);
+            }
+            taken += static_cast<uint32_t>(rect[2] * rect[3]);
+        }
+        return taken;
+    };
+    for (int step = 0; step < 60; ++step) {
+        if (const uint8_t* pixels = acquire()) {
+            const uint32_t taken = takeOver(pixels);
+            ASSERT_EQ(wrongPixels(copy.data(), boxes_), 0) << "step " << step;
+            if (step == 0) {
+                EXPECT_EQ(taken, kSize * kSize);
+            } else if (step % 5 == 1 && step % 4 != 1) { // one frame since the last time
+                EXPECT_LE(taken, (kHalf + 2) * (kHalf + 2)) << "step " << step << ": one box has changed";
+            }
+            if (step % 4 == 0) { // more frames come while the host is reading
+                paint(step % 4, step % 5);
+                paint(3, (step + 1) % 5);
+            }
+            xgu_view_release_pixels(view_);
+        }
+        for (int frames = step % 5 == 0 ? 1 : step % 3; frames > 0; --frames) {
+            paint((step + frames * 3) % 4, (step * 2 + frames) % 5);
+        }
+    }
+}
+
 TEST_F(CpuProviderTest, TheHostGetsTheOrderOfColoursThatItAskedFor) {
     xgu_view_desc desc{};
     desc.struct_size = sizeof(desc);
