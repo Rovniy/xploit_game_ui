@@ -64,7 +64,7 @@ each do one job well:
 | **[Yoga](https://github.com/facebook/yoga)** | flexbox layout |
 | **[Skia](https://github.com/google/skia)** | text shaping and GPU painting, the same engine as Chrome |
 
-The DOM, the CSS cascade, grid layout and the paint order are ours, nearly 50,000 lines
+The DOM, the CSS cascade, grid layout and the paint order are ours, about 50,000 lines
 of C++20 with everything around them, so that every millisecond stays accountable.
 It runs in-process, on Unity's own D3D12 device, with no copy between Skia and
 the texture your `RawImage` samples (in a project with the Linear colour space,
@@ -222,6 +222,13 @@ Being explicit about this is more useful than a longer feature list.
   14.38 or newer, see [Shipping](docs/guide.md#10-shipping). Unity 6.7 puts it into the
   build
 - The Input Manager or the Input System package, whichever the project uses
+
+**What is tested.** CI runs the native tests for every pull request. The tests inside
+Unity need a GPU and run by hand before a release, in the version of the Sandbox project,
+6000.5. Other versions from 6000.2 on are meant to work, but no test runs in them: if
+one does not, please [open an issue](https://github.com/Rovniy/xploit_game_ui/issues).
+There is no branch for a Unity LTS version and none for an older release of the
+package. Fixes go into the latest release.
 
 To build from source you also need Visual Studio 2022 or 2026 with the
 "Desktop development with C++" workload, which supplies the CMake, Ninja and
