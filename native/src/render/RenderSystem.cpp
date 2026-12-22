@@ -50,11 +50,14 @@ void RenderSystem::setNoDevice() {
     XGU_LOG_INFO("Render provider: CPU raster");
 }
 
-void RenderSystem::onDeviceLost() {
-    std::lock_guard lock(mutex_);
+bool RenderSystem::noticeDeviceLoss(bool inFrame) {
+    if (deviceLost_ || !context_->isDeviceLost()) {
+        return deviceLost_;
+    }
+    XGU_LOG_ERROR("RenderSystem: the graphics device is lost");
     std::lock_guard deviceLock(context_->deviceMutex());
     deviceLost_ = true;
-    context_->abandonContext();
+    context_->abandonContext(inFrame);
     cleanUpAt_ = kNever;
     d3d12_->releaseAll(false);
     dropTextures();
@@ -66,6 +69,7 @@ void RenderSystem::onDeviceLost() {
         view.setStatus(kStatusDeviceLost);
         view.takeSurface().reset();
     });
+    return true;
 }
 
 void RenderSystem::shutdownDevice(bool waitIdle) {
@@ -80,6 +84,7 @@ void RenderSystem::shutdownDevice(bool waitIdle) {
     });
     dropTextures();
     updateGarbageFlag();
+    d3d12_->setFrameFence(nullptr, nullptr); // Windows gives out no new device while anything holds a lost one
     context_->reset();
     cleanUpAt_ = kNever;
     if (active_ == ProviderKind::D3D12External || active_ == ProviderKind::D3D12Copy) {
@@ -227,7 +232,7 @@ int RenderSystem::warmUpRemaining() const {
 
 void RenderSystem::warmUpNext() {
     std::lock_guard lock(mutex_);
-    if (warmUpRemaining() == 0) {
+    if (warmUpRemaining() == 0 || noticeDeviceLoss(false)) {
         return;
     }
     const auto frame = static_cast<size_t>(warmUpDone_.load());
@@ -241,6 +246,9 @@ void RenderSystem::warmUpNext() {
     } else {
         d3d12_->paintUnseen(warmUpFrames_[frame - 1]);
         drewWithSkia();
+        if (noticeDeviceLoss(true)) {
+            return;
+        }
     }
     if (++warmUpDone_ == warmUpSteps_) {
         d3d12_->dropUnseen();
@@ -286,7 +294,7 @@ void RenderSystem::handleRenderEvent(int eventId, void* data) {
 
 bool RenderSystem::paintView(View& view) {
     std::lock_guard lock(mutex_);
-    if (deviceLost_) {
+    if (noticeDeviceLoss(false)) {
         view.setStatus(kStatusDeviceLost);
         return false;
     }
@@ -310,9 +318,8 @@ bool RenderSystem::paintView(View& view) {
         surface->needsFullPaint = true; // the taken frame's damage was not applied
     }
     view.framePainted(ok);
-    if (!ok && context_->isDeviceLost()) {
-        XGU_LOG_ERROR("RenderSystem: device lost while painting");
-        onDeviceLost();
+    if (!ok) {
+        noticeDeviceLoss(true);
     }
     return ok;
 }

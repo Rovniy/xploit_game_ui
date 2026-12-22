@@ -53,7 +53,6 @@ public:
     // --- device lifecycle (render/submission thread, or host main thread) ---
     void setD3D12Device(const D3D12Handles& handles);
     void setNoDevice();
-    void onDeviceLost();
     void shutdownDevice(bool waitIdle);
 
     ProviderKind activeProvider() const;
@@ -125,6 +124,10 @@ private:
     void createFirstSurface(View& view);
     void warmUpNext();
     void drewWithSkia(); // mutex_ held by the caller
+    // True when the device is gone. Then every view of it has lost its surface and says so,
+    // and Skia is not to be asked for anything until there is another device: it does not
+    // check what a removed one gives it. `inFrame` right after Skia was at work.
+    bool noticeDeviceLoss(bool inFrame); // mutex_ held by the caller
     void flushPendingRetires();
     void updateGarbageFlag(); // mutex_ held by the caller
     // Any thread, whatever locks it holds: see HostTexture::Retire.

@@ -148,19 +148,7 @@ bool D3D12GrContext::ensureContext() {
     return true;
 }
 
-bool D3D12GrContext::isDeviceLost() const {
-    if (!context_) {
-        return false;
-    }
-    if (context_->isDeviceLost()) {
-        return true;
-    }
-    if (device_) {
-        const HRESULT reason = device_->GetDeviceRemovedReason();
-        return reason != S_OK;
-    }
-    return false;
-}
+bool D3D12GrContext::isDeviceLost() const { return device_ && device_->GetDeviceRemovedReason() != S_OK; }
 
 void D3D12GrContext::releaseContext(bool waitIdle) {
     if (!context_) {
@@ -175,11 +163,16 @@ void D3D12GrContext::releaseContext(bool waitIdle) {
     XGU_LOG_INFO("Skia Ganesh D3D12 context released");
 }
 
-void D3D12GrContext::abandonContext() {
+void D3D12GrContext::abandonContext(bool inFrame) {
     if (!context_) {
         return;
     }
     context_->abandonContext();
+    if (inFrame) {
+        // Skia goes on with a command list that the device did not give it any more, and
+        // its destructor uses that one without a look. Better to lose the memory.
+        context_->ref();
+    }
     context_.reset();
     XGU_LOG_WARNING("Skia Ganesh D3D12 context abandoned (device lost)");
 }

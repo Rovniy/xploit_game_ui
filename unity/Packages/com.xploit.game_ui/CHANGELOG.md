@@ -250,6 +250,8 @@ minor release may contain a breaking change; those are called out explicitly.
   `xgu_set_local_storage_file` is no longer lost: it is in the old file or in the new one.
 - Running out of memory while `localStorage` is written in the background no longer ends the
   process. It is written again a second later.
+- A graphics device that is lost (the driver hangs, or is updated) is reported by the views
+  as `DEVICE_LOST`. The next frame used to end the process with an access violation.
 
 ## [0.17.0] — 2026-12-21
 

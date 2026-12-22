@@ -25,6 +25,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <future>
 #include <iterator>
@@ -56,6 +57,25 @@ constexpr Colour kColours[] = {
 class D3D12ProviderTest : public ::testing::TestWithParam<xgu_provider> {
 protected:
     void SetUp() override {
+        if (!makeDevice()) {
+            GTEST_SKIP() << "no software D3D12 adapter";
+        }
+        xgu_init_desc init{};
+        init.struct_size = sizeof(init);
+        init.flags = XGU_INIT_SINGLE_THREADED;
+        ASSERT_EQ(xgu_initialize(&init), XGU_OK);
+        setDevice();
+
+        view_ = createView();
+        ASSERT_NE(view_, XGU_INVALID_VIEW);
+        loadBoxes();
+        frame();
+    }
+
+    bool makeDevice() {
+        fence_.Reset(); // anything that holds a lost device keeps Windows from making another
+        queue_.Reset();
+        device_.Reset();
         ComPtr<IDXGIFactory4> factory;
         ComPtr<IDXGIAdapter> adapter;
         // Only where the Graphics Tools of Windows are installed; it reports wrong
@@ -67,22 +87,30 @@ protected:
         if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))) ||
             FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))) ||
             FAILED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device_)))) {
-            GTEST_SKIP() << "no software D3D12 adapter";
+            return false;
         }
         D3D12_COMMAND_QUEUE_DESC queue{};
         queue.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-        ASSERT_HRESULT_SUCCEEDED(device_->CreateCommandQueue(&queue, IID_PPV_ARGS(&queue_)));
-        ASSERT_HRESULT_SUCCEEDED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)));
+        fenceValue_ = 0;
+        return SUCCEEDED(device_->CreateCommandQueue(&queue, IID_PPV_ARGS(&queue_))) &&
+               SUCCEEDED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)));
+    }
 
-        xgu_init_desc init{};
-        init.struct_size = sizeof(init);
-        init.flags = XGU_INIT_SINGLE_THREADED;
-        ASSERT_EQ(xgu_initialize(&init), XGU_OK);
+    // Not while it draws: the software adapter goes on with that, and with what is freed now.
+    void removeDevice() {
+        ComPtr<ID3D12Device5> device;
+        ASSERT_HRESULT_SUCCEEDED(device_.As(&device));
+        device->RemoveDevice();
+    }
+
+    // What a host does that gets a new device, the old one being lost or not.
+    void replaceDevice() {
+        render().shutdownDevice(true);
+        ASSERT_TRUE(makeDevice());
         setDevice();
+    }
 
-        view_ = createView();
-        ASSERT_NE(view_, XGU_INVALID_VIEW);
-
+    void loadBoxes() {
         std::string html = "<style>html,body{margin:0} div{position:absolute;width:20px;height:20px;"
                            "background-color:#ff0000}</style>";
         for (uint32_t i = 0; i < kBoxes; ++i) {
@@ -90,7 +118,6 @@ protected:
                     "px;top:" + std::to_string(i / 3 * kBox) + "px\"></div>";
         }
         ASSERT_EQ(xgu_view_load_html(view_, html.c_str(), nullptr), XGU_OK);
-        frame();
     }
 
     void TearDown() override {
@@ -759,6 +786,76 @@ TEST_P(D3D12ProviderTest, AFrameThatFailedIsAskedForAgain) {
     if (SUCCEEDED(device_.As(&messages))) {
         messages->ClearStoredMessages();
     }
+}
+
+// What a driver does that hangs or is updated.
+TEST_P(D3D12ProviderTest, ALostDeviceEndsTheViewsAndNotTheProcess) {
+    signalAndWait();
+    removeDevice();
+    recolour(1, 2);
+    xgu_tick(time_ += 1.0 / 60.0);
+    event(XGU_EVT_PAINT, view_);
+    EXPECT_NE(xgu_view_status(view_) & XGU_ST_DEVICE_LOST, 0u);
+    EXPECT_EQ(texture(), nullptr);
+    const xgu_view_id other = createView();
+    EXPECT_EQ(xgu_view_get_native_texture(other, nullptr, nullptr), nullptr);
+    for (const int offset : {XGU_EVT_PAINT, XGU_EVT_WARM_UP, XGU_EVT_GC}) {
+        event(offset, other);
+    }
+    EXPECT_NE(xgu_view_status(other) & XGU_ST_DEVICE_LOST, 0u);
+    EXPECT_EQ(xgu_warm_up_remaining(), 0);
+
+    replaceDevice();
+    frame();
+    EXPECT_EQ(wrongPixels(), 0);
+}
+
+TEST_P(D3D12ProviderTest, ADeviceLostBeforeItsFirstFrame) {
+    signalAndWait();
+    replaceDevice(); // Skia has seen nothing of this one
+    removeDevice();
+    ASSERT_GT(xgu_warm_up_remaining(), 0);
+    event(XGU_EVT_WARM_UP, XGU_INVALID_VIEW);
+    EXPECT_EQ(xgu_warm_up_remaining(), 0);
+    xgu_tick(time_ += 1.0 / 60.0);
+    event(XGU_EVT_PAINT, view_);
+    EXPECT_NE(xgu_view_status(view_) & XGU_ST_DEVICE_LOST, 0u);
+
+    replaceDevice();
+    frame();
+    EXPECT_EQ(wrongPixels(), 0);
+}
+
+TEST_P(D3D12ProviderTest, ADeviceLostWhileNobodyPaints) {
+    signalAndWait();
+    removeDevice();
+    event(XGU_EVT_GC, XGU_INVALID_VIEW);
+    replaceDevice();
+    frame();
+    EXPECT_EQ(wrongPixels(), 0);
+}
+
+// In a process of its own: Skia cannot be cleaned up after this and keeps the lost device,
+// and as long as anybody does Windows makes no other one, for the tests after this say.
+TEST_P(D3D12ProviderTest, ADeviceLostInTheMiddleOfAFrame) {
+    const auto loseIt = [this] {
+        signalAndWait();
+        xgu::render::D3D12Handles going = handles();
+        going.nextFenceValue = [this] { // asked for the texture that a resize replaces
+            removeDevice();
+            return fenceValue_ + 1;
+        };
+        render().setD3D12Device(going);
+        xgu_view_resize(view_, kWidth + 1, kHeight, 1.0f);
+        xgu_tick(time_ += 1.0 / 60.0);
+        event(XGU_EVT_PAINT, view_);
+        const bool lost = (xgu_view_status(view_) & XGU_ST_DEVICE_LOST) != 0;
+        event(XGU_EVT_GC, XGU_INVALID_VIEW);
+        xgu_views_destroy_all();
+        render().shutdownDevice(true);
+        std::_Exit(lost ? 0 : 1);
+    };
+    EXPECT_EXIT(loseIt(), ::testing::ExitedWithCode(0), "");
 }
 
 constexpr std::array<uint8_t, 4> kRed{255, 0, 0, 255}; // as {r, g, b, a}

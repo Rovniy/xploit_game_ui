@@ -37,8 +37,9 @@ public:
 
     // Waits for the GPU (optional) and drops the Skia context. Keeps the device.
     void releaseContext(bool waitIdle);
-    // Drops the context without touching the GPU (device removed).
-    void abandonContext();
+    // Drops the context without touching the GPU (device removed). `inFrame` when Skia may
+    // have been at work since the device was there last.
+    void abandonContext(bool inFrame);
     // Releases the context and the device references.
     void reset();
 
