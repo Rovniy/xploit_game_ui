@@ -660,6 +660,7 @@ void InlineContent::placeLines() {
             }
             InlinePlaceholder& placeholder = placeholders_[static_cast<size_t>(item.placeholder)];
             placeholder.line = static_cast<int>(lines_.size());
+            placeholder.drop = placeholder.baseline;
             if (!placeholder.box) {
                 continue; // the edge of an inline element, which is counted below
             }
@@ -670,7 +671,7 @@ void InlineContent::placeLines() {
                 // The middle of the box is half an x above the baseline.
                 const dom::Element* parent = item.source->parentElement();
                 const RefPtr<css::ComputedStyle> style = parent ? parent->computedStyleRef() : nullptr;
-                placeholder.baseline = (placeholder.height + fontBox(style ? style : containerStyle_).xHeight) / 2.0f;
+                placeholder.drop = (placeholder.height + fontBox(style ? style : containerStyle_).xHeight) / 2.0f;
                 break;
             }
             case css::VerticalAlign::Top:
@@ -680,7 +681,7 @@ void InlineContent::placeLines() {
                 tallestAtBottom = std::max(tallestAtBottom, placeholder.height);
                 continue;
             }
-            extent.unite(Extent{placeholder.baseline, placeholder.height - placeholder.baseline});
+            extent.unite(Extent{placeholder.drop, placeholder.height - placeholder.drop});
         }
         for (const InlineElement& inlineElement : elements_) {
             if (inlineElement.first >= last) {
@@ -727,7 +728,7 @@ void InlineContent::placeLines() {
             } else if (placeholder.box && placeholder.align == css::VerticalAlign::Bottom) {
                 placeholder.y = box.top + box.height - placeholder.height;
             } else {
-                placeholder.y = box.baseline - placeholder.baseline;
+                placeholder.y = box.baseline - placeholder.drop;
             }
         }
     }

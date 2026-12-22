@@ -222,6 +222,8 @@ minor release may contain a breaking change; those are called out explicitly.
   decide for both.
 - A font of an `@font-face` rule is only for the page that has the rule, as in a browser. A page that
   used the font of another one needs the rule too, or the file in `StreamingAssets/fonts`.
+- Text around a box with `vertical-align: middle`, an icon for example, was shaped and
+  drawn anew every time its block was measured.
 
 ## [0.17.0] — 2026-12-21
 

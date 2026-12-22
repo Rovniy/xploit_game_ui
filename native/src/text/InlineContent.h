@@ -43,7 +43,7 @@ struct InlinePlaceholder {
     layout::LayoutBox* box = nullptr; // null for the edge of an inline element
     float width = 0.0f;
     float height = 0.0f;
-    // From the top of the hole to the baseline it sits on.
+    // From the top of the hole to the baseline of what is in it.
     float baseline = 0.0f;
     css::VerticalAlign align = css::VerticalAlign::Baseline;
     // Filled after layout: position relative to the paragraph origin, and the
@@ -51,6 +51,7 @@ struct InlinePlaceholder {
     float x = 0.0f;
     float y = 0.0f;
     int line = -1;
+    float drop = 0.0f; // from its top to the baseline of the line
 };
 
 // The text of one inline formatting context: the runs collected from a block's

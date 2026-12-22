@@ -482,6 +482,21 @@ TEST_F(DamageTest, WritingTheSameTextProducesNoFrame) {
     EXPECT_EQ(stats().frames_published, before);
 }
 
+TEST_F(DamageTest, ABarInAWordLeavesTheTextAroundItAlone) {
+    load(R"html(
+      <style>i { display: inline-block; width: 40px; height: 12px; background: #202020; vertical-align: middle }
+      b { display: block; width: 10px; height: 12px; background: #ff0000 }</style>
+      <div style="width:200px;height:30px;font-size:14px">Health <i><b id="bar"></b></i> of 100</div>)html");
+
+    xgu_tick(0.0);
+    run("document.getElementById('bar').style.width = '20px';");
+    xgu_tick(1.0);
+
+    const xgu_frame_stats after = stats();
+    EXPECT_GT(after.damage_width, 0);
+    EXPECT_LE(after.damage_width, 44) << "the text is where it was, and what it was";
+}
+
 TEST_F(DamageTest, AnAnimationNobodyCanSeeProducesNoFrames) {
     load(R"html(
       <style>@keyframes spin { to { transform: rotate(360deg) } }
