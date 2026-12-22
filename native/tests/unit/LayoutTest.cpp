@@ -93,6 +93,30 @@ TEST_F(LayoutTest, ACalcThatDependsOnTheContentSettlesInTheSameLayout) {
     EXPECT_EQ(frame("c").width, 160.0f);
 }
 
+TEST_F(LayoutTest, ACalcDoesNotShrinkTheBoxThatIsAsLargeAsItsContent) {
+    // As with a percentage alone: the box is as large as if the calc() were `auto`, and
+    // the calc() is a share of that.
+    load("<div id=\"p\"><div id=\"c\"><div id=\"w\"></div></div><div id=\"t\"></div></div>",
+         "#p { position: absolute; left: 0; top: 0 } #w { width: 300px; height: 50px }"
+         "#c { width: calc(100% - 20px); height: calc(100% - 20px) } #t { width: 10px; height: 10px }");
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(frame("p"), (Rect{0.0f, 0.0f, 300.0f, 60.0f}));
+        EXPECT_EQ(frame("c"), (Rect{0.0f, 0.0f, 280.0f, 40.0f}));
+        document_->getElementById("t")->setAttribute(Atom("style"), "width: " + std::to_string(20 + i) + "px");
+        relayout();
+    }
+}
+
+TEST_F(LayoutTest, ACalcInsideOthersIsRightInTheFirstLayout) {
+    std::string html = "<div id=\"last\"></div>";
+    for (int i = 0; i < 9; ++i) {
+        html = "<div>" + html + "</div>";
+    }
+    load(html, "div { width: calc(100% - 10px); height: calc(100% - 5px) } body { height: 100px }");
+    EXPECT_EQ(frame("last").width, 700.0f);
+    EXPECT_EQ(frame("last").height, 50.0f);
+}
+
 TEST_F(LayoutTest, BlocksStackVerticallyAndFillTheWidth) {
     load("<div id=\"a\"></div><div id=\"b\"></div>", "#a { height: 50px } #b { height: 30px }");
     EXPECT_FLOAT_EQ(frame("a").x, 0.0f);

@@ -30,7 +30,8 @@ using css::LengthUnit;
 constexpr YGEdge kEdges[4] = {YGEdgeTop, YGEdgeRight, YGEdgeBottom, YGEdgeLeft};
 
 // Applies a CSS length to a Yoga setter trio (points / percent / auto). Yoga
-// has no calc(), so a percentage with px added becomes points of `basis`.
+// has no calc(), so a percentage with px added becomes points of `basis`. A size
+// does not, see applyStyle().
 template <typename SetPoint, typename SetPercent, typename SetAuto>
 void applyLength(const Length& length, float basis, bool mayBeNegative, float fontSize, float rootFontSize,
                  float viewportWidth, float viewportHeight, SetPoint setPoint, SetPercent setPercent, SetAuto setAuto) {
@@ -1230,6 +1231,18 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
     const auto length = [&](const Length& value, float along, auto setPoint, auto setPercent, auto setAuto) {
         apply(value, along, false, setPoint, setPercent, setAuto);
     };
+    // The percentage that makes the same of the size the container has. In points a
+    // container that is as large as its content would be as large as the calc() makes
+    // it, and that much less in every layout; a percentage is `auto` to such a one.
+    const auto size = [&](const Length& value, float along, auto setPoint, auto setPercent, auto setAuto) {
+        if (value.isMixed()) {
+            mixed = true;
+            const float points = std::max(0.0f, value.value / 100.0f * along + value.offset);
+            setPercent(along > 0.0f ? points / along * 100.0f : 0.0f);
+        } else {
+            length(value, along, setPoint, setPercent, setAuto);
+        }
+    };
     const auto signedLength = [&](const Length& value, float along, auto setPoint, auto setPercent, auto setAuto) {
         apply(value, along, true, setPoint, setPercent, setAuto);
     };
@@ -1267,7 +1280,7 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
         const bool row = parent->style() && parent->style()->isFlexContainer() &&
                          (parent->style()->flexDirection == css::FlexDirection::Row ||
                           parent->style()->flexDirection == css::FlexDirection::RowReverse);
-        length(
+        size(
             style->flexBasis, row ? basis.width : basis.height, [&](float v) { YGNodeStyleSetFlexBasis(node, v); },
             [&](float v) { YGNodeStyleSetFlexBasisPercent(node, v); },
             [&] { YGNodeStyleSetFlexBasisAuto(node); });
@@ -1275,23 +1288,23 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
         YGNodeStyleSetFlexBasisAuto(node);
     }
 
-    length(
+    size(
         style->width, basis.width, [&](float v) { YGNodeStyleSetWidth(node, v); },
         [&](float v) { YGNodeStyleSetWidthPercent(node, v); }, [&] { YGNodeStyleSetWidthAuto(node); });
-    length(
+    size(
         style->height, basis.height, [&](float v) { YGNodeStyleSetHeight(node, v); },
         [&](float v) { YGNodeStyleSetHeightPercent(node, v); }, [&] { YGNodeStyleSetHeightAuto(node); });
-    length(
+    size(
         style->minWidth, basis.width, [&](float v) { YGNodeStyleSetMinWidth(node, v); },
         [&](float v) { YGNodeStyleSetMinWidthPercent(node, v); }, [&] { YGNodeStyleSetMinWidth(node, YGUndefined); });
-    length(
+    size(
         style->minHeight, basis.height, [&](float v) { YGNodeStyleSetMinHeight(node, v); },
         [&](float v) { YGNodeStyleSetMinHeightPercent(node, v); },
         [&] { YGNodeStyleSetMinHeight(node, YGUndefined); });
-    length(
+    size(
         style->maxWidth, basis.width, [&](float v) { YGNodeStyleSetMaxWidth(node, v); },
         [&](float v) { YGNodeStyleSetMaxWidthPercent(node, v); }, [&] { YGNodeStyleSetMaxWidth(node, YGUndefined); });
-    length(
+    size(
         style->maxHeight, basis.height, [&](float v) { YGNodeStyleSetMaxHeight(node, v); },
         [&](float v) { YGNodeStyleSetMaxHeightPercent(node, v); },
         [&] { YGNodeStyleSetMaxHeight(node, YGUndefined); });
@@ -1376,7 +1389,7 @@ bool LayoutEngine::reapplyMixed() {
         }
         const Rect basis = percentBasis(*box);
         const Rect own = box->contentBox();
-        if (*used != LayoutBox::MixedBasis{basis.width, basis.height, own.width, own.height}) {
+        if (!used->isNear({basis.width, basis.height, own.width, own.height})) {
             applyStyle(*box);
             changed = true;
             // A box laid out on its own, or inside one, is not part of the tree Yoga
@@ -1817,15 +1830,16 @@ void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devic
 
     ++pass_;
     refresh(*root_, unitsChanged && !rebuild);
-    // Yoga has no calc(): a percentage with px added goes in as points, made from
+    // Yoga has no calc(): a percentage with px added goes in as what it makes of
     // the frames of the last layout. When the frames now are others, it goes in
     // again and the layout runs again, which settles in one more round nearly
-    // always.
-    for (int round = 0;; ++round) {
+    // always. One calc() inside another takes a round more for each.
+    constexpr int kMostRounds = 32;
+    for (int round = 1;; ++round) {
         YGNodeCalculateLayout(root_->yogaNode(), viewportWidth_, viewportHeight_, YGDirectionLTR);
         transferFrames(*root_, 0.0f, 0.0f);
         layoutFixed();
-        if (round == 2 || mixedBoxes_.empty() || !reapplyMixed()) {
+        if (round == kMostRounds || mixedBoxes_.empty() || !reapplyMixed()) {
             break;
         }
     }

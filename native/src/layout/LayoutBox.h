@@ -9,6 +9,7 @@
 #include <yoga/Yoga.h>
 
 #include <array>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -156,14 +157,19 @@ public:
     }
 
     // What its percentages with px added were resolved against, when it has any:
-    // a calc() of the two is points to Yoga, and has to be made again when the
-    // containing block turns out to be of another size.
+    // Yoga gets what a calc() of the two makes of that, and it has to be made again
+    // when the containing block turns out to be of another size.
     struct MixedBasis {
         float width = 0.0f; // of the containing block
         float height = 0.0f;
         float ownWidth = 0.0f; // of its own content box, for the gaps
         float ownHeight = 0.0f;
-        bool operator==(const MixedBasis&) const = default;
+        // Not another only because it was calculated on another way.
+        bool isNear(const MixedBasis& other) const {
+            const auto same = [](float a, float b) { return std::abs(a - b) < 0.005f; };
+            return same(width, other.width) && same(height, other.height) && same(ownWidth, other.ownWidth) &&
+                   same(ownHeight, other.ownHeight);
+        }
     };
     const std::optional<MixedBasis>& mixedBasis() const { return mixedBasis_; }
     void setMixedBasis(std::optional<MixedBasis> basis) { mixedBasis_ = basis; }
