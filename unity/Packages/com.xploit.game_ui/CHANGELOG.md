@@ -108,6 +108,8 @@ minor release may contain a breaking change; those are called out explicitly.
   500 of them the layout takes a tenth of the time, and only what changed is redrawn.
 - Setting a canvas `fillStyle` or `strokeStyle` to a colour used shortly before takes an eighth
   of the time or less, and so does `getBoundingClientRect()` when the layout is up to date.
+- `grid-auto-flow: dense` costs as much as the sparse flow. A grid of 2000 items took ten times
+  as long to lay out.
 
 ### Fixed
 

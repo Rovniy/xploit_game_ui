@@ -9,8 +9,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <memory>
+#include <random>
 #include <string>
+#include <vector>
 
 using namespace xgu;
 using namespace xgu::layout;
@@ -252,6 +256,101 @@ TEST_F(GridTest, AutoPlacementTakesTheNextFreeCells) {
     setStyle("g", "grid-auto-flow: row dense");
     relayout();
     EXPECT_EQ(frame("d"), (Rect{50.0f, 0.0f, 50.0f, 10.0f})) << "dense fills the hole the wide item left";
+}
+
+TEST_F(GridTest, ADenseFlowTakesTheFirstRoomThereIs) {
+    // The engine remembers how far it has looked. Here every search starts at the first
+    // cell, as the specification has it (8.5).
+    struct Item {
+        int start[2] = {-1, -1}; // the row and the column in a row flow; -1 for auto
+        int span[2] = {1, 1};
+    };
+    constexpr int kTracks = 5;
+    constexpr int kSide = 80; // cells of the naive grid on both axes
+    std::mt19937 random(7);
+    const auto pick = [&random](int count) { return static_cast<int>(random() % static_cast<unsigned>(count)); };
+    for (int round = 0; round < 60; ++round) {
+        const bool columnFlow = round % 2 == 1;
+        std::vector<Item> items(static_cast<size_t>(5 + pick(30)));
+        std::string html = "<div id=\"g\">";
+        for (size_t i = 0; i < items.size(); ++i) {
+            std::string style;
+            for (int axis : {0, 1}) {
+                items[i].span[axis] = 1 + pick(3) * pick(2);
+                items[i].start[axis] = pick(4) == 0 ? pick(6) : -1;
+                const bool isRow = (axis == 0) != columnFlow;
+                style += (isRow ? "grid-row: " : "grid-column: ") +
+                         (items[i].start[axis] < 0 ? "auto" : std::to_string(items[i].start[axis] + 1)) + " / span " +
+                         std::to_string(items[i].span[axis]) + ";";
+            }
+            html += "<div id=\"i" + std::to_string(i) + "\" style=\"" + style + "\"></div>";
+        }
+        load(html + "</div>", std::string("#g { display: grid; justify-content: start; align-content: start;") +
+                                  "grid-auto-rows: 10px; grid-auto-columns: 10px; grid-auto-flow: dense " +
+                                  (columnFlow ? "column; grid-template-rows" : "row; grid-template-columns") +
+                                  ": repeat(5, 10px) }");
+
+        std::vector<std::vector<bool>> taken(kSide, std::vector<bool>(kSide, false));
+        std::vector<std::array<int, 2>> expected(items.size(), {-1, -1});
+        const auto isFree = [&](const Item& item, int along, int across) {
+            for (int a = along; a < along + item.span[0]; ++a) {
+                for (int c = across; c < across + item.span[1]; ++c) {
+                    if (taken[static_cast<size_t>(a)][static_cast<size_t>(c)]) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+        const auto put = [&](size_t i, int along, int across) {
+            for (int a = along; a < along + items[i].span[0]; ++a) {
+                for (int c = across; c < across + items[i].span[1]; ++c) {
+                    taken[static_cast<size_t>(a)][static_cast<size_t>(c)] = true;
+                }
+            }
+            expected[i] = {along, across};
+        };
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (items[i].start[0] >= 0 && items[i].start[1] >= 0) {
+                put(i, items[i].start[0], items[i].start[1]);
+            }
+        }
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (items[i].start[0] >= 0 && items[i].start[1] < 0) {
+                int across = 0;
+                while (!isFree(items[i], items[i].start[0], across)) {
+                    ++across;
+                }
+                put(i, items[i].start[0], across);
+            }
+        }
+        int tracks = kTracks;
+        for (size_t i = 0; i < items.size(); ++i) {
+            const int start = expected[i][1] >= 0 ? expected[i][1] : std::max(0, items[i].start[1]);
+            tracks = std::max(tracks, start + items[i].span[1]);
+        }
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (expected[i][0] >= 0) {
+                continue;
+            }
+            int along = 0;
+            int across = std::max(0, items[i].start[1]);
+            while (across + items[i].span[1] > tracks || !isFree(items[i], along, across)) {
+                if (items[i].start[1] >= 0 || ++across + items[i].span[1] > tracks) {
+                    ++along;
+                    across = std::max(0, items[i].start[1]);
+                }
+            }
+            put(i, along, across);
+        }
+        for (size_t i = 0; i < items.size(); ++i) {
+            const auto along = static_cast<float>(expected[i][0] * 10);
+            const auto across = static_cast<float>(expected[i][1] * 10);
+            const Rect found = frame("i" + std::to_string(i));
+            EXPECT_EQ(columnFlow ? found.x : found.y, along) << "round " << round << ", item " << i;
+            EXPECT_EQ(columnFlow ? found.y : found.x, across) << "round " << round << ", item " << i;
+        }
+    }
 }
 
 TEST_F(GridTest, AColumnFlowFillsColumns) {

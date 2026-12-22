@@ -5,6 +5,8 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <tuple>
+#include <utility>
 
 namespace xgu::layout {
 namespace {
@@ -215,6 +217,43 @@ struct Placed {
     int32_t end(size_t axis) const { return start[axis] + span[axis]; }
 };
 
+// Where a dense flow has to start looking. It takes the first room from the beginning,
+// and cells are never given back, so there is still none before the place where an
+// item of the same size, or a smaller one, found its own. Without this memory a grid
+// of n items looks at n * n cells.
+class DenseSearch {
+public:
+    // A place as [secondary][primary], in the order the search goes through them.
+    using Place = std::pair<int32_t, int32_t>;
+
+    Place startFor(int32_t secondarySpan, int32_t primarySpan) const {
+        Place start{0, 0};
+        for (const Found& found : found_) {
+            if (found.secondarySpan <= secondarySpan && found.primarySpan <= primarySpan) {
+                start = std::max(start, found.place);
+            }
+        }
+        return start;
+    }
+    void remember(int32_t secondarySpan, int32_t primarySpan, Place place) {
+        for (Found& found : found_) {
+            if (found.secondarySpan == secondarySpan && found.primarySpan == primarySpan) {
+                found.place = place;
+                return;
+            }
+        }
+        found_.push_back({secondarySpan, primarySpan, place});
+    }
+
+private:
+    struct Found {
+        int32_t secondarySpan = 1;
+        int32_t primarySpan = 1;
+        Place place;
+    };
+    std::vector<Found> found_; // one for each size there is, which are few
+};
+
 // The grid item placement algorithm of CSS Grid, chapter 8.5.
 std::vector<Placed> placeItems(const GridInput& input, const Lines (&lines)[2], bool columnFlow, bool dense) {
     static const css::GridPlacement kAutomatic;
@@ -250,17 +289,24 @@ std::vector<Placed> placeItems(const GridInput& input, const Lines (&lines)[2], 
     // 2. What has its row (in a row flow), in the first room in that row: after
     //    the items this step put there before, unless the flow is dense.
     std::map<int32_t, int32_t> nextInRow;
+    std::map<int32_t, DenseSearch> denseInRow;
     for (size_t i = 0; i < count; ++i) {
         if (done[i] || !spans[i][secondary].start) {
             continue;
         }
         const int32_t along = *spans[i][secondary].start;
-        int32_t across = dense ? 0 : nextInRow[along];
-        while (!cells.isFree(along, spans[i][secondary].span, across, spans[i][primary].span)) {
+        const int32_t alongSpan = spans[i][secondary].span;
+        const int32_t acrossSpan = spans[i][primary].span;
+        int32_t across = dense ? denseInRow[along].startFor(alongSpan, acrossSpan).second : nextInRow[along];
+        while (!cells.isFree(along, alongSpan, across, acrossSpan)) {
             ++across;
         }
         put(i, along, across);
-        nextInRow[along] = across + spans[i][primary].span;
+        if (dense) {
+            denseInRow[along].remember(alongSpan, acrossSpan, {0, across});
+        } else {
+            nextInRow[along] = across + acrossSpan;
+        }
     }
     // 3. How many tracks the primary axis has.
     int32_t primaryCount = lines[primary].explicitTracks;
@@ -276,6 +322,8 @@ std::vector<Placed> placeItems(const GridInput& input, const Lines (&lines)[2], 
     // 4. The rest, where the cursor finds room.
     int32_t cursorAlong = 0;
     int32_t cursorAcross = 0;
+    DenseSearch denseAnywhere;
+    std::map<int32_t, DenseSearch> denseInColumn;
     for (size_t i = 0; i < count; ++i) {
         if (done[i]) {
             continue;
@@ -285,7 +333,7 @@ std::vector<Placed> placeItems(const GridInput& input, const Lines (&lines)[2], 
         if (spans[i][primary].start) {
             const int32_t across = *spans[i][primary].start;
             if (dense) {
-                cursorAlong = 0;
+                cursorAlong = denseInColumn[across].startFor(alongSpan, acrossSpan).first;
             } else if (across < cursorAcross) {
                 ++cursorAlong;
             }
@@ -294,11 +342,13 @@ std::vector<Placed> placeItems(const GridInput& input, const Lines (&lines)[2], 
                 ++cursorAlong;
             }
             put(i, cursorAlong, across);
+            if (dense) {
+                denseInColumn[across].remember(alongSpan, acrossSpan, {cursorAlong, 0});
+            }
             continue;
         }
         if (dense) {
-            cursorAlong = 0;
-            cursorAcross = 0;
+            std::tie(cursorAlong, cursorAcross) = denseAnywhere.startFor(alongSpan, acrossSpan);
         }
         for (;;) {
             if (cursorAcross + acrossSpan > primaryCount) {
@@ -311,6 +361,9 @@ std::vector<Placed> placeItems(const GridInput& input, const Lines (&lines)[2], 
             }
         }
         put(i, cursorAlong, cursorAcross);
+        if (dense) {
+            denseAnywhere.remember(alongSpan, acrossSpan, {cursorAlong, cursorAcross});
+        }
     }
     return placed;
 }
