@@ -412,7 +412,51 @@ namespace Xploit.GameUI
 
         internal void Unregister(HtmlView view)
         {
-            m_views.Remove(view);
+            var index = m_views.IndexOf(view);
+            if (index < 0)
+            {
+                return;
+            }
+            m_views.RemoveAt(index);
+            if (index < m_nextView)
+            {
+                m_nextView--; // the views behind it moved up
+            }
+        }
+
+        // The view that TickViews comes to next. A handler of the page may disable,
+        // destroy, enable and create views while it runs, and none may lose its frame.
+        [NonSerialized] int m_nextView;
+        [NonSerialized] int m_frame;
+
+        void TickViews()
+        {
+            m_frame++;
+            m_nextView = 0;
+            while (m_nextView < m_views.Count)
+            {
+                var view = m_views[m_nextView++];
+                // One that was disabled and enabled again is at the end of the list
+                // once more. It has had its frame.
+                if (view == null || !view.isActiveAndEnabled || view.LastFrame == m_frame)
+                {
+                    continue;
+                }
+                view.LastFrame = m_frame;
+                try
+                {
+                    view.Tick();
+                    // Bridge messages run here so page handlers and Unity.call
+                    // implementations always see the main thread.
+                    view.PumpMessages();
+                }
+                catch (Exception error)
+                {
+                    // Whatever went wrong in one view, the others still get their frame.
+                    Debug.LogException(error, view);
+                }
+            }
+            m_nextView = 0;
         }
 
         void LateUpdate() => Frame();
@@ -436,26 +480,7 @@ namespace Xploit.GameUI
             Native.xgu_tick(Time.unscaledTimeAsDouble);
             DrainLogs();
             WebDevTools.Pump();
-            for (int i = 0; i < m_views.Count; i++)
-            {
-                var view = m_views[i];
-                if (view == null || !view.isActiveAndEnabled)
-                {
-                    continue;
-                }
-                try
-                {
-                    view.Tick();
-                    // Bridge messages run here so page handlers and Unity.call
-                    // implementations always see the main thread.
-                    view.PumpMessages();
-                }
-                catch (Exception error)
-                {
-                    // Whatever went wrong in one view, the others still get their frame.
-                    Debug.LogException(error, view);
-                }
-            }
+            TickViews();
             ReportTextInputFocus();
             // One event right after a view closed comes too early: the GPU still uses
             // its texture. With nothing left to paint no other event would follow.

@@ -315,6 +315,9 @@ namespace Xploit.GameUI
 
         // ---- per frame -----------------------------------------------------
 
+        /// <summary>The frame of the manager this view was last part of.</summary>
+        internal int LastFrame { get; set; }
+
         internal void Tick()
         {
             if (!IsCreated)

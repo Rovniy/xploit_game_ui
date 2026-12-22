@@ -94,6 +94,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - The messages that wait between the game and a page take at most 64 MB in each direction. Only
   their number was bounded, so large ones could take gigabytes when one side did not read. The
   oldest events are dropped beyond that, with a warning, as before.
+- When a handler disabled or destroyed a view, the view after it missed that frame.
 
 ## [0.17.0] — 2026-12-21
 
