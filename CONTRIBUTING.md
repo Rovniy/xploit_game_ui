@@ -124,6 +124,12 @@ The two builds take turns, so other programs slow both down alike: trust the rat
 not the milliseconds. When a page got cheaper, lower its budget in
 `native/tests/bench/budgets.json`.
 
+  The Sandbox uses the Input Manager. `InputSystemTests` covers the Input System with
+  devices that exist only for the test, and is compiled when a project uses nothing
+  else. After a change to `WebInputSource`, run all the tests in a copy of the Sandbox
+  with `com.unity.inputsystem` in its manifest and *Active Input Handling* set to
+  *Input System Package*.
+
 When you find yourself fixing a bug, write the failing test first. Several of
 the trickiest bugs in this engine's history were cases where the *test* was
 wrong and the engine was right; a test that fails for the stated reason is the
