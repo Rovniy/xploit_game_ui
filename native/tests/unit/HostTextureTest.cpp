@@ -230,6 +230,18 @@ TEST_F(HostTextureTest, ABackgroundShowsTheTexture) {
     EXPECT_EQ(pixel(10, 36), kWhite);
 }
 
+TEST_F(HostTextureTest, ABoxOfAPseudoElementShowsATextureThatComesLater) {
+    load("<style>p { margin: 0 } p::before, p::after { content: ''; display: block; width: 20px; height: 20px }"
+         "p::before { background: url(unity:map) }"
+         "p::after { background: #ffffff; mask: url(unity:map) }</style><p></p>");
+    EXPECT_EQ(pixel(10, 10), kNothing);
+    EXPECT_EQ(pixel(10, 30), kNothing);
+    ASSERT_EQ(xgu_view_set_texture(view_, "map", solid(20, 20, kRed)), XGU_OK);
+    tick();
+    EXPECT_EQ(pixel(10, 10), kRed);
+    EXPECT_EQ(pixel(10, 30), kWhite);
+}
+
 TEST_F(HostTextureTest, ItIsClippedAndBlendedLikeAnyImage) {
     ASSERT_EQ(xgu_view_set_texture(view_, "map", solid(8, 8, kWhite)), XGU_OK);
     load("<img src='unity:map' style='width:40px;height:40px;border-radius:50%'>"

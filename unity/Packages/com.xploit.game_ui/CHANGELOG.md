@@ -320,6 +320,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - The items of a grid inside another grid could lose their stretched size when something was added to the outer grid.
 - A `flex-basis` in per cent (`flex: 0 0 50%`) follows the width of its container, for example when the window changes. It stayed at the share of the first layout.
 - Items with `flex: 1` in a column that stands in a row of a grid get equal heights. They kept the difference of their contents.
+- A `unity:` texture in the background or the mask of `::before` or `::after` shows when the game sets it after the page was drawn.
 
 ## [0.17.0] — 2026-12-21
 

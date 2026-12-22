@@ -375,19 +375,29 @@ void View::applyHostTextures() {
         const std::optional<std::string> name = HostTextureNames::nameIn(reference);
         return name && names.contains(*name);
     };
+    // A style that is out of date is looked at again when it is recalculated.
+    const auto repaintStyled = [&shows](dom::Element& element) {
+        const css::ComputedStyle* style = element.computedStyle();
+        if (!style) {
+            return;
+        }
+        for (size_t i = 0; i < style->backgroundCount(); ++i) {
+            if (const std::string& image = style->backgroundLayer(i).image; !image.empty() && shows(image)) {
+                element.markDirty(dom::kDirtyPaintSelf);
+            }
+        }
+        if (!style->mask.image.empty() && shows(style->mask.image)) {
+            element.markDirty(dom::kDirtyPaintChildren);
+        }
+    };
     dom::forEachElement(*document_, [&](dom::Element& element) {
         if (const std::string* source = element.getAttribute(srcAttribute); source && shows(*source)) {
             element.markDirty(dom::kDirtyLayout | dom::kDirtyPaintSelf);
         }
-        // A style that is out of date is looked at again when it is recalculated.
-        if (const css::ComputedStyle* style = element.computedStyle()) {
-            for (size_t i = 0; i < style->backgroundCount(); ++i) {
-                if (const std::string& image = style->backgroundLayer(i).image; !image.empty() && shows(image)) {
-                    element.markDirty(dom::kDirtyPaintSelf);
-                }
-            }
-            if (!style->mask.image.empty() && shows(style->mask.image)) {
-                element.markDirty(dom::kDirtyPaintChildren);
+        repaintStyled(element);
+        for (const css::PseudoElement which : {css::PseudoElement::Before, css::PseudoElement::After}) {
+            if (dom::Element* generated = element.shownPseudoElement(which)) {
+                repaintStyled(*generated);
             }
         }
     });
