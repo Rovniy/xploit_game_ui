@@ -188,6 +188,31 @@ TEST_F(ShapedTextsTest, AnotherWidthGivesWhatThatWidthAloneGives) {
     }
 }
 
+TEST_F(ShapedTextsTest, EqualTextsAreTakenOneByOne) {
+    std::string body;
+    for (int i = 0; i < 300; ++i) {
+        body += i % 3 == 0 ? "<p>Sell</p>" : "<p>Buy</p>";
+    }
+    load(body);
+    const auto show = [this] {
+        std::vector<std::unique_ptr<InlineContent>> shown;
+        for (dom::Node* node = document_->body()->firstChild(); node; node = node->nextSibling()) {
+            shown.push_back(textOf(static_cast<dom::Element&>(*node)));
+        }
+        return shown;
+    };
+    auto shown = show();
+    shown.clear();
+    ASSERT_EQ(texts_->parked(), 300u);
+    shown = show();
+    EXPECT_EQ(texts_->parked(), 0u);
+    shown.clear();
+    texts_->trim();
+    EXPECT_EQ(texts_->parked(), ShapedTexts::kKeptTexts);
+    shown = show();
+    EXPECT_EQ(texts_->parked(), 0u);
+}
+
 TEST_F(ShapedTextsTest, OnlyTheLastFewStay) {
     std::string body;
     for (int i = 0; i < 1000; ++i) {

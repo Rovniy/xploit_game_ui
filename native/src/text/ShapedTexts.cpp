@@ -168,8 +168,8 @@ void ShapedTexts::park(std::string text, TextSetting setting, ShapedText shaped)
 ShapedText ShapedTexts::take(std::string_view text, const TextSetting& setting) {
     checkFonts();
     const size_t hash = hashOf(text, setting);
-    const auto [begin, end] = byHash_.equal_range(hash);
-    for (auto known = begin; known != end; ++known) {
+    // Not equal_range(), which walks past all of them: a list has some texts hundreds of times.
+    for (auto known = byHash_.find(hash); known != byHash_.end() && known->first == hash; ++known) {
         const Place place = known->second;
         if (place->text == text && place->setting == setting) {
             ShapedText shaped = std::move(place->shaped);
@@ -187,8 +187,11 @@ ShapedText ShapedTexts::take(std::string_view text, const TextSetting& setting) 
 }
 
 void ShapedTexts::drop(Place place) {
-    const auto [begin, end] = byHash_.equal_range(place->hash);
-    byHash_.erase(std::find_if(begin, end, [place](const auto& known) { return known.second == place; }));
+    auto known = byHash_.find(place->hash);
+    while (known->second != place) {
+        ++known;
+    }
+    byHash_.erase(known);
     bytes_ -= place->text.size();
     parked_.erase(place);
 }
