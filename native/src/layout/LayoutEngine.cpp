@@ -1660,7 +1660,12 @@ void LayoutEngine::applyStyle(LayoutBox& box, bool again) {
     const LayoutBox* parent = box.parent();
     const bool inFlexParent = parent && parent->kind() == BoxKind::Flex;
     const bool keepsItsWidth = box.kind() == BoxKind::Replaced && !inFlexParent;
-    YGNodeStyleSetAlignSelf(node, keepsItsWidth ? YGAlignFlexStart : toYogaAlign(style->alignSelf, YGAlignAuto));
+    // align-self says nothing in a block, which is a column to Yoga only, nor to a fixed box,
+    // which hangs off a column of its own. runGrid() places the items of a grid.
+    const bool alignsItself = inFlexParent && style->position != css::PositionType::Fixed;
+    YGNodeStyleSetAlignSelf(node, keepsItsWidth  ? YGAlignFlexStart
+                                  : alignsItself ? toYogaAlign(style->alignSelf, YGAlignAuto)
+                                                 : YGAlignAuto);
     YGNodeStyleSetFlexGrow(node, inFlexParent ? style->flexGrow : 0.0f);
     YGNodeStyleSetFlexShrink(node, inFlexParent ? style->flexShrink : 0.0f);
     box.setBasisIsContent(isBasisContent(box));

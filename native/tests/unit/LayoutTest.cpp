@@ -978,6 +978,33 @@ TEST_F(LayoutTest, FlexOneFollowsTheHeightOfTheBoxesAround) {
     EXPECT_FLOAT_EQ(set("f", ""), 20.0f);
 }
 
+TEST_F(LayoutTest, AlignSelfCountsInAFlexContainerOnly) {
+    const std::string css = "p { margin: 0; width: 80px; height: 20px } #o { width: 400px; height: 100px }";
+    const auto placed = [&](const std::string& container, const std::string& item) {
+        load("<div id='o' style='" + container + "'><div id='c' style='" + item + "'><p></p></div></div>", css);
+        const Rect found = frame("c");
+        return std::vector<float>{found.x, found.y, found.width, found.height};
+    };
+    using Place = std::vector<float>;
+    for (const char* align : {"flex-start", "flex-end", "center", "stretch"}) {
+        const std::string self = std::string("align-self: ") + align;
+        EXPECT_EQ(placed("", self), (Place{0.0f, 0.0f, 400.0f, 20.0f})) << align;
+        EXPECT_EQ(placed("", self + "; width: 50px"), (Place{0.0f, 0.0f, 50.0f, 20.0f})) << align;
+        EXPECT_EQ(placed("", self + "; display: inline-block"), (Place{0.0f, 0.0f, 80.0f, 20.0f})) << align;
+        for (const char* container : {"", "display: flex"}) {
+            EXPECT_EQ(placed(container, self + "; position: fixed; left: 7px; top: 5px"), (Place{7.0f, 5.0f, 80.0f, 20.0f}))
+                << align << " " << container;
+        }
+    }
+    EXPECT_EQ(placed("display: flex", "align-self: flex-end"), (Place{0.0f, 80.0f, 80.0f, 20.0f}));
+    EXPECT_EQ(placed("display: grid", "align-self: end"), (Place{0.0f, 80.0f, 400.0f, 20.0f}));
+    // It counts again when the box around becomes a flex container.
+    placed("", "align-self: center");
+    document_->getElementById("o")->setAttribute(Atom("style"), "display: flex");
+    relayout();
+    EXPECT_FLOAT_EQ(frame("c").y, 40.0f);
+}
+
 TEST_F(LayoutTest, FlexOneMeansEqualShares) {
     load("<div id=\"line\"><div id=\"a\"><div style=\"width: 80px\"></div></div><div id=\"b\"></div></div>",
          "#line { display: flex; width: 200px } #a, #b { flex: 1; height: 10px }");

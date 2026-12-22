@@ -41,7 +41,7 @@ lays out and paints.
 | `position`, `top/right/bottom/left`, `inset` | done | static, relative, absolute, fixed; no `sticky`; a positioned box without insets stands at the beginning of its container, see [deviation 57](#documented-deviations-from-browsers) |
 | `z-index` | done | stacking contexts per CSS 2.1 Appendix E, for drawing and for the pointer |
 | `display` | done | block, inline, inline-block, flex, inline-flex, grid, inline-grid, none, contents; no `table`, `list-item` or `flow-root`. An `<img>`, a `<canvas>`, an `<input>` or a `<textarea>` with `contents` is not shown, as in a browser |
-| `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-self`, `align-content` | done | |
+| `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-self`, `align-content` | done | `align-self` counts for the items of a flex container or a grid, and not for a child of a block |
 | `flex`, `flex-grow`, `flex-shrink`, `flex-basis` | done | |
 | `gap`, `row-gap`, `column-gap` | done | in a flex container and in a grid; also by the old names `grid-gap`, `grid-row-gap` and `grid-column-gap` |
 | `grid-template-columns`, `grid-template-rows` | done | lengths, percentages, `fr`, `auto`, `min-content`, `max-content`, `minmax()`, `fit-content()`, `repeat()` with a number, `auto-fill` or `auto-fit`, and line names in brackets; `getComputedStyle` gives the size of every track in pixels, as a browser does; see [deviation 48](#documented-deviations-from-browsers) |

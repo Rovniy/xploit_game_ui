@@ -346,6 +346,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - `flex: 1` and a `flex-basis` in per cent in a flex column without a height, or in a row that is as
   wide as its content, make an item as large as its content, as in a browser. It was 0px high or
   wide. `flex: 1; overflow: auto` works for the list in a window that has a `max-height` only.
+- `align-self` has no effect on the child of a block or on a box with `position: fixed`, as in a
+  browser. It moved such a box across and made it as wide as its content.
 
 ## [0.17.0] — 2026-12-21
 
