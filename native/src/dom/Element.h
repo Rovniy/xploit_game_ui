@@ -52,6 +52,9 @@ public:
         kStateFocus = 1 << 2,
         kStateFocusWithin = 1 << 3,
         kStateFocusVisible = 1 << 4, // only with kStateFocus
+        // The placeholder came or went with the text of the control. Only told as a
+        // change, never kept here: the text says it.
+        kStatePlaceholder = 1 << 5,
     };
 
     uint8_t state() const { return state_; }

@@ -4,6 +4,7 @@
 #include "dom/Element.h"
 
 #include <algorithm>
+#include <array>
 #include <vector>
 
 namespace xgu::dom {
@@ -72,6 +73,17 @@ bool isDisabledControl(const Element& element) {
     default:
         return false;
     }
+}
+
+bool canBeDisabled(const Element& element) {
+    static const std::array<Atom, 4> others = {Atom("select"), Atom("option"), Atom("optgroup"), Atom("fieldset")};
+    return element.isTextControl() || element.knownTag() == html::HtmlTag::Button ||
+           std::find(others.begin(), others.end(), element.tagName()) != others.end();
+}
+
+bool canBeRequired(const Element& element) {
+    static const Atom select("select");
+    return element.isTextControl() || element.tagName() == select;
 }
 
 bool isRadioButton(const Element& element) { return hasType(element, "radio"); }

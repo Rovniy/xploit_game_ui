@@ -2,6 +2,7 @@
 #include "css/SelectorMatcher.h"
 #include "dom/Document.h"
 #include "dom/Element.h"
+#include "dom/TextControl.h"
 #include "html/LexborHtmlParser.h"
 
 #include <gtest/gtest.h>
@@ -260,4 +261,43 @@ TEST(Selector, AFailedSearchDoesNotStartAgainFromEveryAncestor) {
     states.asked = 0;
     EXPECT_TRUE(matcher.matches(leaf, parseSelector("body > div:hover div:hover div:hover b")));
     EXPECT_LE(states.asked, 2 * kDepth);
+}
+
+TEST(Selector, MatchesTheStatesOfFormControls) {
+    const RefPtr<dom::Document> document = parse("<div id=box disabled required></div><button id=go disabled></button>"
+                                                 "<input id=name placeholder=Name required>"
+                                                 "<input id=on type=checkbox><input id=fixed readonly value=x placeholder=y>"
+                                                 "<textarea id=story placeholder=Story>once</textarea>"
+                                                 "<select id=pick required></select><fieldset id=set></fieldset>");
+    const SelectorMatcher matcher;
+    const auto found = [&](const char* text) {
+        std::string ids;
+        for (const std::string& id : idsOf(matcher.queryAll(*document->body(), parseSelector(text)))) {
+            ids += (ids.empty() ? "" : " ") + id;
+        }
+        return ids;
+    };
+    EXPECT_EQ(found(":disabled"), "go");
+    EXPECT_EQ(found("[disabled]"), "box go") << "the attribute alone is another question";
+    EXPECT_EQ(found(":enabled"), "name on fixed story pick set") << "not the <div>";
+    EXPECT_EQ(found(":required"), "name pick");
+    EXPECT_EQ(found(":optional"), "on fixed story");
+    EXPECT_EQ(found(":read-write"), "name story");
+    EXPECT_EQ(found(":read-only"), "box go on fixed pick set");
+    EXPECT_EQ(found(":placeholder-shown"), "name");
+
+    document->getElementById("name")->ensureTextControl().insertText(u"A");
+    EXPECT_EQ(found(":placeholder-shown"), "");
+    document->getElementById("story")->ensureTextControl().setValue("");
+    EXPECT_EQ(found(":placeholder-shown"), "story");
+}
+
+TEST(Selector, MatchesTheOnlyOneOfItsType) {
+    const RefPtr<dom::Document> document = parse("<p id=a></p><i id=b></i><p id=c></p><b id=d></b><p id=e></p>");
+    const SelectorMatcher matcher;
+    const auto found = [&](const char* text) { return idsOf(matcher.queryAll(*document->body(), parseSelector(text))); };
+    EXPECT_EQ(found(":only-of-type"), (std::vector<std::string>{"b", "d"}));
+    EXPECT_EQ(found("p:nth-last-of-type(1)"), (std::vector<std::string>{"e"}));
+    EXPECT_EQ(found("p:nth-last-of-type(odd)"), (std::vector<std::string>{"a", "e"}));
+    EXPECT_EQ(found(":nth-last-of-type(2)"), (std::vector<std::string>{"c"}));
 }

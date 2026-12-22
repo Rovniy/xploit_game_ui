@@ -34,7 +34,7 @@ struct StyleReach {
 enum class Placement : uint8_t {
     First,       // :first-child and :only-child
     Last,        // :last-child and :only-child
-    FirstOfType, // the first with its tag
+    FirstOfType, // the first with its tag, also for :only-of-type
     LastOfType,
     FromStart, // :nth-child(): everything before counts
     FromEnd,   // :nth-last-child(): everything after does

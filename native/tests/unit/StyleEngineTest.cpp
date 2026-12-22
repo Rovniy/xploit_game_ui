@@ -2,6 +2,7 @@
 #include "css/StyleEngine.h"
 #include "dom/Document.h"
 #include "dom/Element.h"
+#include "dom/TextControl.h"
 #include "html/LexborHtmlParser.h"
 
 #include <gtest/gtest.h>
@@ -1164,4 +1165,39 @@ TEST_F(StyleEngineTest, AnAnimationReportsWhenItsDelayIsOver) {
     events = engine_->takeAnimationEvents();
     ASSERT_EQ(events.size(), 1u);
     EXPECT_DOUBLE_EQ(events[0].elapsedSeconds, 2.0);
+}
+
+TEST_F(StyleEngineTest, ThePlaceholderAndTheStatesOfAFieldAreFollowed) {
+    load("<input id=f placeholder=Name><b id=label></b><textarea id=t placeholder=Story>x</textarea>",
+         ":placeholder-shown { top: 1px } :not(:placeholder-shown) + #label { top: 2px }"
+         ":required { left: 1px } :read-only { right: 1px }");
+    const auto topOf = [&](const char* id) {
+        recalc();
+        const Length top = styleOf(id)->inset[kTop];
+        return top.isAuto() ? 0.0f : top.value;
+    };
+    EXPECT_FLOAT_EQ(topOf("f"), 1.0f);
+    EXPECT_FLOAT_EQ(topOf("label"), 0.0f);
+    dom::TextControl& field = element("f")->ensureTextControl();
+    field.insertText(u"A");
+    EXPECT_FLOAT_EQ(topOf("f"), 0.0f);
+    EXPECT_FLOAT_EQ(topOf("label"), 2.0f);
+    field.deleteBackward();
+    EXPECT_FLOAT_EQ(topOf("f"), 1.0f);
+    field.setValue("B");
+    EXPECT_FLOAT_EQ(topOf("f"), 0.0f);
+    field.setValue("");
+    EXPECT_FLOAT_EQ(topOf("f"), 1.0f);
+    element("f")->removeAttribute(Atom("placeholder"));
+    EXPECT_FLOAT_EQ(topOf("f"), 0.0f);
+
+    EXPECT_FLOAT_EQ(topOf("t"), 0.0f);
+    static_cast<dom::Text*>(element("t")->firstChild())->setData("");
+    EXPECT_FLOAT_EQ(topOf("t"), 1.0f) << "the text of a <textarea> is its value";
+
+    element("f")->setAttribute(Atom("required"), "");
+    element("f")->setAttribute(Atom("readonly"), "");
+    recalc();
+    EXPECT_EQ(styleOf("f")->inset[kLeft], Length::px(1.0f));
+    EXPECT_EQ(styleOf("f")->inset[kRight], Length::px(1.0f));
 }

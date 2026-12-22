@@ -33,6 +33,8 @@ minor release may contain a breaking change; those are called out explicitly.
   never compiles them to machine code, for games that run pages of other people. See
   `SECURITY.md` for when to use it, and the guide for what it costs.
 - `xgu_cli bench --mouse X` moves the pointer down the page while it measures.
+- The selectors `:placeholder-shown`, `:read-only`, `:read-write`, `:required`,
+  `:optional`, `:only-of-type` and `:nth-last-of-type()`.
 
 ### Changed
 
@@ -87,6 +89,8 @@ minor release may contain a breaking change; those are called out explicitly.
   `HtmlViewManager` sends the event for it as before.
 - A page with many large pictures on the screen no longer uploads them for every frame: Skia may
   keep up to 512 MB of them on the GPU, where the adapter has the memory, instead of 256 MB.
+- `:enabled` and `:disabled` match form controls only, as in a browser. A rule like
+  `div:disabled` no longer matches `<div disabled>`: write `div[disabled]`.
 
 ### Fixed
 

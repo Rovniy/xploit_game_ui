@@ -91,6 +91,8 @@ private:
     // Every reader goes through here, so the markup may change at any time.
     void followDefault() const;
     void noteUserEdit();
+    // For :placeholder-shown, once the text is another one.
+    void noteText(bool wasEmpty);
     // Keeps offsets inside the text and off the middle of a surrogate pair.
     size_t clamp(size_t offset) const;
     size_t wordLeftOf(size_t offset) const;

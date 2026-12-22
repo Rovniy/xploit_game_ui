@@ -2,6 +2,8 @@
 
 #include "dom/Document.h"
 #include "dom/Element.h"
+#include "dom/FormControls.h"
+#include "dom/TextControl.h"
 
 #include <algorithm>
 #include <cctype>
@@ -131,6 +133,17 @@ const Atom& checkedAttribute() {
     return atom;
 }
 
+const Atom& requiredAttribute() {
+    static const Atom atom("required");
+    return atom;
+}
+
+// Null for what is no <input> or <textarea>. The editing state is made when it is
+// first asked for, which changes nothing about the element.
+const dom::TextControl* textControlOf(const dom::Element& element) {
+    return element.isTextControl() ? &const_cast<dom::Element&>(element).ensureTextControl() : nullptr;
+}
+
 } // namespace
 
 int SelectorMatcher::positionOf(const dom::Element& element, bool fromEnd, bool sameType) const {
@@ -193,11 +206,24 @@ bool SelectorMatcher::matchesPseudo(const dom::Element& element, const PseudoSel
     case PseudoClass::FocusVisible:
         return state_ && state_->isFocusVisible(element);
     case PseudoClass::Disabled:
-        return element.hasAttribute(disabledAttribute());
+        return dom::canBeDisabled(element) && element.hasAttribute(disabledAttribute());
     case PseudoClass::Enabled:
-        return !element.hasAttribute(disabledAttribute());
+        return dom::canBeDisabled(element) && !element.hasAttribute(disabledAttribute());
     case PseudoClass::Checked:
         return element.hasAttribute(checkedAttribute());
+    case PseudoClass::Required:
+        return dom::canBeRequired(element) && element.hasAttribute(requiredAttribute());
+    case PseudoClass::Optional:
+        return dom::canBeRequired(element) && !element.hasAttribute(requiredAttribute());
+    case PseudoClass::ReadOnly:
+    case PseudoClass::ReadWrite: {
+        const dom::TextControl* control = textControlOf(element);
+        return (control && control->isEditable()) == (pseudo.kind == PseudoClass::ReadWrite);
+    }
+    case PseudoClass::PlaceholderShown: {
+        const dom::TextControl* control = textControlOf(element);
+        return control && control->showingPlaceholder();
+    }
     // The root element has no siblings to be counted among.
     case PseudoClass::FirstChild:
         return element.parentElement() && !element.previousElementSibling();
@@ -209,12 +235,16 @@ bool SelectorMatcher::matchesPseudo(const dom::Element& element, const PseudoSel
         return element.parentElement() && positionOf(element, false, true) == 1;
     case PseudoClass::LastOfType:
         return element.parentElement() && positionOf(element, true, true) == 1;
+    case PseudoClass::OnlyOfType:
+        return element.parentElement() && positionOf(element, false, true) == 1 && positionOf(element, true, true) == 1;
     case PseudoClass::NthChild:
         return element.parentElement() && isInSeries(positionOf(element, false, false), pseudo.step, pseudo.offset);
     case PseudoClass::NthLastChild:
         return element.parentElement() && isInSeries(positionOf(element, true, false), pseudo.step, pseudo.offset);
     case PseudoClass::NthOfType:
         return element.parentElement() && isInSeries(positionOf(element, false, true), pseudo.step, pseudo.offset);
+    case PseudoClass::NthLastOfType:
+        return element.parentElement() && isInSeries(positionOf(element, true, true), pseudo.step, pseudo.offset);
     case PseudoClass::Empty:
         return !hasElementChildOrText(element);
     case PseudoClass::Root:

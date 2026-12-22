@@ -1,5 +1,6 @@
 #include "dom/TextControl.h"
 
+#include "dom/Document.h"
 #include "dom/Element.h"
 #include "dom/FormControls.h"
 
@@ -235,6 +236,12 @@ void TextControl::noteUserEdit() {
     userEdited_ = true;
 }
 
+void TextControl::noteText(bool wasEmpty) {
+    if (Document* document = owner_.document(); document && wasEmpty != text_.empty()) {
+        document->notifyStateChanged(owner_, Element::kStatePlaceholder);
+    }
+}
+
 void TextControl::markCommitted() {
     committed_ = text_;
     userEdited_ = false;
@@ -284,12 +291,14 @@ bool TextControl::setValue(std::string_view utf8) {
     if (updated == text_) {
         return false;
     }
+    const bool wasEmpty = text_.empty();
     text_ = std::move(updated);
     if (!userEdited_) {
         committed_ = text_;
     }
     caret_ = text_.size();
     anchor_ = caret_;
+    noteText(wasEmpty);
     return true;
 }
 
@@ -397,6 +406,7 @@ bool TextControl::deleteSelection() {
     noteUserEdit();
     text_.erase(start, end - start);
     collapseTo(start);
+    noteText(false);
     return true;
 }
 
@@ -424,8 +434,10 @@ bool TextControl::insertText(std::u16string_view text) {
     }
     deleteSelection();
     noteUserEdit();
+    const bool wasEmpty = text_.empty();
     text_.insert(caret_, insertion);
     collapseTo(caret_ + insertion.size());
+    noteText(wasEmpty);
     return true;
 }
 
@@ -444,6 +456,7 @@ bool TextControl::deleteBackward() {
     noteUserEdit();
     text_.erase(start, caret_ - start);
     collapseTo(start);
+    noteText(false);
     return true;
 }
 
@@ -472,6 +485,7 @@ bool TextControl::deleteForward() {
     noteUserEdit();
     text_.erase(caret_, end - caret_);
     collapseTo(caret_);
+    noteText(false);
     return true;
 }
 

@@ -42,14 +42,21 @@ PseudoClass pseudoFromName(std::string_view name) {
     if (name == "disabled") return PseudoClass::Disabled;
     if (name == "enabled") return PseudoClass::Enabled;
     if (name == "checked") return PseudoClass::Checked;
+    if (name == "required") return PseudoClass::Required;
+    if (name == "optional") return PseudoClass::Optional;
+    if (name == "read-only") return PseudoClass::ReadOnly;
+    if (name == "read-write") return PseudoClass::ReadWrite;
+    if (name == "placeholder-shown") return PseudoClass::PlaceholderShown;
     if (name == "first-child") return PseudoClass::FirstChild;
     if (name == "last-child") return PseudoClass::LastChild;
     if (name == "only-child") return PseudoClass::OnlyChild;
     if (name == "first-of-type") return PseudoClass::FirstOfType;
     if (name == "last-of-type") return PseudoClass::LastOfType;
+    if (name == "only-of-type") return PseudoClass::OnlyOfType;
     if (name == "nth-child") return PseudoClass::NthChild;
     if (name == "nth-last-child") return PseudoClass::NthLastChild;
     if (name == "nth-of-type") return PseudoClass::NthOfType;
+    if (name == "nth-last-of-type") return PseudoClass::NthLastOfType;
     if (name == "empty") return PseudoClass::Empty;
     if (name == "root") return PseudoClass::Root;
     if (name == "not") return PseudoClass::Not;
@@ -63,7 +70,8 @@ bool takesSelectors(PseudoClass kind) {
 }
 
 bool takesPosition(PseudoClass kind) {
-    return kind == PseudoClass::NthChild || kind == PseudoClass::NthLastChild || kind == PseudoClass::NthOfType;
+    return kind == PseudoClass::NthChild || kind == PseudoClass::NthLastChild || kind == PseudoClass::NthOfType ||
+           kind == PseudoClass::NthLastOfType;
 }
 
 // "odd", "even", "3", "n", "-n+3", "2n + 1".

@@ -1146,6 +1146,8 @@ uint8_t statesOf(PseudoClass kind) {
         return dom::Element::kStateFocus | dom::Element::kStateFocusWithin;
     case PseudoClass::FocusVisible:
         return dom::Element::kStateFocusVisible;
+    case PseudoClass::PlaceholderShown:
+        return dom::Element::kStatePlaceholder;
     default:
         return 0;
     }
@@ -1181,6 +1183,11 @@ StyleReach RuleIndex::reachPast(const dom::Element& cameOrWent) const {
 void RuleIndex::note(const CompoundSelector& compound, const StyleReach& reach) {
     static const Atom disabledAttribute("disabled");
     static const Atom checkedAttribute("checked");
+    static const Atom requiredAttribute("required");
+    static const Atom readOnlyAttribute("readonly");
+    static const Atom typeAttribute("type");
+    static const Atom valueAttribute("value");
+    static const Atom placeholderAttribute("placeholder");
 
     for (const Atom& name : compound.classes) {
         classReach_[name].add(reach);
@@ -1201,6 +1208,22 @@ void RuleIndex::note(const CompoundSelector& compound, const StyleReach& reach) 
             break;
         case PseudoClass::Checked:
             attributeReach_[checkedAttribute].add(reach);
+            break;
+        case PseudoClass::Required:
+        case PseudoClass::Optional:
+            attributeReach_[requiredAttribute].add(reach);
+            break;
+        case PseudoClass::ReadOnly:
+        case PseudoClass::ReadWrite:
+            for (const Atom& name : {readOnlyAttribute, disabledAttribute, typeAttribute}) {
+                attributeReach_[name].add(reach);
+            }
+            break;
+        case PseudoClass::PlaceholderShown:
+            for (const Atom& name : {placeholderAttribute, valueAttribute, typeAttribute}) {
+                attributeReach_[name].add(reach);
+            }
+            states |= statesOf(pseudo.kind);
             break;
         case PseudoClass::Root:
         case PseudoClass::Not:
@@ -1224,11 +1247,16 @@ void RuleIndex::note(const CompoundSelector& compound, const StyleReach& reach) 
         case PseudoClass::LastOfType:
             place(Placement::LastOfType);
             break;
+        case PseudoClass::OnlyOfType:
+            place(Placement::FirstOfType);
+            place(Placement::LastOfType);
+            break;
         case PseudoClass::NthChild:
         case PseudoClass::NthOfType:
             place(Placement::FromStart);
             break;
         case PseudoClass::NthLastChild:
+        case PseudoClass::NthLastOfType:
             place(Placement::FromEnd);
             break;
         case PseudoClass::Empty:
@@ -1748,6 +1776,11 @@ void StyleEngine::placesChanged(const dom::Element& moved, dom::Element* previou
 }
 
 void StyleEngine::contentChanged(dom::Node& parent) {
+    if (parent.isElement() && static_cast<dom::Element&>(parent).knownTag() == html::HtmlTag::Textarea) {
+        // Its value, for as long as nobody typed or set another one.
+        auto& textarea = static_cast<dom::Element&>(parent);
+        restyle(textarea, index_.reachOf(textarea, dom::Element::kStatePlaceholder));
+    }
     const StyleReach reach = index_.reachOf(Placement::Empty);
     if (!reach.any() || !parent.isElement()) {
         return;

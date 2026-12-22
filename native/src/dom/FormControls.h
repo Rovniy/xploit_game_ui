@@ -10,6 +10,12 @@ class Element;
 // The `disabled` attribute, on the elements it means something for.
 bool isDisabledControl(const Element& element);
 
+// The elements `disabled` and `required` mean something for in HTML, for :enabled
+// and :optional. Of these the engine has no <select>, <option> and <fieldset> as
+// controls, but a page may still style them.
+bool canBeDisabled(const Element& element);
+bool canBeRequired(const Element& element);
+
 // <input type="checkbox"> and <input type="radio">.
 bool isCheckable(const Element& element);
 bool isRadioButton(const Element& element);

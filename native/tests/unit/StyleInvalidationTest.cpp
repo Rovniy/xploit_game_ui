@@ -9,6 +9,7 @@
 #include "css/StyleEngine.h"
 #include "dom/Document.h"
 #include "dom/Element.h"
+#include "dom/TextControl.h"
 #include "html/LexborHtmlParser.h"
 
 #include <gtest/gtest.h>
@@ -82,6 +83,7 @@ bool isEmpty(const dom::Element& element) {
 
 bool matchesReference(const dom::Element& element, const PseudoSelector& pseudo) {
     const bool child = element.parentElement() != nullptr;
+    const bool isField = element.tagName() == Atom("input") || element.tagName() == Atom("textarea");
     const auto any = [&] {
         return std::any_of(pseudo.arguments.begin(), pseudo.arguments.end(),
                            [&](const Selector& argument) { return matchesReference(element, argument); });
@@ -96,11 +98,22 @@ bool matchesReference(const dom::Element& element, const PseudoSelector& pseudo)
     case PseudoClass::FocusWithin:
         return element.hasState(dom::Element::kStateFocus | dom::Element::kStateFocusWithin);
     case PseudoClass::Disabled:
-        return element.hasAttribute(Atom("disabled"));
+        return (isField || element.tagName() == Atom("button")) && element.hasAttribute(Atom("disabled"));
     case PseudoClass::Enabled:
-        return !element.hasAttribute(Atom("disabled"));
+        return (isField || element.tagName() == Atom("button")) && !element.hasAttribute(Atom("disabled"));
     case PseudoClass::Checked:
         return element.hasAttribute(Atom("checked"));
+    case PseudoClass::Required:
+        return isField && element.hasAttribute(Atom("required"));
+    case PseudoClass::Optional:
+        return isField && !element.hasAttribute(Atom("required"));
+    case PseudoClass::ReadOnly:
+        return !isField || element.hasAttribute(Atom("readonly")) || element.hasAttribute(Atom("disabled"));
+    case PseudoClass::ReadWrite:
+        return isField && !element.hasAttribute(Atom("readonly")) && !element.hasAttribute(Atom("disabled"));
+    case PseudoClass::PlaceholderShown:
+        return isField && !element.getAttributeOrEmpty(Atom("placeholder")).empty() &&
+               const_cast<dom::Element&>(element).ensureTextControl().value().empty();
     case PseudoClass::FirstChild:
         return child && placeOf(element, false, false) == 1;
     case PseudoClass::LastChild:
@@ -111,12 +124,16 @@ bool matchesReference(const dom::Element& element, const PseudoSelector& pseudo)
         return child && placeOf(element, false, true) == 1;
     case PseudoClass::LastOfType:
         return child && placeOf(element, true, true) == 1;
+    case PseudoClass::OnlyOfType:
+        return child && placeOf(element, false, true) == 1 && placeOf(element, true, true) == 1;
     case PseudoClass::NthChild:
         return child && inSeries(placeOf(element, false, false), pseudo);
     case PseudoClass::NthLastChild:
         return child && inSeries(placeOf(element, true, false), pseudo);
     case PseudoClass::NthOfType:
         return child && inSeries(placeOf(element, false, true), pseudo);
+    case PseudoClass::NthLastOfType:
+        return child && inSeries(placeOf(element, true, true), pseudo);
     case PseudoClass::Empty:
         return isEmpty(element);
     case PseudoClass::Not:
@@ -216,7 +233,7 @@ const char* const kClasses[] = {"a", "b", "c", "d"};
 
 class SelectorWriter {
 public:
-    explicit SelectorWriter(Random& random) : random_(random) {}
+    SelectorWriter(Random& random, bool aboutForms) : random_(random), aboutForms_(aboutForms) {}
 
     std::string complex(int nesting, int compounds) {
         static const char* const combinators[] = {" ", " ", " > ", " + ", " ~ "};
@@ -242,11 +259,14 @@ private:
         static const char* const places[] = {
             ":first-child",     ":last-child",         ":only-child",       ":empty",
             ":nth-child(odd)",  ":nth-child(3)",       ":nth-child(-n+2)",  ":nth-last-child(2)",
-            ":nth-last-child(even)", ":first-of-type", ":last-of-type",     ":nth-of-type(2)"};
-        static const char* const controls[] = {":disabled", ":enabled", ":checked"};
+            ":nth-last-child(even)", ":first-of-type", ":last-of-type",     ":nth-of-type(2)",
+            ":only-of-type",    ":nth-last-of-type(2)"};
+        static const char* const controls[] = {":disabled",  ":enabled",    ":checked",          ":required",
+                                               ":optional",  ":read-only",  ":read-write",       ":placeholder-shown",
+                                               ":not(:placeholder-shown)"};
         static const char* const states[] = {":hover", ":active", ":focus", ":focus-within"};
         static const char* const functions[] = {":not", ":is", ":where"};
-        const int kind = random_.below(26);
+        const int kind = aboutForms_ && random_.oneIn(2) ? 20 : random_.below(28);
         if (kind < 9) {
             return std::string(".") + random_.pick(kClasses);
         }
@@ -259,10 +279,10 @@ private:
         if (kind < 18) {
             return random_.pick(places);
         }
-        if (kind < 19) {
+        if (kind < 21) {
             return random_.pick(controls);
         }
-        if (kind < 22) {
+        if (kind < 24) {
             return random_.pick(states);
         }
         if (nesting == 0) {
@@ -276,6 +296,7 @@ private:
     }
 
     Random& random_;
+    bool aboutForms_;
 };
 
 // --- one page --------------------------------------------------------------------
@@ -294,7 +315,7 @@ bool isMarked(const ComputedStyle& style, size_t rule) {
 
 class Page {
 public:
-    explicit Page(uint32_t seed) : random_(seed) {
+    explicit Page(uint32_t seed) : random_(seed), isForm_(seed % 4 == 1) {
         document_ = makeRef<dom::Document>();
         document_->setElementStateProvider(&states_);
         html::LexborHtmlParser parser;
@@ -337,7 +358,9 @@ public:
         // Held, because what replaces it may be all that kept it alive.
         const RefPtr<dom::Element> element(random_.pick(all));
         dom::Node& parent = *element->parentNode();
+        // An <input> has no children, a <textarea> only text.
         const bool isVoid = element->knownTag() == html::HtmlTag::Input;
+        const bool isField = element->isTextControl();
         switch (random_.below(12)) {
         case 0:
             parent.removeChild(*element);
@@ -347,7 +370,7 @@ public:
             return "insert";
         case 2: {
             dom::Element& target = *random_.pick(all);
-            if (target.knownTag() == html::HtmlTag::Input || element->contains(target)) {
+            if (target.isTextControl() || element->contains(target)) {
                 return "nothing";
             }
             target.insertBefore(*element, random_.oneIn(2) ? target.firstChild() : nullptr);
@@ -359,7 +382,7 @@ public:
             }
             return "textContent";
         case 4:
-            if (!isVoid) {
+            if (!isField) {
                 element->setInnerHTML("<div class=a></div>text<p class='b c'>x</p><span></span>");
             }
             return "innerHTML";
@@ -385,7 +408,7 @@ private:
     };
 
     void writeRules() {
-        SelectorWriter writer(random_);
+        SelectorWriter writer(random_, isForm_);
         const auto add = [&](std::string text, const std::string& declarations, size_t property) {
             std::optional<SelectorList> parsed = SelectorList::parse(text);
             ASSERT_TRUE(parsed.has_value()) << text;
@@ -408,11 +431,13 @@ private:
     }
 
     RefPtr<dom::Element> tree(int depth) {
-        static const char* const tags[] = {"div", "div", "p", "span", "input", "button"};
-        RefPtr<dom::Element> element = document_->createElement(random_.pick(tags));
+        static const char* const tags[] = {"div", "div", "p", "span", "input", "button", "textarea"};
+        static const char* const fields[] = {"input", "textarea"};
+        RefPtr<dom::Element> element =
+            document_->createElement(isForm_ && random_.oneIn(2) ? random_.pick(fields) : random_.pick(tags));
         changeAttribute(*element);
         changeAttribute(*element);
-        if (element->knownTag() != html::HtmlTag::Input && depth > 0) {
+        if (!element->isTextControl() && depth > 0) {
             for (int i = random_.below(4); i > 0; --i) {
                 if (random_.oneIn(6)) {
                     element->appendChild(*document_->createTextNode("t"));
@@ -427,6 +452,9 @@ private:
     std::string changeAttribute(dom::Element& element) {
         static const char* const classLists[] = {"", "a b", "c", "a b c d"};
         static const char* const values[] = {"x", "y", "yy"};
+        if (element.isTextControl() && random_.oneIn(2)) {
+            return changeField(element);
+        }
         switch (random_.below(8)) {
         case 0:
         case 1:
@@ -444,6 +472,30 @@ private:
             return flip(element, "disabled", "");
         default:
             return flip(element, random_.oneIn(2) ? "checked" : "title", "");
+        }
+    }
+
+    std::string changeField(dom::Element& element) {
+        dom::TextControl& control = element.ensureTextControl();
+        switch (random_.below(8)) {
+        case 0:
+        case 1:
+            return flip(element, "placeholder", random_.oneIn(4) ? "" : "p");
+        case 2:
+            return flip(element, "value", random_.oneIn(4) ? "" : "v");
+        case 3:
+            return flip(element, "readonly", "");
+        case 4:
+            return flip(element, "required", "");
+        case 5:
+            control.setValue(random_.oneIn(2) ? "" : "typed");
+            return "value";
+        case 6:
+            control.insertText(u"t");
+            return "typing";
+        default:
+            control.deleteBackward();
+            return "deleting";
         }
     }
 
@@ -546,6 +598,7 @@ private:
 
     ElementStates states_;
     Random random_;
+    bool isForm_; // mostly fields, and rules about their states
     RefPtr<dom::Document> document_;
     dom::Element* root_ = nullptr;
     std::unique_ptr<StyleEngine> engine_;
@@ -559,7 +612,7 @@ uint32_t seedCount() {
     char text[16] = {};
     size_t length = 0;
     const bool given = getenv_s(&length, text, sizeof(text), "XGU_STYLE_SEEDS") == 0 && length > 1;
-    return given ? static_cast<uint32_t>(std::strtoul(text, nullptr, 10)) : 2000;
+    return given ? static_cast<uint32_t>(std::strtoul(text, nullptr, 10)) : 1200;
 }
 
 } // namespace

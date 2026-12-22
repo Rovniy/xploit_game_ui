@@ -81,11 +81,13 @@ lays out and paints.
 | type, `.class`, `#id`, `*` | done |
 | descendant (` `), child (`>`), siblings (`+`, `~`) | done |
 | attribute `[a]`, `[a=v]`, `[a~=v]`, `[a\|=v]`, `[a^=v]`, `[a$=v]`, `[a*=v]`, and the `i` flag | done |
-| `:disabled`, `:enabled`, `:checked`, `:root`, `:empty` | done |
+| `:checked`, `:root`, `:empty` | done |
+| `:disabled`, `:enabled`, `:required`, `:optional`, `:read-only`, `:read-write`, `:placeholder-shown` | done; on form controls only, but for `:read-only`, see [deviation 53](#documented-deviations-from-browsers) |
+| `:valid`, `:invalid`, `:in-range`, `:default`, `:indeterminate` and the like | not supported: a form is not validated |
 | `:hover`, `:active`, `:focus`, `:focus-within` | done |
 | `:focus-visible` | done; as browsers guess it, see [deviation 45](#documented-deviations-from-browsers) |
 | `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()` | done |
-| `:first-of-type`, `:last-of-type`, `:nth-of-type()` | done |
+| `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-of-type()`, `:nth-last-of-type()` | done |
 | `:not()`, `:is()`, `:where()` | done; an entry of `:is()` and `:where()` that is not supported is left out, and the rest of the list still counts |
 | escapes in names (`.w-1\/2`, `.md\:flex`, `#\31 0`) | done |
 | `::before`, `::after`, also `:before` and `:after` | done; at the end of a selector, see [deviation 46](#documented-deviations-from-browsers) |
@@ -259,3 +261,4 @@ works as long as it is one file and not an ES module.
 51. A picture is decoded when something first needs it, on the thread of the page. `naturalWidth`, `naturalHeight`, `decode()` and the `width` and `height` of an `<img>` that is not shown have it at once, right after `src` is set, where a browser gives 0 until the picture has arrived. `load` and `error` still come later, as in a browser: at the start of the next frame, and for what was asked for while the page loaded, before the `load` of the window. `complete` is false until then. Two changes of `src` in one script fire one event, for the `src` there is when it comes. A `unity:` name always fires `load`, whether or not the game has set that texture yet, because the picture shows when it does.
 52. A generic family, `serif`, `sans-serif` or `monospace`, is the default font of the engine, Segoe UI, in CSS and on a canvas, where a browser on Windows has Times New Roman, Arial and Consolas. Name the font you want, as `"Segoe UI"`, `Arial` or a font of your own. The `font` shorthand takes a style, a weight, a size, a line height and the families: a declaration with `small-caps` or a `font-stretch` keyword in it is dropped, and on a canvas such a value is ignored.
 53. The `error` event names a script as the log does: `js/app.js` for a file, and `page.html (inline)` for a script in the page, with the lines counted from the start of that script, where a browser gives the URL and the line of the page. The game can cause one too, with a script it runs through `ExecuteJS`. An error in a handler of `error`, and a rejection in a handler of `unhandledrejection`, is logged and makes no event. The warning of a `ResizeObserver` that changes what it observes is not an `error` event.
+53. `:disabled` and `:enabled` go by the attribute of the control itself: a `<fieldset disabled>` disables nothing inside it. `:read-write` matches the text fields and text areas the user can edit, and nothing else, because there is no `contenteditable`; `:read-only` matches every other element, as in a browser.

@@ -45,14 +45,21 @@ enum class PseudoClass : uint8_t {
     Disabled,
     Enabled,
     Checked,
+    Required,
+    Optional,
+    ReadOnly,
+    ReadWrite,
+    PlaceholderShown,
     FirstChild,
     LastChild,
     OnlyChild,
     FirstOfType,
     LastOfType,
-    NthChild, // these three count with a "2n+1" argument
+    OnlyOfType,
+    NthChild, // these four count with a "2n+1" argument
     NthLastChild,
     NthOfType,
+    NthLastOfType,
     Empty,
     Root,
     Not, // these three hold a nested selector list
