@@ -7,8 +7,9 @@ Two tools look inside the JavaScript of a running `HtmlView`:
 - **Chrome DevTools**, the real thing: console, breakpoints and stepping,
   profiler, heap snapshots.
 
-Both talk to the same place, the V8 inspector of the view, so what one shows the
-other shows too.
+Both run code through the V8 inspector of the view. What the page prints and its
+uncaught errors show in both. The warnings of the engine show in the JS Console only,
+and a line you typed into one does not show in the other.
 
 ## JS Console
 
@@ -34,8 +35,8 @@ errors, and the engine's own warnings for the document (CSS it could not parse,
 missing files). The view menu picks whose output you see; messages from the
 runtime itself belong to no view and always show. *Log*, *Warnings* and *Errors*
 filter by level, the search field by text, and *Clear* empties the window. It
-keeps the last 5000 lines. Opened in the middle of a session, it first shows the
-last 2000 messages from before.
+keeps up to 5000 messages. Opened in the middle of a session, it first shows up to
+2000 from before.
 
 **The prompt** at the bottom runs JavaScript in the selected view:
 
@@ -49,12 +50,12 @@ It behaves like the DevTools console, not like `ExecuteJS`:
 
 - the value of the last expression comes back, formatted the way DevTools prints
   it: `'text'`, `42`, `[1, 2, 3]`, `{x: 1, label: 'a'}`, `Map(2) {…}`,
-  `HTMLDivElement`;
+  `HTMLButtonElement`;
 - a promise is awaited, and `await` works at the top level:
   `await Unity.call('getBuildInfo')`;
 - `let` and `const` may be declared again, so running a line twice does not fail;
 - an error comes back as the answer (✕), not as an "Uncaught" in the Unity Console;
-- the console helpers are there: `$_` (the last result), `keys(obj)`, `values(obj)`.
+- the console helpers `keys(obj)` and `values(obj)` are there.
 
 Everything runs in the page's global scope. Changes you make (to the DOM, to
 variables) are real, and the view repaints as usual.
@@ -76,12 +77,12 @@ network, so it does not need the DevTools endpoint.
 
 ### Turning it on
 
-In the editor it is on by default: entering Play Mode starts an endpoint on
-`127.0.0.1:9222`. The **DevTools** toggle in the JS Console toolbar switches it
+In the editor it is on by default: in Play Mode the first `HtmlView` starts an endpoint
+on `127.0.0.1:9222`. The **DevTools** toggle in the JS Console toolbar switches it
 off and on; it is a per-user preference and applies at once. Next to it the
-window shows the port in use, or *port busy?* when it could not start (another
-program, such as Chrome started with `--remote-debugging-port=9222`, holds the
-port).
+window shows the port in use, or *port busy?* when there is no endpoint: another
+program holds the port, such as Chrome started with `--remote-debugging-port=9222`, or
+no view has been enabled yet.
 
 ### Opening it
 
@@ -107,10 +108,9 @@ Either way:
 
 ### Breakpoints
 
-When a script stops, **its view stops updating**: no frames, no timers, no input
-reach the page until you resume. **The game keeps running.** JavaScript runs on a
-thread of its own, and the Unity main thread never waits for it. Other views are
-stopped too, since they share that thread.
+When a script stops, **every view stops updating**: no frames, no timers and no input
+reach the pages until you resume, because all of them share one JavaScript thread. **The
+game keeps running**: the Unity main thread never waits for that thread.
 
 Code that runs while the page loads runs before DevTools can connect. To stop in
 it, set the breakpoint once and press **Reload** in the `HtmlView` inspector
@@ -150,7 +150,8 @@ WebDevTools.Start(9222);
 WebDevTools.Stop();
 ```
 
-Nothing starts in batch mode (build machines, command-line test runs).
+In batch mode (build machines, command-line test runs) nothing starts by itself;
+`WebDevTools.Start` still does.
 
 ### Safety
 
@@ -159,9 +160,9 @@ reach it, and it refuses every request whose `Host` header is not
 `127.0.0.1`, `localhost` or `[::1]`, so a web page in a browser cannot reach it
 through DNS rebinding either. A page that connects directly is refused by its
 `Origin` header, which browsers always send; DevTools itself, pages served from
-this machine and programs that send no `Origin` are let in. Anyone on the same machine who can open a socket
-can still run JavaScript in the page while it is on, which is why players only
-get it in Development Builds and only when asked. A connection that has not asked
+this machine and programs that send no `Origin` are let in. Anyone on the same machine
+who can open a socket can still run JavaScript in the page while it is on, which is why
+players only get it in Development Builds and only when asked. A connection that has not asked
 for anything after ten seconds is closed, and sooner when another client needs its
 place; a DevTools window that is open keeps its own.
 
@@ -174,9 +175,9 @@ place; a DevTools window that is open keeps its own.
 ```
 
 It prints the DevTools address and runs until Ctrl+C. There is no game on the
-other side, so `Unity.call` rejects, `Unity.on` never fires and `Unity.state` is
-empty, but everything
-else about the page can be debugged there.
+other side: nobody answers a `Unity.call`, so its promise stays pending, `Unity.on`
+never fires and `Unity.state` is empty. Everything else about the page can be debugged
+there.
 
 ## For the curious
 
