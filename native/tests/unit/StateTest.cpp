@@ -34,7 +34,7 @@ TEST(StateStore, TellsOnlyWhatChanged) {
     EXPECT_TRUE(store.set("hp", std::nullopt));
 
     std::vector<StateStore::Change> changes;
-    EXPECT_EQ(store.changesSince(1, changes), store.version());
+    EXPECT_EQ(store.takeChanges(1, changes), store.version());
     ASSERT_EQ(changes.size(), 2u);
     EXPECT_EQ(changes[0].key, "gold");
     EXPECT_EQ(changes[1].key, "hp");
@@ -44,6 +44,52 @@ TEST(StateStore, TellsOnlyWhatChanged) {
     EXPECT_TRUE(store.get("gold", json, version));
     EXPECT_EQ(json, "11");
     EXPECT_FALSE(store.get("hp", json, version));
+}
+
+TEST(StateStore, ARemovedKeyIsToldOnceAndForgotten) {
+    StateStore store;
+    store.set("a", std::string("1"));
+    store.set("b", std::string("2"));
+    std::vector<StateStore::Change> changes;
+    uint64_t seen = store.takeChanges(0, changes);
+    ASSERT_EQ(changes.size(), 2u);
+
+    // Removed and there again before anybody asked: one change, and not a removal.
+    changes.clear();
+    store.set("a", std::nullopt);
+    EXPECT_FALSE(store.contains("a"));
+    store.set("a", std::string("3"));
+    seen = store.takeChanges(seen, changes);
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_EQ(changes[0].key, "a");
+    EXPECT_TRUE(store.contains("a"));
+
+    changes.clear();
+    store.set("a", std::nullopt);
+    store.set("b", std::string("4"));
+    seen = store.takeChanges(seen, changes);
+    ASSERT_EQ(changes.size(), 2u);
+    EXPECT_EQ(changes[0].key, "a");
+    EXPECT_EQ(changes[1].key, "b");
+    EXPECT_EQ(store.keys(), std::vector<std::string>{"b"});
+
+    // Nothing is told twice, and a key set after its removal is a new one.
+    changes.clear();
+    seen = store.takeChanges(seen, changes);
+    EXPECT_TRUE(changes.empty());
+    EXPECT_FALSE(store.set("a", std::nullopt));
+    EXPECT_TRUE(store.set("a", std::string("5")));
+    store.takeChanges(seen, changes);
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_EQ(changes[0].key, "a");
+    // Asked from the beginning, as a new page does, the removals are not there.
+    changes.clear();
+    store.set("b", std::nullopt);
+    store.takeChanges(store.version(), changes);
+    EXPECT_TRUE(changes.empty()) << "the page came after the removal";
+    store.takeChanges(0, changes);
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_EQ(changes[0].key, "a");
 }
 
 class StateTest : public ::testing::Test {
@@ -185,6 +231,19 @@ TEST_F(StateTest, WatchersStopAndStartInsideHandlers) {
     frames(2);
     // b stopped before its turn at 2; c started at 3 and got 3 at once.
     EXPECT_EQ(eval("log.join()"), "aundefined,bundefined,a2,a3,c3,a4,c4");
+}
+
+TEST_F(StateTest, ARemovalIsNotToldToAWatcherThatCameAfterIt) {
+    set("x", "1");
+    set("y", "2");
+    load("window.log = [];"
+         "Unity.watch('x', v => { if (v === 5) { Unity.watch('y', w => log.push('late ' + w)); } });"
+         "Unity.watch('y', w => log.push('early ' + w));");
+    set("x", "5");
+    ASSERT_EQ(xgu_view_set_state(view_, "y", nullptr), XGU_OK);
+    frames(3);
+    EXPECT_EQ(eval("log.join() + ' ' + ('y' in Unity.state) + ' ' + Object.keys(Unity.state)"),
+              "early 2,late undefined,early undefined false x");
 }
 
 TEST_F(StateTest, ANewDocumentReadsTheStateAndForgetsTheOldWatchers) {

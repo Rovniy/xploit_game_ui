@@ -332,9 +332,7 @@ v8::Intercepted UnityBindings::stateSetter(v8::Local<v8::Name>, v8::Local<v8::Va
 v8::Intercepted UnityBindings::stateQuery(v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::Integer>& info) {
     v8::Isolate* isolate = info.GetIsolate();
     UnityBindings* bindings = bindingsOf(isolate);
-    std::string json;
-    uint64_t version = 0;
-    if (!bindings || !bindings->state_.get(toUtf8(isolate, name), json, version)) {
+    if (!bindings || !bindings->state_.contains(toUtf8(isolate, name))) {
         return v8::Intercepted::kNo;
     }
     info.GetReturnValue().Set(static_cast<int32_t>(v8::ReadOnly | v8::DontDelete));
@@ -376,7 +374,7 @@ void UnityBindings::watchCallback(const v8::FunctionCallbackInfo<v8::Value>& inf
     const v8::Local<v8::Function> handler = info[1].As<v8::Function>();
     Watcher watcher;
     watcher.id = bindings->nextWatcher_++;
-    watcher.seen = bindings->state_.versionOf(key);
+    watcher.seen = bindings->state_.version(); // whatever comes after this is news
     watcher.handler.Reset(isolate, handler);
     const uint64_t id = watcher.id;
     bindings->watchers_[key].push_back(std::move(watcher));
@@ -425,13 +423,23 @@ void UnityBindings::deliverState() {
         return;
     }
     std::vector<bridge::StateStore::Change> changes;
-    const uint64_t version = state_.changesSince(deliveredVersion_, changes);
-    deliveredVersion_ = version;
-    if (changes.empty() || watchers_.empty()) {
+    deliveredVersion_ = state_.takeChanges(deliveredVersion_, changes);
+    if (changes.empty()) {
         return;
     }
     v8::Isolate::Scope isolateScope(isolate_);
     v8::HandleScope scope(isolate_);
+    // The value parsed before is out of date, and a key that is gone may never be
+    // asked for again.
+    for (const bridge::StateStore::Change& change : changes) {
+        const auto known = parsed_.find(change.key);
+        if (known != parsed_.end() && known->second.version < change.version) {
+            parsed_.erase(known);
+        }
+    }
+    if (watchers_.empty()) {
+        return;
+    }
     v8::Local<v8::Context> context = runtime_.context();
     if (context.IsEmpty()) {
         return;

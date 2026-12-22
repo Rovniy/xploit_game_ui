@@ -82,6 +82,8 @@ minor release may contain a breaking change; those are called out explicitly.
   to the next, and so did `SuppressConsoleOutput`, `HtmlView.EnableDebug` and `RecentLogs`.
 - An error thrown by a `handleEvent` getter of a listener object is reported; it was swallowed.
   One in a `queueMicrotask` callback is an uncaught error, no longer a promise rejection.
+- Keys that the game has removed with `RemoveState` cost nothing any more. Every key ever set
+  stayed in the view and was looked at in every frame.
 
 ## [0.17.0] — 2026-12-21
 

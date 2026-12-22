@@ -4,6 +4,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,25 +32,32 @@ public:
     // The JSON of a key and the version it was given with. False for a key that
     // is not there.
     bool get(std::string_view key, std::string& json, uint64_t& version) const;
-    // The version a key was last set or removed with; zero for one never set.
+    bool contains(std::string_view key) const;
+    // The version a key was last set with; zero for one that is not there.
     uint64_t versionOf(std::string_view key) const;
     // The keys that have a value, in alphabetical order.
     std::vector<std::string> keys() const;
 
     // The keys set or removed after `since`, in the order it happened. Returns
-    // the version of the store, the `since` of the next question.
-    uint64_t changesSince(uint64_t since, std::vector<Change>& out) const;
+    // the version of the store, the `since` of the next question. For the one page
+    // of the view: a removed key is forgotten once this has told of it, so that a
+    // game with a key for each of its units does not fill the store. Costs nothing
+    // when nothing has changed.
+    uint64_t takeChanges(uint64_t since, std::vector<Change>& out);
     uint64_t version() const;
 
 private:
     struct Entry {
         std::string json;
         uint64_t version = 0;
-        bool present = false; // a removed key stays, so that its removal is told
+        bool present = false; // a removed key stays until its removal is told
     };
+    using Entries = std::map<std::string, Entry, std::less<>>;
 
     mutable std::mutex mutex_;
-    std::map<std::string, Entry, std::less<>> entries_;
+    Entries entries_;
+    std::map<uint64_t, Entries::iterator> changes_; // by the version of each entry
+    std::set<uint64_t> removed_;                    // the versions of those that are gone
     uint64_t version_ = 0;
 };
 
