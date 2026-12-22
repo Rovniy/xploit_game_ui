@@ -1,5 +1,6 @@
 #include "css/ComputedStyle.h"
 #include "css/StyleSheet.h"
+#include "css/SupportsCondition.h"
 #include "css/Tokenizer.h"
 
 #include <gtest/gtest.h>
@@ -221,7 +222,7 @@ TEST(CssParser, ImportantAndCaseInsensitivity) {
 TEST(CssParser, StyleSheetRulesAndSelectors) {
     const StyleSheet sheet = parseStyleSheet(".a, #b > span { color: red; }\n"
                                               "div { width: 1px }\n"
-                                              "@supports (display: grid) { p { color: blue } }\n"
+                                              "@container (min-width: 9px) { p { color: blue } }\n"
                                               "bad!!selector { color: red }\n");
     // Two selectors in the first rule plus the div rule.
     EXPECT_EQ(sheet.rules.size(), 3u);
@@ -885,4 +886,53 @@ TEST(CssParser, GridShorthands) {
     EXPECT_FLOAT_EQ(lengthPx(parse("grid-gap: 12px"), PropertyId::ColumnGap), 12.0f) << "the old name of gap";
     EXPECT_FLOAT_EQ(lengthPx(parse("grid-row-gap: 7px"), PropertyId::RowGap), 7.0f);
     EXPECT_FLOAT_EQ(lengthPx(parse("grid-column-gap: 3px"), PropertyId::ColumnGap), 3.0f);
+}
+
+TEST(CssParser, SupportsConditions) {
+    const auto holds = [](std::string_view text) { return supportsCondition(text); };
+    EXPECT_EQ(holds("(display: grid)"), true);
+    EXPECT_EQ(holds("(display: ruby)"), false);
+    EXPECT_EQ(holds("(float: left)"), false) << "a property the engine does not have";
+    EXPECT_EQ(holds("(margin: 1px 2px !important)"), true) << "a shorthand";
+    EXPECT_EQ(holds("(--accent: red)"), true);
+    EXPECT_EQ(holds("(width: calc(1px + (2px * 3)))"), true);
+    EXPECT_EQ(holds("(background-image: url(\"a)b.png\"))"), true);
+    EXPECT_EQ(holds("not (display: grid)"), false);
+    EXPECT_EQ(holds("NOT (float: left)"), true);
+    EXPECT_EQ(holds("(display: grid) and (color: red) and (float: left)"), false);
+    EXPECT_EQ(holds("(float: left) or (float: right) or (display: flex)"), true);
+    EXPECT_EQ(holds("((float: left) or (display: flex)) and (not (float: left))"), true);
+    EXPECT_EQ(holds("selector(a > b:nth-child(2n + 1))"), true);
+    EXPECT_EQ(holds("selector(:has(a))"), false);
+    EXPECT_EQ(holds("selector(a, b)"), false) << "one selector, not a list";
+    EXPECT_EQ(holds("font-tech(color-COLRv1) or (color: red)"), true) << "an unknown function is only false";
+
+    EXPECT_EQ(holds(""), std::nullopt);
+    EXPECT_EQ(holds("display: grid"), std::nullopt);
+    EXPECT_EQ(holds("(display: grid"), std::nullopt);
+    EXPECT_EQ(holds("(display: grid) and"), std::nullopt);
+    EXPECT_EQ(holds("(display: grid) and (color: red) or (color: red)"), std::nullopt) << "needs parentheses";
+    EXPECT_EQ(holds("(display: grid) (color: red)"), std::nullopt);
+    EXPECT_EQ(holds(std::string(100000, '(')), std::nullopt) << "without running out of stack";
+    EXPECT_EQ(holds(std::string(20000, '(') + std::string(20000, ')')), false);
+}
+
+TEST(CssParser, SupportsKeepsOrDropsItsBlock) {
+    const StyleSheet sheet = parseStyleSheet("a { color: red }"
+                                             "@supports (display: grid) { b { color: red } @media (min-width: 9px) "
+                                             "{ c { color: red } } @keyframes k { to { opacity: 0 } } }"
+                                             "@supports (float: left) { d { nonsense: 1 } }"
+                                             "@supports not (float: left) { e { color: red } }"
+                                             "@supports nonsense { f { color: red } }"
+                                             "@media (min-width: 9px) { @supports (color: red) { g { color: red } } }");
+    ASSERT_EQ(sheet.rules.size(), 5u) << "a, b, c, e and g";
+    for (uint32_t i = 0; i < 5; ++i) {
+        EXPECT_EQ(sheet.rules[i].order, i);
+    }
+    EXPECT_FALSE(sheet.rules[1].media);
+    EXPECT_TRUE(sheet.rules[2].media);
+    EXPECT_TRUE(sheet.rules[4].media) << "the @media around it still counts";
+    EXPECT_EQ(sheet.keyframes.size(), 1u);
+    ASSERT_EQ(sheet.warnings.size(), 1u) << "what is not supported is no mistake of the page";
+    EXPECT_NE(sheet.warnings[0].find("@supports ignored"), std::string::npos);
 }

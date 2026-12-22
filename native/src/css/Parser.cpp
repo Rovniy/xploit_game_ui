@@ -8,6 +8,7 @@
 #include "css/StyleSheet.h"
 
 #include "css/Grid.h"
+#include "css/SupportsCondition.h"
 #include "css/Tokenizer.h"
 
 #include <algorithm>
@@ -2800,6 +2801,13 @@ size_t parseAtRule(std::string_view text, size_t position, StyleSheet& sheet, co
         }
         parseRules(body, sheet, RuleContext{report, context.origin, context.order,
                                             MediaQueryList::both(context.media, std::move(media))});
+    } else if (hasBlock && name == "@supports") {
+        const std::optional<bool> supported = supportsCondition(std::string_view(prelude).substr(nameEnd));
+        if (!supported) {
+            report.add(text.data() + position, "@supports ignored, its condition cannot be parsed: " + prelude);
+        } else if (*supported) {
+            parseRules(body, sheet, context);
+        }
     } else if (hasBlock && name == "@font-face") {
         parseFontFace(body, sheet, report);
     } else if (name != "@charset") {

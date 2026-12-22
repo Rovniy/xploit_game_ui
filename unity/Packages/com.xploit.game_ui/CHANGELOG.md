@@ -39,6 +39,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - `HtmlViewManager.WarmUp()`, `IsWarmedUp`, `WarmUpProgress` and `WarmUpWithFirstView`: the
   shaders of the usual effects are compiled behind a loading screen, a step in each frame,
   and the first gradient or blur of the game no longer stops it for a moment.
+- `@supports`, with `not`, `and`, `or`, declarations and `selector()`. Its block was
+  always left out before.
 
 ### Changed
 

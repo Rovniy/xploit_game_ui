@@ -141,6 +141,7 @@ add_library(xgu_dom STATIC
     src/css/Grid.cpp
     src/css/Tokenizer.cpp
     src/css/MediaQuery.cpp
+    src/css/SupportsCondition.cpp
     src/css/Parser.cpp
     src/css/Animation.cpp
     src/css/Animator.cpp

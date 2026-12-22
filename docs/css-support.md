@@ -117,6 +117,13 @@ lays out and paints.
 | `hover`, `pointer`, `prefers-color-scheme`, `prefers-reduced-motion`, `color` and the like | fixed values | see [deviation 47](#documented-deviations-from-browsers) |
 | `window.matchMedia`, `MediaQueryList` (`matches`, `media`, the `change` event, `onchange`, `addListener`, `removeListener`) and `MediaQueryListEvent` | done | `change` comes when a resize changes the answer; see [deviation 47](#documented-deviations-from-browsers) |
 
+## Other at-rules
+
+| Rule | Status | Notes |
+|---|---|---|
+| `@supports` | done | `not`, `and`, `or`, parentheses, `(property: value)` and `selector()`; a declaration is supported when the engine takes it, so `(float: left)` is not; an unknown function, as `font-tech()`, is not supported either; a condition that cannot be parsed leaves the rule out, with a warning. There is no `CSS.supports()` |
+| other at-rules (`@container`, `@property`, `@scope`, `@page`) | not supported | the block is left out, with a warning |
+
 ## Shorthands
 
 Shorthands expand to longhands while parsing, so declaration order behaves as it
