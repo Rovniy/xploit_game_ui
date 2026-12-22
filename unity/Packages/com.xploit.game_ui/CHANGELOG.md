@@ -136,7 +136,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - New text costs less: the line breaks of plain text in Latin, Greek and Cyrillic letters
   are found without ICU. A list of 1000 rows that is written anew takes 15 % less time.
 - What is scrolled out of a list or lies outside the view costs next to nothing in a frame: a list of
-  2000 rows scrolls in half the time, and a hover in it takes a fifth of what it did.
+  2000 rows scrolls in half the time.
 
 ### Fixed
 
@@ -224,6 +224,8 @@ minor release may contain a breaking change; those are called out explicitly.
   used the font of another one needs the rule too, or the file in `StreamingAssets/fonts`.
 - Text around a box with `vertical-align: middle`, an icon for example, was shaped and
   drawn anew every time its block was measured.
+- The scrollbar of a box that is narrower than the bar no longer sticks out of the box, where it could
+  stay on the screen after the box was gone.
 
 ## [0.17.0] — 2026-12-21
 

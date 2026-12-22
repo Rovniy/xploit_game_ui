@@ -27,8 +27,9 @@ Scrollbars scrollbarsOf(const LayoutBox& box) {
         return thin ? (active ? 6.0f : 2.0f) : (active ? 8.0f : 4.0f);
     };
     const Rect padding = box.paddingBox();
+    // One pixel from the edge, and not wider than the box: it is painted without a clip.
     if (box.scrollsVertically()) {
-        const float size = thickness(LayoutBox::kScrollbarVertical);
+        const float size = std::min(thickness(LayoutBox::kScrollbarVertical), std::max(0.0f, padding.width - 1.0f));
         const float length = std::min(padding.height, std::max(kMinThumb, padding.height * padding.height /
                                                                               std::max(1.0f, box.scrollHeight())));
         ScrollbarPart part;
@@ -41,7 +42,7 @@ Scrollbars scrollbarsOf(const LayoutBox& box) {
         bars.vertical = part;
     }
     if (box.scrollsHorizontally()) {
-        const float size = thickness(LayoutBox::kScrollbarHorizontal);
+        const float size = std::min(thickness(LayoutBox::kScrollbarHorizontal), std::max(0.0f, padding.height - 1.0f));
         const float length = std::min(padding.width, std::max(kMinThumb, padding.width * padding.width /
                                                                              std::max(1.0f, box.scrollWidth())));
         ScrollbarPart part;

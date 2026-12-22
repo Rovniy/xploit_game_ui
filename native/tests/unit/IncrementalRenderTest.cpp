@@ -403,8 +403,9 @@ TEST_P(IncrementalRenderTest, TheDamageAloneBringsTheSurfaceUpToDate) {
     std::mt19937 random(GetParam() + 3000);
     Page page(parse(kStart));
     // The rasteriser smooths curves and turned glyphs a little differently at the edge
-    // of a clip, so there are none here.
+    // of a clip, so there are none here, the round ends of a scrollbar included.
     page.style->addStyleSheet(".spin { transform: translate(7px, 5px) } .clip, .tint, button { border-radius: 0 }"
+                              ".list { scrollbar-width: none }"
                               ".cut { clip-path: polygon(5px 0, 90% 0, 90% 100%, 5px 100%) }");
     paint::Painter painter(*page.document, *page.layout);
     SkBitmap surface = makeBitmap();

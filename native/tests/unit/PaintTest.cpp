@@ -440,6 +440,20 @@ TEST_F(PaintTest, ScrollbarsTakeTheirWidthAndColoursFromCss) {
     EXPECT_EQ(frame.at(187, 80), kTransparent);
 }
 
+TEST_F(PaintTest, AScrollbarStaysInABoxThatIsNarrowerThanIt) {
+    const std::string scroller = "position:absolute;left:20px;overflow:auto;scrollbar-color:#ff0000 #0000ff;";
+    const Frame frame = paint("<div style='" + scroller + "top:20px;width:3px;height:40px'><div style='height:300px'></div></div>"
+                              "<div style='" + scroller + "top:80px;width:40px;height:3px'><div style='width:300px;height:1px'>"
+                              "</div></div>");
+    // What is painted outside the box is not redrawn when the box changes.
+    for (int along = 0; along < 40; ++along) {
+        ASSERT_EQ(frame.at(19, 20 + along), kTransparent) << along;
+        ASSERT_EQ(frame.at(20 + along, 79), kTransparent) << along;
+    }
+    EXPECT_GT(frame.at(21, 30).a, 0);
+    EXPECT_GT(frame.at(30, 81).a, 0);
+}
+
 TEST_F(PaintTest, OneBorderSideFollowsTheRoundCorner) {
     const Frame frame = paint(
         "<div style='position:absolute;left:0;top:0;width:60px;height:60px;border-left:4px solid #ff0000;"
