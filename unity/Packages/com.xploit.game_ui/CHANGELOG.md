@@ -332,6 +332,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - In a flex container such a box follows `justify-content` and `align-items` also when it is
   positioned in a box further out.
 - A grid item that becomes `position: fixed` does not keep its alignment in the grid.
+- A box with `position: absolute` in a line, a menu after its button for example, was painted under the boxes with `position: relative` that come before it in that line, and the pointer found those. The order is that of the document now, as in a browser.
 
 ## [0.17.0] — 2026-12-21
 

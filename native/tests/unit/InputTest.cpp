@@ -1489,3 +1489,22 @@ TEST_F(InputTest, ThePointerFindsWhatZIndexPutsOnTop) {
       </script>)html");
     EXPECT_TRUE(logged("tip: tip next: next deep: deep above: true below: BODY")) << transcript();
 }
+
+TEST_F(InputTest, WhatIsPositionedInALineLiesOverWhatComesBeforeItThere) {
+    // The menu is over the first button and under the second one, all in one line; the
+    // last one is in front of a text that has no such box before it.
+    load(R"html(<style>
+        body { margin: 0; font-size: 0 }
+        .button { display: inline-block; position: relative; width: 60px; height: 30px }
+        .menu { position: absolute; left: 40px; top: 10px; width: 40px; height: 40px }
+      </style><div id="front" class="menu"></div>a<span class="button" id="one"></span><b><div class="menu" id="menu"></div></b
+      ><span class="button" id="two"></span>
+      <script>
+        const at = (x, y) => document.elementFromPoint(x, y).id;
+        console.log('one:', at(20, 20), 'over one:', at(50, 20), 'over the menu:', at(70, 20), 'below:', at(70, 40));
+        document.getElementById('menu').remove();
+        console.log('then:', at(50, 20), at(70, 20), at(70, 40));
+      </script>)html");
+    EXPECT_TRUE(logged("one: one over one: menu over the menu: two below: menu")) << transcript();
+    EXPECT_TRUE(logged("then: one two front")) << transcript();
+}

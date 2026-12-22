@@ -1,9 +1,12 @@
 #include "paint/BoxGeometry.h"
 
 #include "dom/Element.h"
+#include "text/InlineContent.h"
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <span>
 
 namespace xgu::paint {
 namespace {
@@ -234,6 +237,41 @@ bool leavesTreeOrder(const layout::LayoutBox& box) {
 
 namespace {
 
+bool isOutOfFlow(const layout::LayoutBox& box) {
+    const css::ComputedStyle* style = box.isAnonymous() ? nullptr : box.style();
+    return style && (style->position == css::PositionType::Absolute || style->position == css::PositionType::Fixed);
+}
+
+// The box of a text comes after those that were found in it and are positioned. Calls
+// visit(box) for them, `found`, and for the boxes in the text in the order of the document.
+template <typename Visit>
+void visitLine(std::span<const std::unique_ptr<layout::LayoutBox>> found, const layout::LayoutBox& line,
+               const Visit& visit) {
+    const std::vector<std::unique_ptr<layout::LayoutBox>>& boxes = line.atomicInlines();
+    const std::vector<text::InlineContent::Positioned>& places = line.inlineContent()->positioned();
+    // From the last to the first: those in front of the text are in `found` as well.
+    std::vector<size_t> before(found.size(), 0);
+    for (size_t i = found.size(), place = places.size(); i > 0; --i) {
+        while (place > 0 && places[place - 1].element.get() != &found[i - 1]->owner()) {
+            --place;
+        }
+        if (place == 0) {
+            break;
+        }
+        before[i - 1] = places[--place].boxesBefore;
+    }
+    size_t next = 0;
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        for (; next < found.size() && before[next] <= i; ++next) {
+            visit(*found[next]);
+        }
+        visit(*boxes[i]);
+    }
+    for (; next < found.size(); ++next) {
+        visit(*found[next]);
+    }
+}
+
 void collectStacked(const layout::LayoutBox& parent, bool damaged, bool clipped, std::vector<StackedBox>& out) {
     const auto visit = [&](layout::LayoutBox& child) {
         const css::ComputedStyle* style = child.style();
@@ -260,8 +298,25 @@ void collectStacked(const layout::LayoutBox& parent, bool damaged, bool clipped,
     for (const std::unique_ptr<layout::LayoutBox>& child : parent.atomicInlines()) {
         visit(*child);
     }
-    for (const std::unique_ptr<layout::LayoutBox>& child : parent.children()) {
-        visit(*child);
+    const std::vector<std::unique_ptr<layout::LayoutBox>>& children = parent.children();
+    size_t waiting = 0; // from here on they are positioned, and not visited
+    for (size_t i = 0; i < children.size(); ++i) {
+        if (isOutOfFlow(*children[i])) {
+            continue;
+        }
+        const std::span<const std::unique_ptr<layout::LayoutBox>> found(children.data() + waiting, i - waiting);
+        waiting = i + 1;
+        if (!found.empty() && children[i]->inlineContent() && !children[i]->atomicInlines().empty()) {
+            visitLine(found, *children[i], visit);
+            continue;
+        }
+        for (const std::unique_ptr<layout::LayoutBox>& child : found) {
+            visit(*child);
+        }
+        visit(*children[i]);
+    }
+    for (; waiting < children.size(); ++waiting) {
+        visit(*children[waiting]);
     }
 }
 

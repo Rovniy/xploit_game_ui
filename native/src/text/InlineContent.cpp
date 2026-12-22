@@ -246,7 +246,7 @@ void InlineContent::collect(dom::Element& parent, size_t begin, size_t end, cons
         case InlineRole::Hidden:
             break;
         case InlineRole::OutOfFlow:
-            positioned_.push_back({&element, items_.size()});
+            positioned_.push_back({&element, items_.size(), boxCount_});
             if (delegate.outOfFlow) {
                 delegate.outOfFlow(element);
             }
@@ -263,6 +263,7 @@ void InlineContent::collect(dom::Element& parent, size_t begin, size_t end, cons
             item.source = &element;
             item.style = element.computedStyleRef();
             placeholders_.push_back(placeholder);
+            ++boxCount_;
             items_.push_back(std::move(item));
             lastWasSpace = false; // a box is not collapsible white space
             break;
@@ -342,6 +343,7 @@ void InlineContent::build(dom::Element& container, size_t begin, size_t end, con
     items_.clear();
     elements_.clear();
     placeholders_.clear();
+    boxCount_ = 0;
     positioned_.clear();
     literal_ = false;
     containerStyle_ = container.computedStyleRef();
@@ -360,6 +362,7 @@ void InlineContent::buildLiteral(dom::Element& control, std::string utf8) {
     items_.clear();
     elements_.clear();
     placeholders_.clear();
+    boxCount_ = 0;
     positioned_.clear();
     literal_ = true;
     if (!utf8.empty()) {

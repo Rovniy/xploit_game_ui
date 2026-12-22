@@ -147,6 +147,13 @@ public:
     std::optional<Place> placeOf(const dom::Element& element);
     // The same for one right before the text.
     Place placeAtStart() { return placeAfter(0); }
+    // All of them, in the order of the document.
+    struct Positioned {
+        RefPtr<dom::Element> element;
+        size_t itemsBefore = 0;
+        size_t boxesBefore = 0; // atomic inlines
+    };
+    const std::vector<Positioned>& positioned() const { return positioned_; }
 
     const std::vector<InlinePlaceholder>& placeholders() const { return placeholders_; }
     // Updates the room reserved for an atomic inline after it was measured.
@@ -234,10 +241,7 @@ private:
     std::vector<Item> items_;
     std::vector<InlineElement> elements_;
     std::vector<InlinePlaceholder> placeholders_;
-    struct Positioned {
-        RefPtr<dom::Element> element;
-        size_t itemsBefore = 0;
-    };
+    size_t boxCount_ = 0; // of the placeholders that have one
     std::vector<Positioned> positioned_;
     // They are asked for one after the other, and many of them are in one place.
     size_t lastPositioned_ = 0;

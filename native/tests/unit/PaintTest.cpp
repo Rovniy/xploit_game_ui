@@ -203,6 +203,17 @@ TEST_F(PaintTest, PositiveZIndexPaintsOverTreeOrder) {
     EXPECT_EQ(frame.at(30, 30), kRed) << "the higher z-index wins over the later sibling";
 }
 
+TEST_F(PaintTest, AMenuInALineIsOverTheButtonBeforeIt) {
+    const char* button = "display:inline-block;position:relative;width:60px;height:30px;background:";
+    const Frame frame = paint("<div style='font-size:0'><span style='" + std::string(button) + "#0000ff'></span>" +
+                              "<div style='position:absolute;left:40px;top:10px;width:40px;height:40px;background:#ff0000'>" +
+                              "</div><span style='" + button + "#008000'></span></div>");
+    EXPECT_EQ(frame.at(20, 20), kBlue);
+    EXPECT_EQ(frame.at(50, 20), kRed) << "the menu comes later in the document";
+    EXPECT_EQ(frame.at(70, 20), kGreen) << "and the second button after the menu";
+    EXPECT_EQ(frame.at(70, 40), kRed);
+}
+
 TEST_F(PaintTest, NegativeZIndexPaintsBetweenBackgroundAndContent) {
     // CSS 2.1 Appendix E: a stacking context paints its own background first,
     // then its negative z-index descendants, then its in-flow content.
