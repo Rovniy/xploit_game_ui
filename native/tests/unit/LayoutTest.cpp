@@ -53,6 +53,27 @@ protected:
         return found ? found->borderBox() : Rect{};
     }
 
+    // Where a box stands in #o, 400x100, and how large it is: x, y, width, height. The
+    // numbers are those of a browser.
+    struct Placed {
+        const char* container;
+        const char* item;
+        std::vector<float> place;
+        const char* inside = "<p></p>"; // 80x20
+    };
+
+    void expectPlaces(std::initializer_list<Placed> cases, const std::string& tag = "div") {
+        for (const Placed& one : cases) {
+            load("<div id='o' style='" + std::string(one.container) + "'><" + tag + " id='c' style='" + one.item +
+                     "'>" + one.inside + "</" + tag + "></div>",
+                 "p { margin: 0; width: 80px; height: 20px } #o { width: 400px; height: 100px } button { padding: 0; "
+                 "border: 0 }");
+            const Rect found = frame("c");
+            EXPECT_EQ((std::vector<float>{found.x, found.y, found.width, found.height}), one.place)
+                << one.container << " / " << one.item << " / " << one.inside;
+        }
+    }
+
     // The element under the pointer.
     dom::Element* hit(float x, float y) { return input::hitTest(*layoutEngine_->root(), x, y).element; }
 
@@ -1003,6 +1024,54 @@ TEST_F(LayoutTest, AlignSelfCountsInAFlexContainerOnly) {
     document_->getElementById("o")->setAttribute(Atom("style"), "display: flex");
     relayout();
     EXPECT_FLOAT_EQ(frame("c").y, 40.0f);
+}
+
+TEST_F(LayoutTest, AnAutoMarginInABlockTakesWhatTheWidthLeaves) {
+    expectPlaces({
+        {"", "margin: 0 auto", {0, 0, 400, 20}},
+        {"", "margin: auto", {0, 0, 400, 20}},
+        {"", "margin: auto; width: 100px", {150, 0, 100, 20}},
+        {"", "margin-top: auto; width: 100px; height: 40px", {0, 0, 100, 40}},
+        {"", "margin: 0 20px 0 auto; width: 100px", {280, 0, 100, 20}},
+        {"", "margin: 0 auto; max-width: 300px", {50, 0, 300, 20}},
+        {"", "margin: 0 auto; max-width: 50%", {100, 0, 200, 20}},
+        {"", "margin: 0 auto; max-width: 300px; padding: 0 10px; border: 1px solid", {39, 0, 322, 22}},
+        {"", "margin: 0 auto; max-width: 300px; padding: 0 10px; box-sizing: border-box", {50, 0, 300, 20}},
+        {"", "margin: 0 5% 0 auto; max-width: 100px", {280, 0, 100, 20}},
+        {"", "margin: 0 auto; max-width: 300px; min-width: 350px", {25, 0, 350, 20}},
+        {"", "margin: 0 auto; max-width: 900px", {0, 0, 400, 20}},
+        {"", "margin: 0 auto; display: flex", {0, 0, 400, 20}},
+        {"", "margin: 0 auto; display: grid; max-width: 200px", {100, 0, 200, 20}},
+        {"", "margin: 0 auto; width: 500px", {0, 0, 500, 20}},
+        {"", "margin: 0 auto; height: 20px; aspect-ratio: 2", {180, 0, 40, 20}, ""},
+        {"", "margin: 0 auto; display: inline-block", {0, 0, 80, 20}},
+        {"display: flex; flex-direction: column", "margin: 0 auto", {160, 0, 80, 20}},
+        {"display: flex", "margin: auto", {160, 40, 80, 20}},
+        {"position: absolute; width: auto", "margin: 0 auto; max-width: 300px", {0, 0, 80, 20}},
+    });
+}
+
+TEST_F(LayoutTest, AutoMarginsCentreAGridItemInBothDirections) {
+    expectPlaces({
+        {"display: grid", "margin: auto", {160, 40, 80, 20}},
+        {"display: grid", "margin: auto; height: 50px", {160, 25, 80, 50}},
+        {"display: grid", "margin-top: auto", {0, 80, 400, 20}},
+        {"display: grid", "margin-bottom: auto; width: 30px", {0, 0, 30, 20}},
+        {"display: grid; grid-template-rows: 30px 1fr", "margin: auto 0", {0, 5, 400, 20}},
+    });
+}
+
+TEST_F(LayoutTest, AButtonInABlockIsAsWideAsItsContent) {
+    expectPlaces(
+        {
+            {"", "display: block", {0, 0, 80, 20}},
+            {"", "display: flex", {0, 0, 80, 20}},
+            {"", "display: block; margin: 0 auto", {160, 0, 80, 20}},
+            {"", "display: block; width: 100%", {0, 0, 400, 20}},
+            {"display: flex; flex-direction: column", "display: block", {0, 0, 400, 20}},
+            {"display: grid", "display: block", {0, 0, 400, 100}},
+        },
+        "button");
 }
 
 TEST_F(LayoutTest, AGridRowIsAsHighAsAnItemWithACalcNeeds) {

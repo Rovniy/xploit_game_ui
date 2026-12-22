@@ -235,6 +235,71 @@ bool centresContent(const LayoutBox& box) {
     return box.kind() == BoxKind::Block && (hasTag(box, html::HtmlTag::Button) || hasTag(box, html::HtmlTag::Input));
 }
 
+bool isOutOfFlow(const ComputedStyle& style);
+
+// Whether a box without a width is as wide as its content in a block, where others get
+// all the room there is.
+bool keepsItsWidth(const LayoutBox& box) {
+    return box.kind() == BoxKind::Replaced || hasTag(box, html::HtmlTag::Button);
+}
+
+// Some lengths along the width of the same container. An `auto` counts for nothing.
+struct SumOfLengths {
+    float percent = 0.0f;
+    float pixels = 0.0f;
+
+    void add(const Length& length, const css::LengthContext& context) {
+        if (length.isRelative()) {
+            percent += length.value;
+            pixels += length.offset;
+        } else if (!length.isAuto()) {
+            pixels += css::resolveLength(length, context);
+        }
+    }
+    Length total() const {
+        return percent == 0.0f  ? Length::px(pixels)
+               : pixels == 0.0f ? Length::percent(percent)
+                                : Length::mixed(percent, pixels);
+    }
+};
+
+// In a block an auto margin gets what the width leaves, and nothing beside a box that
+// takes all there is. Above and below a box it is 0, and so it is in a line. Yoga knows
+// only the auto margins of a flex item: they share the room, and the item is as wide as
+// its content.
+void resolveAutoMargins(const LayoutBox& box, Length& width, std::array<Length, 4>& margin) {
+    const ComputedStyle& style = *box.style();
+    const auto clear = [&margin](css::Side side) {
+        margin[side] = margin[side].isAuto() ? Length::zero() : margin[side];
+    };
+    clear(css::kTop);
+    clear(css::kBottom);
+    if (!margin[css::kLeft].isAuto() && !margin[css::kRight].isAuto()) {
+        return;
+    }
+    const bool fromHeight = style.aspectRatio > 0.0f && !style.height.isAuto();
+    const bool fills = width.isAuto() && !keepsItsWidth(box) && !fromHeight;
+    if (box.parent()->isAnonymous() || (fills && style.maxWidth.isNone())) {
+        clear(css::kLeft);
+        clear(css::kRight);
+        return;
+    }
+    if (!fills) {
+        return;
+    }
+    // As wide as the block, until the maximum stops it and leaves something to share.
+    const css::LengthContext context = box.lengthContext();
+    SumOfLengths taken;
+    for (const css::Side side : {css::kLeft, css::kRight}) {
+        taken.add(margin[side], context);
+        if (style.boxSizing == css::BoxSizing::ContentBox) {
+            taken.add(style.padding[side], context);
+            taken.pixels += style.borderWidth[side];
+        }
+    }
+    width = SumOfLengths{100.0f - taken.percent, -taken.pixels}.total();
+}
+
 // The baseline of an atomic inline that was laid out on its own, from the top of
 // its border box.
 float atomicBaseline(const LayoutBox& box) {
@@ -473,8 +538,6 @@ bool isReplaced(const dom::Element& element) {
     return element.knownTag() == html::HtmlTag::Img || element.knownTag() == html::HtmlTag::Canvas;
 }
 
-bool isOutOfFlow(const ComputedStyle& style);
-
 // A child of a grid container that has a place in the grid: text, or an
 // element that is not positioned out of it.
 bool isGridItem(const LayoutBox& box) {
@@ -546,7 +609,9 @@ ItemAlignment alignmentOf(const LayoutBox& item, const ComputedStyle& grid) {
         result.across = YGAlignFlexStart;
         break;
     }
-    result.stretchesDown = align == css::Align::Stretch && (!style || style->height.isAuto());
+    const bool mayStretch = !style || (style->height.isAuto() && !style->margin[css::kTop].isAuto() &&
+                                       !style->margin[css::kBottom].isAuto());
+    result.stretchesDown = align == css::Align::Stretch && mayStretch;
     result.down = align == css::Align::FlexEnd  ? YGJustifyFlexEnd
                   : align == css::Align::Center ? YGJustifyCenter
                                                 : YGJustifyFlexStart;
@@ -683,12 +748,12 @@ WidthFrom widthFrom(const LayoutBox& box) {
         const bool only = std::none_of(parent->children().begin(), parent->children().end(), growsToo);
         return only && style.flexShrink > 0.0f ? around : WidthFrom::Both;
     }
-    css::Align align = css::Align::Stretch;
+    bool stretched = !keepsItsWidth(box);
     if (parent->kind() == BoxKind::Flex) {
-        align = style.alignSelf == css::Align::Auto ? outer.alignItems : style.alignSelf;
+        const css::Align align = style.alignSelf == css::Align::Auto ? outer.alignItems : style.alignSelf;
+        stretched = (align == css::Align::Stretch || align == css::Align::Auto) && !hasAutoMargin &&
+                    box.kind() != BoxKind::Replaced;
     }
-    const bool stretched = (align == css::Align::Stretch || align == css::Align::Auto) && !hasAutoMargin &&
-                           box.kind() != BoxKind::Replaced;
     return stretched ? around : WidthFrom::Content;
 }
 
@@ -1656,16 +1721,17 @@ void LayoutEngine::applyStyle(LayoutBox& box, bool again) {
     }
 
     // A block-level child of a block container does not grow or shrink, and an
-    // image does not stretch there either.
+    // image or a button does not stretch there either.
     const LayoutBox* parent = box.parent();
     const bool inFlexParent = parent && parent->kind() == BoxKind::Flex;
-    const bool keepsItsWidth = box.kind() == BoxKind::Replaced && !inFlexParent;
     // align-self says nothing in a block, which is a column to Yoga only, nor to a fixed box,
     // which hangs off a column of its own. runGrid() places the items of a grid.
     const bool alignsItself = inFlexParent && style->position != css::PositionType::Fixed;
-    YGNodeStyleSetAlignSelf(node, keepsItsWidth  ? YGAlignFlexStart
-                                  : alignsItself ? toYogaAlign(style->alignSelf, YGAlignAuto)
-                                                 : YGAlignAuto);
+    YGAlign alignSelf = alignsItself ? toYogaAlign(style->alignSelf, YGAlignAuto) : YGAlignAuto;
+    if (!inFlexParent && keepsItsWidth(box)) {
+        alignSelf = YGAlignFlexStart;
+    }
+    YGNodeStyleSetAlignSelf(node, alignSelf);
     YGNodeStyleSetFlexGrow(node, inFlexParent ? style->flexGrow : 0.0f);
     YGNodeStyleSetFlexShrink(node, inFlexParent ? style->flexShrink : 0.0f);
     box.setBasisIsContent(isBasisContent(box));
@@ -1681,8 +1747,13 @@ void LayoutEngine::applyStyle(LayoutBox& box, bool again) {
         YGNodeStyleSetFlexBasisAuto(node);
     }
 
+    Length width = style->width;
+    std::array<Length, 4> margin = style->margin;
+    if (parent && !isOutOfFlow(*style) && (parent->kind() == BoxKind::Block || parent->isAnonymous())) {
+        resolveAutoMargins(box, width, margin);
+    }
     size(
-        style->width, basis.width, [&](float v) { YGNodeStyleSetWidth(node, v); },
+        width, basis.width, [&](float v) { YGNodeStyleSetWidth(node, v); },
         [&](float v) { YGNodeStyleSetWidthPercent(node, v); }, [&] { YGNodeStyleSetWidthAuto(node); });
     // Yoga would begin with the height where the basis is the content.
     const bool isHighAsContent = box.basisIsContent() && !isFlexRow(*parent);
@@ -1709,7 +1780,7 @@ void LayoutEngine::applyStyle(LayoutBox& box, bool again) {
         const YGEdge edge = kEdges[side];
         const auto index = static_cast<size_t>(side);
         signedLength(
-            style->margin[index], basis.width, [&](float v) { YGNodeStyleSetMargin(node, edge, v); },
+            margin[index], basis.width, [&](float v) { YGNodeStyleSetMargin(node, edge, v); },
             [&](float v) { YGNodeStyleSetMarginPercent(node, edge, v); },
             [&] { YGNodeStyleSetMarginAuto(node, edge); });
         length(

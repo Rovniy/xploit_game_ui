@@ -351,6 +351,12 @@ minor release may contain a breaking change; those are called out explicitly.
 - A row of a grid is as high as an item needs that has a `calc()` with per cent in it, or in a box
   inside it. It kept a height that was measured before the width of the column was known, or for an
   earlier width.
+- `margin: 0 auto` in a block centres a box with a `max-width` that is as wide as the maximum
+  allows, as in a browser. The box was as wide as its content. One without `width` and `max-width`
+  is as wide as the block, and `margin: auto` no longer moves a box down in a block.
+- `margin: auto` on an item of a grid centres it from top to bottom too.
+- A `<button>` with `display: block` or `display: flex` in a block is as wide as its content, as in
+  a browser. It was as wide as the block: write `width: 100%` for that.
 
 ## [0.17.0] — 2026-12-21
 
