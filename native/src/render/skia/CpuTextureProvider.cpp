@@ -59,7 +59,7 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
     }
     auto* surface = static_cast<CpuViewSurface*>(view.surface());
     SkCanvas* canvas = surface->raster->getCanvas();
-    canvas->save();
+    SkAutoCanvasRestore restore(canvas, true); // whatever happens in between: the next frame starts here
     // Flip vertically: Unity's LoadRawTextureData expects the bottom row first.
     canvas->translate(0, static_cast<SkScalar>(surface->height));
     canvas->scale(1, -1);
@@ -68,7 +68,7 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
         drawFrame(*canvas, frame, SkISize::Make(static_cast<int>(surface->width), height), surface->needsFullPaint,
                   [](HostTexture& texture) { return texture.pixels(); });
     surface->needsFullPaint = false;
-    canvas->restore();
+    restore.restore();
 
     for (const SkIRect& rect : painted.rects()) {
         const SkIRect flipped =

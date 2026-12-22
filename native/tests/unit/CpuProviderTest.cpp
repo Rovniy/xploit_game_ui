@@ -4,6 +4,8 @@
 #include "core/Runtime.h"
 #include "render/RenderSystem.h"
 
+#include "TestImages.h"
+
 #include <xploit_game_ui/xgu.h>
 
 #include <gtest/gtest.h>
@@ -143,5 +145,18 @@ TEST_F(CpuProviderTest, BorrowedPixelsOutliveAResize) {
     xgu_view_release_pixels(view_);
     ASSERT_NE(acquire(), nullptr);
     EXPECT_EQ(width_, 16u);
+    xgu_view_release_pixels(view_);
+}
+
+TEST_F(CpuProviderTest, AFrameThatThrowsLeavesTheNextOneTheRightWayUp) {
+    xgu::Runtime::instance().views().withView(view_, [](xgu::View& view) {
+        view.mailbox().publish(xgu::test::frameThatThrows(kSize, kSize));
+        EXPECT_FALSE(xgu::Runtime::instance().render().paintIfCpu(view));
+    });
+    paint(0, 1);
+    paint(3, 2);
+    const uint8_t* pixels = acquire();
+    ASSERT_NE(pixels, nullptr);
+    EXPECT_EQ(wrongPixels(pixels, boxes_), 0);
     xgu_view_release_pixels(view_);
 }
