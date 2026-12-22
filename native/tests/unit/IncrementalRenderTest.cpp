@@ -735,14 +735,27 @@ TEST(IncrementalRenderTest, ABodyThatNoLongerLendsItsBackgroundPaintsItItself) {
     EXPECT_EQ(bitmap.getColor(10, 100), SK_ColorRED);
 }
 
+TEST(IncrementalRenderTest, AnotherRootFontSizeRepaintsWhatIsSizedInRem) {
+    Page page(parse("<body><div id='box'></div></body>"));
+    page.style->addStyleSheet("#box { width: 100px; height: 100px; border-radius: 1rem; background: #ff0000 }"
+                              ".large { font-size: 50px }");
+    paint::Painter painter(*page.document, *page.layout);
+    page.update();
+    painter.paint(kWidth, kHeight, 1.0f, 1, true);
+    page.document->documentElement()->setAttribute(Atom("class"), "large");
+    page.update();
+    const render::DisplayList list = painter.paint(kWidth, kHeight, 1.0f, 2);
+    EXPECT_TRUE(list.damage.contains(8, 8)) << "the corner is rounder now, and the box is where it was";
+}
+
 TEST(IncrementalRenderTest, AnUnchangedPageIsNotLaidOutAgain) {
     Page page(parse(kStart));
     page.update();
-    EXPECT_TRUE(page.layout->takeRebuiltTree());
+    EXPECT_TRUE(page.layout->takeWholeTreeChanged());
     const uint16_t before = page.document->dirtyBits();
     EXPECT_EQ(before & (dom::kDirtyStyleMask | dom::kDirtyLayoutMask), 0);
     page.update();
-    EXPECT_FALSE(page.layout->takeRebuiltTree());
+    EXPECT_FALSE(page.layout->takeWholeTreeChanged());
 }
 
 TEST(IncrementalRenderTest, AnotherColourIsNoLayout) {

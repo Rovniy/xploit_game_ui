@@ -319,7 +319,7 @@ render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_
     // Boxes that are gone left their pixels behind. After the whole tree was
     // replaced nothing per box can be trusted, so that frame redraws everything.
     damage_ = layout_.takeRemovedBounds();
-    damageEverything_ = layout_.takeRebuiltTree() || fullDamage || rootCameOrWent;
+    damageEverything_ = layout_.takeWholeTreeChanged() || fullDamage || rootCameOrWent;
     leavesOut_ = !damageEverything_;
     hostImages_.clear();
     backdrops_.clear();

@@ -1792,6 +1792,7 @@ void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devic
     units_.rootFontSize = rootFontSize;
     units_.viewportWidth = viewportWidth;
     units_.viewportHeight = viewportHeight;
+    wholeTreeChanged_ = wholeTreeChanged_ || unitsChanged;
 
     if (rebuild || gridChanged) {
         // Another pixel grid moves every edge, which is as good as a new tree.
@@ -1806,7 +1807,7 @@ void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devic
     if (!root_) {
         root_ = buildBox(*documentElement);
         treeDirty_ = false;
-        rebuiltTree_ = true;
+        wholeTreeChanged_ = true;
         document_.noteHitAreas();
         removedBounds_ = {};
         if (!root_) {

@@ -67,12 +67,9 @@ public:
     // What boxes that no longer exist left on the surface, in device pixels,
     // since the last call. The painter has to redraw it: nobody else remembers.
     render::DamageRegion takeRemovedBounds() { return std::exchange(removedBounds_, {}); }
-    // True once after the whole tree was replaced.
-    bool takeRebuiltTree() {
-        const bool rebuilt = rebuiltTree_;
-        rebuiltTree_ = false;
-        return rebuilt;
-    }
+    // True once after the whole tree was replaced, or after rem, vw or vh have come to
+    // mean something else: a corner in rem looks different in a box that stays as it is.
+    bool takeWholeTreeChanged() { return std::exchange(wholeTreeChanged_, false); }
 
 private:
     // --- building -------------------------------------------------------------
@@ -158,7 +155,7 @@ private:
     std::shared_ptr<text::ShapedTexts> texts_;
     css::LengthContext units_; // what rem, vw and vh mean right now
     bool treeDirty_ = true;
-    bool rebuiltTree_ = false;
+    bool wholeTreeChanged_ = false;
     // Boxes came or went, so fixedBoxes_ is out of date.
     bool boxesChanged_ = false;
     std::vector<LayoutBox*> fixedBoxes_;

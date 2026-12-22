@@ -261,6 +261,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - A view that is created while the graphics device is reset gets a texture of the new device.
 - A task of the runtime thread that fails for want of memory does not end the process when
   there is no memory for the message about it either.
+- When the font size of `<html>` changes, a `border-radius`, a `box-shadow` or a
+  `background-size` in `rem` is redrawn in a box that is neither moved nor resized by it.
 
 ## [0.17.0] — 2026-12-21
 
