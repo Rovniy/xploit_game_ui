@@ -101,6 +101,8 @@ minor release may contain a breaking change; those are called out explicitly.
   between them.
 - A page with a background on `<body>` that grows or shrinks, a chat or a log for example, redraws
   only what changed on the screen. It redrew the whole view each time.
+- Adding or removing one `inline-block` or button in a line keeps the boxes of the others: with
+  500 of them the layout takes a tenth of the time, and only what changed is redrawn.
 
 ### Fixed
 

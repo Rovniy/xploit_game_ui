@@ -428,6 +428,22 @@ void InlineContent::setPlaceholder(const layout::LayoutBox& box, float width, fl
     }
 }
 
+bool InlineContent::paintsNothing() const {
+    // Inline elements may have a background, and the ellipsis is a letter of its own.
+    if (literal_ || !elements_.empty() || !containerStyle_ ||
+        containerStyle_->textOverflow == css::TextOverflow::Ellipsis) {
+        return false;
+    }
+    return std::all_of(items_.begin(), items_.end(), [this](const Item& item) {
+        if (item.placeholder >= 0) {
+            return true;
+        }
+        const auto begin = text_.begin() + static_cast<std::ptrdiff_t>(item.start);
+        return item.style && item.style->textDecorationLine == css::kDecorationNone &&
+               std::all_of(begin, begin + static_cast<std::ptrdiff_t>(item.length), isHtmlSpace);
+    });
+}
+
 InlineContent::Outsets InlineContent::paintOutsets(float boxWidth, float boxHeight) const {
     Outsets outsets;
     const auto grow = [&](const css::ComputedStyle& style) {

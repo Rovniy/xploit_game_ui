@@ -758,6 +758,46 @@ TEST_F(LayoutTest, ARowFindsTheBaselineOfTheRowsInIt) {
     EXPECT_FLOAT_EQ(frame("row").height, 40.0f);
 }
 
+TEST_F(LayoutTest, ABoxInTextIsKeptWhenItsNeighboursChange) {
+    load("<div id='line'>tags: <b id='a'></b> <span><b id='b'></b></span> <b id='c'></b></div>",
+         "#line { font-size: 10px; line-height: 20px } b { display: inline-block; width: 30px; height: 10px }");
+    dom::Element& line = *document_->getElementById("line");
+    dom::Element& a = *document_->getElementById("a");
+    dom::Element& c = *document_->getElementById("c");
+    const LayoutBox* const before[] = {box("a"), box("b"), box("c")};
+    const float x = frame("a").x;
+    RefPtr<dom::Element> added = document_->createElement("b");
+    added->setAttribute(Atom("id"), "new");
+    line.insertBefore(*added, &a);
+    relayout();
+    EXPECT_EQ(box("a"), before[0]);
+    EXPECT_EQ(box("b"), before[1]) << "also inside an inline element";
+    EXPECT_EQ(box("c"), before[2]);
+    EXPECT_FLOAT_EQ(frame("new").x, x);
+    EXPECT_FLOAT_EQ(frame("a").x, x + 30.0f);
+
+    line.insertBefore(c, added.get());
+    a.setAttribute(Atom("style"), "width: 50px");
+    relayout();
+    EXPECT_EQ(box("a"), before[0]);
+    EXPECT_EQ(box("c"), before[2]);
+    EXPECT_FLOAT_EQ(frame("c").x, x);
+    EXPECT_FLOAT_EQ(frame("a").width, 50.0f);
+
+    // One that is no longer part of the text gets another box.
+    a.setAttribute(Atom("style"), "display: block; width: 50px");
+    c.setAttribute(Atom("style"), "position: absolute; left: 7px; top: 3px");
+    relayout();
+    EXPECT_FLOAT_EQ(frame("a").x, 0.0f);
+    EXPECT_FLOAT_EQ(frame("a").width, 50.0f);
+    EXPECT_FLOAT_EQ(frame("c").x, 7.0f);
+    EXPECT_EQ(box("b"), before[1]);
+    line.removeChild(*added);
+    line.removeChild(a);
+    relayout();
+    EXPECT_LT(frame("b").y, 20.0f) << "on the first line again";
+}
+
 TEST_F(LayoutTest, AnInlineBlockStandsOnItsLastLine) {
     const std::string css = "div { font-size: 20px; line-height: 24px } b { display: inline-block }";
     load("<div><i id='out'>x</i><b id='block'>one<br><i id='in'>two</i></b></div>", css);

@@ -150,6 +150,8 @@ public:
         float bottom = 0.0f;
     };
     Outsets paintOutsets(float boxWidth, float boxHeight) const;
+    // True when it only places boxes, with nothing but blanks between them.
+    bool paintsNothing() const;
     // Width of the longest line of the last layout.
     float lineExtent() const { return lineExtent_; }
 

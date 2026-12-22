@@ -688,7 +688,7 @@ SkRect Painter::paintedBounds(const LayoutBox& box) const {
     const SkRect border = toSkRect(box.borderBox());
     if (box.isAnonymous()) {
         const text::InlineContent* content = box.inlineContent();
-        if (!content || content->empty()) {
+        if (!content || content->empty() || content->paintsNothing()) {
             return SkRect::MakeEmpty();
         }
         const text::InlineContent::Outsets outsets = content->paintOutsets(box.borderBox().width, box.borderBox().height);

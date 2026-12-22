@@ -674,7 +674,7 @@ void LayoutEngine::updateIntrinsicSize(LayoutBox& box) {
 }
 
 void LayoutEngine::addChildBox(dom::Element& child, LayoutBox& parent) {
-    if (std::unique_ptr<LayoutBox> kept = reuseBox(child, parent)) {
+    if (std::unique_ptr<LayoutBox> kept = reuseBox(child, parent, formerChildren_)) {
         parent.addChild(std::move(kept));
         return;
     }
@@ -763,6 +763,9 @@ void LayoutEngine::buildInlineRun(dom::Element& container, size_t begin, size_t 
 
     text::InlineContent::Delegate delegate;
     delegate.atomicInline = [&](dom::Element& element) -> LayoutBox* {
+        if (std::unique_ptr<LayoutBox> kept = reuseBox(element, parent, formerAtomics_)) {
+            return &inlineBox->addAtomicInline(std::move(kept));
+        }
         std::unique_ptr<LayoutBox> box = buildBox(element);
         if (!box) {
             return nullptr;
@@ -796,9 +799,18 @@ void LayoutEngine::noteRemoved(const LayoutBox& box) {
     }
 }
 
-std::unique_ptr<LayoutBox> LayoutEngine::reuseBox(dom::Element& element, const LayoutBox& parent) {
+std::unique_ptr<LayoutBox> LayoutEngine::reuseBox(dom::Element& element, const LayoutBox& parent, FormerBoxes& former) {
     LayoutBox* existing = element.layoutBox();
-    if (reusable_.empty() || !existing || existing->parent() != &parent) {
+    if (former.boxes.empty() || !existing) {
+        return nullptr;
+    }
+    // Between an atomic inline and the parent is the box of the text it was in.
+    const bool atomic = &former == &formerAtomics_;
+    const LayoutBox* container = existing->parent();
+    if (atomic && container) {
+        container = container->parent();
+    }
+    if (container != &parent) {
         return nullptr;
     }
     const ComputedStyle* style = element.computedStyle();
@@ -806,23 +818,23 @@ std::unique_ptr<LayoutBox> LayoutEngine::reuseBox(dom::Element& element, const L
         return nullptr;
     }
     const BoxKind kind = isReplaced(element) ? BoxKind::Replaced : containerKind(element, *style);
-    const bool detached =
-        style->position == css::PositionType::Fixed || (parent.kind() == BoxKind::Grid && !isOutOfFlow(*style));
+    const bool detached = atomic || style->position == css::PositionType::Fixed ||
+                          (parent.kind() == BoxKind::Grid && !isOutOfFlow(*style));
     if (existing->kind() != kind || (existing->layoutRoot() != nullptr) != detached) {
         return nullptr;
     }
     // Children rarely change places, so the next one is nearly always the one
     // that is wanted.
-    for (size_t tried = 0; tried < reusable_.size(); ++tried) {
-        const size_t index = (reuseCursor_ + tried) % reusable_.size();
-        if (reusable_[index].get() == existing) {
-            if (index < reuseCursor_) {
+    for (size_t tried = 0; tried < former.boxes.size(); ++tried) {
+        const size_t index = (former.cursor + tried) % former.boxes.size();
+        if (former.boxes[index].get() == existing) {
+            if (index < former.cursor) {
                 // It comes after a former successor now, so it is painted over
                 // different things without having moved.
                 element.markDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
             }
-            reuseCursor_ = std::max(reuseCursor_, index + 1);
-            return std::move(reusable_[index]);
+            former.cursor = std::max(former.cursor, index + 1);
+            return std::move(former.boxes[index]);
         }
     }
     return nullptr;
@@ -832,16 +844,23 @@ void LayoutEngine::rebuildChildren(LayoutBox& box) {
     if (box.kind() == BoxKind::Replaced) {
         return; // whatever an <img> has inside is not shown
     }
-    reusable_ = box.takeChildren();
-    reuseCursor_ = 0;
-    buildChildren(box.owner(), box);
-    box.syncLayoutChildren();
-    for (const std::unique_ptr<LayoutBox>& leftover : reusable_) {
-        if (leftover) {
-            noteRemoved(*leftover);
+    formerChildren_.boxes = box.takeChildren();
+    for (const std::unique_ptr<LayoutBox>& child : formerChildren_.boxes) {
+        for (std::unique_ptr<LayoutBox>& atomic : child->takeAtomicInlines()) { // none but in a box of text
+            formerAtomics_.boxes.push_back(std::move(atomic));
         }
     }
-    reusable_.clear();
+    buildChildren(box.owner(), box);
+    box.syncLayoutChildren();
+    // The atomics first: the boxes they were in are still there for them to name.
+    for (FormerBoxes* former : {&formerAtomics_, &formerChildren_}) {
+        for (const std::unique_ptr<LayoutBox>& leftover : former->boxes) {
+            if (leftover) {
+                noteRemoved(*leftover);
+            }
+        }
+        *former = {};
+    }
     boxesChanged_ = true;
 }
 

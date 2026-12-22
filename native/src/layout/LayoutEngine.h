@@ -85,7 +85,12 @@ private:
     // Builds the children again, keeping the boxes that can stay: adding a row
     // to a list costs one row.
     void rebuildChildren(LayoutBox& box);
-    std::unique_ptr<LayoutBox> reuseBox(dom::Element& element, const LayoutBox& parent);
+    // Former boxes of the children of the box rebuildChildren() is working on.
+    struct FormerBoxes {
+        std::vector<std::unique_ptr<LayoutBox>> boxes;
+        size_t cursor = 0;
+    };
+    std::unique_ptr<LayoutBox> reuseBox(dom::Element& element, const LayoutBox& parent, FormerBoxes& former);
     void buildInlineRun(dom::Element& container, size_t begin, size_t end, LayoutBox& parent);
     void addChildBox(dom::Element& child, LayoutBox& parent);
     void noteRemoved(const LayoutBox& box);
@@ -161,9 +166,8 @@ private:
     std::vector<LayoutBox*> fixedBoxes_;
     std::vector<LayoutBox*> measured_;
     uint32_t pass_ = 0;
-    // The former children of the box rebuildChildren() is working on.
-    std::vector<std::unique_ptr<LayoutBox>> reusable_;
-    size_t reuseCursor_ = 0;
+    FormerBoxes formerChildren_;
+    FormerBoxes formerAtomics_; // out of the anonymous boxes among formerChildren_
     render::DamageRegion removedBounds_;
 };
 

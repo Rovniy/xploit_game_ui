@@ -97,6 +97,7 @@ public:
     // function may not have any, so the paragraph positions them instead.
     LayoutBox& addAtomicInline(std::unique_ptr<LayoutBox> box);
     const std::vector<std::unique_ptr<LayoutBox>>& atomicInlines() const { return atomicInlines_; }
+    std::vector<std::unique_ptr<LayoutBox>> takeAtomicInlines() { return std::exchange(atomicInlines_, {}); }
 
     // --- detached layout ------------------------------------------------------
     // Yoga lays a tree out as a whole. A box that takes part in its parent's

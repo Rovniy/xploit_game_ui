@@ -189,6 +189,34 @@ TEST_F(DamageTest, WhatLiesBetweenTwoRemovedBoxesIsLeftAlone) {
     EXPECT_LT(stats().damage_pixels, 1000u) << "two small corners, not the 40000 pixels around them";
 }
 
+TEST_F(DamageTest, AnotherChipInARowRedrawsOnlyItself) {
+    load(R"html(<style>b { display: inline-block; width: 20px; height: 20px; background: #f00 }
+        b:hover { background: #00f } .line { text-decoration: underline }</style>
+      <div id="row"><b></b> <b></b> <b></b> <b></b> <b></b> <b></b> <b></b> <b></b> <b></b> <b></b></div>
+      <script>const row = document.getElementById('row');</script>)html");
+    xgu_tick(1.0);
+    run("row.append(' ', document.createElement('b'))");
+    xgu_tick(clock_ += 1.0);
+    EXPECT_LE(stats().damage_pixels, 22u * 22u + 100u) << "the boxes before it stay where they are";
+    run("row.append(' ', document.createElement('b'))");
+    EXPECT_EQ(stalePixels(), 0u);
+    run("row.firstElementChild.remove()");
+    EXPECT_EQ(stalePixels(), 0u) << "all of them have moved";
+    // The same boxes at the same places, painted in another order.
+    run("for (const b of row.children) { b.style.marginRight = '-10px'; b.style.background ="
+        "'rgb(' + 20 * [...row.children].indexOf(b) + ',0,0)' }");
+    EXPECT_EQ(stalePixels(), 0u);
+    run("row.insertBefore(row.children[3], row.children[1])");
+    EXPECT_EQ(stalePixels(), 0u);
+    // The blanks between them count once they show.
+    run("row.className = 'line'; row.style.fontSize = '30px'");
+    EXPECT_EQ(stalePixels(), 0u);
+    run("row.className = ''");
+    EXPECT_EQ(stalePixels(), 0u);
+    run("row.append('text')");
+    EXPECT_EQ(stalePixels(), 0u);
+}
+
 TEST_F(DamageTest, OnlyWhatWasDrawnOnACanvasIsRedrawn) {
     load(R"html(<style>canvas { position: absolute; left: 20px; top: 20px }</style>
       <canvas id="c" width="160" height="160"></canvas>
