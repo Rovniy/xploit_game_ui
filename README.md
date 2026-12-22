@@ -28,7 +28,7 @@ Unity as a texture:
 
 ```html
 <div class="hud">
-  <div class="health"><span id="bar" style="width: 75%"></span></div>
+  <div class="health"><div id="bar" style="width: 75%"></div></div>
   <button id="inventory">Inventory</button>
 </div>
 ```
@@ -36,8 +36,8 @@ Unity as a texture:
 ```js
 document.getElementById('inventory').addEventListener('click', () => Unity.emit('inventory'));
 const bar = document.getElementById('bar');
-Unity.watch('health', v => bar.style.width = v + '%');
-const ammo = await Unity.call('getAmmo');
+Unity.watch('health', v => bar.style.width = (v ?? 0) + '%');
+Unity.call('getAmmo').then(ammo => { document.title = ammo + ' rounds'; });
 ```
 
 ```csharp
@@ -47,7 +47,8 @@ view.RegisterFunction("getAmmo", _ => ammo);
 view.SetState("health", 75f);   // in Update as well: a value that has not changed is not sent
 ```
 
-That is the whole integration. Edit the CSS and save it: in Play Mode the view loads the page again.
+That is the whole integration. Edit the CSS and save it: in Play Mode the view loads the
+page again.
 
 ### It is not a browser
 
@@ -124,8 +125,8 @@ list of 50 rows, the large one a list of 1000 rows, which is 4000 elements:
      app.js
    ```
 
-3. **Add the view.** Put a `RawImage` on a Canvas, add an `HtmlView` component
-   next to it, and set *Path* to `UI/HUD/index.html`. Add `WebInput` if the page
+3. **Add the view.** Put a `RawImage` on a Canvas, stretch it over the whole Canvas,
+   add an `HtmlView` component next to it, and set *Path* to `UI/HUD/index.html`. Add `WebInput` if the page
    should respond to the mouse and the keyboard. To put the page on a screen in
    the world instead, add `HtmlView` to a mesh (a Quad, say) — see
    [On a mesh](unity/Packages/com.xploit.game_ui/README.md#on-a-mesh).
@@ -144,8 +145,8 @@ views, build the pages with Vite, talk to the game, handle input, and keep it fa
 
 ## What works
 
-A short version of the [full support matrix](docs/css-support.md), which is the
-honest list and names every gap.
+A short version of the [full support matrix](docs/css-support.md), which also says what
+is missing and what differs from a browser.
 
 **Layout** — flexbox (`flex-direction`, `wrap`, `justify-*`, `align-*`, `gap`,
 `flex-grow/shrink/basis`), grid (`fr`, `minmax()`, `repeat(auto-fill)`, named areas and
@@ -153,7 +154,8 @@ lines, auto-placement), block, inline, inline-block, `position` static /
 relative / absolute / fixed, `z-index` with real CSS 2.1 stacking contexts,
 `box-sizing`, percentages, `em`/`rem`/`vw`/`vh`.
 
-**Painting** — backgrounds, images (PNG/JPEG/WebP, also as `data:` URLs), live Unity textures and sprites
+**Painting** — backgrounds, images (PNG/JPEG/WebP, also as `data:` URLs), live Unity
+textures and sprites
 ([`<img src="unity:minimap">`](unity/Packages/com.xploit.game_ui/README.md#textures-of-the-game-in-a-page)),
 linear, radial and conic gradients, borders, `border-radius`, `box-shadow`, `outline`, `opacity`,
 `transform`, `filter`, `mask`, `clip-path`, `overflow` with clipping and wheel scrolling,
@@ -169,24 +171,27 @@ System fonts plus your own `@font-face` files, `line-height`, `text-align`,
 `text-overflow: ellipsis`.
 
 **Interaction** — the full mouse event set with `hover`/`active`/`focus` states,
-keyboard events, focus and Tab order, moving the focus up, down, left and right with a gamepad,
-checkboxes, radio buttons and labels, and editable `<input>` and `<textarea>` with
-selection, caret placement and password masking.
+keyboard events, focus and Tab order, moving the focus up, down, left and right with a
+gamepad, checkboxes, radio buttons and labels, and editable `<input>` and `<textarea>`
+with selection, caret placement and password masking.
 
-**Styling** — custom properties and `var()`, `calc()`, `min()`, `max()`, `clamp()`, `@media`, `@supports`, `@layer`,
-`:nth-child()`, `:not()`, `:is()`, sibling and attribute selectors, styles added and edited at run time.
+**Styling** — custom properties and `var()`, `calc()`, `min()`, `max()`, `clamp()`,
+`@media`, `@supports`, `@layer`, `:nth-child()`, `:not()`, `:is()`, sibling and attribute
+selectors, styles added and edited at run time.
 
 **Animation** — `transition` and `@keyframes` with the standard easings and
 `cubic-bezier()`, driven on the game's frame clock.
 
 **Script** — V8, with the DOM API you would expect (`querySelector`,
 `classList`, `style`, `<template>`, `addEventListener`, `getBoundingClientRect`,
-`scrollTop`, `ResizeObserver`, `URL`, `window.onerror`), `setTimeout`, `requestAnimationFrame`, a `localStorage` that the game
-keeps in a file, and `console.*` wired into the Unity Console. Vue, petite-vue and Preact [run on it](docs/css-support.md#libraries).
+`scrollTop`, `ResizeObserver`, `URL`, `window.onerror`), `setTimeout`,
+`requestAnimationFrame`, a `localStorage` that the game keeps in a file, and `console.*`
+wired into the Unity Console. Vue, petite-vue and Preact
+[run on it](docs/css-support.md#libraries).
 
 **The bridge** — `Unity.emit` / `Unity.on` from the page, `view.On` / `view.Send`
-from C#, and `Unity.call` ↔ `RegisterFunction` for request/response, including
-`async` handlers that return a `Task`. State that the game keeps for a page,
+from C#, and `Unity.call` ↔ `RegisterFunction` for request/response, or
+`RegisterFunctionAsync` for a handler that returns a `Task` or an `Awaitable`. State that the game keeps for a page,
 `view.SetState` ↔ `Unity.state` and `Unity.watch`, which the page reads again after
 every reload.
 
@@ -196,21 +201,21 @@ Being explicit about this is more useful than a longer feature list.
 
 - **No network.** There is no `fetch`, no `XMLHttpRequest`, no `WebSocket` and
   no dynamic `import()`. UI ships with the game.
-- **No filesystem access from script.** Every path resolves inside the UI root;
-  absolute paths, drive letters, UNC paths, URL schemes, `..` escapes and links
-  that lead out of the root are rejected. The only native surface reachable from the page is the `Unity`
-  object, and a C# function is callable only after you register it.
+- **No filesystem access from script.** Every path resolves inside the UI root; drive
+  letters, UNC paths, other URL schemes, `..` escapes and links that lead out of the root
+  are rejected. The only way from the page to the game is the `Unity` object, and a C#
+  function is callable only after you register it.
 - **No `float`.** Flexbox and grid do what it was used for.
-- **No `<table>`, `<select>`, `<video>` or `<iframe>`.**
+- **No `<table>`, `<select>`, `<video>` or `<iframe>`**, and no `<input type="range">`.
 - **Chrome DevTools for JavaScript only.** Console, breakpoints, profiler and
   memory work through V8's inspector; there is no Elements or Styles panel.
 - **World-space UI on a mesh** maps the pointer through the mesh UVs, so it
   follows the texture on any mesh with a non-convex `MeshCollider`; with any
   other collider the object is treated as a flat quad.
 - **Made for Direct3D 12 on Windows x64.** There the GPU draws the pages. On
-  Direct3D 11 the package runs in a compatibility mode: everything works, but the
-  CPU draws the pages and uploads them. A large animation can take longer than a
-  whole frame of the game there, and no speed is promised. The Unity Console says
+  any other graphics API, Direct3D 11 for example, the package runs in a compatibility
+  mode: everything works, but the CPU draws the pages and uploads them. A large animation
+  can take longer than a whole frame of the game there, and no speed is promised. The Unity Console says
   so once when a game starts in this mode.
 
 ## Requirements
@@ -265,6 +270,7 @@ $bin = ".\native\out\x64-windows-release\bin"
 & $bin\xgu_cli.exe layout page.html --width 800 --height 600          # box tree → JSON
 & $bin\xgu_cli.exe js script.js                                       # run JS, console.* to stdout
 & $bin\xgu_cli.exe bench page.html --frames 300                       # per-phase frame cost
+& $bin\xgu_cli.exe serve page.html                                    # run it for Chrome DevTools
 
 & $bin\xgu_host.exe page.html                      # the page in a window, drawn with D3D12
 & $bin\xgu_host.exe page.html --screenshot out.png # the same, read back to PNG
@@ -274,11 +280,13 @@ $bin = ".\native\out\x64-windows-release\bin"
 ### Tests
 
 ```powershell
+cd native
 ctest --preset x64-windows-release --output-on-failure -j
+cd ..
 ```
 
-More than a thousand native tests, including golden image comparisons; `-j` runs them side by side. Set `XGU_UPDATE_GOLDEN=1`
-to regenerate the reference images; on a mismatch a test writes
+More than a thousand native tests, including golden image comparisons; `-j` runs them
+side by side. Set `XGU_UPDATE_GOLDEN=1` to regenerate the reference images; on a mismatch a test writes
 `<name>.actual.png` and `<name>.diff.png` into the build directory.
 
 The Unity PlayMode suite runs against a real D3D12 device:
@@ -297,7 +305,7 @@ native/   the C++20 runtime (CMake + vcpkg): core, Skia/D3D12 rendering, the C A
           the Unity plugin, xgu_host, xgu_cli and the tests
 unity/    Packages/com.xploit.game_ui — the UPM package (C# API + DLL)
           Sandbox — a Unity 6000.5 project used for the PlayMode tests
-docs/     architecture, threading, the support matrix, licences
+docs/     the guide, the support matrix, debugging, architecture, threading, licences
 tools/    build.ps1, bench.ps1, package.ps1, fetch-unity-headers.ps1
 ```
 
