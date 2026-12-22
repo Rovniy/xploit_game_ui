@@ -134,6 +134,8 @@ minor release may contain a breaking change; those are called out explicitly.
   `forwards` and `backwards`, and fires `animationstart` and `animationend`.
 - `xgu_cli bench` ends with an exit code of 1 when the page could not be read or logged an
   error, instead of reporting a frame of 0.000 ms.
+- Looking for an id, a class or an attribute that no element has no longer leaves the name in
+  memory until the process ends.
 
 ## [0.17.0] — 2026-12-21
 

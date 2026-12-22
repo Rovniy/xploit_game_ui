@@ -239,8 +239,12 @@ void removeEventListenerCallback(const Args& info) {
     bool capture = false;
     bool once = false;
     readListenerOptions(info, capture, once);
+    const std::optional<Atom> type = Atom::find(*name);
+    if (!type) {
+        return; // nobody has ever listened to it
+    }
     const RefPtr<JsEventListener> same = makeRef<JsEventListener>(*bindings, info[1].As<v8::Object>(), onWindow);
-    node->removeEventListener(Atom(*name), *same, capture);
+    node->removeEventListener(*type, *same, capture);
 }
 
 void dispatchEventCallback(const Args& info) {

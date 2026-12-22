@@ -36,12 +36,12 @@ dom::Element* viewBehind(const v8::PropertyCallbackInfo<Result>& info) {
 // --- classList ------------------------------------------------------------------------
 
 // A class name in the arguments. False after throwing what a browser throws.
-bool readToken(const Args& info, int index, Atom& out) {
-    const std::optional<std::string> given = textArgument(info, index);
+bool readToken(const Args& info, int index, std::string& token) {
+    std::optional<std::string> given = textArgument(info, index);
     if (!given) {
         return false;
     }
-    const std::string& token = *given;
+    token = std::move(*given);
     if (token.empty()) {
         throwDomError(info.GetIsolate(), "SyntaxError", "a class name must not be empty");
         return false;
@@ -51,7 +51,6 @@ bool readToken(const Args& info, int index, Atom& out) {
                       "'" + token + "' contains white space; pass class names one by one");
         return false;
     }
-    out = Atom(token);
     return true;
 }
 
@@ -63,7 +62,7 @@ void changeClasses(const Args& info, bool add) {
         return;
     }
     // All of them first: reading one may run script that changes the list.
-    std::vector<Atom> names(static_cast<size_t>(info.Length()));
+    std::vector<std::string> names(static_cast<size_t>(info.Length()));
     for (int i = 0; i < info.Length(); ++i) {
         if (!readToken(info, i, names[static_cast<size_t>(i)])) {
             return;
@@ -71,10 +70,14 @@ void changeClasses(const Args& info, bool add) {
     }
     std::vector<Atom> classes = element->classList();
     const size_t before = classes.size();
-    for (const Atom& name : names) {
-        const auto existing = std::find(classes.begin(), classes.end(), name);
+    for (const std::string& token : names) {
+        const std::optional<Atom> name = add ? Atom(token) : Atom::find(token);
+        if (!name) {
+            continue; // no element has it
+        }
+        const auto existing = std::find(classes.begin(), classes.end(), *name);
         if (add && existing == classes.end()) {
-            classes.push_back(name);
+            classes.push_back(*name);
         } else if (!add && existing != classes.end()) {
             classes.erase(existing);
         }
@@ -90,32 +93,38 @@ void changeClasses(const Args& info, bool add) {
     element->setClassName(value);
 }
 
+bool hasClass(const dom::Element& element, std::string_view name) {
+    const std::optional<Atom> known = Atom::find(name);
+    return known && element.hasClass(*known);
+}
+
 void toggleClassCallback(const Args& info) {
     dom::Element* element = receiverView(info);
-    Atom name;
+    std::string name;
     if (!element || !readToken(info, 0, name)) {
         return;
     }
-    const bool on = info[1]->IsUndefined() ? !element->hasClass(name) : info[1]->BooleanValue(info.GetIsolate());
-    if (on) {
-        element->addClass(name.view());
-    } else {
-        element->removeClass(name.view());
+    const bool has = hasClass(*element, name);
+    const bool on = info[1]->IsUndefined() ? !has : info[1]->BooleanValue(info.GetIsolate());
+    if (on && !has) {
+        element->addClass(name);
+    } else if (!on && has) {
+        element->removeClass(name);
     }
     info.GetReturnValue().Set(on);
 }
 
 void replaceClassCallback(const Args& info) {
     dom::Element* element = receiverView(info);
-    Atom from;
-    Atom to;
+    std::string from;
+    std::string to;
     if (!element || !readToken(info, 0, from) || !readToken(info, 1, to)) {
         return;
     }
-    const bool found = element->hasClass(from);
+    const bool found = hasClass(*element, from);
     if (found && from != to) {
-        element->removeClass(from.view());
-        element->addClass(to.view());
+        element->removeClass(from);
+        element->addClass(to);
     }
     info.GetReturnValue().Set(found);
 }
@@ -194,7 +203,7 @@ void defineTokenList(const Members& members) {
     members.method("contains", [](const Args& info) {
         const dom::Element* element = receiverView(info);
         if (const std::optional<std::string> name = element ? textArgument(info, 0) : std::nullopt) {
-            info.GetReturnValue().Set(element->hasClass(Atom(*name)));
+            info.GetReturnValue().Set(hasClass(*element, *name));
         }
     });
     members.method("item", classItemCallback);
@@ -415,13 +424,19 @@ v8::Intercepted computedGetter(v8::Local<v8::Name> name, const v8::PropertyCallb
 // --- dataset --------------------------------------------------------------------------------
 
 // "itemId" -> "data-item-id".
-Atom dataAttribute(v8::Isolate* isolate, v8::Local<v8::Name> name) {
-    return Atom("data-" + toCssName(toUtf8(isolate, name)));
+std::string dataAttribute(v8::Isolate* isolate, v8::Local<v8::Name> name) {
+    return "data-" + toCssName(toUtf8(isolate, name));
+}
+
+// The same for reading: none when no attribute of any element has the name.
+std::optional<Atom> knownDataAttribute(v8::Isolate* isolate, v8::Local<v8::Name> name) {
+    return Atom::find(dataAttribute(isolate, name));
 }
 
 v8::Intercepted datasetGetter(v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::Value>& info) {
     const dom::Element* element = viewBehind(info);
-    const std::string* value = element ? element->getAttribute(dataAttribute(info.GetIsolate(), name)) : nullptr;
+    const std::optional<Atom> attribute = element ? knownDataAttribute(info.GetIsolate(), name) : std::nullopt;
+    const std::string* value = attribute ? element->getAttribute(*attribute) : nullptr;
     if (!value) {
         return v8::Intercepted::kNo;
     }
@@ -436,14 +451,15 @@ v8::Intercepted datasetSetter(v8::Local<v8::Name> name, v8::Local<v8::Value> val
         return v8::Intercepted::kNo;
     }
     if (const std::optional<std::string> text = textOf(info.GetIsolate(), value)) {
-        element->setAttribute(dataAttribute(info.GetIsolate(), name), *text);
+        element->setAttribute(Atom(dataAttribute(info.GetIsolate(), name)), *text);
     }
     return v8::Intercepted::kYes;
 }
 
 v8::Intercepted datasetQuery(v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::Integer>& info) {
     const dom::Element* element = viewBehind(info);
-    if (!element || !element->hasAttribute(dataAttribute(info.GetIsolate(), name))) {
+    const std::optional<Atom> attribute = element ? knownDataAttribute(info.GetIsolate(), name) : std::nullopt;
+    if (!attribute || !element->hasAttribute(*attribute)) {
         return v8::Intercepted::kNo;
     }
     info.GetReturnValue().Set(static_cast<int32_t>(v8::None));
@@ -452,7 +468,8 @@ v8::Intercepted datasetQuery(v8::Local<v8::Name> name, const v8::PropertyCallbac
 
 v8::Intercepted datasetDeleter(v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::Boolean>& info) {
     dom::Element* element = viewBehind(info);
-    if (!element || !element->removeAttribute(dataAttribute(info.GetIsolate(), name))) {
+    const std::optional<Atom> attribute = element ? knownDataAttribute(info.GetIsolate(), name) : std::nullopt;
+    if (!attribute || !element->removeAttribute(*attribute)) {
         return v8::Intercepted::kNo;
     }
     info.GetReturnValue().Set(true);

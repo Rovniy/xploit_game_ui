@@ -805,10 +805,34 @@ void DomBindings::beginFrame() {
 
 // --- the rest --------------------------------------------------------------------
 
+namespace {
+
+// True for "#name" and ".name" that no element has ever had. A name with an escape
+// or a letter beyond ASCII is left to the parser.
+bool isUnknownIdOrClass(std::string_view text) {
+    if (text.size() < 2 || (text[0] != '#' && text[0] != '.')) {
+        return false;
+    }
+    const std::string_view name = text.substr(1);
+    const auto isLetter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
+    const bool plain = isLetter(name[0]) && std::all_of(name.begin(), name.end(), [&](char c) {
+                           return isLetter(c) || (c >= '0' && c <= '9') || c == '-';
+                       });
+    return plain && !Atom::find(name);
+}
+
+} // namespace
+
 const css::SelectorList* DomBindings::selector(const std::string& text, std::string& error) {
     const auto found = selectors_.find(text);
     if (found != selectors_.end()) {
         return &found->second;
+    }
+    // Parsing makes an atom of each name, which a page that asks for "#item-1",
+    // "#item-2" and so on would leave behind.
+    if (isUnknownIdOrClass(text)) {
+        static const css::SelectorList nothing;
+        return &nothing;
     }
     std::optional<css::SelectorList> parsed = css::SelectorList::parse(text, &error);
     if (!parsed) {

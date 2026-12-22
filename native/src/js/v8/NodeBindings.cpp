@@ -134,7 +134,7 @@ void getElementsByTagNameCallback(const Args& info) {
     dom::Node* root = receiverNode(info);
     const std::optional<std::string> name = root ? textArgument(info, 0) : std::nullopt;
     if (name) {
-        const Atom wanted = Atom::lowered(*name);
+        const std::optional<Atom> wanted = Atom::findLowered(*name); // none: the name of nothing
         returnList(info, descendants(*root, [&](const dom::Element& element) {
                        return *name == "*" || element.tagName() == wanted;
                    }));
@@ -147,16 +147,16 @@ void getElementsByClassNameCallback(const Args& info) {
     if (!names) {
         return;
     }
-    std::vector<Atom> wanted;
+    std::vector<std::optional<Atom>> wanted;
     constexpr const char* kSpaces = " \t\r\n\f";
     for (size_t start = names->find_first_not_of(kSpaces); start != std::string::npos;) {
         const size_t end = std::min(names->find_first_of(kSpaces, start), names->size());
-        wanted.emplace_back(std::string_view(*names).substr(start, end - start));
+        wanted.push_back(Atom::find(std::string_view(*names).substr(start, end - start)));
         start = names->find_first_not_of(kSpaces, end);
     }
     returnList(info, descendants(*root, [&](const dom::Element& element) {
-                   return !wanted.empty() && std::all_of(wanted.begin(), wanted.end(), [&](const Atom& name) {
-                       return element.hasClass(name);
+                   return !wanted.empty() && std::all_of(wanted.begin(), wanted.end(), [&](const std::optional<Atom>& name) {
+                       return name && element.hasClass(*name);
                    });
                }));
 }
@@ -167,14 +167,18 @@ void getElementByIdCallback(const Args& info) {
     if (!text) {
         return;
     }
-    const Atom id(*text);
+    const std::optional<Atom> id = Atom::find(*text);
+    if (!id || id->empty()) {
+        returnNode(info, nullptr);
+        return;
+    }
     if (root->isDocument()) {
-        returnNode(info, static_cast<dom::Document*>(root)->getElementById(id));
+        returnNode(info, static_cast<dom::Document*>(root)->getElementById(*id));
         return;
     }
     const std::vector<dom::Node*> found =
-        descendants(*root, [&](const dom::Element& element) { return element.id() == id; });
-    returnNode(info, found.empty() || id.empty() ? nullptr : found.front());
+        descendants(*root, [&](const dom::Element& element) { return element.id() == *id; });
+    returnNode(info, found.empty() ? nullptr : found.front());
 }
 
 // --- changing the tree --------------------------------------------------------------
@@ -540,12 +544,18 @@ void insertAdjacentTextCallback(const Args& info) {
 // Empty when converting it throws.
 Atom nameArgument(const Args& info) { return Atom::lowered(textArgument(info, 0).value_or(std::string())); }
 
+// The same for reading: none when no attribute of any element has the name.
+std::optional<Atom> knownNameArgument(const Args& info) {
+    return Atom::findLowered(textArgument(info, 0).value_or(std::string()));
+}
+
 void getAttributeCallback(const Args& info) {
     dom::Element* element = receiverElement(info);
     if (!element) {
         return;
     }
-    if (const std::string* value = element->getAttribute(nameArgument(info))) {
+    const std::optional<Atom> name = knownNameArgument(info);
+    if (const std::string* value = name ? element->getAttribute(*name) : nullptr) {
         returnText(info, *value);
     } else {
         info.GetReturnValue().SetNull();
@@ -571,14 +581,16 @@ void setAttributeCallback(const Args& info) {
 }
 
 void removeAttributeCallback(const Args& info) {
-    if (dom::Element* element = receiverElement(info)) {
-        element->removeAttribute(nameArgument(info));
+    dom::Element* element = receiverElement(info);
+    if (const std::optional<Atom> name = element ? knownNameArgument(info) : std::nullopt) {
+        element->removeAttribute(*name);
     }
 }
 
 void hasAttributeCallback(const Args& info) {
     if (dom::Element* element = receiverElement(info)) {
-        info.GetReturnValue().Set(element->hasAttribute(nameArgument(info)));
+        const std::optional<Atom> name = knownNameArgument(info);
+        info.GetReturnValue().Set(name && element->hasAttribute(*name));
     }
 }
 

@@ -1,6 +1,7 @@
 // The DOM as scripts see it: properties, tree operations, styles, events and what
 // hangs off `window`.
 
+#include "core/Atom.h"
 #include "core/Runtime.h"
 #include "render/RenderSystem.h"
 
@@ -532,6 +533,44 @@ TEST_F(DomApiTest, AnArgumentMayMoveTheNodesItIsMeantFor) {
 }
 
 // The scripts of the engine use the built-in prototypes, which a page may change.
+// An atom lives as long as the process, so only a name that something has may get one.
+TEST_F(DomApiTest, LookingForWhatIsNotThereLeavesNothingBehind) {
+    load("<div id='box' class='a b'><p id='p' data-x='1'></p></div>");
+    run("const box = document.getElementById('box'); const fragment = new DocumentFragment();"
+        "fragment.append(document.createElement('p')); const nop = () => {};"
+        "let found = 0; const no = value => { found += value === null || value === undefined || value === false ||"
+        " value?.length === 0 ? 0 : 1; };"
+        "function look(name) {"
+        "  no(document.getElementById(name)); no(fragment.getElementById(name));"
+        "  no(document.getElementsByClassName(name)); no(document.getElementsByClassName('a ' + name));"
+        "  no(document.getElementsByTagName(name));"
+        "  no(document.querySelector('#' + name)); no(document.querySelectorAll('.' + name));"
+        "  no(box.matches('#' + name)); no(box.closest('.' + name));"
+        "  no(box.hasAttribute(name)); no(box.getAttribute(name)); no(box.removeAttribute(name));"
+        "  no(box.dataset[name]); no(name in box.dataset); delete box.dataset[name];"
+        "  no(box.classList.contains(name)); no(box.classList.remove(name)); no(box.classList.toggle(name, false));"
+        "  no(box.classList.replace(name, 'c')); no(box.removeEventListener(name, nop));"
+        "}"
+        "look('warm-up');");
+    const size_t before = xgu::Atom::internedCount();
+    run("for (let i = 0; i < 100; ++i) { look('Missing-' + i); }");
+    EXPECT_LE(xgu::Atom::internedCount(), before + 5) << "each of 100 names was asked for in 20 ways";
+    EXPECT_EQ(eval("found"), "0");
+
+    // What is there is found as before, by the same calls.
+    run("box.id = 'Missing-7'; box.className = 'Missing-8 a'; box.setAttribute('MISSING-9', 'x');"
+        "box.dataset.missingTen = 'y';");
+    EXPECT_EQ(eval("[document.getElementById('Missing-7') === box, document.querySelector('#Missing-7') === box,"
+                   "document.querySelectorAll('.Missing-8').length, document.getElementsByClassName('a Missing-8').length,"
+                   "document.getElementsByTagName('P').length, box.getAttribute('Missing-9'), box.dataset.missingTen,"
+                   "box.classList.contains('Missing-8'), box.classList.replace('Missing-8', 'Missing-11'), box.classList.contains('Missing-11'), box.classList.length]"
+                   ".join()"),
+              "true,true,1,1,1,x,y,true,true,true,2");
+    EXPECT_EQ(eval("(() => { try { document.querySelector('#1st'); return 'none'; } catch (e) { return e.name; } })()"),
+              "SyntaxError");
+    EXPECT_EQ(eval("document.getElementById('')"), "null");
+}
+
 TEST_F(DomApiTest, ReadingAUrlMayTakeItsAttributeAway) {
     load(R"html(<a id="a" href="somewhere-quite-far-away.html" title="another-attribute-of-the-same-size"></a>
       <script>const a = document.getElementById('a');</script>)html");
