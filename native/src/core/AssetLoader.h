@@ -48,6 +48,8 @@ public:
     // True for a file or a directory that is there, but outside of the root,
     // which a link inside the root leads to. For what is not read through here.
     bool leadsOutside(std::string_view relativePath) const;
+    // The directory itself or the first link in it, at any depth, that leads outside.
+    std::optional<std::string> linkOutside(std::string_view directory) const;
 
     // Normalises "a/./b/../c" to "a/c"; rejects escapes and colons. Exposed for tests.
     static std::optional<std::string> normalize(std::string_view path);

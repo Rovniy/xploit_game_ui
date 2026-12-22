@@ -298,6 +298,8 @@ minor release may contain a breaking change; those are called out explicitly.
   open or the file is write-protected. The pages start from nothing at once, and the file is
   emptied when it can be written. Before the first view, where nothing could do that later,
   a warning says that the file stays.
+- A link or a junction in `StreamingAssets/fonts` that leads out of `StreamingAssets` was followed.
+  Now none of the fonts in `fonts` are read while there is one, and an error in the log names it.
 
 ## [0.17.0] — 2026-12-21
 

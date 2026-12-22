@@ -1,6 +1,8 @@
 #include "core/AssetLoader.h"
 
 #include "TestDirectory.h"
+#include "core/Log.h"
+#include "core/View.h"
 
 #include <gtest/gtest.h>
 
@@ -166,6 +168,37 @@ TEST_F(AssetLoaderTest, ALinkOutOfTheRootIsNotRead) {
     EXPECT_FALSE(menu.leadsOutside("Menu/missing"));
     // A root that contains both ends of the link has nothing outside.
     EXPECT_EQ(loader_->read("UI/Menu/link/secret.js"), "secret");
+}
+
+TEST_F(AssetLoaderTest, ALinkInAFolderIsFound) {
+    const FileAssetLoader ui((root_ / "UI").string());
+    write("outside/face.ttf", "font");
+    write("UI/shared/face.ttf", "font");
+    write("UI/fonts/deep/er/face.ttf", "font");
+    if (!makeJunction(root_ / "UI" / "fonts" / "deep" / "inside", root_ / "UI" / "shared")) {
+        GTEST_SKIP() << "this volume has no junctions";
+    }
+    EXPECT_EQ(ui.linkOutside("fonts"), std::nullopt) << "a link that stays in the root";
+    EXPECT_EQ(ui.linkOutside("missing"), std::nullopt);
+    ASSERT_TRUE(makeJunction(root_ / "UI" / "fonts" / "deep" / "er" / L"ä", root_ / "outside"));
+    EXPECT_EQ(ui.linkOutside("fonts"), "fonts/deep/er/ä");
+    EXPECT_EQ(ui.linkOutside("fonts/deep/er/ä"), "fonts/deep/er/ä") << "the folder itself";
+}
+
+// Skia reads the folder of the fonts, and it follows every link.
+TEST_F(AssetLoaderTest, FontsAreNotReadThroughALinkOutOfTheRoot) {
+    write("UI/fonts/face.ttf", "font");
+    write("outside/face.ttf", "font");
+    if (!makeJunction(root_ / "UI" / "fonts" / "link", root_ / "outside")) {
+        GTEST_SKIP() << "this volume has no junctions";
+    }
+    std::string logs;
+    Log::setCallback([](void* out, int, const char* message) { *static_cast<std::string*>(out) += message; }, &logs);
+    ViewDesc desc;
+    desc.uiRoot = (root_ / "UI").string();
+    { const View view(desc); }
+    Log::setCallback(nullptr, nullptr);
+    EXPECT_NE(logs.find("are not read: \"fonts/link\" is a link out of the UI root"), std::string::npos) << logs;
 }
 
 TEST_F(AssetLoaderTest, AFolderWhoseNameStartsLikeTheRootIsOutside) {

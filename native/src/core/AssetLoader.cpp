@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <filesystem>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -359,6 +360,29 @@ bool FileAssetLoader::leadsOutside(std::string_view relativePath) const {
     const std::optional<std::wstring> relative = normalized ? toWide(*normalized) : std::nullopt;
     return relative &&
            openInside(rootPrefix(), *relative, FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS).outside;
+}
+
+std::optional<std::string> FileAssetLoader::linkOutside(std::string_view directory) const {
+    if (leadsOutside(directory)) {
+        return std::string(directory);
+    }
+    const std::filesystem::path top = rootPrefix() + toWide(directory).value_or(std::wstring());
+    std::error_code error;
+    // Does not go into links.
+    std::filesystem::recursive_directory_iterator entry(
+        top, std::filesystem::directory_options::skip_permission_denied, error);
+    for (; !error && entry != std::filesystem::recursive_directory_iterator(); entry.increment(error)) {
+        const std::filesystem::file_type type = entry->symlink_status(error).type();
+        if (type != std::filesystem::file_type::symlink && type != std::filesystem::file_type::junction) {
+            continue;
+        }
+        const std::u8string name = entry->path().lexically_relative(top).generic_u8string();
+        std::string path = std::string(directory) + "/" + std::string(name.begin(), name.end());
+        if (leadsOutside(path)) {
+            return path;
+        }
+    }
+    return std::nullopt;
 }
 
 bool FileAssetLoader::exists(std::string_view relativePath) const {
