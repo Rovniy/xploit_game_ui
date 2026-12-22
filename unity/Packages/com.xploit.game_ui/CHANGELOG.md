@@ -92,6 +92,8 @@ minor release may contain a breaking change; those are called out explicitly.
   keep up to 512 MB of them on the GPU, where the adapter has the memory, instead of 256 MB.
 - `:enabled` and `:disabled` match form controls only, as in a browser. A rule like
   `div:disabled` no longer matches `<div disabled>`: write `div[disabled]`.
+- Elements removed far apart in the same frame redraw only where they were, not everything
+  between them.
 
 ### Fixed
 

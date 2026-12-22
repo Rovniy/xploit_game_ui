@@ -143,6 +143,22 @@ TEST_F(DamageTest, OnlyTheChangedBoxIsRedrawn) {
     EXPECT_LE(after.damage_height, 40);
 }
 
+TEST_F(DamageTest, WhatLiesBetweenTwoRemovedBoxesIsLeftAlone) {
+    load(R"html(
+      <div id="a" style="position:absolute;left:0;top:0;width:10px;height:10px;background:#ff0000"></div>
+      <div style="position:absolute;left:20px;top:20px;width:160px;height:160px;background:#00ff00"></div>
+      <div id="b" style="position:absolute;left:190px;top:190px;width:10px;height:10px;background:#ff0000"><b>1</b></div>
+      <script>const a = document.getElementById('a'), b = document.getElementById('b');</script>)html");
+    xgu_tick(0.0);
+    run("a.remove(); b.remove();");
+    EXPECT_EQ(stalePixels(), 0u);
+    run("document.body.append(a, b)");
+    EXPECT_EQ(stalePixels(), 0u);
+    run("a.remove(); b.remove();");
+    xgu_tick(clock_ += 1.0);
+    EXPECT_LT(stats().damage_pixels, 1000u) << "two small corners, not the 40000 pixels around them";
+}
+
 TEST_F(DamageTest, OnlyWhatWasDrawnOnACanvasIsRedrawn) {
     load(R"html(<style>canvas { position: absolute; left: 20px; top: 20px }</style>
       <canvas id="c" width="160" height="160"></canvas>

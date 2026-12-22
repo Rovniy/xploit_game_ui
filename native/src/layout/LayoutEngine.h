@@ -2,10 +2,12 @@
 
 #include "dom/BoxProvider.h"
 #include "layout/LayoutBox.h"
+#include "render/DamageRegion.h"
 
 #include <memory>
 #include <optional>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace xgu::dom {
@@ -67,11 +69,7 @@ public:
 
     // What boxes that no longer exist left on the surface, in device pixels,
     // since the last call. The painter has to redraw it: nobody else remembers.
-    Rect takeRemovedBounds() {
-        const Rect bounds = removedBounds_;
-        removedBounds_ = Rect{};
-        return bounds;
-    }
+    render::DamageRegion takeRemovedBounds() { return std::exchange(removedBounds_, {}); }
     // True once after the whole tree was replaced.
     bool takeRebuiltTree() {
         const bool rebuilt = rebuiltTree_;
@@ -166,7 +164,7 @@ private:
     // The former children of the box rebuildChildren() is working on.
     std::vector<std::unique_ptr<LayoutBox>> reusable_;
     size_t reuseCursor_ = 0;
-    Rect removedBounds_;
+    render::DamageRegion removedBounds_;
 };
 
 } // namespace xgu::layout

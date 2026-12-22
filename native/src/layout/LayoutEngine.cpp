@@ -785,7 +785,8 @@ void LayoutEngine::buildInlineRun(dom::Element& container, size_t begin, size_t 
 
 void LayoutEngine::noteRemoved(const LayoutBox& box) {
     if (box.hasPaintedBefore()) {
-        removedBounds_ = unite(removedBounds_, box.lastPaintedBounds());
+        const Rect& painted = box.lastPaintedBounds();
+        removedBounds_.add(SkRect::MakeXYWH(painted.x, painted.y, painted.width, painted.height).roundOut());
     }
     for (const std::unique_ptr<LayoutBox>& child : box.children()) {
         noteRemoved(*child);
@@ -1750,7 +1751,7 @@ void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devic
         root_ = buildBox(*documentElement);
         treeDirty_ = false;
         rebuiltTree_ = true;
-        removedBounds_ = Rect{};
+        removedBounds_ = {};
         if (!root_) {
             return;
         }
