@@ -734,6 +734,31 @@ TEST_P(D3D12ProviderTest, AWarmUpFrameThatThrowsIsOneStepToo) {
     EXPECT_EQ(wrongPixels(), 0);
 }
 
+TEST_P(D3D12ProviderTest, AViewMadeDuringAResetIsForTheDevice) {
+    signalAndWait();
+    const int steps = xgu_warm_up_remaining();
+    render().beforeReset();
+    EXPECT_EQ(xgu_render_provider(), XGU_PROVIDER_D3D12_EXTERNAL) << "the host asks this before it makes a view";
+    EXPECT_EQ(xgu_warm_up_remaining(), steps) << "a host that waits for 0 would take it for done";
+    xgu_view_desc desc{};
+    desc.struct_size = sizeof(desc);
+    desc.width = kWidth;
+    desc.height = kHeight;
+    desc.device_pixel_ratio = 1.0f;
+    desc.format = XGU_FORMAT_BGRA8;
+    desc.provider = XGU_PROVIDER_AUTO;
+    xgu_view_destroy(view_);
+    view_ = xgu_view_create(&desc);
+    loadBoxes();
+    xgu_tick(time_ += 1.0 / 60.0);
+    EXPECT_EQ(texture(), nullptr);
+
+    setDevice();
+    ASSERT_NE(texture(), nullptr);
+    frame();
+    EXPECT_EQ(wrongPixels(), 0);
+}
+
 TEST_P(D3D12ProviderTest, AViewMadeDuringAResetKeepsNoTextureOfTheOldDevice) {
     signalAndWait();
     int kept = 0;

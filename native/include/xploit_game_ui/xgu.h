@@ -178,7 +178,8 @@ XGU_API uint32_t xgu_log_dropped_count(void);
 /* Rendering                                                                   */
 /* -------------------------------------------------------------------------- */
 
-/* The provider chosen for this process (after the graphics device initialised). */
+/* The provider chosen for this process (after the graphics device initialised). It
+   stays the same while the device is reset. */
 XGU_API xgu_provider xgu_render_provider(void);
 
 /* Base event id reserved from IUnityGraphics; add xgu_render_event offsets. 0 outside Unity. */

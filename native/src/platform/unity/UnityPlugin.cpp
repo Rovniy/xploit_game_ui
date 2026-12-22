@@ -138,7 +138,7 @@ void UNITY_INTERFACE_API onGraphicsDeviceEvent(UnityGfxDeviceEventType eventType
         g_d3d12v7 = nullptr;
         break;
     case kUnityGfxDeviceEventBeforeReset:
-        render.shutdownDevice(true);
+        render.beforeReset();
         break;
     case kUnityGfxDeviceEventAfterReset:
         initializeDevice();

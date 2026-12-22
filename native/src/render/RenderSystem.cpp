@@ -74,6 +74,18 @@ bool RenderSystem::noticeDeviceLoss(bool inFrame) {
 
 void RenderSystem::shutdownDevice(bool waitIdle) {
     std::lock_guard lock(mutex_);
+    releaseDevice(waitIdle);
+    if (active_ == ProviderKind::D3D12External || active_ == ProviderKind::D3D12Copy) {
+        active_ = ProviderKind::None;
+    }
+}
+
+void RenderSystem::beforeReset() {
+    std::lock_guard lock(mutex_);
+    releaseDevice(true);
+}
+
+void RenderSystem::releaseDevice(bool waitIdle) {
     std::lock_guard deviceLock(context_->deviceMutex());
     d3d12_->releaseAll(waitIdle); // first: it waits for the copies into the textures freed below
     views_.forEach([](ViewId, View& view) {
@@ -87,9 +99,6 @@ void RenderSystem::shutdownDevice(bool waitIdle) {
     d3d12_->setFrameFence(nullptr, nullptr); // Windows gives out no new device while anything holds a lost one
     context_->reset();
     cleanUpAt_ = kNever;
-    if (active_ == ProviderKind::D3D12External || active_ == ProviderKind::D3D12Copy) {
-        active_ = ProviderKind::None;
-    }
 }
 
 ProviderKind RenderSystem::activeProvider() const { return active_; }

@@ -272,6 +272,8 @@ minor release may contain a breaking change; those are called out explicitly.
   replaced by an empty one. The pages start with an empty `localStorage`, and the entries come
   back as soon as the file can be read.
 - A background picture that fills its box, and does not say `no-repeat`, no longer mixes the colours of its opposite edges.
+- A view that is created while the graphics device is reset is drawn by the GPU afterwards, and
+  a shader warm-up goes on after the reset.
 
 ## [0.17.0] — 2026-12-21
 

@@ -54,6 +54,9 @@ public:
     void setD3D12Device(const D3D12Handles& handles);
     void setNoDevice();
     void shutdownDevice(bool waitIdle);
+    // The device goes and comes back with setD3D12Device. Until then the provider stays
+    // what it was: a view that is made meanwhile waits for its texture like the others.
+    void beforeReset();
 
     ProviderKind activeProvider() const;
     void setEventBase(int base) { eventBase_ = base; }
@@ -120,6 +123,7 @@ private:
     using Clock = std::chrono::steady_clock;
     static constexpr Clock::rep kNever = std::numeric_limits<Clock::rep>::max();
 
+    void releaseDevice(bool waitIdle); // mutex_ held by the caller
     // For a D3D12 view that has none, if there is a device. Any thread.
     void createFirstSurface(View& view); // the device mutex held by the caller
     void warmUpNext();
