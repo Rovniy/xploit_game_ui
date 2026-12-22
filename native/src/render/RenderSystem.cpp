@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <utility>
 
 #include "core/Log.h"
@@ -74,6 +75,7 @@ bool RenderSystem::noticeDeviceLoss(bool inFrame) {
 
 void RenderSystem::shutdownDevice(bool waitIdle) {
     std::lock_guard lock(mutex_);
+    std::lock_guard deviceLock(context_->deviceMutex());
     releaseDevice(waitIdle);
     if (active_ == ProviderKind::D3D12External || active_ == ProviderKind::D3D12Copy) {
         active_ = ProviderKind::None;
@@ -82,11 +84,38 @@ void RenderSystem::shutdownDevice(bool waitIdle) {
 
 void RenderSystem::beforeReset() {
     std::lock_guard lock(mutex_);
+    std::lock_guard deviceLock(context_->deviceMutex());
+    std::vector<std::unique_ptr<ViewSurface>> kept;
+    if (!context_->isDeviceLost()) { // Windows makes no new device while anything holds a lost one
+        kept = texturesOfHost();
+    }
     releaseDevice(true);
+    std::lock_guard retireLock(retireMutex_);
+    std::ranges::move(kept, std::back_inserter(pendingRetire_));
+    hasGarbage_ = !pendingRetire_.empty();
+}
+
+std::vector<std::unique_ptr<ViewSurface>> RenderSystem::texturesOfHost() {
+    std::vector<std::unique_ptr<ViewSurface>> textures;
+    const auto add = [&textures](const ViewSurface* surface) {
+        if (surface && surface->hostTexture()) {
+            textures.push_back(std::make_unique<D3D12HostsTexture>(*surface));
+        }
+    };
+    views_.forEach([&add](ViewId, View& view) { add(view.surface()); });
+    for (const std::shared_ptr<HostTexture>& texture : textures_.alive()) {
+        add(texture->surface());
+    }
+    // Those of closed and resized views, which the host may not have heard of either.
+    std::ranges::for_each(d3d12_->retired(), add);
+    std::lock_guard retireLock(retireMutex_);
+    for (const std::unique_ptr<ViewSurface>& surface : pendingRetire_) {
+        add(surface.get());
+    }
+    return textures;
 }
 
 void RenderSystem::releaseDevice(bool waitIdle) {
-    std::lock_guard deviceLock(context_->deviceMutex());
     d3d12_->releaseAll(waitIdle); // first: it waits for the copies into the textures freed below
     views_.forEach([](ViewId, View& view) {
         if (view.provider() == ProviderKind::D3D12External || view.provider() == ProviderKind::D3D12Copy) {
@@ -341,6 +370,9 @@ bool RenderSystem::paintView(View& view) {
 
 void RenderSystem::flushPendingRetires() {
     std::lock_guard lock(mutex_);
+    if (active_ == ProviderKind::D3D12External && !context_->hasDevice()) {
+        return; // in a reset: there are no frames to count
+    }
     std::vector<std::unique_ptr<ViewSurface>> surfaces;
     {
         std::lock_guard retireLock(retireMutex_);

@@ -37,6 +37,15 @@ struct D3D12HostSurface final : ViewSurface {
     void* hostTexture() const override { return resource.Get(); }
 };
 
+// Only the texture that the host has of another surface, for as long as the host may
+// draw it. Nothing of Skia, whose context goes in a reset.
+struct D3D12HostsTexture final : ViewSurface {
+    explicit D3D12HostsTexture(const ViewSurface& of) : resource(static_cast<ID3D12Resource*>(of.hostTexture())) {}
+    Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+
+    void* hostTexture() const override { return resource.Get(); }
+};
+
 // Both D3D12 providers. XGU_PROVIDER_D3D12_EXTERNAL gives the host the texture
 // Skia paints into. A host that blends in linear light reads it through an sRGB
 // view, which D3D12 allows on a typeless texture only, and Skia can only paint
@@ -72,6 +81,7 @@ public:
     void retire(std::unique_ptr<ViewSurface> surface) override;
     void collectGarbage() override;
     bool hasRetired() const { return !retired_.empty(); }
+    std::vector<const ViewSurface*> retired() const;
     bool acquirePixels(View&, const void**, uint32_t*, uint32_t*, uint32_t*, uint64_t*) override { return false; }
     void releasePixels(View&) override {}
     void releaseAll(bool waitIdle) override;

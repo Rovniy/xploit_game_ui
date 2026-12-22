@@ -380,6 +380,14 @@ void D3D12TextureProvider::retire(std::unique_ptr<ViewSurface> surface) {
     surface.reset();
 }
 
+std::vector<const ViewSurface*> D3D12TextureProvider::retired() const {
+    std::vector<const ViewSurface*> surfaces;
+    for (const Retired& retired : retired_) {
+        surfaces.push_back(retired.surface.get());
+    }
+    return surfaces;
+}
+
 void D3D12TextureProvider::collectGarbage() {
     if (retired_.empty()) {
         return;

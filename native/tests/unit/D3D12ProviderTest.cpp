@@ -108,7 +108,7 @@ protected:
 
     // What a host does that gets a new device, the old one being lost or not.
     void replaceDevice() {
-        render().shutdownDevice(true);
+        render().beforeReset();
         ASSERT_TRUE(makeDevice());
         setDevice();
     }
@@ -732,6 +732,38 @@ TEST_P(D3D12ProviderTest, AWarmUpFrameThatThrowsIsOneStepToo) {
     }
     frame();
     EXPECT_EQ(wrongPixels(), 0);
+}
+
+TEST_P(D3D12ProviderTest, TheHostCanStillDrawAnOldTextureAfterAReset) {
+    const xgu_texture_id picture = xgu_texture_create(16, 16);
+    int same = 0;
+    for (int round = 0; round < 20; ++round) {
+        ID3D12Resource* const old = texture();
+        ID3D12Resource* const oldPicture = static_cast<ID3D12Resource*>(xgu_texture_get_native(picture));
+        signalAndWait();
+        for (int resets = 0; resets <= round % 2; ++resets) { // in every other round a second one right after
+            render().beforeReset();
+            setDevice();
+        }
+        same += texture() == old || xgu_texture_get_native(picture) == oldPicture ? 1 : 0;
+        frame();
+        if (!HasFailure() && same == 0) {
+            for (ID3D12Resource* const kept : {old, oldPicture}) { // freed, this would be somebody else's memory
+                kept->AddRef();
+                EXPECT_EQ(kept->Release(), 1u);
+            }
+        }
+        // Two frames later nothing is left of them.
+        for (int i = 0; i < 2; ++i) {
+            EXPECT_TRUE(render().hasGarbage()) << i;
+            signalAndWait();
+            event(XGU_EVT_GC, XGU_INVALID_VIEW);
+        }
+        EXPECT_FALSE(render().hasGarbage());
+    }
+    EXPECT_EQ(same, 0) << "the host sees by the address that a texture is another one";
+    EXPECT_EQ(wrongPixels(), 0);
+    xgu_texture_destroy(picture);
 }
 
 TEST_P(D3D12ProviderTest, AViewMadeDuringAResetIsForTheDevice) {

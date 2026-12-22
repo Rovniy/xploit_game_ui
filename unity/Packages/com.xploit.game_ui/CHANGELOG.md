@@ -275,6 +275,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - A background picture that fills its box, and does not say `no-repeat`, no longer mixes the colours of its opposite edges.
 - A view that is created while the graphics device is reset is drawn by the GPU afterwards, and
   a shader warm-up goes on after the reset.
+- After a reset of the graphics device a view or a page texture could stay on the old, freed
+  texture, because the new one had the same address.
 
 ## [0.17.0] — 2026-12-21
 

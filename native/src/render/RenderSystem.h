@@ -56,6 +56,10 @@ public:
     void shutdownDevice(bool waitIdle);
     // The device goes and comes back with setD3D12Device. Until then the provider stays
     // what it was: a view that is made meanwhile waits for its texture like the others.
+    // The textures that the host has stay for two frames of the new device, as after a
+    // resize: it has recorded frames that draw them, and may be about to wrap one. While
+    // they are there no new one has the address of an old one either, by which the host
+    // tells them apart. Those of a lost device go at once.
     void beforeReset();
 
     ProviderKind activeProvider() const;
@@ -123,7 +127,9 @@ private:
     using Clock = std::chrono::steady_clock;
     static constexpr Clock::rep kNever = std::numeric_limits<Clock::rep>::max();
 
-    void releaseDevice(bool waitIdle); // mutex_ held by the caller
+    // These two have mutex_ and the device mutex held by the caller.
+    void releaseDevice(bool waitIdle);
+    std::vector<std::unique_ptr<ViewSurface>> texturesOfHost();
     // For a D3D12 view that has none, if there is a device. Any thread.
     void createFirstSurface(View& view); // the device mutex held by the caller
     void warmUpNext();
