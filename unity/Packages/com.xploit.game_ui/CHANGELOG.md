@@ -254,6 +254,7 @@ minor release may contain a breaking change; those are called out explicitly.
   as `DEVICE_LOST`. The next frame used to end the process with an access violation.
 - After a frame that could not be painted for want of memory, a view of the software provider
   shows the page again. It stayed wrong until its size changed.
+- A warm-up of the shaders ends also when one of its frames cannot be drawn.
 
 ## [0.17.0] — 2026-12-21
 

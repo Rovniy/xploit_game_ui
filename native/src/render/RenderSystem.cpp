@@ -244,7 +244,11 @@ void RenderSystem::warmUpNext() {
     } else if (frame > warmUpFrames_.size()) {
         return; // not recorded yet
     } else {
-        d3d12_->paintUnseen(warmUpFrames_[frame - 1]);
+        try {
+            d3d12_->paintUnseen(warmUpFrames_[frame - 1]);
+        } catch (...) {
+            logException("warming up"); // the step counts, or the host would try for ever
+        }
         drewWithSkia();
         if (noticeDeviceLoss(true)) {
             return;

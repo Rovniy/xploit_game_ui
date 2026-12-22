@@ -7,6 +7,8 @@
 #include "render/RenderSystem.h"
 #include "render/skia/D3D12GrContext.h"
 
+#include "TestImages.h"
+
 #include <xploit_game_ui/xgu.h>
 
 #include <include/core/SkBitmap.h>
@@ -716,6 +718,19 @@ TEST_P(D3D12ProviderTest, AWarmUpThatIsNotRecordedYetTakesNoStep) {
     render().setWarmUpFrames(xgu::recordWarmUpFrames());
     event(XGU_EVT_WARM_UP, XGU_INVALID_VIEW);
     EXPECT_EQ(render().warmUpRemaining(), xgu::warmUpFrameCount() - 1);
+}
+
+TEST_P(D3D12ProviderTest, AWarmUpFrameThatThrowsIsOneStepToo) {
+    std::vector<xgu::render::DisplayList> frames = xgu::recordWarmUpFrames();
+    frames.resize(3);
+    frames[1] = frames[2] = xgu::test::frameThatThrows(400, 240);
+    render().setWarmUpFrames(std::move(frames));
+    for (int left = 3; left >= 0; --left) {
+        event(XGU_EVT_WARM_UP, XGU_INVALID_VIEW);
+        EXPECT_EQ(render().warmUpRemaining(), left);
+    }
+    frame();
+    EXPECT_EQ(wrongPixels(), 0);
 }
 
 TEST(WarmUpTest, EveryFrameDrawsSomething) {
