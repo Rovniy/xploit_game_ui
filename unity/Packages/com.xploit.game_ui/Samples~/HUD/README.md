@@ -20,11 +20,17 @@ request that waits on the game. The page decides how it looks; `Hud.cs` and
 
 | Direction | Name | Meaning |
 |---|---|---|
-| game → page | `healthChanged` | the new health, a number from 0 to 100 |
-| game → page | `ammoChanged` | the new round count |
-| game → page | `playerTurned` | where the player looks, in degrees clockwise from north; the first one makes the minimap visible |
+| game → page | `health` (state) | the health, a number from 0 to 100 |
+| game → page | `ammo` (state) | the rounds in the magazine |
+| game → page | `heading` (state) | where the player looks, in degrees clockwise from north; the minimap is visible while it is set |
+| game → page | `hit` | the player was hit, with the damage |
 | page → game | `inventory` | the INVENTORY button was pressed |
 | page → game | `reload` (a call) | reload the weapon; resolves with the number of rounds chambered, or rejects with a reason |
+
+What the page shows all the time is state: `Hud.cs` sets it in `Update`, which sends
+nothing while the values stay the same, and the page reads it with `Unity.watch`. The
+view keeps it, so the page has it again after a reload. What happens once, as a hit, is a
+message.
 
 The RELOAD button is the point of `Unity.call`: the page waits for the game to
 finish and then shows either the result or why it was refused.

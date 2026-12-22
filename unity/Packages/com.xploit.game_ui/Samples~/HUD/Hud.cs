@@ -24,37 +24,21 @@ public sealed class Hud : MonoBehaviour
 
     void Awake()
     {
+        // Once: the view keeps its handlers while it is disabled and when it loads again.
         m_view = GetComponent<HtmlView>();
-    }
-
-    void OnEnable()
-    {
-        // Push the starting values as soon as the page's scripts have run: any
-        // earlier and Unity.on would not be registered yet.
-        m_view.JsReady += PushEverything;
-        m_view.On("inventory", OnInventory);
+        m_view.On("inventory", _ => Debug.Log("[Hud] the page asked to open the inventory"));
         m_view.RegisterFunctionAsync("reload", Reload);
     }
 
-    void OnDisable()
+    void Update()
     {
-        m_view.JsReady -= PushEverything;
-        m_view.Off("inventory", OnInventory);
-        m_view.UnregisterFunction("reload");
+        // What the page shows all the time is state. Setting a value that has not changed
+        // sends nothing, and a page that loads again finds the values there.
+        m_view.SetState("health", m_health);
+        m_view.SetState("ammo", m_ammo);
     }
 
-    void PushEverything(HtmlView view)
-    {
-        view.Send("healthChanged", m_health);
-        view.Send("ammoChanged", m_ammo);
-    }
-
-    void OnInventory(WebEvent evt)
-    {
-        Debug.Log("[Hud] the page asked to open the inventory");
-    }
-
-    async Task<object> Reload(WebArguments args)
+    async Task<int> Reload(WebArguments args)
     {
         if (m_spareMagazines <= 0)
         {
@@ -66,7 +50,6 @@ public sealed class Hud : MonoBehaviour
         var loaded = m_magazineSize - m_ammo;
         m_ammo = m_magazineSize;
         m_spareMagazines--;
-        m_view.Send("ammoChanged", m_ammo);
         return loaded;
     }
 
@@ -74,13 +57,10 @@ public sealed class Hud : MonoBehaviour
     public void ApplyDamage(int amount)
     {
         m_health = Mathf.Max(0, m_health - amount);
-        m_view.Send("healthChanged", m_health);
+        // A hit is something that happens, so it is a message.
+        m_view.Send("hit", amount);
     }
 
     /// <summary>Call this when a shot is fired.</summary>
-    public void SpendRound()
-    {
-        m_ammo = Mathf.Max(0, m_ammo - 1);
-        m_view.Send("ammoChanged", m_ammo);
-    }
+    public void SpendRound() => m_ammo = Mathf.Max(0, m_ammo - 1);
 }

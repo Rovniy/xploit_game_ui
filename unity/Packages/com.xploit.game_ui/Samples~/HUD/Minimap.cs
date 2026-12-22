@@ -28,7 +28,6 @@ public sealed class Minimap : MonoBehaviour
     Camera m_camera;
     RenderTexture m_texture;
     float m_nextDraw;
-    float m_sentHeading;
 
     void Awake()
     {
@@ -47,12 +46,11 @@ public sealed class Minimap : MonoBehaviour
         // Opaque: what a camera leaves in the alpha means nothing here. Manual: the map
         // is drawn a few times a second, and the page needs no copy of it in between.
         m_view.SetTexture("minimap", m_texture, PageTextureAlpha.Opaque, PageTextureUpdate.Manual);
-        m_view.JsReady += SendHeading;
     }
 
     void OnDisable()
     {
-        m_view.JsReady -= SendHeading;
+        m_view.RemoveState("heading"); // the page hides the map
         m_view.RemoveTexture("minimap");
         if (m_camera != null)
         {
@@ -86,11 +84,9 @@ public sealed class Minimap : MonoBehaviour
             m_camera.backgroundColor = m_background;
             m_camera.enabled = true;
         }
-        // The arrow is an element of the page, so it turns with every frame.
-        if (Mathf.Abs(Mathf.DeltaAngle(m_sentHeading, player.eulerAngles.y)) > 0.5f)
-        {
-            SendHeading(m_view);
-        }
+        // The arrow is an element of the page, so it turns with every frame. In steps of
+        // half a degree: nobody sees less, and the page is not drawn while nothing changes.
+        m_view.SetState("heading", Mathf.Round(player.eulerAngles.y * 2f) / 2f);
     }
 
     Transform Player
@@ -103,13 +99,5 @@ public sealed class Minimap : MonoBehaviour
             }
             return m_player;
         }
-    }
-
-    // Also from JsReady: the page starts anew with every load and shows the map once it
-    // knows where the player looks.
-    void SendHeading(HtmlView view)
-    {
-        m_sentHeading = Player != null ? Player.eulerAngles.y : 0f;
-        view.Send("playerTurned", m_sentHeading);
     }
 }

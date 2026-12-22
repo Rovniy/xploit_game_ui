@@ -35,7 +35,8 @@ Unity as a texture:
 
 ```js
 document.getElementById('inventory').addEventListener('click', () => Unity.emit('inventory'));
-Unity.on('healthChanged', v => bar.style.width = v + '%');
+const bar = document.getElementById('bar');
+Unity.watch('health', v => bar.style.width = v + '%');
 const ammo = await Unity.call('getAmmo');
 ```
 
@@ -43,7 +44,7 @@ const ammo = await Unity.call('getAmmo');
 view.Load("UI/HUD/index.html");
 view.On("inventory", e => OpenInventory());
 view.RegisterFunction("getAmmo", _ => ammo);
-view.Send("healthChanged", 75f);
+view.SetState("health", 75f);   // in Update as well: a value that has not changed is not sent
 ```
 
 That is the whole integration. Edit the CSS and save it: in Play Mode the view loads the page again.
@@ -130,8 +131,8 @@ list of 50 rows, the large one a list of 1000 rows, which is 4000 elements:
    [On a mesh](unity/Packages/com.xploit.game_ui/README.md#on-a-mesh).
 
 4. **Talk to it** from C#, with the four calls shown above: `Load`, `On`,
-   `Send`, `RegisterFunction`. Send the page its state from `view.JsReady`, which
-   comes with every load.
+   `RegisterFunction`, `SetState`. The view keeps the state, so the page finds it
+   there after every load.
 
 A complete working HUD — page, game scripts, a live minimap and the bridge between
 them — ships as a package sample: *Package Manager → xploit_game_ui → Samples → HUD → Import*.

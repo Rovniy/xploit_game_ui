@@ -73,14 +73,16 @@ public sealed class Menu : MonoBehaviour
     {
         view.On("play", _ => StartGame());              // page: Unity.emit("play")
         view.RegisterFunction("getBestScore", _ => 42); // page: await Unity.call("getBestScore")
-        view.JsReady += v => v.Send("healthChanged", 100); // page: Unity.on("healthChanged", ...)
     }
+
+    void Update() => view.SetState("gold", wallet.Gold); // page: Unity.watch("gold", value => ...)
 }
 ```
 
-Send the page its state from `JsReady`, not once at start-up. The event comes with
-every load, and a view loads its document anew when you call `Reload`, when its
-GameObject is disabled and enabled again, and after the graphics device was lost.
+Give the page what it shows with `SetState`, and keep `Send` for what happens. A view
+loads its document anew when you call `Reload`, when its GameObject is disabled and
+enabled again, and after the graphics device was lost. The state is there again then; a
+message sent before is not.
 
 A complete worked example ships as **Samples → HUD** in the Package Manager.
 

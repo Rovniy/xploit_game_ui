@@ -1,5 +1,6 @@
 // The page side of the HUD. It knows nothing about the game beyond the names of the
-// messages below and of one texture, unity:minimap.
+// values and messages below and of one texture, unity:minimap.
+const hud = document.querySelector(".hud");
 const healthFill = document.getElementById("health-fill");
 const healthValue = document.getElementById("health-value");
 const ammoFill = document.getElementById("ammo-fill");
@@ -14,13 +15,23 @@ function setBar(fill, value, label, max) {
   label.textContent = String(clamped);
 }
 
-Unity.on("healthChanged", (value) => setBar(healthFill, value, healthValue, 100));
-Unity.on("ammoChanged", (value) => setBar(ammoFill, value, ammoValue, 30));
+// What the page shows all the time is state: it is there after a reload as well.
+// A value is undefined until the game has set it, hence the defaults.
+Unity.watch("health", (value = 100) => setBar(healthFill, value, healthValue, 100));
+Unity.watch("ammo", (value = 30) => setBar(ammoFill, value, ammoValue, 30));
 
-// Degrees clockwise from north. The map needs no message: the texture is live.
-Unity.on("playerTurned", (heading) => {
-  minimap.classList.add("on");
-  player.style.transform = `rotate(${heading}deg)`;
+// Degrees clockwise from north, and undefined while there is no minimap. The map itself
+// needs no message: the texture is live.
+Unity.watch("heading", (heading) => {
+  minimap.classList.toggle("on", heading !== undefined);
+  player.style.transform = `rotate(${heading ?? 0}deg)`;
+});
+
+// What happens is a message.
+Unity.on("hit", () => {
+  hud.classList.remove("hit");
+  void hud.offsetWidth; // starts the animation again when the last hit was a moment ago
+  hud.classList.add("hit");
 });
 
 document.getElementById("inventory").addEventListener("click", () => Unity.emit("inventory"));
