@@ -4,9 +4,9 @@
 
 #include <windows.h>
 
-#include <filesystem>
-#include <fstream>
-#include <sstream>
+#include <algorithm>
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace xgu {
@@ -24,10 +24,9 @@ std::string toForwardSlashes(std::string_view path) {
 
 bool isAsciiAlpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 
-// std::filesystem::path from a UTF-8 string. Nullopt for bytes that are not
-// UTF-8 (a stylesheet saved as Latin-1, say), where the path constructor would
-// throw on the runtime thread.
-std::optional<std::filesystem::path> toPath(std::string_view utf8) {
+// UTF-8 as the system takes it. Nullopt for bytes that are not UTF-8 (a
+// stylesheet saved as Latin-1, say).
+std::optional<std::wstring> toWide(std::string_view utf8) {
     const int length = static_cast<int>(utf8.size());
     const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), length, nullptr, 0);
     if (size <= 0) {
@@ -35,7 +34,104 @@ std::optional<std::filesystem::path> toPath(std::string_view utf8) {
     }
     std::wstring wide(static_cast<size_t>(size), L'\0');
     MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), length, wide.data(), size);
-    return std::filesystem::path(std::move(wide));
+    return wide;
+}
+
+// The full path, in the form that has no length limit: a game in a deep folder
+// passes the 260 characters of MAX_PATH easily.
+std::optional<std::wstring> toFullPath(const std::wstring& path) {
+    std::wstring full(MAX_PATH, L'\0');
+    DWORD length = GetFullPathNameW(path.c_str(), static_cast<DWORD>(full.size()), full.data(), nullptr);
+    if (length > full.size()) { // then it is the size needed, the end of the string included
+        full.resize(length);
+        length = GetFullPathNameW(path.c_str(), static_cast<DWORD>(full.size()), full.data(), nullptr);
+    }
+    if (length == 0 || length >= full.size()) {
+        return std::nullopt;
+    }
+    full.resize(length);
+    if (full.starts_with(L"\\\\?\\")) {
+        return full;
+    }
+    if (full.starts_with(L"\\\\.\\")) {
+        return std::nullopt; // a device, which "con" and "nul" name on older versions of Windows
+    }
+    return full.starts_with(L"\\\\") ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
+}
+
+struct HandleCloser {
+    using pointer = HANDLE;
+    void operator()(HANDLE handle) const { CloseHandle(handle); }
+};
+using UniqueHandle = std::unique_ptr<HANDLE, HandleCloser>;
+
+UniqueHandle open(const std::wstring& path, DWORD access, DWORD flags) {
+    const HANDLE handle = CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_EXISTING, flags, nullptr);
+    return UniqueHandle(handle == INVALID_HANDLE_VALUE ? nullptr : handle);
+}
+
+// Where an open file really is, whatever links led to it. With the name of the
+// device and not a drive letter, which not every volume has. Empty when the
+// file system cannot tell.
+std::wstring finalPath(HANDLE handle, DWORD form) {
+    std::wstring path(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD length = GetFinalPathNameByHandleW(handle, path.data(), static_cast<DWORD>(path.size()),
+                                                       VOLUME_NAME_NT | form);
+        if (length < path.size()) {
+            path.resize(length);
+            return path;
+        }
+        path.resize(length + 1u);
+    }
+}
+
+// Whether `file` is inside `directory`. Both are open, so nothing can put a
+// link in the way between this check and the reading.
+bool isInside(HANDLE file, HANDLE directory) {
+    // Not every network file system knows the normalized form.
+    for (const DWORD form : {FILE_NAME_NORMALIZED, FILE_NAME_OPENED}) {
+        const std::wstring path = finalPath(file, form);
+        std::wstring parent = finalPath(directory, form);
+        if (path.empty() || parent.empty()) {
+            continue;
+        }
+        if (parent.back() != L'\\') { // the root of a volume has one already
+            parent.push_back(L'\\');
+        }
+        const int length = static_cast<int>(parent.size());
+        return path.size() > parent.size() &&
+               CompareStringOrdinal(path.data(), length, parent.data(), length, TRUE) == CSTR_EQUAL;
+    }
+    return false;
+}
+
+struct OpenResult {
+    UniqueHandle file; // null when it is missing or outside
+    bool outside = false;
+};
+
+// Opens what `relative` names under `root` and follows links, as the system
+// does, but only to places inside the root.
+OpenResult openInside(const std::wstring& root, const std::wstring& relative, DWORD access, DWORD flags) {
+    const std::optional<std::wstring> path = toFullPath(root + relative);
+    OpenResult result;
+    if (path) {
+        result.file = open(*path, access, flags);
+    }
+    if (!result.file) {
+        return result;
+    }
+    // The root is opened each time: it may be a link itself, and one that
+    // somebody points elsewhere while the game runs.
+    const std::optional<std::wstring> rootPath = toFullPath(root);
+    const UniqueHandle directory = rootPath ? open(*rootPath, FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS) : nullptr;
+    if (!directory || !isInside(result.file.get(), directory.get())) {
+        result.file.reset();
+        result.outside = true;
+    }
+    return result;
 }
 
 int hexValue(char c) {
@@ -103,8 +199,7 @@ bool FileAssetLoader::isNonRelative(std::string_view reference) {
     if (path.size() >= 2 && isAsciiAlpha(path[0]) && path[1] == ':') {
         return true; // drive letter
     }
-    // A "scheme:" prefix (http:, file:, data:, javascript: ...). A colon may not
-    // appear in a plain relative path on Windows anyway.
+    // A "scheme:" prefix (http:, file:, data:, javascript: ...).
     const size_t colon = path.find(':');
     if (colon != std::string::npos) {
         const size_t slash = path.find('/');
@@ -128,6 +223,8 @@ std::optional<std::string> FileAssetLoader::normalize(std::string_view path) {
                 return std::nullopt; // escapes the root
             }
             parts.pop_back();
+        } else if (part.find(':') != std::string_view::npos) {
+            return std::nullopt; // a drive, or a stream inside a file ("a.txt:hidden")
         } else if (!part.empty() && part != ".") {
             parts.push_back(part);
         }
@@ -228,7 +325,7 @@ std::optional<std::string> FileAssetLoader::resolve(std::string_view baseRelativ
     if (path.empty()) {
         return std::nullopt; // the root itself
     }
-    if (isNonRelative(path) || path.find('\0') != std::string::npos) {
+    if (isNonRelative(path) || path.find(':') != std::string::npos || path.find('\0') != std::string::npos) {
         XGU_LOG_WARNING("asset loader: rejected non-relative reference \"%.*s\"", static_cast<int>(reference.size()),
                         reference.data());
         return std::nullopt;
@@ -251,43 +348,64 @@ std::optional<std::string> FileAssetLoader::resolve(std::string_view baseRelativ
     return normalized;
 }
 
-std::string FileAssetLoader::absolutePath(std::string_view relativePath) const {
-    std::string result = root_;
-    if (!result.empty() && !relativePath.empty()) {
-        result.push_back('/');
-    }
-    result.append(relativePath);
-    return result;
+std::wstring FileAssetLoader::rootPrefix() const {
+    // With the slash, or "C:" would be the current directory of that drive.
+    return toWide(root_.empty() ? "./" : root_ + "/").value_or(std::wstring());
+}
+
+bool FileAssetLoader::leadsOutside(std::string_view relativePath) const {
+    const std::optional<std::string> normalized = normalize(relativePath);
+    const std::optional<std::wstring> relative = normalized ? toWide(*normalized) : std::nullopt;
+    return relative &&
+           openInside(rootPrefix(), *relative, FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS).outside;
 }
 
 bool FileAssetLoader::exists(std::string_view relativePath) const {
-    std::optional<std::string> normalized = normalize(relativePath);
-    if (!normalized || normalized->empty()) {
-        return false;
-    }
-    const std::optional<std::filesystem::path> full = toPath(absolutePath(*normalized));
-    std::error_code ec;
-    return full && std::filesystem::is_regular_file(*full, ec);
+    const std::optional<std::string> normalized = normalize(relativePath);
+    const std::optional<std::wstring> relative = normalized ? toWide(*normalized) : std::nullopt;
+    // Without FILE_FLAG_BACKUP_SEMANTICS a directory does not open.
+    return relative && openInside(rootPrefix(), *relative, FILE_READ_ATTRIBUTES, FILE_ATTRIBUTE_NORMAL).file;
 }
 
 std::optional<std::string> FileAssetLoader::read(std::string_view relativePath) const {
-    std::optional<std::string> normalized = normalize(relativePath);
+    const std::optional<std::string> normalized = normalize(relativePath);
     if (!normalized || normalized->empty()) {
         return std::nullopt;
     }
-    const std::optional<std::filesystem::path> full = toPath(absolutePath(*normalized));
-    if (!full) {
+    const std::optional<std::wstring> relative = toWide(*normalized);
+    if (!relative) {
         XGU_LOG_ERROR("asset loader: \"%s\" is not valid UTF-8; save the file that names it as UTF-8",
                       normalized->c_str());
         return std::nullopt;
     }
-    std::ifstream file(*full, std::ios::binary);
-    if (!file) {
+    const OpenResult opened = openInside(rootPrefix(), *relative, GENERIC_READ, FILE_FLAG_SEQUENTIAL_SCAN);
+    if (opened.outside) {
+        XGU_LOG_ERROR("asset loader: \"%s\" is not read: a link leads out of the UI root there", normalized->c_str());
         return std::nullopt;
     }
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    std::string contents = buffer.str();
+    if (!opened.file) {
+        return std::nullopt;
+    }
+    LARGE_INTEGER size{};
+    GetFileSizeEx(opened.file.get(), &size); // a hint: the file may grow while it is read
+    // One byte more, so that the end is found before the buffer has to grow.
+    std::string contents(static_cast<size_t>(size.QuadPart) + 1, '\0');
+    size_t length = 0;
+    for (;;) {
+        if (length == contents.size()) {
+            contents.resize(length * 2);
+        }
+        const auto wanted = static_cast<DWORD>(std::min<size_t>(contents.size() - length, 1u << 30));
+        DWORD count = 0;
+        if (!ReadFile(opened.file.get(), contents.data() + length, wanted, &count, nullptr)) {
+            return std::nullopt;
+        }
+        if (count == 0) {
+            break;
+        }
+        length += count;
+    }
+    contents.resize(length);
     if (contents.starts_with("\xEF\xBB\xBF")) {
         contents.erase(0, 3);
     }

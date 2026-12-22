@@ -28,7 +28,7 @@ Full documentation: <https://github.com/Rovniy/xploit_game_ui>. Start with the g
 
 1. Put your page at `Assets/StreamingAssets/UI/MainMenu/index.html`. Everything
    it loads has to live inside `StreamingAssets`; the runtime rejects any path
-   that leaves it.
+   that leaves it, through a link or a junction as well.
 2. On a `Canvas`, create an object with a `RawImage` and add `HtmlView` and
    `WebInput` to it.
 3. In the `HtmlView` inspector set the path to `UI/MainMenu/index.html`.

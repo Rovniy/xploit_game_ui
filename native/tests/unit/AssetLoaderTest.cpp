@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 
@@ -33,6 +34,13 @@ protected:
         std::filesystem::create_directories(path.parent_path());
         std::ofstream file(path, std::ios::binary);
         file << contents;
+    }
+
+    // A junction, which, unlike a symbolic link, takes no rights to make.
+    static bool makeJunction(const std::filesystem::path& link, const std::filesystem::path& target) {
+        const std::wstring command = L"mklink /J \"" + link.native() + L"\" \"" + target.native() + L"\" >nul 2>nul";
+        std::error_code ec;
+        return _wsystem(command.c_str()) == 0 && std::filesystem::exists(link, ec);
     }
 
     std::filesystem::path root_;
@@ -117,6 +125,8 @@ TEST_F(AssetLoaderTest, NormalizeHandlesDotSegments) {
     EXPECT_EQ(FileAssetLoader::normalize("a\\b"), "a/b");
     EXPECT_FALSE(FileAssetLoader::normalize("../a").has_value());
     EXPECT_FALSE(FileAssetLoader::normalize("a/../../b").has_value());
+    EXPECT_FALSE(FileAssetLoader::normalize("a/b:c").has_value());
+    EXPECT_FALSE(FileAssetLoader::normalize("a/C:/../b").has_value());
 }
 
 TEST_F(AssetLoaderTest, ReadsFilesInsideTheRoot) {
@@ -133,4 +143,84 @@ TEST_F(AssetLoaderTest, ReadRejectsEscapingPaths) {
     EXPECT_FALSE(loader_->exists("../secret.txt"));
     // The file exists, but only through a path inside the root.
     EXPECT_TRUE(loader_->exists("secret.txt"));
+}
+
+TEST_F(AssetLoaderTest, ALinkOutOfTheRootIsNotRead) {
+    const FileAssetLoader menu((root_ / "UI").string());
+    write("outside/secret.js", "secret");
+    write("UI/fonts/face.ttf", "font");
+    if (!makeJunction(root_ / "UI" / "Menu" / "link", root_ / "outside")) {
+        GTEST_SKIP() << "this volume has no junctions";
+    }
+    EXPECT_FALSE(menu.read("Menu/link/secret.js").has_value());
+    EXPECT_FALSE(menu.exists("Menu/link/secret.js"));
+    EXPECT_TRUE(menu.leadsOutside("Menu/link/secret.js"));
+    EXPECT_TRUE(menu.leadsOutside("Menu/link"));
+    EXPECT_FALSE(menu.leadsOutside("fonts"));
+    EXPECT_FALSE(menu.leadsOutside("Menu/missing"));
+    // A root that contains both ends of the link has nothing outside.
+    EXPECT_EQ(loader_->read("UI/Menu/link/secret.js"), "secret");
+}
+
+TEST_F(AssetLoaderTest, AFolderWhoseNameStartsLikeTheRootIsOutside) {
+    write("UI2/secret.js", "secret");
+    const FileAssetLoader ui((root_ / "UI").string());
+    if (!makeJunction(root_ / "UI" / "link", root_ / "UI2")) {
+        GTEST_SKIP() << "this volume has no junctions";
+    }
+    EXPECT_FALSE(ui.read("link/secret.js").has_value());
+}
+
+TEST_F(AssetLoaderTest, TheRootItselfMayBeALink) {
+    if (!makeJunction(root_ / "linked", root_ / "UI")) {
+        GTEST_SKIP() << "this volume has no junctions";
+    }
+    const FileAssetLoader linked((root_ / "linked").string());
+    EXPECT_EQ(linked.read("Menu/app.js"), "console.log('x')");
+    EXPECT_TRUE(linked.exists("Menu/app.js"));
+}
+
+TEST_F(AssetLoaderTest, TheRootIsFoundHoweverItIsWritten) {
+    std::string upper = (root_ / "UI").string();
+    for (char& c : upper) {
+        c = c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+    }
+    EXPECT_EQ(FileAssetLoader(upper).read("Menu/app.js"), "console.log('x')");
+    EXPECT_EQ(FileAssetLoader((root_ / "UI").string() + "\\").read("menu/APP.js"), "console.log('x')");
+    EXPECT_EQ(FileAssetLoader((root_ / "UI" / "Menu" / "..").string()).read("Menu/app.js"), "console.log('x')");
+
+    std::error_code ec;
+    const std::filesystem::path relative = std::filesystem::relative(root_ / "UI", ec);
+    if (!ec && !relative.empty()) { // empty when the test runs on another drive
+        EXPECT_EQ(FileAssetLoader(relative.string()).read("Menu/app.js"), "console.log('x')");
+    }
+}
+
+TEST_F(AssetLoaderTest, AStreamOfAFileIsNotAFile) {
+    write("UI/Menu/plain.txt", "plain");
+    write("UI/Menu/plain.txt:hidden", "hidden");
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "./plain.txt:hidden").has_value());
+    EXPECT_FALSE(loader_->resolve("UI/Menu/index.html", "images/../plain.txt%3Ahidden").has_value());
+    EXPECT_FALSE(loader_->read("UI/Menu/plain.txt:hidden").has_value());
+    EXPECT_FALSE(loader_->exists("UI/Menu/plain.txt:hidden"));
+    EXPECT_FALSE(loader_->read("UI/Menu/plain.txt::$DATA").has_value());
+    EXPECT_EQ(loader_->read("UI/Menu/plain.txt"), "plain");
+}
+
+TEST_F(AssetLoaderTest, ReadsAPathLongerThanMaxPath) {
+    std::string relative = "UI";
+    for (int i = 0; i < 6; ++i) {
+        relative += "/a folder with a name of more than fifty characters, no. " + std::to_string(i);
+    }
+    relative += "/page.html";
+    const std::filesystem::path full(L"\\\\?\\" + (root_ / relative).make_preferred().native());
+    std::error_code ec;
+    std::filesystem::create_directories(full.parent_path(), ec);
+    ASSERT_FALSE(ec) << ec.message();
+    std::ofstream(full, std::ios::binary) << "deep";
+    ASSERT_GT(full.native().size(), 300u);
+
+    EXPECT_EQ(loader_->read(relative), "deep");
+    EXPECT_TRUE(loader_->exists(relative));
+    std::filesystem::remove_all(std::filesystem::path(L"\\\\?\\" + (root_ / "UI").make_preferred().native()), ec);
 }

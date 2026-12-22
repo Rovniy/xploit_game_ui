@@ -68,7 +68,10 @@ again loads the document from the start.
    APIs for Windows*. On Direct3D 11 the CPU draws the pages, which is slow for
    anything large that moves.
 2. **`StreamingAssets` is the root of the UI.** A page reads files below it and
-   nothing else. One way to lay it out:
+   nothing else. A link or a junction in it that leads somewhere else is not
+   followed, so let the build of the pages write into `StreamingAssets`, as in
+   [With Vite](#with-vite), and do not link its output folder there. One way to
+   lay it out:
 
    ```
    Assets/StreamingAssets/

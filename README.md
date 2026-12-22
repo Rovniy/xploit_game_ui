@@ -188,8 +188,8 @@ Being explicit about this is more useful than a longer feature list.
 - **No network.** There is no `fetch`, no `XMLHttpRequest`, no `WebSocket` and
   no dynamic `import()`. UI ships with the game.
 - **No filesystem access from script.** Every path resolves inside the UI root;
-  absolute paths, drive letters, UNC paths, URL schemes and `..` escapes are
-  rejected. The only native surface reachable from the page is the `Unity`
+  absolute paths, drive letters, UNC paths, URL schemes, `..` escapes and links
+  that lead out of the root are rejected. The only native surface reachable from the page is the `Unity`
   object, and a C# function is callable only after you register it.
 - **No `float`.** Flexbox and grid do what it was used for.
 - **No `<table>`, `<select>`, `<video>` or `<iframe>`.**

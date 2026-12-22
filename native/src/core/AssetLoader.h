@@ -32,7 +32,8 @@ public:
 };
 
 // Reads from a directory on disk. Rejects absolute paths, drive letters, UNC
-// paths, URL schemes and any ".." that would leave the root.
+// paths, URL schemes, streams of a file ("a.txt:b"), any ".." that would leave
+// the root, and links inside the root that lead out of it.
 class FileAssetLoader final : public IAssetLoader {
 public:
     explicit FileAssetLoader(std::string root);
@@ -42,10 +43,11 @@ public:
     bool exists(std::string_view relativePath) const override;
     const std::string& root() const override { return root_; }
 
-    // Root-relative path -> absolute path, without checking existence.
-    std::string absolutePath(std::string_view relativePath) const;
+    // True for a file or a directory that is there, but outside of the root,
+    // which a link inside the root leads to. For what is not read through here.
+    bool leadsOutside(std::string_view relativePath) const;
 
-    // Normalises "a/./b/../c" to "a/c" and rejects escapes. Exposed for tests.
+    // Normalises "a/./b/../c" to "a/c"; rejects escapes and colons. Exposed for tests.
     static std::optional<std::string> normalize(std::string_view path);
     // True for absolute paths, drive letters, UNC paths and "scheme:" references.
     static bool isNonRelative(std::string_view reference);
@@ -59,6 +61,8 @@ public:
     static std::string toFileUrl(std::string_view relativePath);
 
 private:
+    std::wstring rootPrefix() const;
+
     std::string root_;
 };
 

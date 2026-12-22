@@ -38,9 +38,14 @@ View::View(ViewDesc desc)
     : desc_(std::move(desc)), provider_(desc_.provider), width_(desc_.width), height_(desc_.height),
       dpr_(desc_.devicePixelRatio) {
     if (!desc_.uiRoot.empty()) {
-        assetLoader_ = std::make_unique<FileAssetLoader>(desc_.uiRoot);
-        // Fonts shipped with the UI live next to it.
-        text::FontManager::instance().addFontDirectory(desc_.uiRoot + "/fonts");
+        auto loader = std::make_unique<FileAssetLoader>(desc_.uiRoot);
+        // Fonts shipped with the UI live next to it. Skia reads them, and not the loader.
+        if (loader->leadsOutside("fonts")) {
+            XGU_LOG_ERROR("fonts are not read: \"fonts\" is a link out of the UI root %s", desc_.uiRoot.c_str());
+        } else {
+            text::FontManager::instance().addFontDirectory(desc_.uiRoot + "/fonts");
+        }
+        assetLoader_ = std::move(loader);
     }
 }
 

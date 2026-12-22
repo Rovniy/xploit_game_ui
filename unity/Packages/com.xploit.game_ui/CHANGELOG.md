@@ -19,6 +19,11 @@ minor release may contain a breaking change; those are called out explicitly.
   that reading their arguments made to the class.
 - `Third Party Licences.md` has the licences of V8 and of the Abseil, ICU and zlib that come
   with it, which were missing, and the native zip carries the licence files as well.
+- A link or a junction in `StreamingAssets` that leads out of it is no longer followed, and a
+  path that names a stream of a file (`a.txt:b`) is refused. A project that links the output
+  folder of its web build into `StreamingAssets` has to build into it instead; the log names the
+  file that was not read.
+- Files whose path is longer than 260 characters are read.
 
 ## [0.17.0] — 2026-12-21
 
