@@ -372,8 +372,12 @@ Every page of the game shares one `localStorage`, kept by default in
 `localStorage.bin` in an `XploitGameUI` folder of `Application.persistentDataPath`.
 Set `LocalStorageFile` before the pages use it: the entries of the new file replace
 those in memory, and what the pages set before goes to the old file. The file is
-written at most once a second after a change and when the views are destroyed. A file
-that cannot be read is renamed to `.broken`, with a warning. `sessionStorage` is
+written at most once a second after a change and when the views are destroyed. A
+damaged file is renamed to `.broken`, with a warning. A file that another program has
+open is never written over: until it can be read the pages have an empty
+`localStorage` that is not saved, with an error in the console. It is tried again
+every second, and then its entries come back, also in place of what the pages have set
+under the same keys, with a `storage` event for each. `sessionStorage` is
 each view's own, lasts across its reloads and never goes to disk. *Window ▸ Xploit ▸
 Clear Local Storage* empties it from the editor.
 

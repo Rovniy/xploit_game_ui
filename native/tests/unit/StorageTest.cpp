@@ -24,6 +24,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -298,6 +299,86 @@ TEST_F(StorageTest, AFileThatCannotBeReadIsPutAside) {
     xgu_flush_local_storage();
     std::string error;
     EXPECT_TRUE(xgu::readStorageFile(file, error)) << "a new file in its place: " << error;
+    xgu::test::removeTestDirectory(directory);
+}
+
+// Another program that has the file open, a virus scanner or a second game.
+class OpenElsewhere {
+public:
+    OpenElsewhere(const std::filesystem::path& file, DWORD share)
+        : handle_(CreateFileW(file.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, 0, nullptr)) {
+        EXPECT_NE(handle_, INVALID_HANDLE_VALUE);
+    }
+    ~OpenElsewhere() { close(); }
+    void close() {
+        if (handle_ != INVALID_HANDLE_VALUE) {
+            CloseHandle(std::exchange(handle_, INVALID_HANDLE_VALUE));
+        }
+    }
+
+private:
+    HANDLE handle_;
+};
+
+TEST_F(StorageTest, AFileThatIsInUseIsReadLater) {
+    const std::filesystem::path directory = xgu::test::testDirectory("storage");
+    const std::filesystem::path file = directory / "localStorage.bin";
+    std::string error;
+    ASSERT_TRUE(xgu::writeStorageFile(file, {{u"volume", u"80"}, {u"lang", u"de"}}, error)) << error;
+    load(a_, "localStorage.slot = '1'; window.heard = [];"
+             "addEventListener('storage', (e) => heard.push(e.key + ' ' + e.oldValue + ' ' + e.newValue));");
+    OpenElsewhere scanner(file, 0);
+    ASSERT_EQ(xgu_set_local_storage_file(pathText(file).c_str()), XGU_OK);
+    EXPECT_EQ(eval(a_, "localStorage.length"), "0") << "neither the old file's nor this one's";
+    run(b_, "localStorage.volume ??= '50'; localStorage.fresh = 'yes'");
+    frames(200);
+    EXPECT_EQ(count("cannot be read now"), 1u) << "said once";
+
+    scanner.close();
+    frames(65);
+    EXPECT_FALSE(std::filesystem::exists(directory / "localStorage.bin.broken")) << "there is nothing wrong with it";
+    EXPECT_EQ(eval(a_, "localStorage.volume + ' ' + localStorage.lang + ' ' + localStorage.fresh"), "80 de yes");
+    EXPECT_EQ(eval(a_, "heard.join()"), "volume null 50,fresh null yes,volume 50 80,lang null de");
+    xgu_flush_local_storage();
+    const std::optional<StorageArea::Entries> entries = xgu::readStorageFile(file, error);
+    ASSERT_TRUE(entries) << error;
+    EXPECT_EQ(*entries, (StorageArea::Entries{{u"volume", u"80"}, {u"lang", u"de"}, {u"fresh", u"yes"}}));
+    xgu::test::removeTestDirectory(directory);
+}
+
+TEST_F(StorageTest, AFileThatCannotBePutAsideIsNotWrittenOver) {
+    const std::filesystem::path directory = xgu::test::testDirectory("storage");
+    const std::filesystem::path file = directory / "localStorage.bin";
+    std::ofstream(file, std::ios::binary) << "of a newer version";
+    OpenElsewhere reader(file, FILE_SHARE_READ);
+    ASSERT_EQ(xgu_set_local_storage_file(pathText(file).c_str()), XGU_OK);
+    EXPECT_EQ(count("it is not a localStorage file, and it cannot be renamed"), 1u);
+    load(a_, "localStorage.fresh = 'yes'");
+    reader.close();
+    xgu_flush_local_storage();
+    std::string kept;
+    std::getline(std::ifstream(directory / "localStorage.bin.broken", std::ios::binary), kept);
+    EXPECT_EQ(kept, "of a newer version");
+    std::string error;
+    const std::optional<StorageArea::Entries> entries = xgu::readStorageFile(file, error);
+    ASSERT_TRUE(entries) << error;
+    EXPECT_EQ(*entries, (StorageArea::Entries{{u"fresh", u"yes"}}));
+    xgu::test::removeTestDirectory(directory);
+}
+
+TEST_F(StorageTest, ClearingEmptiesAFileThatIsInUseToo) {
+    const std::filesystem::path directory = xgu::test::testDirectory("storage");
+    const std::filesystem::path file = directory / "localStorage.bin";
+    std::string error;
+    ASSERT_TRUE(xgu::writeStorageFile(file, {{u"volume", u"80"}}, error)) << error;
+    OpenElsewhere scanner(file, 0);
+    ASSERT_EQ(xgu_set_local_storage_file(pathText(file).c_str()), XGU_OK);
+    xgu_clear_local_storage();
+    scanner.close();
+    xgu_flush_local_storage();
+    const std::optional<StorageArea::Entries> entries = xgu::readStorageFile(file, error);
+    ASSERT_TRUE(entries) << error;
+    EXPECT_TRUE(entries->empty());
     xgu::test::removeTestDirectory(directory);
 }
 

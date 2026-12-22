@@ -9,8 +9,6 @@
 #include <cstdint>
 #include <cstring>
 #include <exception>
-#include <fstream>
-#include <iterator>
 #include <system_error>
 
 namespace xgu {
@@ -204,23 +202,35 @@ private:
     size_t at_ = 0;
 };
 
-} // namespace
-
-bool writeStorageFile(const std::filesystem::path& file, const StorageArea::Entries& entries, std::string& error) {
-    return writeOntoDisk(file, fileBytes(entries, entries.size(), 0), error);
+// Nothing when there is no file. Throws when there is one that cannot be read, or when
+// nobody can tell.
+std::optional<std::string> readBytes(const std::filesystem::path& file) {
+    const auto failed = [] { return std::system_error(static_cast<int>(GetLastError()), std::system_category()); };
+    const HANDLE in = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (in == INVALID_HANDLE_VALUE) {
+        if (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND) {
+            return std::nullopt;
+        }
+        throw failed();
+    }
+    const std::unique_ptr<void, decltype(&CloseHandle)> closer(in, &CloseHandle);
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(in, &size)) {
+        throw failed();
+    }
+    // A full storage with a key for every letter takes 50 MB. The rest of anything larger
+    // is not needed to see that it is no storage.
+    std::string bytes(static_cast<size_t>(std::min<LONGLONG>(size.QuadPart, 64 << 20)), '\0');
+    DWORD read = 0;
+    if (!ReadFile(in, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr)) {
+        throw failed();
+    }
+    bytes.resize(read);
+    return bytes;
 }
 
-std::optional<StorageArea::Entries> readStorageFile(const std::filesystem::path& file, std::string& error) {
-    std::error_code code;
-    if (!std::filesystem::exists(file, code)) {
-        return std::nullopt;
-    }
-    std::ifstream in(file, std::ios::binary);
-    if (!in) {
-        error = "cannot open it";
-        return std::nullopt;
-    }
-    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+std::optional<StorageArea::Entries> parse(const std::string& bytes, std::string& error) {
     if (bytes.size() < sizeof(kMagic) || std::memcmp(bytes.data(), kMagic, sizeof(kMagic)) != 0) {
         error = "it is not a localStorage file";
         return std::nullopt;
@@ -250,6 +260,22 @@ std::optional<StorageArea::Entries> readStorageFile(const std::filesystem::path&
     return entries;
 }
 
+} // namespace
+
+bool writeStorageFile(const std::filesystem::path& file, const StorageArea::Entries& entries, std::string& error) {
+    return writeOntoDisk(file, fileBytes(entries, entries.size(), 0), error);
+}
+
+std::optional<StorageArea::Entries> readStorageFile(const std::filesystem::path& file, std::string& error) {
+    try {
+        const std::optional<std::string> bytes = readBytes(file);
+        return bytes ? parse(*bytes, error) : std::nullopt;
+    } catch (const std::system_error& failure) {
+        error = failure.what();
+        return std::nullopt;
+    }
+}
+
 std::filesystem::path pathFromUtf8(std::string_view utf8) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
 }
@@ -262,38 +288,101 @@ LocalStorage& LocalStorage::instance() {
 }
 
 void LocalStorage::setFile(const std::filesystem::path& file) {
+    std::filesystem::path name = file;
     std::lock_guard one(fileMutex_);
     saveInOrder();
     std::lock_guard lock(mutex_);
-    if (dirty_ && !file_.empty()) {
+    if (dirty_ && !unread_ && !file_.empty()) {
         // Changed while the disk was busy. This time the pages wait, or it might never end.
         std::string error;
         writeOntoDisk(file_, fileBytes(area_.entries(), area_.size(), area_.used()), error);
     }
-    file_ = file;
+    file_.swap(name);
     failed_ = false;
     lastSave_ = -std::numeric_limits<double>::infinity();
     if (file_.empty()) {
+        unread_ = false;
         return;
     }
+    // Before anything that may fail: the entries of the old file must never get into this one.
+    area_.clear();
+    dirty_ = false;
+    unread_ = true;
+    if (std::optional<StorageArea> area = readFile(file_)) {
+        area_ = std::move(*area);
+        unread_ = false;
+    }
+}
+
+std::optional<StorageArea> LocalStorage::readFile(const std::filesystem::path& file) {
     std::string error;
-    std::optional<StorageArea::Entries> entries = readStorageFile(file_, error);
-    if (!error.empty() || (entries && !area_.assign(std::move(*entries)))) {
+    try {
+        StorageArea area;
+        const std::optional<std::string> bytes = readBytes(file);
+        if (!bytes) {
+            return area; // a new file
+        }
+        std::optional<StorageArea::Entries> entries = parse(*bytes, error);
+        if (entries && area.assign(std::move(*entries))) {
+            return area;
+        }
         if (error.empty()) {
             error = "it holds more than the quota";
         }
-        std::filesystem::path aside = file_;
+        std::filesystem::path aside = file;
         aside += ".broken";
         std::error_code code;
-        std::filesystem::rename(file_, aside, code);
-        XGU_LOG_WARNING("localStorage: %s cannot be read (%s), so the pages start without it; it is kept as %s",
-                        reinterpret_cast<const char*>(file_.u8string().c_str()), error.c_str(),
-                        reinterpret_cast<const char*>(aside.u8string().c_str()));
-        area_.clear();
-    } else if (!entries) {
-        area_.clear(); // a new file
+        std::filesystem::rename(file, aside, code);
+        if (!code) {
+            XGU_LOG_WARNING("localStorage: %s cannot be read (%s), so the pages start without it; it is kept as %s",
+                            reinterpret_cast<const char*>(file.u8string().c_str()), error.c_str(),
+                            reinterpret_cast<const char*>(aside.u8string().c_str()));
+            return area;
+        }
+        error += ", and it cannot be renamed: " + code.message();
+    } catch (const std::exception& failure) {
+        error = failure.what();
     }
-    dirty_ = false;
+    if (!std::exchange(failed_, true)) {
+        XGU_LOG_ERROR("localStorage: %s cannot be read now (%s). Until it can be, the pages have an empty storage "
+                      "that is not saved",
+                      reinterpret_cast<const char*>(file.u8string().c_str()), error.c_str());
+    }
+    return std::nullopt;
+}
+
+bool LocalStorage::readLate() {
+    {
+        std::lock_guard lock(mutex_);
+        if (!unread_) {
+            return true;
+        }
+    }
+    std::optional<StorageArea> late = readFile(file_); // the pages need not wait for it
+    std::lock_guard lock(mutex_);
+    if (!unread_) {
+        return true; // cleared in the meantime
+    }
+    if (!late) {
+        return false;
+    }
+    for (const auto& [key, value] : late->entries()) {
+        const std::u16string* current = area_.find(key);
+        if (!current || *current != value) {
+            changedLocked(0, StorageChange{key, current ? std::optional(*current) : std::nullopt, value, {}});
+        }
+    }
+    bool more = false;
+    for (const auto& [key, value] : area_.entries()) {
+        std::optional<std::u16string> previous;
+        more |= !late->find(key) && late->set(key, value, previous) == StorageArea::SetResult::Changed;
+    }
+    area_ = std::move(*late);
+    dirty_ = more;
+    unread_ = false;
+    failed_ = false;
+    XGU_LOG_INFO("localStorage: the file can be read now");
+    return true;
 }
 
 std::filesystem::path LocalStorage::file() const {
@@ -322,6 +411,9 @@ void LocalStorage::remove(ViewId by, std::string_view url, const std::u16string&
 
 void LocalStorage::clear(ViewId by, std::string_view url) {
     std::lock_guard lock(mutex_);
+    if (std::exchange(unread_, false)) {
+        dirty_ = true; // what is in the file goes as well
+    }
     if (area_.clear()) {
         changedLocked(by, StorageChange{std::nullopt, std::nullopt, std::nullopt, std::string(url)});
     }
@@ -353,7 +445,7 @@ void LocalStorage::forget(ViewId view) {
 void LocalStorage::saveIfDue(double now, Where where) {
     {
         std::lock_guard lock(mutex_);
-        if (!dirty_ || file_.empty() || writing_) {
+        if ((!dirty_ && !unread_) || file_.empty() || writing_) {
             return;
         }
         if (now < lastSave_) {
@@ -402,6 +494,9 @@ void LocalStorage::save() {
 }
 
 void LocalStorage::saveInOrder() {
+    if (!readLate()) {
+        return;
+    }
     std::filesystem::path file;
     std::string bytes;
     {

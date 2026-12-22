@@ -454,8 +454,14 @@ XGU_API uint64_t xgu_view_bridge_dropped(xgu_view_id view);
    do. NULL or "" keeps it in memory until the process ends, which is how it
    starts. What waits to be written goes to the old file first; then the entries
    of the new file replace those in memory, so set it before the pages use
-   localStorage. A file that cannot be read is renamed to <file>.broken and the
-   pages start without it. The runtime writes the file at most once a second
+   localStorage. A file that is no localStorage file, or a damaged one, is renamed to
+   <file>.broken and the pages start without it. One that cannot be read now, because
+   another program has it open, say, or that cannot be renamed, is left as it is, with
+   an error in the log: the pages have an empty localStorage that is not saved, and
+   the file is tried again every second. Once it can be read, its entries come back,
+   also in place of what the pages have set under the same keys in the meantime, and
+   the pages hear of them with `storage` events. xgu_clear_local_storage gives up
+   what is in such a file. The runtime writes the file at most once a second
    after something changed, when xgu_views_destroy_all runs and at shutdown. A new
    file takes the place of the old one when all of it is on the disk, so neither a
    crash nor a power cut leaves half a file. Any thread, before xgu_initialize too. */

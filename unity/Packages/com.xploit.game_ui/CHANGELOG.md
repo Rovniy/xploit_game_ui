@@ -265,6 +265,9 @@ minor release may contain a breaking change; those are called out explicitly.
   `background-size` in `rem` is redrawn in a box that is neither moved nor resized by it.
 - `getComputedStyle()` gives the colour of a fully transparent background that is inherited,
   `rgba(9, 8, 7, 0)`, and not `rgba(0, 0, 0, 0)`.
+- A `localStorage` file that another program has open when the game starts is no longer
+  replaced by an empty one. The pages start with an empty `localStorage`, and the entries come
+  back as soon as the file can be read.
 
 ## [0.17.0] — 2026-12-21
 

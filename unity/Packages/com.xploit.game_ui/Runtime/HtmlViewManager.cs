@@ -186,8 +186,10 @@ namespace Xploit.GameUI
         /// slot or per player: the entries of the new file replace those in memory,
         /// and what the pages set before goes to the old file. The runtime writes the
         /// file at most once a second after a change, and when the views are destroyed
-        /// on quit. A file that cannot be read is renamed to <c>.broken</c>, with a
-        /// warning, and the pages start without it.
+        /// on quit. A damaged file is renamed to <c>.broken</c>, with a warning, and
+        /// the pages start without it. One that another program has open is left alone
+        /// and read later; until then the pages have an empty localStorage that is not
+        /// saved.
         /// </para>
         /// </summary>
         public static string LocalStorageFile

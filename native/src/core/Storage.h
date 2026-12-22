@@ -90,6 +90,11 @@ public:
 
     // What waits to be written goes to the old file first. Then the entries of the
     // new file replace those in memory. An empty path keeps them in memory only.
+    // A file that cannot be read now, because another program has it open, say, is left
+    // alone: the storage is empty and not saved, and the file is tried again as often as
+    // it would be written. Its entries then come before what the pages have set since,
+    // because they may have set what they take when there is nothing. clear() ends that:
+    // nobody wants the entries any more.
     void setFile(const std::filesystem::path& file);
     std::filesystem::path file() const;
 
@@ -126,18 +131,24 @@ private:
     void changedLocked(ViewId by, StorageChange change);
     // Takes the entries under the lock and writes them without it.
     void save();
-    void saveInOrder(); // fileMutex_ held by the caller
+    // These have fileMutex_ held by the caller.
+    void saveInOrder();
+    // The entries of the file. Nothing when it has to be left alone for now.
+    std::optional<StorageArea> readFile(const std::filesystem::path& file);
+    // Tries a file again that setFile could not read. False when it still cannot be.
+    bool readLate();
 
-    std::mutex fileMutex_; // one write at a time; taken before mutex_
-    bool failed_ = false;  // the last write failed, and said so; guarded by fileMutex_
+    std::mutex fileMutex_; // one read or write at a time; taken before mutex_
+    bool failed_ = false;  // the last one failed, and said so; guarded by fileMutex_
     std::mutex writerMutex_; // guards writer_; taken before the other two
     std::thread writer_;
     std::atomic<bool> writing_{false}; // writer_ has not finished
 
     mutable std::mutex mutex_; // guards all below
     StorageArea area_;
-    std::filesystem::path file_;
+    std::filesystem::path file_; // changed with fileMutex_ held too
     bool dirty_ = false;
+    bool unread_ = false; // file_ may have entries that are not in area_, and is not written
     double lastSave_ = -std::numeric_limits<double>::infinity();
     std::unordered_map<ViewId, std::vector<StorageChange>> pending_;
 };
