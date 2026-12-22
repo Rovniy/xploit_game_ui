@@ -155,12 +155,15 @@ TEST(RuntimeThreadTest, ReportsAStallOnce) {
     xgu::RuntimeThread thread;
     std::atomic<int> reports{0};
     thread.setStallHandler([&](double seconds) {
-        EXPECT_GE(seconds, 0.05);
+        EXPECT_GE(seconds, 0.1);
         ++reports;
-    }, 50ms);
+    }, 100ms);
     ASSERT_TRUE(thread.start(false));
-    thread.post([] { std::this_thread::sleep_for(5ms); });
-    thread.post([] { std::this_thread::sleep_for(400ms); });
+    thread.post([] {}); // no stall
+    thread.post([&] {
+        EXPECT_TRUE(waitUntil([&] { return reports > 0; }, 10s));
+        std::this_thread::sleep_for(150ms); // the watchdog looks every 25 ms
+    });
     thread.stop();
     EXPECT_EQ(reports, 1);
 }
