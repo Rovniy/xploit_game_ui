@@ -227,3 +227,37 @@ TEST(Selector, QueryFirstAndAllUseTreeOrder) {
     EXPECT_EQ(idsOf(matcher.queryAll(*a, byClass)), (std::vector<std::string>{"b"}));
     EXPECT_EQ(matcher.queryFirst(*a, parseSelector("#a")), nullptr);
 }
+
+namespace {
+
+// Everything is hovered, and every question is counted.
+class CountingStates final : public ElementStateProvider {
+public:
+    bool isHovered(const dom::Element&) const override {
+        ++asked;
+        return true;
+    }
+    mutable int asked = 0;
+};
+
+} // namespace
+
+TEST(Selector, AFailedSearchDoesNotStartAgainFromEveryAncestor) {
+    constexpr int kDepth = 24;
+    std::string html;
+    for (int i = 0; i < kDepth; ++i) {
+        html += "<div>";
+    }
+    RefPtr<dom::Document> document = parse(html + "<b id=\"leaf\"></b>");
+    const dom::Element& leaf = *document->getElementById("leaf");
+    CountingStates states;
+    const SelectorMatcher matcher(&states);
+
+    EXPECT_FALSE(matcher.matches(leaf, parseSelector(".x div:hover div:hover div:hover div:hover div:hover b")));
+    EXPECT_LE(states.asked, kDepth);
+
+    // The last step up fails for one <div>, not for those above it.
+    states.asked = 0;
+    EXPECT_TRUE(matcher.matches(leaf, parseSelector("body > div:hover div:hover div:hover b")));
+    EXPECT_LE(states.asked, 2 * kDepth);
+}

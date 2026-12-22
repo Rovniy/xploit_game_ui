@@ -550,7 +550,7 @@ private:
     std::vector<Rule> rules_;
 };
 
-// XGU_STYLE_SEEDS=50000 looks further than there is time for in every run.
+// XGU_STYLE_SEEDS=60000 looks further than there is time for in every run.
 uint32_t seedCount() {
     char text[16] = {};
     size_t length = 0;
@@ -577,4 +577,42 @@ TEST(StyleInvalidation, ChangesLeaveTheStylesTheSelectorsAskFor) {
             }
         }
     }
+}
+
+// Long selectors over few names, so that most compounds fit in several places and
+// the search has to go back.
+TEST(StyleInvalidation, TheMatcherGoesBackAsFarAsItHasTo) {
+    static const char* const compounds[] = {".a", ".b", "div", "p", ".a.b", "*"};
+    static const char* const combinators[] = {" ", " ", " > ", " + ", " ~ "};
+    static const char* const tags[] = {"div", "p"};
+    const SelectorMatcher matcher;
+    int matched = 0;
+    for (uint32_t seed = 1; seed <= 200; ++seed) {
+        Random random(seed);
+        const RefPtr<dom::Document> document = makeRef<dom::Document>();
+        std::vector<RefPtr<dom::Element>> elements{document->createElement("div")};
+        for (int i = 0; i < 24; ++i) {
+            RefPtr<dom::Element> element = document->createElement(random.pick(tags));
+            element->setClassName(random.oneIn(3) ? "a" : random.oneIn(2) ? "b" : "a b");
+            // Near the last one, for a tree that is deep as well as wide.
+            const size_t back = static_cast<size_t>(random.below(4));
+            elements[elements.size() - 1 - std::min(back, elements.size() - 1)]->appendChild(*element);
+            elements.push_back(std::move(element));
+        }
+        for (int i = 0; i < 40; ++i) {
+            std::string text = random.pick(compounds);
+            for (int more = 1 + random.below(5); more > 0; --more) {
+                text += std::string(random.pick(combinators)) + random.pick(compounds);
+            }
+            const std::optional<SelectorList> list = SelectorList::parse(text);
+            ASSERT_TRUE(list.has_value()) << text;
+            for (const RefPtr<dom::Element>& element : elements) {
+                const bool wanted = matchesReference(*element, list->selectors.front());
+                matched += wanted;
+                ASSERT_EQ(matcher.matches(*element, list->selectors.front()), wanted)
+                    << text << "\non: " << element->outerHTML() << "\nin: " << elements.front()->outerHTML();
+            }
+        }
+    }
+    EXPECT_GT(matched, 10000) << "the selectors have become too hard to say anything";
 }

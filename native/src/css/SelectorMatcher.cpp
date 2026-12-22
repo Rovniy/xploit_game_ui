@@ -220,47 +220,53 @@ bool SelectorMatcher::matchesCompound(const dom::Element& element, const Compoun
     return true;
 }
 
-bool SelectorMatcher::matchesFrom(const dom::Element& element, const Selector& selector, size_t compoundIndex) const {
+SelectorMatcher::Result SelectorMatcher::matchesFrom(const dom::Element& element, const Selector& selector,
+                                                     size_t compoundIndex) const {
     if (!matchesCompound(element, selector.compounds[compoundIndex])) {
-        return false;
+        return Result::FailsHere;
     }
     if (compoundIndex == 0) {
-        return true;
+        return Result::Matches;
     }
     const Combinator combinator = selector.compounds[compoundIndex].combinatorToLeft;
     const size_t next = compoundIndex - 1;
     switch (combinator) {
     case Combinator::Descendant:
         for (dom::Element* ancestor = element.parentElement(); ancestor; ancestor = ancestor->parentElement()) {
-            if (matchesFrom(*ancestor, selector, next)) {
-                return true;
+            const Result result = matchesFrom(*ancestor, selector, next);
+            if (result == Result::Matches || result == Result::FailsForAncestors) {
+                return result;
             }
         }
-        return false;
+        // The ancestors of any ancestor are among those tried.
+        return Result::FailsForAncestors;
     case Combinator::Child: {
         dom::Element* parent = element.parentElement();
-        return parent && matchesFrom(*parent, selector, next);
+        if (!parent) {
+            return Result::FailsForAncestors;
+        }
+        const Result result = matchesFrom(*parent, selector, next);
+        // The siblings have the same parent.
+        return result == Result::FailsHere ? Result::FailsForSiblings : result;
     }
     case Combinator::NextSibling: {
-        // Previous element sibling.
-        for (dom::Node* sibling = element.previousSibling(); sibling; sibling = sibling->previousSibling()) {
-            if (sibling->isElement()) {
-                return matchesFrom(static_cast<dom::Element&>(*sibling), selector, next);
-            }
-        }
-        return false;
+        dom::Element* previous = element.previousElementSibling();
+        return previous ? matchesFrom(*previous, selector, next) : Result::FailsForSiblings;
     }
     case Combinator::SubsequentSibling:
-        for (dom::Node* sibling = element.previousSibling(); sibling; sibling = sibling->previousSibling()) {
-            if (sibling->isElement() && matchesFrom(static_cast<dom::Element&>(*sibling), selector, next)) {
-                return true;
+        for (dom::Element* sibling = element.previousElementSibling(); sibling;
+             sibling = sibling->previousElementSibling()) {
+            const Result result = matchesFrom(*sibling, selector, next);
+            if (result != Result::FailsHere) {
+                return result;
             }
         }
-        return false;
+        // The siblings before any sibling are among those tried.
+        return Result::FailsForSiblings;
     case Combinator::None:
-        return true;
+        return Result::Matches;
     }
-    return false;
+    return Result::FailsHere;
 }
 
 bool SelectorMatcher::matches(const dom::Element& element, const Selector& selector) const {
@@ -271,7 +277,7 @@ bool SelectorMatcher::matchesOriginatingElement(const dom::Element& element, con
     if (selector.empty()) {
         return false;
     }
-    return matchesFrom(element, selector, selector.compounds.size() - 1);
+    return matchesFrom(element, selector, selector.compounds.size() - 1) == Result::Matches;
 }
 
 bool SelectorMatcher::matches(const dom::Element& element, const SelectorList& list) const {

@@ -42,8 +42,18 @@ public:
 private:
     bool matchesCompound(const dom::Element& element, const CompoundSelector& compound) const;
     bool matchesPseudo(const dom::Element& element, const PseudoSelector& pseudo) const;
+
+    // A failure says who else needs no trying. Without it every element that fits
+    // `div` in `.x div div div b` starts the search for `.x` again, which takes
+    // the depth of the tree to the power of the number of compounds.
+    enum class Result : uint8_t {
+        Matches,
+        FailsHere,         // another sibling or ancestor in its place may match
+        FailsForSiblings,  // no sibling before it can match, an ancestor may
+        FailsForAncestors, // neither a sibling before it nor an ancestor can
+    };
     // Walks the complex selector right to left starting at `compoundIndex`.
-    bool matchesFrom(const dom::Element& element, const Selector& selector, size_t compoundIndex) const;
+    Result matchesFrom(const dom::Element& element, const Selector& selector, size_t compoundIndex) const;
 
     const ElementStateProvider* state_ = nullptr;
 };
