@@ -603,6 +603,17 @@ TEST_F(DomApiTest, ARectangleIsAPlainObject) {
               "true,true,10,false,8");
 }
 
+TEST_F(DomApiTest, TheBlankWhereALineEndsIsNotInARectangleOfAnElement) {
+    load("<body style='font: 12px Consolas'><span id='line'>span over</span>"
+         "<div id='box'><span id='wrapped'>span over it</span></div></body>");
+    run("const rects = (id) => document.getElementById(id).getClientRects(); const line = rects('line')[0].width;"
+        "const box = document.getElementById('box'); box.style.width = Math.ceil(line) + 'px';"
+        "const widths = () => { const all = rects('wrapped'); return [all.length, Math.round(all[0].width - line)].join(' '); };");
+    EXPECT_EQ(eval("widths()"), "2 0");
+    run("box.style.whiteSpace = 'pre-wrap'");
+    EXPECT_NE(eval("widths()"), "2 0") << "there it is a letter as any other";
+}
+
 // An atom lives as long as the process, so only a name that something has may get one.
 TEST_F(DomApiTest, LookingForWhatIsNotThereLeavesNothingBehind) {
     load("<div id='box' class='a b'><p id='p' data-x='1'></p></div>");

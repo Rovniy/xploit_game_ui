@@ -1328,6 +1328,23 @@ TEST(IncrementalRenderTest, WhatShapesTheInsideOfABoxRepaintsItWhenTheBoxGrows) 
     }
 }
 
+TEST(IncrementalRenderTest, BlanksThatStickOutOfABoxHaveABackgroundThatGoes) {
+    for (const char* space : {"normal", "pre-wrap", "pre"}) {
+        Page page(parse("<body><div id='box'><b id='mark'>aaa            \nb            </b></div></body>"));
+        page.style->addStyleSheet("#box { border: 0; width: 30px; white-space: " + std::string(space) + " } #mark { background: red }");
+        paint::Painter painter(*page.document, *page.layout);
+        page.update();
+        SkBitmap before = makeBitmap();
+        SkCanvas(before).drawPicture(painter.paint(kWidth, kHeight, 1.0f, 1, true).picture);
+        page.document->getElementById("mark")->setAttribute(Atom("style"), "background: none");
+        page.update();
+        const render::DisplayList list = painter.paint(kWidth, kHeight, 1.0f, 2, false);
+        SkBitmap after = makeBitmap();
+        SkCanvas(after).drawPicture(list.picture);
+        EXPECT_EQ(firstMissed(before, after, list.damage), "") << space;
+    }
+}
+
 TEST(IncrementalRenderTest, AnUnchangedPageIsNotLaidOutAgain) {
     Page page(parse(kStart));
     page.update();

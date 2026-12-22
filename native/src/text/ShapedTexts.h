@@ -75,6 +75,8 @@ struct LineBox {
     float letterShift = 0.0f; // see InlineContent::placeLines()
     size_t byteStart = 0; // what is on it, the line break included
     size_t byteEnd = 0;
+    size_t lettersEnd = 0; // without the blanks at its end
+    float blanks = 0.0f;   // how wide those are, which may stick out of the box
 };
 
 // Everything besides the letters that decides how a text is set.

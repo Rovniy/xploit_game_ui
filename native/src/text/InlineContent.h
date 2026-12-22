@@ -234,8 +234,9 @@ private:
     void placeLines();
     // Calls visitor(line index, rectangle) for the text in [start, end), UTF-16
     // units of the paragraph.
+    // `blanks`: with those at the end of a line.
     template <typename Visitor>
-    void forEachTextRect(size_t start, size_t end, Visitor visitor);
+    void forEachTextRect(size_t start, size_t end, Visitor visitor, bool blanks = true);
 
     std::string text_; // UTF-8, after white-space processing
     std::vector<Item> items_;

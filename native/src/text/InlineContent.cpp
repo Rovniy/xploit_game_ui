@@ -35,6 +35,11 @@ using namespace skia::textlayout;
 
 bool isHtmlSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
 
+// Whether the blanks at the end of a line are there. Elsewhere they collapse.
+bool keepsBlanks(const css::ComputedStyle& style) {
+    return style.whiteSpace == css::WhiteSpace::Pre || style.whiteSpace == css::WhiteSpace::PreWrap;
+}
+
 SkColor toSkColor(const css::Color& color) { return static_cast<SkColor>(color.toArgb()); }
 
 TextAlign toTextAlign(css::TextAlign align) {
@@ -434,6 +439,14 @@ InlineContent::Outsets InlineContent::paintOutsets(float boxWidth, float boxHeig
         outsets.top = std::max(outsets.top, element.paddingTop);
         outsets.bottom = std::max(outsets.bottom, element.paddingBottom);
     }
+    if (!elements_.empty() && std::any_of(items_.begin(), items_.end(), [](const Item& item) {
+            return item.placeholder < 0 && item.style && keepsBlanks(*item.style);
+        })) {
+        // They have the background of their element, wherever they end.
+        for (const LineBox& line : shaped_.lines) {
+            outsets.right = std::max(outsets.right, line.blanks);
+        }
+    }
     outsets.right += std::max(0.0f, shaped_.lineExtent - boxWidth);
     outsets.bottom += std::max(0.0f, shaped_.height - boxHeight);
     return outsets;
@@ -672,6 +685,8 @@ void InlineContent::placeLines() {
         box.baseline = box.top + extent.above;
         box.byteStart = range.start;
         box.byteEnd = range.end;
+        box.lettersEnd = line.trimmedText().end;
+        box.blanks = line.spacesWidth();
         // skparagraph puts half of the letter spacing in front of a line, unless it
         // moved the line to the right or the centre; in CSS all of it follows the
         // letter.
@@ -701,7 +716,7 @@ void InlineContent::placeLines() {
 }
 
 template <typename Visitor>
-void InlineContent::forEachTextRect(size_t start, size_t end, Visitor visitor) {
+void InlineContent::forEachTextRect(size_t start, size_t end, Visitor visitor, bool blanks) {
     if (shaped_.lines.empty() || text_.empty()) {
         return;
     }
@@ -709,7 +724,8 @@ void InlineContent::forEachTextRect(size_t start, size_t end, Visitor visitor) {
     paragraph.ensureUTF16Mapping();
     for (size_t i = 0; i < shaped_.lines.size(); ++i) {
         const size_t from = std::max(start, paragraph.getUTF16Index(shaped_.lines[i].byteStart));
-        const size_t to = std::min(end, paragraph.getUTF16Index(shaped_.lines[i].byteEnd));
+        const size_t lineEnd = blanks ? shaped_.lines[i].byteEnd : shaped_.lines[i].lettersEnd;
+        const size_t to = std::min(end, paragraph.getUTF16Index(lineEnd));
         if (from >= to) {
             continue;
         }
@@ -862,7 +878,8 @@ std::vector<layout::Rect> InlineContent::rectsForItems(const InlineElement& elem
                                 layout::Rect{rect.left(), shaped_.lines[line].baseline - font.ascent, rect.width(),
                                              font.ascent + font.descent},
                                 true);
-                        });
+                        },
+                        keepsBlanks(*item.style));
     }
 
     std::vector<layout::Rect> result;
