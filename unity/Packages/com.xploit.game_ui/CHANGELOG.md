@@ -124,6 +124,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - The game no longer waits for a frame of the UI that is being painted when it creates, resizes or
   closes a view or asks for a texture, and the other pages do not either. A first blur or gradient
   used to stop them for as long as its shader compiled.
+- Saving `localStorage` no longer holds up the pages: the file is written by a thread of its own.
+- `localStorage.removeItem` is as fast with thousands of keys as with a few.
 
 ### Fixed
 
@@ -195,6 +197,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - A script that nested elements without end overflowed the stack and ended the game. A
   tree is at most 10,000 levels deep; what would be deeper throws a
   `HierarchyRequestError`.
+- A power cut while `localStorage` is saved leaves the old file or the new one, never an empty one,
+  and the editor and a build of the game that run at the same time do not keep each other from saving.
 
 ## [0.17.0] — 2026-12-21
 

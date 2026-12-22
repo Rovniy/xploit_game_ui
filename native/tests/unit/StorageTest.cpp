@@ -11,9 +11,16 @@
 
 #include <gtest/gtest.h>
 
+#include <windows.h>
+
+#include <chrono>
 #include <fstream>
+#include <future>
+#include <iterator>
 #include <mutex>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -59,6 +66,63 @@ TEST(StorageArea, KeepsTheOrderAndTheQuota) {
     EXPECT_FALSE(area.clear());
 }
 
+TEST(StorageArea, KeysTakenOutLeaveTheOthersInOrder) {
+    StorageArea area;
+    std::optional<std::u16string> previous;
+    for (const char16_t* key : {u"a", u"b", u"c", u"d", u"e"}) {
+        area.set(key, u"1", previous);
+    }
+    EXPECT_TRUE(area.remove(u"c", previous));
+    EXPECT_EQ(previous, u"1");
+    EXPECT_TRUE(area.remove(u"a", previous));
+    EXPECT_FALSE(area.remove(u"a", previous));
+    area.set(u"a", u"2", previous); // now the last one
+    std::u16string keys;
+    for (size_t i = 0; i < area.size(); ++i) {
+        keys += *area.keyAt(i);
+    }
+    EXPECT_EQ(keys, u"bdea");
+    EXPECT_EQ(*area.find(u"a"), u"2");
+    EXPECT_EQ(*area.find(u"d"), u"1");
+    EXPECT_EQ(area.find(u"c"), nullptr);
+    EXPECT_EQ(area.used(), 8u);
+}
+
+TEST(StorageArea, ManyKeysAreTakenOutOneByOne) {
+    StorageArea area;
+    std::optional<std::u16string> previous;
+    const auto key = [](int i) {
+        const std::string text = "entry " + std::to_string(i);
+        return std::u16string(text.begin(), text.end());
+    };
+    constexpr int kKeys = 20000;
+    for (int i = 0; i < kKeys; ++i) {
+        area.set(key(i), u"1", previous);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < kKeys; ++i) {
+        ASSERT_TRUE(area.remove(key(i), previous));
+    }
+    EXPECT_EQ(area.size(), 0u);
+    // 10 ms or so; it was 10 s when each one had all the others counted again.
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+}
+
+TEST(StorageFile, AnotherProcessWritingTheSameFileIsNotInTheWay) {
+    const std::filesystem::path directory = xgu::test::testDirectory("storage");
+    const std::filesystem::path file = directory / "local.bin";
+    // The temporary file of a game that is writing at this moment.
+    std::filesystem::path theirs = file;
+    theirs += ".tmp";
+    const HANDLE open = CreateFileW(theirs.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    ASSERT_NE(open, INVALID_HANDLE_VALUE);
+    std::string error;
+    EXPECT_TRUE(xgu::writeStorageFile(file, {{u"k", u"v"}}, error)) << error;
+    CloseHandle(open);
+    EXPECT_TRUE(xgu::readStorageFile(file, error)) << error;
+    xgu::test::removeTestDirectory(directory);
+}
+
 TEST(StorageFile, KeepsTheTextAsItIs) {
     const std::filesystem::path directory = xgu::test::testDirectory("storage");
     const std::filesystem::path file = directory / "deep" / "local.bin";
@@ -66,7 +130,8 @@ TEST(StorageFile, KeepsTheTextAsItIs) {
         {u"emoji", u"\U0001F600 \u00e9"}, {u"lone", std::u16string(1, u'\xD800')}, {u"", u""}};
     std::string error;
     ASSERT_TRUE(xgu::writeStorageFile(file, entries, error)) << error;
-    EXPECT_FALSE(std::filesystem::exists(directory / "deep" / "local.bin.tmp"));
+    const std::filesystem::directory_iterator files(directory / "deep");
+    EXPECT_EQ(std::distance(begin(files), end(files)), 1) << "nothing is left of the temporary file";
     const std::optional<StorageArea::Entries> read = xgu::readStorageFile(file, error);
     ASSERT_TRUE(read) << error;
     EXPECT_EQ(*read, entries);
@@ -230,6 +295,76 @@ TEST_F(StorageTest, AFileThatCannotBeReadIsPutAside) {
     xgu_flush_local_storage();
     std::string error;
     EXPECT_TRUE(xgu::readStorageFile(file, error)) << "a new file in its place: " << error;
+    xgu::test::removeTestDirectory(directory);
+}
+
+TEST_F(StorageTest, PagesGoOnWhileTheFileIsWritten) {
+    const std::filesystem::path directory = xgu::test::testDirectory("storage");
+    std::ofstream(directory / "file") << "not a folder";
+    ASSERT_EQ(xgu_set_local_storage_file(pathText(directory / "file" / "local.bin").c_str()), XGU_OK);
+    LocalStorage::instance().set(0, "", u"k", u"1");
+
+    // Writing fails, and the thread that writes waits in the log until it may go on.
+    static std::promise<void>* writing = nullptr;
+    static std::promise<void>* goOn = nullptr;
+    std::promise<void> writingNow;
+    std::promise<void> goOnNow;
+    writing = &writingNow;
+    goOn = &goOnNow;
+    xgu_set_log_callback(
+        [](void*, int, const char* message) {
+            if (std::string_view(message).find("cannot write") != std::string_view::npos) {
+                writing->set_value();
+                goOn->get_future().wait();
+            }
+        },
+        nullptr);
+    std::thread writer([] { xgu_flush_local_storage(); });
+    writingNow.get_future().wait();
+    std::future<void> page =
+        std::async(std::launch::async, [] { LocalStorage::instance().set(0, "", u"k", u"2"); });
+    EXPECT_EQ(page.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    goOnNow.set_value();
+    writer.join();
+    page.get();
+    xgu_set_log_callback(&captureLog, nullptr);
+
+    // What could not be written is not forgotten.
+    const std::filesystem::path file = directory / "file" / "local.bin";
+    std::filesystem::remove(directory / "file");
+    xgu_flush_local_storage();
+    std::string error;
+    const std::optional<StorageArea::Entries> entries = xgu::readStorageFile(file, error);
+    ASSERT_TRUE(entries) << error;
+    EXPECT_EQ((*entries)[0].second, u"2");
+    ASSERT_EQ(xgu_set_local_storage_file(nullptr), XGU_OK);
+    xgu::test::removeTestDirectory(directory);
+}
+
+TEST_F(StorageTest, ItIsWrittenBesideTheRuntimeThread) {
+    xgu_shutdown(); // the runtime of the fixture has no thread of its own
+    xgu_init_desc init{};
+    init.struct_size = sizeof(init);
+    ASSERT_EQ(xgu_initialize(&init), XGU_OK);
+    const std::filesystem::path directory = xgu::test::testDirectory("storage");
+    const std::filesystem::path file = directory / "local.bin";
+    ASSERT_EQ(xgu_set_local_storage_file(pathText(file).c_str()), XGU_OK);
+    const auto level = [&file] {
+        std::string error;
+        const std::optional<StorageArea::Entries> entries = xgu::readStorageFile(file, error);
+        return entries && !entries->empty() ? (*entries)[0].second : std::u16string();
+    };
+    const xgu_view_id view = makeView("threaded");
+    ASSERT_EQ(xgu_view_load_html(view, "<script>localStorage.level = '1'</script>", nullptr), XGU_OK);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (level() != u"1" && std::chrono::steady_clock::now() < deadline) {
+        xgu_tick(clock_ += 1.0 / 60.0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    EXPECT_EQ(level(), u"1");
+    LocalStorage::instance().set(0, "", u"level", u"2");
+    xgu_shutdown();
+    EXPECT_EQ(level(), u"2") << "the last change is on the disk when the game is gone";
     xgu::test::removeTestDirectory(directory);
 }
 

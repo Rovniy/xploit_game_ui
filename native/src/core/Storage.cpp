@@ -2,7 +2,10 @@
 
 #include "core/Log.h"
 
+#include <windows.h>
+
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -14,12 +17,12 @@ namespace xgu {
 // --- StorageArea ---------------------------------------------------------------
 
 const std::u16string* StorageArea::keyAt(size_t index) const {
-    return index < entries_.size() ? &entries_[index].first : nullptr;
+    return index < items_.size() ? &items_[index]->entry.first : nullptr;
 }
 
 const std::u16string* StorageArea::find(const std::u16string& key) const {
     const auto found = index_.find(key);
-    return found == index_.end() ? nullptr : &entries_[found->second].second;
+    return found == index_.end() ? nullptr : &found->second->entry.second;
 }
 
 StorageArea::SetResult StorageArea::set(const std::u16string& key, const std::u16string& value,
@@ -30,12 +33,10 @@ StorageArea::SetResult StorageArea::set(const std::u16string& key, const std::u1
         if (used_ + key.size() + value.size() > kQuota) {
             return SetResult::OverQuota;
         }
-        index_.emplace(key, entries_.size());
-        entries_.emplace_back(key, value);
-        used_ += key.size() + value.size();
+        append({key, value});
         return SetResult::Changed;
     }
-    std::u16string& current = entries_[found->second].second;
+    std::u16string& current = found->second->entry.second;
     previous = current;
     if (current == value) {
         return SetResult::Unchanged;
@@ -54,20 +55,21 @@ bool StorageArea::remove(const std::u16string& key, std::optional<std::u16string
     if (found == index_.end()) {
         return false;
     }
-    const size_t at = found->second;
-    previous = std::move(entries_[at].second);
+    Item& item = *found->second;
+    index_.erase(found); // first: its key is the one in the item
+    const auto at = std::ranges::lower_bound(items_, item.number, {}, [](const auto& other) { return other->number; });
+    previous = std::move(item.entry.second);
     used_ -= key.size() + previous->size();
-    entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(at));
-    reindex();
+    items_.erase(at);
     return true;
 }
 
 bool StorageArea::clear() {
-    if (entries_.empty()) {
+    if (items_.empty()) {
         return false;
     }
-    entries_.clear();
     index_.clear();
+    items_.clear();
     used_ = 0;
     return true;
 }
@@ -80,17 +82,18 @@ bool StorageArea::assign(Entries entries) {
     if (used > kQuota) {
         return false;
     }
-    entries_ = std::move(entries);
-    used_ = used;
-    reindex();
+    clear();
+    for (Entry& entry : entries) {
+        std::optional<std::u16string> previous;
+        set(entry.first, entry.second, previous);
+    }
     return true;
 }
 
-void StorageArea::reindex() {
-    index_.clear();
-    for (size_t i = 0; i < entries_.size(); ++i) {
-        index_[entries_[i].first] = i;
-    }
+void StorageArea::append(Entry entry) {
+    used_ += entry.first.size() + entry.second.size();
+    items_.push_back(std::make_unique<Item>(++lastNumber_, std::move(entry)));
+    index_.emplace(items_.back()->entry.first, items_.back().get());
 }
 
 // --- the file ----------------------------------------------------------------------
@@ -106,11 +109,60 @@ void putCount(std::string& out, uint32_t count) {
 }
 
 void putText(std::string& out, const std::u16string& text) {
+    static_assert(std::endian::native == std::endian::little);
     putCount(out, static_cast<uint32_t>(text.size()));
-    for (const char16_t unit : text) {
-        out.push_back(static_cast<char>(unit & 0xFF));
-        out.push_back(static_cast<char>((unit >> 8) & 0xFF));
+    out.append(reinterpret_cast<const char*>(text.data()), text.size() * sizeof(char16_t));
+}
+
+template <typename Entries> std::string fileBytes(const Entries& entries, size_t count, size_t units) {
+    std::string bytes(kMagic, sizeof(kMagic));
+    bytes.reserve(sizeof(kMagic) + 4 + count * 8 + units * sizeof(char16_t));
+    putCount(bytes, static_cast<uint32_t>(count));
+    for (const StorageArea::Entry& entry : entries) {
+        putText(bytes, entry.first);
+        putText(bytes, entry.second);
     }
+    return bytes;
+}
+
+constexpr std::wstring_view kTemporary = L".tmp";
+
+bool writeOntoDisk(const std::filesystem::path& file, const std::string& bytes, std::string& error) {
+    const auto failed = [&error](DWORD code) {
+        error = std::system_category().message(static_cast<int>(code));
+        return false;
+    };
+    std::error_code code;
+    if (file.has_parent_path()) {
+        std::filesystem::create_directories(file.parent_path(), code);
+        if (code) {
+            error = code.message();
+            return false;
+        }
+    }
+    std::filesystem::path temporary = file;
+    temporary += L"." + std::to_wstring(GetCurrentProcessId());
+    temporary += kTemporary;
+    const HANDLE out =
+        CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE) {
+        return failed(GetLastError());
+    }
+    DWORD written = 0;
+    // Without the flush the new name may be on the disk before the contents are, and
+    // a power cut then leaves a file of zeros.
+    const bool complete = WriteFile(out, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) &&
+                          written == bytes.size() && FlushFileBuffers(out);
+    DWORD reason = complete ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(out);
+    if (complete && MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        return true;
+    }
+    if (complete) {
+        reason = GetLastError();
+    }
+    DeleteFileW(temporary.c_str());
+    return failed(reason);
 }
 
 class Reader {
@@ -154,38 +206,7 @@ private:
 } // namespace
 
 bool writeStorageFile(const std::filesystem::path& file, const StorageArea::Entries& entries, std::string& error) {
-    std::string bytes(kMagic, sizeof(kMagic));
-    putCount(bytes, static_cast<uint32_t>(entries.size()));
-    for (const auto& [key, value] : entries) {
-        putText(bytes, key);
-        putText(bytes, value);
-    }
-    std::error_code code;
-    if (file.has_parent_path()) {
-        std::filesystem::create_directories(file.parent_path(), code);
-        if (code) {
-            error = code.message();
-            return false;
-        }
-    }
-    std::filesystem::path temporary = file;
-    temporary += ".tmp";
-    {
-        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        out.flush();
-        if (!out) {
-            error = "cannot write the temporary file";
-            return false;
-        }
-    }
-    std::filesystem::rename(temporary, file, code); // replaces the old file
-    if (code) {
-        error = code.message();
-        std::filesystem::remove(temporary, code);
-        return false;
-    }
-    return true;
+    return writeOntoDisk(file, fileBytes(entries, entries.size(), 0), error);
 }
 
 std::optional<StorageArea::Entries> readStorageFile(const std::filesystem::path& file, std::string& error) {
@@ -235,13 +256,14 @@ std::filesystem::path pathFromUtf8(std::string_view utf8) {
 // --- LocalStorage ----------------------------------------------------------------
 
 LocalStorage& LocalStorage::instance() {
-    static LocalStorage storage;
-    return storage;
+    static LocalStorage* storage = new LocalStorage(); // like Runtime: it may have a thread
+    return *storage;
 }
 
 void LocalStorage::setFile(const std::filesystem::path& file) {
+    std::lock_guard one(fileMutex_);
+    saveInOrder();
     std::lock_guard lock(mutex_);
-    saveLocked();
     file_ = file;
     failed_ = false;
     lastSave_ = -std::numeric_limits<double>::infinity();
@@ -322,40 +344,71 @@ void LocalStorage::forget(ViewId view) {
     pending_.erase(view);
 }
 
-void LocalStorage::saveIfDue(double now) {
-    std::lock_guard lock(mutex_);
-    if (!dirty_) {
-        return;
-    }
-    if (now < lastSave_) {
-        lastSave_ = now; // the host's clock started again
-    }
-    if (now - lastSave_ >= kSaveInterval) {
-        saveLocked();
+void LocalStorage::saveIfDue(double now, Where where) {
+    {
+        std::lock_guard lock(mutex_);
+        if (!dirty_ || file_.empty() || writing_) {
+            return;
+        }
+        if (now < lastSave_) {
+            lastSave_ = now; // the host's clock started again
+        }
+        if (now - lastSave_ < kSaveInterval) {
+            return;
+        }
         lastSave_ = now;
     }
+    if (where == Where::Here) {
+        save();
+        return;
+    }
+    std::lock_guard lock(writerMutex_);
+    if (writer_.joinable()) {
+        writer_.join(); // it has finished, or this would have returned above
+    }
+    writing_ = true;
+    writer_ = std::thread([this] {
+        save();
+        writing_ = false;
+    });
 }
 
 void LocalStorage::flush() {
-    std::lock_guard lock(mutex_);
-    saveLocked();
+    save();
+    std::lock_guard lock(writerMutex_);
+    if (writer_.joinable()) {
+        writer_.join();
+    }
 }
 
-void LocalStorage::saveLocked() {
-    if (!dirty_ || file_.empty()) {
-        return;
+void LocalStorage::save() {
+    std::lock_guard one(fileMutex_);
+    saveInOrder();
+}
+
+void LocalStorage::saveInOrder() {
+    std::filesystem::path file;
+    std::string bytes;
+    {
+        std::lock_guard lock(mutex_);
+        if (!dirty_ || file_.empty()) {
+            return;
+        }
+        file = file_;
+        bytes = fileBytes(area_.entries(), area_.size(), area_.used());
+        dirty_ = false;
     }
     std::string error;
-    if (!writeStorageFile(file_, area_.entries(), error)) {
-        if (!failed_) {
-            XGU_LOG_WARNING("localStorage: cannot write %s: %s",
-                            reinterpret_cast<const char*>(file_.u8string().c_str()), error.c_str());
-        }
-        failed_ = true;
-        return;
+    const bool ok = writeOntoDisk(file, bytes, error);
+    if (!ok && !failed_) {
+        XGU_LOG_WARNING("localStorage: cannot write %s: %s", reinterpret_cast<const char*>(file.u8string().c_str()),
+                        error.c_str());
     }
-    failed_ = false;
-    dirty_ = false;
+    failed_ = !ok;
+    if (!ok) {
+        std::lock_guard lock(mutex_);
+        dirty_ = true; // for the next second
+    }
 }
 
 } // namespace xgu

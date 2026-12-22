@@ -428,15 +428,17 @@ XGU_API uint64_t xgu_view_bridge_dropped(xgu_view_id view);
    of the new file replace those in memory, so set it before the pages use
    localStorage. A file that cannot be read is renamed to <file>.broken and the
    pages start without it. The runtime writes the file at most once a second
-   after something changed, when xgu_views_destroy_all runs and at shutdown,
-   through a temporary file and a rename. Any thread, before xgu_initialize too. */
+   after something changed, when xgu_views_destroy_all runs and at shutdown. A new
+   file takes the place of the old one when all of it is on the disk, so neither a
+   crash nor a power cut leaves half a file. Any thread, before xgu_initialize too. */
 XGU_API xgu_status xgu_set_local_storage_file(const char* utf8_path);
 
 /* Empties localStorage, in memory and, with the next write, in its file. Pages
    that listen get a `storage` event with a null key. Any thread. */
 XGU_API void xgu_clear_local_storage(void);
 
-/* Writes localStorage to its file now, when something changed. Any thread. */
+/* Writes localStorage to its file now, when something changed, and returns when it
+   is on the disk. Any thread. */
 XGU_API void xgu_flush_local_storage(void);
 
 /* -------------------------------------------------------------------------- */

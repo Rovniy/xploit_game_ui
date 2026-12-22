@@ -489,7 +489,8 @@ void Runtime::onTick(double timeSeconds) {
             requestPaint(frame.view);
         }
     }
-    LocalStorage::instance().saveIfDue(timeSeconds);
+    LocalStorage::instance().saveIfDue(timeSeconds, thread_.inlineMode() ? LocalStorage::Where::Here
+                                                                         : LocalStorage::Where::OtherThread);
 }
 
 } // namespace xgu

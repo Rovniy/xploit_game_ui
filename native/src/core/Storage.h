@@ -3,14 +3,18 @@
 // localStorage and sessionStorage: their entries, and the file that keeps
 // localStorage from one run of the game to the next.
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -23,14 +27,15 @@ using ViewId = uint64_t; // as in ViewRegistry.h, which needs View.h and so this
 // order they were first set.
 class StorageArea {
 public:
-    using Entries = std::vector<std::pair<std::u16string, std::u16string>>;
+    using Entry = std::pair<std::u16string, std::u16string>;
+    using Entries = std::vector<Entry>;
 
     // Keys and values together, in UTF-16 code units: about what browsers allow.
     static constexpr size_t kQuota = 5'000'000;
 
     enum class SetResult { Unchanged, Changed, OverQuota };
 
-    size_t size() const { return entries_.size(); }
+    size_t size() const { return items_.size(); }
     const std::u16string* keyAt(size_t index) const;
     const std::u16string* find(const std::u16string& key) const;
     // Over the quota the entry stays as it was. `previous` gets the old value.
@@ -40,16 +45,27 @@ public:
     // False when it was empty already.
     bool clear();
 
-    const Entries& entries() const { return entries_; }
+    // A range of `const Entry&`, in order.
+    auto entries() const {
+        return items_ | std::views::transform([](const std::unique_ptr<Item>& item) -> const Entry& { return item->entry; });
+    }
     // Takes what a file held; false when it is over the quota.
     bool assign(Entries entries);
     size_t used() const { return used_; }
 
 private:
-    void reindex();
+    struct Item {
+        uint64_t number; // counts up, so the place of an item is found by it
+        Entry entry;
+    };
 
-    Entries entries_;
-    std::unordered_map<std::u16string, size_t> index_;
+    void append(Entry entry);
+
+    // Pointers, so that taking one out moves little and the index stays right: pages
+    // empty a storage key by key.
+    std::vector<std::unique_ptr<Item>> items_;
+    std::unordered_map<std::u16string_view, Item*> index_; // the keys are those of the items
+    uint64_t lastNumber_ = 0;
     size_t used_ = 0;
 };
 
@@ -93,10 +109,12 @@ public:
     std::vector<StorageChange> takeChanges(ViewId view);
     void forget(ViewId view);
 
+    enum class Where { Here, OtherThread };
     // Writes the file when something changed and a second has passed since the last
-    // write. `now` is the clock of xgu_tick.
-    void saveIfDue(double now);
-    // Writes it now, when something changed.
+    // write. `now` is the clock of xgu_tick. Getting it onto the disk takes a while,
+    // which the frames of the pages need not wait for.
+    void saveIfDue(double now, Where where);
+    // Writes it now, when something changed. Nothing is being written afterwards.
     void flush();
 
     // How long a page waits at most until what it set is in the file.
@@ -106,20 +124,29 @@ public:
 
 private:
     void changedLocked(ViewId by, StorageChange change);
-    void saveLocked();
+    // Takes the entries under the lock and writes them without it.
+    void save();
+    void saveInOrder(); // fileMutex_ held by the caller
 
-    mutable std::mutex mutex_;
+    std::mutex fileMutex_; // one write at a time; taken before mutex_
+    bool failed_ = false;  // the last write failed, and said so; guarded by fileMutex_
+    std::mutex writerMutex_; // guards writer_; taken before the other two
+    std::thread writer_;
+    std::atomic<bool> writing_{false}; // writer_ has not finished
+
+    mutable std::mutex mutex_; // guards all below
     StorageArea area_;
     std::filesystem::path file_;
     bool dirty_ = false;
-    bool failed_ = false; // the last write failed, and said so
     double lastSave_ = -std::numeric_limits<double>::infinity();
     std::unordered_map<ViewId, std::vector<StorageChange>> pending_;
 };
 
 // The file: "XGUSTOR1", the number of entries, then each key and value as a
 // count of UTF-16 code units and the units, all little-endian. Written to a
-// temporary file first and renamed, so a crash leaves the old file or the new one.
+// temporary file first, onto the disk and then renamed, so a crash of the game or
+// of the machine leaves the old file or the new one. The temporary file has the id
+// of the process in its name: the editor and a build may share a file.
 bool writeStorageFile(const std::filesystem::path& file, const StorageArea::Entries& entries, std::string& error);
 // Nothing when there is no file; `error` says why a file could not be read.
 std::optional<StorageArea::Entries> readStorageFile(const std::filesystem::path& file, std::string& error);
