@@ -26,6 +26,11 @@ public:
     v8::Platform* platform() const { return platform_.get(); }
     const std::string& version() const { return version_; }
 
+    // The threads that compile hot functions and collect garbage beside the page.
+    // V8 would start one for each core, up to 16, in a process whose cores belong
+    // to the game; the scripts of a game UI do not keep that many busy.
+    static int workerCount(unsigned logicalCores);
+
     // Directory containing the module this code lives in (xploit_game_ui.dll or the exe).
     static std::string moduleDirectory();
     // Directory of the running executable.

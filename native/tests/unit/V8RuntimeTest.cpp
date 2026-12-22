@@ -5,6 +5,7 @@
 #include <xploit_game_ui/xgu.h>
 
 #include <gtest/gtest.h>
+#include <v8-platform.h>
 
 #include <locale.h>
 
@@ -297,4 +298,16 @@ TEST_F(V8Test, DisablingTheQueueFlushesToTheCallback) {
     run("console.log('flushed on disable')");
     xgu_log_queue_enable(false); // flushes through the capture callback
     EXPECT_TRUE(anyLogContains("flushed on disable"));
+}
+
+TEST_F(V8Test, FewThreadsAreTakenFromTheGame) {
+    using xgu::js::V8Platform;
+    EXPECT_EQ(V8Platform::workerCount(0), 1) << "the system does not say";
+    EXPECT_EQ(V8Platform::workerCount(1), 1);
+    EXPECT_EQ(V8Platform::workerCount(4), 2);
+    EXPECT_EQ(V8Platform::workerCount(8), 4);
+    EXPECT_EQ(V8Platform::workerCount(64), 4);
+    run("1");
+    ASSERT_NE(V8Platform::instance().platform(), nullptr);
+    EXPECT_LE(V8Platform::instance().platform()->NumberOfWorkerThreads(), 4);
 }

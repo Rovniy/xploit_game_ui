@@ -62,6 +62,8 @@ minor release may contain a breaking change; those are called out explicitly.
   comes, goes or changes: `+` reaches as many as there are `+` in the selector, and
   `~` counts only when the element could match the part before it. Inserting a row
   before 4000 others with `.selected ~ .row` on the page takes 19 ms instead of 160.
+- V8 uses one background thread for every two logical cores, and four at most. It started one for
+  each core, up to 16, which competed with the game for them.
 
 ### Fixed
 

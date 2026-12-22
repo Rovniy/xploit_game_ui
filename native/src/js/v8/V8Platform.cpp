@@ -9,7 +9,9 @@
 
 #include <locale.h>
 
+#include <algorithm>
 #include <filesystem>
+#include <thread>
 #include <vector>
 
 namespace xgu::js {
@@ -96,6 +98,10 @@ std::string V8Platform::moduleDirectory() {
 
 std::string V8Platform::executableDirectory() { return directoryOfModule(nullptr); }
 
+int V8Platform::workerCount(unsigned logicalCores) {
+    return static_cast<int>(std::clamp(logicalCores / 2, 1u, 4u));
+}
+
 bool V8Platform::preloadDlls(const std::string& directory) {
     const std::filesystem::path dir = toWide(directory);
     bool allLoaded = true;
@@ -176,7 +182,7 @@ bool V8Platform::ensureInitialized(const std::string& dataDirHint) {
         failed_ = true;
         return false;
     }
-    platform_ = v8::platform::NewDefaultPlatform();
+    platform_ = v8::platform::NewDefaultPlatform(workerCount(std::thread::hardware_concurrency()));
     v8::V8::InitializePlatform(platform_.get());
     if (!v8::V8::Initialize()) {
         XGU_LOG_ERROR("V8: V8::Initialize failed; JavaScript disabled");
