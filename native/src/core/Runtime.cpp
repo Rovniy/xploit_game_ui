@@ -2,6 +2,7 @@
 
 #include "devtools/DevToolsHub.h"
 
+#include "core/CppRuntime.h"
 #include "core/Storage.h"
 #include "core/WarmUp.h"
 #include "dom/Document.h"
@@ -60,6 +61,10 @@ bool Runtime::initialize(const RuntimeInitDesc& desc) {
     if (initialized_) {
         thread_.post(startV8);
         return true;
+    }
+    if (const std::string problem = cppRuntimeProblem(); !problem.empty()) {
+        XGU_LOG_ERROR("%s", problem.c_str());
+        return false;
     }
     desc_ = desc;
     render::registerImageCodecs();

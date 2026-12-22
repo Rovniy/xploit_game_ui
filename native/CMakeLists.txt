@@ -75,6 +75,9 @@ target_compile_definitions(xgu_settings INTERFACE
     NOMINMAX
     WIN32_LEAN_AND_MEAN
     _CRT_SECURE_NO_WARNINGS
+    # A std::mutex as newer compilers make it crashes at the first lock with an older
+    # msvcp140.dll. The runtime has to live long enough to say so (core/CppRuntime.h).
+    _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR
     XGU_VERSION_STRING="${XGU_VERSION}")
 if(MSVC)
     target_compile_options(xgu_settings INTERFACE
@@ -109,6 +112,7 @@ add_library(xgu_core STATIC
     src/bridge/StateStore.cpp
     src/core/Atom.cpp
     src/core/AssetLoader.cpp
+    src/core/CppRuntime.cpp
     src/core/DataUrl.cpp
     src/core/HostTexture.cpp
     src/core/Log.cpp
@@ -322,6 +326,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/NoJitTest.cpp
         tests/unit/AtomTest.cpp
         tests/unit/AssetLoaderTest.cpp
+        tests/unit/CppRuntimeTest.cpp
         tests/unit/DomTest.cpp
         tests/unit/HtmlParserTest.cpp
         tests/unit/SelectorTest.cpp

@@ -732,8 +732,9 @@ The whole story is in [Debugging a page](devtools.md).
 - **With Unity before 6.7, install the Visual C++ runtime with the game.** The native
   runtime and V8 need `msvcp140.dll`, `msvcp140_atomic_wait.dll`, `vcruntime140.dll` and
   `vcruntime140_1.dll`, version 14.38 or newer. Your machine has them, a player's may not:
-  without them the native runtime does not load, and with a version up to 14.36 the game
-  crashes when the first page starts. Let the installer run Microsoft's
+  without them the native runtime does not load, and with older ones it does not start. No
+  page is shown then, and `Player.log` has an error that names the files that are missing,
+  or the version that is too old and where it lies. Let the installer run Microsoft's
   [vc_redist.x64.exe](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
   (on Steam, tick the Visual C++ 2022 redistributable in the settings of the app), or put
   the four files next to the `.exe` of the game. A player built by Unity 6.7 has them there

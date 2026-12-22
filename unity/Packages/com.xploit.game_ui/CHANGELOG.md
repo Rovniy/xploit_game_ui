@@ -182,6 +182,9 @@ minor release may contain a breaking change; those are called out explicitly.
 - Escapes in the string of an attribute selector: `[data-x="a\"b"]`.
 - `min()`, `max()` and `clamp()` in the functions of `transform`.
 - `z-index: 2.5` is dropped, as in a browser, and `z-index: calc(5 / 2)` is 3.
+- A game that finds a Visual C++ runtime older than 14.38 no longer crashes at the first
+  page. No view is shown, and one error in the log names the version, the file and what
+  to install.
 
 ## [0.17.0] — 2026-12-21
 
