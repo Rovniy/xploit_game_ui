@@ -414,6 +414,31 @@ TEST_F(SpatialNavigationTest, TheHostLeavesATextField) {
     EXPECT_EQ(eval("at()"), "next");
 }
 
+// The game gave the keyboard to something else, a button of its own for example, and back.
+TEST_F(SpatialNavigationTest, TheFirstStepBackInTheViewShowsWhereTheFocusWas) {
+    load(kGrid);
+    const auto leaveAndComeBack = [this](int32_t direction) {
+        xgu_input_event event{};
+        event.struct_size = sizeof(event);
+        event.type = XGU_INPUT_WINDOW_BLUR;
+        EXPECT_EQ(xgu_view_send_input(view_, &event), XGU_OK);
+        EXPECT_EQ(eval("at()"), "-");
+        EXPECT_EQ(xgu_view_navigate(view_, direction), XGU_OK);
+        return eval("at()");
+    };
+    eval("$('h').focus()");
+    EXPECT_EQ(leaveAndComeBack(XGU_DIR_UP), "h") << "and not e, one further";
+    EXPECT_EQ(leaveAndComeBack(XGU_DIR_LEFT), "h");
+    ASSERT_EQ(xgu_view_navigate(view_, XGU_DIR_UP), XGU_OK);
+    EXPECT_EQ(eval("at()"), "e");
+    EXPECT_EQ(leftTo(), "");
+
+    eval("$('e').addEventListener('blur', () => { $('e').disabled = true; })");
+    EXPECT_EQ(leaveAndComeBack(XGU_DIR_UP), "b") << "it cannot have the focus any more: on from its place";
+    eval("$('b').addEventListener('blur', () => $('b').remove())");
+    EXPECT_EQ(leaveAndComeBack(XGU_DIR_RIGHT), "d") << "the grid has closed up, and c is where b was";
+}
+
 TEST_F(SpatialNavigationTest, TheHostGetsAnErrorForWhatIsNoDirection) {
     EXPECT_EQ(xgu_view_navigate(XGU_INVALID_VIEW, XGU_DIR_UP), XGU_ERR_INVALID_VIEW);
     load(kGrid);

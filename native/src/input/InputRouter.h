@@ -204,6 +204,8 @@ private:
     // disables it, a gamepad goes on from there and not from the top of the page.
     std::optional<layout::Rect> focusArea_;
     std::optional<layout::Rect> lostFocus_;
+    // The element that had the focus when the host took the keyboard from the view.
+    dom::Element* leftFocus_ = nullptr;
     int navigationDepth_ = 0; // a listener of `navbeforefocus` may navigate itself
     // The last input was a key, or there was none yet: a focus that comes now
     // matches :focus-visible. A press of the pointer clears it.

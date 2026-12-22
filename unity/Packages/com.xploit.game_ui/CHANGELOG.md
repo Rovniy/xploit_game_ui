@@ -47,7 +47,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - `HtmlViewManager.UseJit`: set it to `false` before the first view, and V8 interprets the
   scripts instead of compiling them, for games that show pages of other people.
 - `navigate('up' | 'down' | 'left' | 'right')` in the page moves the focus to the next button or field in that direction, or scrolls what is around it, after the CSS Spatial Navigation draft. `navbeforefocus` tells the page before each step, and lets it send the focus elsewhere. See *Gamepad and keyboard* in the guide.
-- `xgu_view_navigate` in the C ABI moves the focus of a view up, down, left or right, for a gamepad. When there is nothing in that direction the host gets a message of the new kind `XGU_MSG_NAVIGATE_OUT`.
+- `xgu_view_navigate` in the C ABI moves the focus of a view up, down, left or right, for a gamepad. When there is nothing in that direction the host gets a message of the new kind `XGU_MSG_NAVIGATE_OUT`. The first step after the view was given the keyboard again goes back to the element that had the focus.
 - `xgu_host page.html` opens a page in a window, drawn with D3D12 on threads like those of the
   game, and `--bench N` prints what painting it costs the render thread. No Unity is needed
   (CONTRIBUTING.md).

@@ -175,6 +175,10 @@ public:
 
     NavigationStep fromElement(Element& focused);
     NavigationStep fromNowhere(const std::optional<Rect>& lost);
+    bool isInSight(const Element& element) const {
+        const std::optional<Rect> shown = shownPart(element);
+        return shown && isReachable(element, *shown);
+    }
 
 private:
     // One container, or the view itself for null.
@@ -358,8 +362,7 @@ NavigationStep Finder::fromNowhere(const std::optional<Rect>& lost) {
         }
     }
     for (Element* element : candidates_) {
-        const std::optional<Rect> shown = shownPart(*element);
-        if (shown && isReachable(*element, *shown)) {
+        if (isInSight(*element)) {
             return NavigationStep{element};
         }
     }
@@ -390,6 +393,10 @@ NavigationStep findNavigationStep(layout::LayoutEngine& layout, const std::vecto
         return {};
     }
     Finder finder(layout, candidates, direction);
+    if (!start.focused && std::find(candidates.begin(), candidates.end(), start.left) != candidates.end() &&
+        finder.isInSight(*start.left)) {
+        return NavigationStep{start.left};
+    }
     return start.focused ? finder.fromElement(*start.focused) : finder.fromNowhere(start.lost);
 }
 

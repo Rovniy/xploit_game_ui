@@ -40,6 +40,9 @@ struct NavigationStart {
     dom::Element* focused = nullptr;
     // Without a focus: where it was when its element went away, if it did.
     std::optional<layout::Rect> lost;
+    // The element that had it when the view lost the keyboard. The step only goes back
+    // to it, whatever the direction, if the player can see it.
+    dom::Element* left = nullptr;
 };
 
 // `candidates` are the elements that can take the focus, in document order. An element

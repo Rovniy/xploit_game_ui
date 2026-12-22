@@ -199,6 +199,9 @@ void InputRouter::subtreeWillDetach(dom::Node& subtree) {
         focused_ = nullptr;
         loseFocus();
     }
+    if (isRemoved(leftFocus_)) {
+        leftFocus_ = nullptr;
+    }
     // The pointer is still over what the subtree was in, so that stays hovered and
     // active: a list that is filled anew under a resting pointer is not entered a second
     // time, and no :hover style of the panel around it starts over. What is under the
@@ -247,6 +250,7 @@ void InputRouter::reset() {
     focused_ = nullptr;
     focusArea_.reset();
     lostFocus_.reset();
+    leftFocus_ = nullptr;
     pressTarget_ = nullptr;
     captured_ = false;
     draggingIn_ = nullptr;
@@ -366,6 +370,7 @@ bool InputRouter::setFocus(Element* element) {
     focused_ = element;
     focusArea_ = area;
     lostFocus_.reset();
+    leftFocus_ = nullptr;
     // As browsers guess it: after a key, or before any input, the player wants to
     // see where the focus is; after a press of the pointer only in a text field.
     const bool visible = keyboardModality_ || element->isTextControl();
@@ -728,6 +733,7 @@ void InputRouter::countClick(const InputEvent& event) {
 bool InputRouter::handleMouseDown(const InputEvent& event) {
     keyboardModality_ = false;
     lostFocus_.reset();
+    leftFocus_ = nullptr;
     Element* target = hitTestAt(event.x, event.y);
     RefPtr<Element> keepTarget(target);
     rememberPosition(event);
@@ -1221,7 +1227,7 @@ bool InputRouter::navigate(Direction direction) {
             stops.push_back(&element);
         }
     });
-    const NavigationStep step = findNavigationStep(layout_, stops, {focused_, lostFocus_}, direction);
+    const NavigationStep step = findNavigationStep(layout_, stops, {focused_, lostFocus_, leftFocus_}, direction);
 
     RefPtr<Element> target(step.target);
     RefPtr<Element> scroller(step.scroller);
@@ -1419,9 +1425,13 @@ bool InputRouter::handle(const InputEvent& event) {
         endPress();
         changed |= endScrollbarDrag();
         changed |= setActiveScrollbar({});
+        RefPtr<Element> left(focused_);
         if (focused_ && setFocus(nullptr)) {
             changed = true;
-            loseFocus(); // the player comes back to where they were
+            if (!focused_) { // a listener of `blur` may have found it a new place
+                loseFocus(); // the player comes back to where they were
+                leftFocus_ = left->isConnected() ? left.get() : nullptr;
+            }
         }
         return changed;
     }
