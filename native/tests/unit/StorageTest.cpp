@@ -288,6 +288,27 @@ TEST_F(StorageTest, ItIsWrittenToItsFileAndReadAgain) {
     xgu::test::removeTestDirectory(directory);
 }
 
+TEST_F(StorageTest, WhatACrashLeftOfAWriteGoesWithTheNextStart) {
+    const std::filesystem::path directory = xgu::test::testDirectory("storage");
+    const auto make = [&directory](const std::string& name) {
+        std::ofstream(directory / name) << "half";
+        return directory / name;
+    };
+    const std::filesystem::path left = make("local.bin.999999997.tmp"); // no process has such a number
+    const std::vector<std::filesystem::path> kept = {
+        make("local.bin." + std::to_string(GetCurrentProcessId()) + ".tmp"), // it may be writing
+        make("local.bin.4.tmp"),                                             // the system, which nobody may open
+        make("local.bin.tmp"), make("local.bin..tmp"), make("local.bin.999999997.tmp.txt"),
+        make("local.bin.999999997a.tmp"), make("other.bin.999999997.tmp"), make("local.bin.broken")};
+    LocalStorage storage;
+    storage.setFile(directory / "local.bin");
+    EXPECT_FALSE(std::filesystem::exists(left));
+    for (const std::filesystem::path& file : kept) {
+        EXPECT_TRUE(std::filesystem::exists(file)) << file;
+    }
+    xgu::test::removeTestDirectory(directory);
+}
+
 TEST_F(StorageTest, AFileThatCannotBeReadIsPutAside) {
     const std::filesystem::path directory = xgu::test::testDirectory("storage");
     const std::filesystem::path file = directory / "localStorage.bin";

@@ -300,6 +300,8 @@ minor release may contain a breaking change; those are called out explicitly.
   a warning says that the file stays.
 - A link or a junction in `StreamingAssets/fonts` that leads out of `StreamingAssets` was followed.
   Now none of the fonts in `fonts` are read while there is one, and an error in the log names it.
+- A game that crashed while it saved its `localStorage` left a `.tmp` file beside it for ever. The
+  next start deletes it.
 
 ## [0.17.0] — 2026-12-21
 

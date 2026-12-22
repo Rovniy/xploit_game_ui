@@ -164,6 +164,28 @@ bool writeOntoDisk(const std::filesystem::path& file, const std::string& bytes, 
     return failed(reason);
 }
 
+// What a game that was stopped in the middle of a write has left there. A game that
+// still runs may be writing its own right now.
+void removeLeftOvers(const std::filesystem::path& file) {
+    const std::wstring prefix = file.filename().native() + L".";
+    std::error_code error;
+    std::filesystem::directory_iterator entry(file.parent_path(), error);
+    for (; !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        const std::wstring name = entry->path().filename().native();
+        const size_t end = name.find_first_not_of(L"0123456789", prefix.size());
+        if (!name.starts_with(prefix) || end == prefix.size() || end == std::wstring::npos ||
+            name.substr(end) != kTemporary) {
+            continue;
+        }
+        const HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, std::wcstoul(name.c_str() + prefix.size(), nullptr, 10));
+        if (process) {
+            CloseHandle(process);
+        } else if (GetLastError() == ERROR_INVALID_PARAMETER) { // there is no such process
+            DeleteFileW(entry->path().c_str());
+        }
+    }
+}
+
 class Reader {
 public:
     explicit Reader(const std::string& bytes) : bytes_(bytes) {}
@@ -291,6 +313,9 @@ void LocalStorage::setFile(const std::filesystem::path& file) {
     std::filesystem::path name = file;
     std::lock_guard one(fileMutex_);
     saveInOrder();
+    if (!file.empty()) {
+        removeLeftOvers(file);
+    }
     std::lock_guard lock(mutex_);
     if (dirty_ && !unread_ && !file_.empty()) {
         // Changed while the disk was busy. This time the pages wait, or it might never end.
