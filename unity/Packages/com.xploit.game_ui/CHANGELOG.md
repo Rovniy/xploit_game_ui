@@ -148,6 +148,7 @@ minor release may contain a breaking change; those are called out explicitly.
   until then. `new Image().src = "map.png"` has a picture decoded before it is shown.
 - A list that is written anew with `innerHTML` takes the shaped texts of the old one: about
   half the time for 1000 rows.
+- A text that fits on its lines is not broken into lines again when its box gets another width.
 
 ### Fixed
 

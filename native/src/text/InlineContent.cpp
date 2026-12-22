@@ -920,7 +920,11 @@ InlineContent::Size InlineContent::layout(float width) {
         target = std::max(target, shaped_.naturalWidth);
     }
     target += kWidthUnit;
-    if (shaped_.laidOutWidth != target) {
+    // Lines that all fit are the same at any width, when they begin at the left. Most
+    // texts of a game are like that, and each is measured at two or three widths.
+    const bool fits = (setting_.align == css::TextAlign::Start || setting_.align == css::TextAlign::Left) &&
+                      std::min(shaped_.laidOutWidth, target) >= shaped_.paragraph->getMaxIntrinsicWidth();
+    if (shaped_.laidOutWidth != target && !fits) {
         setWidth(target);
     }
     if (shaped_.lines.empty()) {

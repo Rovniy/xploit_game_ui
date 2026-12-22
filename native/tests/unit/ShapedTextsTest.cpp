@@ -143,6 +143,51 @@ TEST_F(ShapedTextsTest, AFontDirectoryEmptiesThemToo) {
     other->invalidate();
 }
 
+// A text whose lines all fit is not laid out again for another width. It has to come out
+// as if it had been.
+TEST_F(ShapedTextsTest, AnotherWidthGivesWhatThatWidthAloneGives) {
+    constexpr const char* kTexts[] = {"Gold", "Iron ore", "Gold <b>12</b> and <span class='pad'>silver</span>",
+                                      "trailing   ", "two\nlines", "two\n", "\n", "a<br>longer one<br>b",
+                                      "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D 12 \xD7\xA2\xD7\x95\xD7\x9C\xD7\x9D",
+                                      "\xE6\xBC\xA2\xE5\xAD\x97 kanji", "a-b/c d"};
+    constexpr const char* kStyles[] = {"", "white-space: pre", "white-space: pre-wrap", "white-space: nowrap",
+                                       "text-align: right", "text-align: center", "text-align: justify",
+                                       "letter-spacing: 2px", "text-overflow: ellipsis; white-space: nowrap",
+                                       "text-overflow: ellipsis", "white-space: pre-line; text-align: justify"};
+    std::string body;
+    for (const char* style : kStyles) {
+        for (const char* text : kTexts) {
+            body += "<p style='" + std::string(style) + "'>" + text + "</p>";
+        }
+    }
+    load(body);
+    for (dom::Node* node = document_->body()->firstChild(); node; node = node->nextSibling()) {
+        auto& element = static_cast<dom::Element&>(*node);
+        const std::unique_ptr<InlineContent> changing = textOf(element, 1.0e6f);
+        const float natural = changing->layout(1.0e6f).width;
+        constexpr float kUnit = 1.0f / 64.0f; // widths are whole numbers of these
+        for (const float width : {500.0f, natural + 0.5f, natural, natural - kUnit, natural - 0.5f, natural / 2.0f, 0.0f,
+                                  natural + kUnit, natural - kUnit, 200.0f, natural / 2.0f, 500.0f, natural}) {
+            const InlineContent::Size size = changing->layout(width);
+            auto alone = std::make_unique<InlineContent>(std::make_shared<ShapedTexts>(document_->fonts(), 1.0f));
+            alone->build(element, 0, element.childCount(), css::LengthContext{}, {});
+            const InlineContent::Size expected = alone->layout(width);
+            const std::string what = element.getAttributeOrEmpty(Atom("style")) + " | " + changing->text() + " | " +
+                                     std::to_string(width) + " of " + std::to_string(natural);
+            EXPECT_EQ(size.width, expected.width) << what;
+            EXPECT_EQ(size.height, expected.height) << what;
+            EXPECT_EQ(changing->lineExtent(), alone->lineExtent()) << what;
+            EXPECT_EQ(changing->minContentWidth(), alone->minContentWidth()) << what;
+            changing->layout(width);
+            alone->layout(width);
+            for (size_t i = 0; i < changing->utf16Length(); ++i) {
+                EXPECT_EQ(changing->rectsForRange(i, i + 1), alone->rectsForRange(i, i + 1)) << what << " at " << i;
+            }
+            EXPECT_EQ(changing->offsetAtPoint(width / 2.0f, 3.0f), alone->offsetAtPoint(width / 2.0f, 3.0f)) << what;
+        }
+    }
+}
+
 TEST_F(ShapedTextsTest, OnlyTheLastFewStay) {
     std::string body;
     for (int i = 0; i < 1000; ++i) {
