@@ -616,6 +616,9 @@ void readPayload(const InitReader& init, dom::Event& event) {
         init.read("animationName", event.animationName);
         init.read("elapsedTime", event.elapsedTime);
         break;
+    case dom::EventCategory::Navigation:
+        init.read("dir", event.direction);
+        break;
     default:
         break;
     }
@@ -722,6 +725,8 @@ v8::FunctionCallback constructorOf(Interface interface) {
         return constructEvent<dom::EventCategory::Transition>;
     case Interface::AnimationEvent:
         return constructEvent<dom::EventCategory::Animation>;
+    case Interface::NavigationEvent:
+        return constructEvent<dom::EventCategory::Navigation>;
     case Interface::Path2D:
         return constructPath2D;
     case Interface::ImageData:
@@ -804,6 +809,10 @@ void defineEventMembers(Interface interface, const Members& members) {
         members.property("inputType", eventCallback<[](E e) -> const std::string& { return e.inputType; }>);
         break;
     case Interface::FocusEvent:
+        members.property("relatedTarget", eventCallback<[](E e) { return e.relatedTarget(); }>);
+        break;
+    case Interface::NavigationEvent:
+        members.property("dir", eventCallback<[](E e) -> const std::string& { return e.direction; }>);
         members.property("relatedTarget", eventCallback<[](E e) { return e.relatedTarget(); }>);
         break;
     case Interface::TransitionEvent:

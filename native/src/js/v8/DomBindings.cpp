@@ -70,6 +70,7 @@ const InterfaceInfo& infoOf(DomBindings::Interface interface) {
         {"CustomEvent", I::Event, kEventFieldCount},
         {"TransitionEvent", I::Event, kEventFieldCount},
         {"AnimationEvent", I::Event, kEventFieldCount},
+        {"NavigationEvent", I::Event, kEventFieldCount},
         {"Storage", I::Count, kStorageFieldCount},
         {"CanvasRenderingContext2D", I::Count, kViewFieldCount},
         {"CanvasGradient", I::Count, kObjectFieldCount},
@@ -142,6 +143,8 @@ DomBindings::Interface interfaceOf(dom::EventCategory category) {
         return I::TransitionEvent;
     case dom::EventCategory::Animation:
         return I::AnimationEvent;
+    case dom::EventCategory::Navigation:
+        return I::NavigationEvent;
     case dom::EventCategory::Plain:
         break;
     }

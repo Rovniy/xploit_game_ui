@@ -40,6 +40,7 @@ class Painter;
 namespace xgu::input {
 class InputRouter;
 struct InputEvent;
+enum class Direction : uint8_t;
 } // namespace xgu::input
 
 namespace xgu {
@@ -197,6 +198,8 @@ public:
     // Routes one host input event into the DOM. Returns true when the document
     // changed and a repaint is due.
     bool sendInput(const input::InputEvent& event);
+    // Moves the focus one step in a direction, see InputRouter::navigate().
+    bool navigate(input::Direction direction);
 
     // What the last frames cost, so the host and the benchmark can see where
     // the time goes without a profiler attached.

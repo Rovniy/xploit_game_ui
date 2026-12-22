@@ -78,6 +78,7 @@ public:
         CustomEvent,
         TransitionEvent,
         AnimationEvent,
+        NavigationEvent,
         Storage,
         CanvasRenderingContext2D,
         CanvasGradient,

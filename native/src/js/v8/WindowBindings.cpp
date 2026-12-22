@@ -9,6 +9,7 @@
 #include "css/MediaQuery.h"
 #include "dom/Document.h"
 #include "dom/TextControl.h"
+#include "input/SpatialNavigation.h"
 #include "js/v8/V8Runtime.h"
 
 #include <cmath>
@@ -357,6 +358,23 @@ void structuredCloneCallback(const Args& info) {
     std::free(data.first);
 }
 
+void navigateCallback(const Args& info) {
+    v8::Isolate* isolate = info.GetIsolate();
+    const std::optional<std::string> name = textArgument(info, 0);
+    if (!name) {
+        return;
+    }
+    const std::optional<input::Direction> direction = input::directionNamed(*name);
+    if (!direction) {
+        throwTypeError(isolate, "Failed to execute 'navigate' on 'Window': '" + *name +
+                                    "' is not a direction; there are 'up', 'down', 'left' and 'right'.");
+        return;
+    }
+    if (View* view = viewOf(isolate)) {
+        view->navigate(*direction);
+    }
+}
+
 } // namespace
 
 void defineStorageMembers(const Members& members) {
@@ -450,6 +468,7 @@ void installWindow(DomBindings& bindings, v8::Local<v8::Context> context) {
         {"getComputedStyle", getComputedStyleCallback},
         {"queueMicrotask", queueMicrotaskCallback},
         {"structuredClone", structuredCloneCallback},
+        {"navigate", navigateCallback},
         // Taken away by the built-in media.js, which makes matchMedia of it.
         {"__xguMedia", evaluateMediaCallback},
         // And by storage.js, which hands over what fires `storage`.

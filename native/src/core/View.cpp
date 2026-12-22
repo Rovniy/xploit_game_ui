@@ -394,6 +394,8 @@ bool View::sendInput(const input::InputEvent& event) {
     return inputRouter_->handle(event);
 }
 
+bool View::navigate(input::Direction direction) { return inputRouter_ && inputRouter_->navigate(direction); }
+
 void View::advanceClock(double hostSeconds) {
     // A host clock that went backwards is a new clock (Unity starts one over with
     // every play mode), and says nothing about how much time passed.

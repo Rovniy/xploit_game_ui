@@ -63,6 +63,7 @@ XGU_EVENT_NAME(load, "load")
 XGU_EVENT_NAME(error, "error")
 XGU_EVENT_NAME(resize, "resize")
 XGU_EVENT_NAME(storage, "storage")
+XGU_EVENT_NAME(navbeforefocus, "navbeforefocus")
 
 #undef XGU_EVENT_NAME
 

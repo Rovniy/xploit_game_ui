@@ -31,6 +31,7 @@ enum class EventCategory : uint8_t {
     Custom,     // CustomEvent
     Transition, // TransitionEvent
     Animation,  // AnimationEvent
+    Navigation, // NavigationEvent
 };
 
 // Mouse buttons, matching the DOM numbering.
@@ -132,6 +133,9 @@ public:
     // "::before" or "::after" when it was one of those that ran it.
     std::string pseudoElement;
 
+    // Navigation: "up", "down", "left" or "right".
+    std::string direction;
+
     Modifiers modifiers;
 
 private:
@@ -183,6 +187,7 @@ const Atom& load();
 const Atom& error();
 const Atom& resize();
 const Atom& storage();
+const Atom& navbeforefocus();
 } // namespace eventNames
 
 } // namespace xgu::dom

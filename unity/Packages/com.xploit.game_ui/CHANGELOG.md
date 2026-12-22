@@ -46,6 +46,7 @@ minor release may contain a breaking change; those are called out explicitly.
   left out before.
 - `HtmlViewManager.UseJit`: set it to `false` before the first view, and V8 interprets the
   scripts instead of compiling them, for games that show pages of other people.
+- `navigate('up' | 'down' | 'left' | 'right')` in the page moves the focus to the next button or field in that direction, or scrolls what is around it, after the CSS Spatial Navigation draft. `navbeforefocus` tells the page before each step, and lets it send the focus elsewhere. See *Gamepad and keyboard* in the guide.
 
 ### Changed
 

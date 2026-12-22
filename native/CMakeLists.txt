@@ -175,7 +175,8 @@ add_library(xgu_layout STATIC
     src/paint/Painter.cpp
     src/input/ElementGeometry.cpp
     src/input/HitTester.cpp
-    src/input/InputRouter.cpp)
+    src/input/InputRouter.cpp
+    src/input/SpatialNavigation.cpp)
 # LayoutBox.h exposes YGNodeRef, so Yoga is part of the public interface.
 target_link_libraries(xgu_layout PUBLIC xgu_dom xgu_skia yoga::yogacore)
 
@@ -346,6 +347,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/TextColorTest.cpp
         tests/unit/GoldenImageTest.cpp
         tests/unit/InputTest.cpp
+        tests/unit/SpatialNavigationTest.cpp
         tests/unit/TextControlTest.cpp
         tests/unit/BridgeTest.cpp
         tests/unit/TimerTest.cpp

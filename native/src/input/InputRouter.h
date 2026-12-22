@@ -4,8 +4,10 @@
 #include "css/SelectorMatcher.h"
 #include "dom/Event.h"
 #include "dom/FocusController.h"
+#include "input/SpatialNavigation.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -92,6 +94,10 @@ public:
     // The game moves the focus, for a gamepad say: it shows as :focus-visible, as
     // after a key, also on an element that already has the focus.
     bool setFocusFromHost(dom::Element* element);
+    // One step up, down, left or right: the focus goes to the next element there, or
+    // what is around it scrolls. The page hears of it first, with `navbeforefocus`.
+    // Returns false when there is nothing in that direction.
+    bool navigate(Direction direction);
     void click(dom::Element& element) override;
     bool dispatchClick(dom::Element& target, dom::Event& event) override;
 
@@ -160,6 +166,11 @@ private:
 
     // Moves the focus to the next element in the tab order, or to the previous.
     bool moveFocus(bool backward);
+    // The focus comes to an element without the pointer: its text is selected, and it
+    // is scrolled into view. Returns false when it does not take the focus.
+    bool arriveAt(dom::Element& element);
+    // The focus has gone, and nobody took it away: see focusArea_.
+    void loseFocus() { lostFocus_ = focusArea_; }
 
     // The host sends the key and the character it types separately. These two
     // tie them together again, so that a cancelled key types nothing.
@@ -189,6 +200,11 @@ private:
     // Deepest hovered element; its ancestors carry kStateHover too.
     dom::Element* hovered_ = nullptr;
     dom::Element* focused_ = nullptr;
+    // Where the focused element was in the last frame. When the page removes, hides or
+    // disables it, a gamepad goes on from there and not from the top of the page.
+    std::optional<layout::Rect> focusArea_;
+    std::optional<layout::Rect> lostFocus_;
+    int navigationDepth_ = 0; // a listener of `navbeforefocus` may navigate itself
     // The last input was a key, or there was none yet: a focus that comes now
     // matches :focus-visible. A press of the pointer clears it.
     bool keyboardModality_ = true;

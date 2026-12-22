@@ -32,6 +32,10 @@ constexpr float kDoubleClickSlopPx = 4.0f;
 // both in the same frame, and nobody types the same letter twice this fast.
 constexpr double kTypedTextGraceSeconds = 0.05;
 
+// How often a listener of `navbeforefocus` may navigate from inside of the event, to
+// send the focus another way. One that always does so would never end.
+constexpr int kDeepestNavigation = 8;
+
 // Past the end of any line.
 constexpr float kFarRight = 1.0e6f;
 
@@ -86,6 +90,11 @@ bool isShown(const Element& element) {
 
 bool canHoldFocus(const Element& element) {
     return element.isConnected() && isFocusable(element) && isShown(element);
+}
+
+// Whether Tab and the directions of a gamepad stop at the element.
+bool isStop(const Element& element) {
+    return isFocusable(element) && isShown(element) && tabIndexOf(element) >= 0;
 }
 
 // An <input> that is clicked rather than typed into.
@@ -188,6 +197,7 @@ void InputRouter::subtreeWillDetach(dom::Node& subtree) {
             element->setState(Element::kStateFocus | Element::kStateFocusWithin | Element::kStateFocusVisible, false);
         }
         focused_ = nullptr;
+        loseFocus();
     }
     // The pointer is still over what the subtree was in, so that stays hovered and
     // active: a list that is filled anew under a resting pointer is not entered a second
@@ -235,6 +245,8 @@ void InputRouter::reset() {
     }
     hovered_ = nullptr;
     focused_ = nullptr;
+    focusArea_.reset();
+    lostFocus_.reset();
     pressTarget_ = nullptr;
     captured_ = false;
     draggingIn_ = nullptr;
@@ -312,11 +324,13 @@ bool InputRouter::setFocus(Element* element) {
     if (element == focused_) {
         return false;
     }
+    std::optional<layout::Rect> area;
     if (element) {
         document_.updateLayout(); // a script may have shown it a moment ago
         if (!canHoldFocus(*element)) {
             return false;
         }
+        area = boundingClientRect(*element);
     }
     if (spaceTarget_) {
         spaceTarget_ = nullptr;
@@ -350,6 +364,8 @@ bool InputRouter::setFocus(Element* element) {
         return true;
     }
     focused_ = element;
+    focusArea_ = area;
+    lostFocus_.reset();
     // As browsers guess it: after a key, or before any input, the player wants to
     // see where the focus is; after a press of the pointer only in a text field.
     const bool visible = keyboardModality_ || element->isTextControl();
@@ -374,7 +390,20 @@ bool InputRouter::setFocusFromHost(Element* element) {
     return setFocus(element);
 }
 
-bool InputRouter::refreshFocus() { return focused_ && !canHoldFocus(*focused_) && setFocus(nullptr); }
+bool InputRouter::refreshFocus() {
+    if (!focused_) {
+        return false;
+    }
+    if (canHoldFocus(*focused_)) {
+        focusArea_ = boundingClientRect(*focused_);
+        return false;
+    }
+    setFocus(nullptr);
+    if (!focused_) { // a listener of `blur` may have found it a new place
+        loseFocus();
+    }
+    return true;
+}
 
 bool InputRouter::updateHover(Element* target, const InputEvent& event) {
     if (target == hovered_) {
@@ -698,6 +727,7 @@ void InputRouter::countClick(const InputEvent& event) {
 
 bool InputRouter::handleMouseDown(const InputEvent& event) {
     keyboardModality_ = false;
+    lostFocus_.reset();
     Element* target = hitTestAt(event.x, event.y);
     RefPtr<Element> keepTarget(target);
     rememberPosition(event);
@@ -1123,11 +1153,8 @@ bool InputRouter::moveFocus(bool backward) {
         if (&element == focused_) {
             focusedPosition = position;
         }
-        if (isFocusable(element) && isShown(element)) {
-            const int tabIndex = tabIndexOf(element);
-            if (tabIndex >= 0) {
-                stops.push_back({&element, tabIndex, position});
-            }
+        if (isStop(element)) {
+            stops.push_back({&element, tabIndexOf(element), position});
         }
     });
     if (stops.empty()) {
@@ -1153,15 +1180,77 @@ bool InputRouter::moveFocus(bool backward) {
     }
 
     RefPtr<Element> element(stops[next].element);
-    if (!setFocus(element.get()) || focused_ != element.get()) {
-        return false;
-    }
-    if (dom::TextControl* control = element->textControl(); control && control->acceptsText()) {
-        control->selectAll();
-        element->markDirty(dom::kDirtyPaintSelf);
+    return element.get() != focused_ && arriveAt(*element);
+}
+
+bool InputRouter::arriveAt(Element& element) {
+    if (&element != focused_) {
+        if (!setFocus(&element) || focused_ != &element) {
+            return false;
+        }
+        if (dom::TextControl* control = element.textControl(); control && control->acceptsText()) {
+            control->selectAll();
+            element.markDirty(dom::kDirtyPaintSelf);
+        }
     }
     document_.updateLayout();
-    fireScroll(scrollIntoView(*element, ScrollAlignment::Nearest, ScrollAlignment::Nearest));
+    fireScroll(scrollIntoView(element, ScrollAlignment::Nearest, ScrollAlignment::Nearest));
+    return true;
+}
+
+bool InputRouter::navigate(Direction direction) {
+    Element* root = document_.documentElement();
+    if (!root) {
+        return false;
+    }
+    if (navigationDepth_ >= kDeepestNavigation) {
+        return true;
+    }
+    document_.updateLayout();
+    if (refreshFocus()) {
+        document_.updateLayout();
+    }
+    // As after a key, the player wants to see where the focus is.
+    keyboardModality_ = true;
+    if (focused_) {
+        focused_->setState(Element::kStateFocusVisible, true);
+    }
+    std::vector<Element*> stops;
+    dom::forEachElement(document_, [&stops](Element& element) {
+        if (isStop(element)) {
+            stops.push_back(&element);
+        }
+    });
+    const NavigationStep step = findNavigationStep(layout_, stops, {focused_, lostFocus_}, direction);
+
+    RefPtr<Element> target(step.target);
+    RefPtr<Element> scroller(step.scroller);
+    RefPtr<Element> from(focused_ ? focused_ : document_.body() ? document_.body() : root);
+    if (dom::hasListenerOnPath(*from, dom::eventNames::navbeforefocus())) {
+        RefPtr<dom::Event> event =
+            makeRef<dom::Event>(dom::eventNames::navbeforefocus(), dom::EventCategory::Navigation, true, true);
+        event->direction = directionName(direction);
+        event->setRelatedTarget(step.target);
+        ++navigationDepth_;
+        const bool allowed = dom::dispatchEvent(*from, *event);
+        --navigationDepth_;
+        if (!allowed) {
+            return true;
+        }
+    }
+    if (target) {
+        arriveAt(*target); // a listener may have removed it, and the focus stays then
+        return true;
+    }
+    if (!scroller) {
+        return false;
+    }
+    document_.updateLayout();
+    layout::LayoutBox* box = scroller->isConnected() ? layout_.boxFor(*scroller) : nullptr;
+    if (box && box->setScroll(step.scrollLeft, step.scrollTop)) {
+        scroller->markDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
+        fireScroll({scroller});
+    }
     return true;
 }
 
@@ -1330,7 +1419,10 @@ bool InputRouter::handle(const InputEvent& event) {
         endPress();
         changed |= endScrollbarDrag();
         changed |= setActiveScrollbar({});
-        changed |= setFocus(nullptr);
+        if (focused_ && setFocus(nullptr)) {
+            changed = true;
+            loseFocus(); // the player comes back to where they were
+        }
         return changed;
     }
     }

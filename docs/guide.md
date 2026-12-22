@@ -412,10 +412,12 @@ fields of the view that has the keyboard.
 **Input of your own**, a gamepad or a VR controller, goes in through
 `view.SendInput(...)`, `view.SetFocus(id)`, `RayToView` and `HitToView`.
 
+### Gamepad and keyboard
+
 **Where the focus is.** Style `:focus-visible`, not `:focus`. It matches after
-Tab, the arrow keys or `view.SetFocus`, and not after a click, so a player with a
-mouse sees no ring on the button they have just clicked. The engine draws no ring
-of its own.
+Tab, the arrow keys, `navigate` or `view.SetFocus`, and not after a click, so a
+player with a mouse sees no ring on the button they have just clicked. The engine
+draws no ring of its own.
 
 ```css
 button:focus-visible { outline: 2px solid #ffd24a; outline-offset: 2px; }
@@ -423,6 +425,69 @@ button:focus-visible { outline: 2px solid #ffd24a; outline-offset: 2px; }
 
 An outline takes no room and is drawn over what comes after the element, so the
 ring of an item in a list is not cut off by the next item.
+
+**Up, down, left and right.** `navigate('down')` moves the focus to the next
+button or field below the one that has it; `'up'`, `'left'` and `'right'` do the
+same. The page does not have to say which button is next to which: the engine looks
+at where they are on the screen, transforms included. Nothing calls it by itself. A
+page that is played with the arrow keys does so:
+
+```js
+const directions = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+document.addEventListener('keydown', event => {
+  const direction = directions[event.key];
+  if (direction && !event.target.matches(':read-write')) { // a text field needs them for the caret
+    event.preventDefault();
+    navigate(direction);
+  }
+});
+```
+
+What to know when you lay out a screen for it:
+
+- It finds what Tab finds: buttons, links, fields and whatever has `tabindex="0"`,
+  unless it is disabled or hidden. `tabindex="-1"` leaves an element out. A `<div>`
+  that only listens to `click` is not found; make it a `<button>`, which Enter clicks
+  too.
+- A button straight ahead comes before a nearer one that is off to the side.
+- What another element covers is not found. So a window with a backdrop over the
+  whole page keeps the focus to itself, and the page behind it needs no `disabled`.
+  A window without a backdrop does not: the buttons beside it are in reach.
+- In a list that scrolls, the next item is scrolled into view, and after the last
+  one the focus leaves the list. A long text scrolls by half of its box before the
+  focus goes on to the button below. A box of text with no button in it needs
+  `tabindex="0"` to be reached at all.
+- While nothing has the focus, the first step only shows the first button in sight.
+  Call `focus()` on the one you want when a screen opens. When the focused button is
+  removed, hidden or disabled, the next step starts from where it was.
+
+**Changing where it goes.** Before each step the focused element gets a
+`navbeforefocus` event, which bubbles. `event.dir` is the direction and
+`event.relatedTarget` the element found, or `null`. With `preventDefault()` the page
+does something else instead. A slider keeps left and right for its value (there is
+no `<input type="range">`):
+
+```js
+slider.addEventListener('navbeforefocus', event => {
+  const step = { left: -1, right: 1 }[event.dir];
+  if (step) {
+    event.preventDefault();
+    setVolume(volume + step);
+  }
+});
+```
+
+A row of tabs is entered at the selected one, not at the nearest:
+
+```js
+document.addEventListener('navbeforefocus', event => {
+  const tabs = event.relatedTarget?.closest('.tabs');
+  if (tabs && !tabs.contains(event.target)) {
+    event.preventDefault();
+    tabs.querySelector('.selected').focus();
+  }
+});
+```
 
 ## 6. Layout
 

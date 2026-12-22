@@ -66,3 +66,26 @@ interface XploitUnity {
 }
 
 declare var Unity: XploitUnity;
+
+type SpatialNavigationDirection = 'up' | 'down' | 'left' | 'right';
+
+/**
+ * Moves the focus to the next button or field in a direction, or scrolls what is
+ * around it. No browser has it, so a page that also runs in Chrome calls
+ * `window.navigate?.(dir)`.
+ */
+declare function navigate(dir: SpatialNavigationDirection): void;
+
+/**
+ * `navbeforefocus`: the focus is about to move in a direction. `relatedTarget` is the
+ * element it goes to, or `null` when something scrolls or nothing is there.
+ * `preventDefault()` keeps it where it is.
+ */
+interface NavigationEvent extends Event {
+    readonly dir: SpatialNavigationDirection;
+    readonly relatedTarget: Element | null;
+}
+
+interface GlobalEventHandlersEventMap {
+    navbeforefocus: NavigationEvent;
+}
