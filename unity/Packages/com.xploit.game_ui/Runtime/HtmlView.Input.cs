@@ -82,13 +82,14 @@ namespace Xploit.GameUI
         /// True while a text field of the page has the caret. Skip the game's own
         /// keys then, so that typing "wasd" into a chat does not walk the player:
         /// <see cref="HtmlViewManager.AnyTextInputFocused"/> asks every view at once.
+        /// False while the view is paused, because nothing that is typed reaches it.
         /// </summary>
-        public bool IsTextInputFocused => Native.IsTextInputFocused(m_handle);
+        public bool IsTextInputFocused => !m_paused && Native.IsTextInputFocused(m_handle);
 
         /// <summary>
         /// Raised when <see cref="IsTextInputFocused"/> changes: true when a text field
         /// of the page gets the caret, false when it loses it, also because the page
-        /// was closed or another one loaded. It comes at most once a frame, after the
+        /// was closed or paused, or another one loaded. It comes at most once a frame, after the
         /// pages have had their frame. <see cref="HtmlViewManager.AnyTextInputFocusedChanged"/>
         /// does the same for all the views together.
         /// </summary>

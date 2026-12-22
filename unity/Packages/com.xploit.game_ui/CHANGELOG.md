@@ -277,6 +277,10 @@ minor release may contain a breaking change; those are called out explicitly.
   a shader warm-up goes on after the reset.
 - After a reset of the graphics device a view or a page texture could stay on the old, freed
   texture, because the new one had the same address.
+- **A view that is paused no longer holds the keyboard and the gamepad.** A menu hidden with
+  `Paused` kept the keys from the other pages, a text field in it kept
+  `AnyTextInputFocused` true, and a gamepad could step into it from a uGUI button. It now
+  gives all of that up until it goes on.
 
 ## [0.17.0] — 2026-12-21
 

@@ -284,6 +284,22 @@ namespace Xploit.GameUI.Tests
         }
 
         [UnityTest]
+        public IEnumerator APausedViewIsNoNeighbour()
+        {
+            var view = CreateView();
+            var above = CreateButton("above", 0f, 200f);
+            var below = CreateButton("below", 0f, -200f);
+            yield return Settle();
+            view.Paused = true; // a menu that is hidden, as the guide says
+            above.Select();
+            Move(MoveDirection.Down);
+            Assert.AreSame(below.gameObject, m_system.currentSelectedGameObject);
+            view.Paused = false;
+            Move(MoveDirection.Up);
+            Assert.AreSame(view.gameObject, m_system.currentSelectedGameObject);
+        }
+
+        [UnityTest]
         public IEnumerator TheKeyboardAndTheSelectionGoTogether()
         {
             var view = CreateView();

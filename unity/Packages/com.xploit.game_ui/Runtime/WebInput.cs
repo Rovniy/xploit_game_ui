@@ -299,7 +299,8 @@ namespace Xploit.GameUI
         static bool IsArrow(string code) =>
             code == "ArrowUp" || code == "ArrowDown" || code == "ArrowLeft" || code == "ArrowRight";
 
-        bool CanListen => m_captureKeyboard && m_view != null && m_view.IsCreated;
+        // A paused page takes no input: with the keyboard it would keep the keys from the rest.
+        bool CanListen => m_captureKeyboard && m_view != null && m_view.IsCreated && !m_view.Paused;
 
         // Called by the manager once a frame, when every Update has run.
         internal static void Pump()

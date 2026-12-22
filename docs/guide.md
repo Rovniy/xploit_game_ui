@@ -58,6 +58,10 @@ static void SetShown(HtmlView view, bool shown)
 }
 ```
 
+A paused view takes no input. It gives up the keyboard, a text field in it no longer
+counts for `AnyTextInputFocused`, and a gamepad goes past it. When you show it again,
+`view.SetFocus(id)` gives it the keyboard and the gamepad.
+
 Disabling the component or its GameObject closes the page instead. Enabling it
 again loads the document from the start.
 
@@ -439,7 +443,8 @@ view.GetComponent<WebInput>().Focus();  // or: the page focuses its button itsel
 
 Both select the view and give it the keyboard. The key that opened the menu does not
 reach the page, so an Enter on a uGUI button does not press `play` as well. A view that is
-closed gives the selection up; select something of the game then.
+closed gives the selection up, and one that is paused does nothing with it; select
+something of the game in both cases.
 
 **From the page to uGUI and back.** When the page has nothing in a direction, the
 selection goes on to the Selectable beside the view, a uGUI button or another view. A

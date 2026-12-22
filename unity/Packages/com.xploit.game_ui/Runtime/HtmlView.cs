@@ -86,6 +86,8 @@ namespace Xploit.GameUI
         /// Pauses JavaScript timers and frame processing for this view. It stays
         /// paused when it is disabled and enabled again, and can be paused before
         /// it is enabled: the page is loaded then, but not drawn until it goes on.
+        /// A paused view takes no input, gives up the keyboard, and is no neighbour for
+        /// a gamepad.
         /// </summary>
         public bool Paused
         {

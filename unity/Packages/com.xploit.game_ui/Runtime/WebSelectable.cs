@@ -63,10 +63,15 @@ namespace Xploit.GameUI
             base.OnDisable();
         }
 
+        /// <summary>
+        /// Not while the view is paused: a menu that is hidden and not closed is no
+        /// neighbour of the other Selectables.
+        /// </summary>
+        public override bool IsInteractable() => base.IsInteractable() && (m_view == null || !m_view.Paused);
+
         // Without a page that answers, the player must not get stuck here.
         bool HasPage =>
-            m_input.isActiveAndEnabled && IsInteractable() && m_view.IsCreated && !m_view.Paused &&
-            m_view.State != ViewState.Created;
+            m_input.isActiveAndEnabled && IsInteractable() && m_view.IsCreated && m_view.State != ViewState.Created;
 
         public override void OnMove(AxisEventData eventData)
         {

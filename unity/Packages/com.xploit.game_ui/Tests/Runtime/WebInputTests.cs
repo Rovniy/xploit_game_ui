@@ -359,6 +359,30 @@ namespace Xploit.GameUI.Tests
         }
 
         [UnityTest]
+        public IEnumerator AViewThatIsPausedDoesNotKeepTheKeyboard()
+        {
+            var menu = Create("menu");
+            var hud = Create("hud");
+            yield return Settle();
+            Click(menu, 10f, 10f);
+            yield return Settle();
+            Assert.IsTrue(HtmlViewManager.AnyTextInputFocused);
+
+            menu.View.Paused = true; // hidden, as the guide says
+            yield return Settle();
+            Assert.IsFalse(HtmlViewManager.AnyTextInputFocused, "the player may walk again");
+            m_source.Press("KeyI", "i");
+            yield return Settle();
+            m_source.Release("KeyI");
+            Assert.AreEqual(1, hud.Count("keydown:i:KeyI"), "a hotkey of the other page");
+
+            menu.View.Paused = false;
+            yield return Settle();
+            Assert.IsTrue(HtmlViewManager.AnyTextInputFocused, "the caret is where it was");
+            Assert.AreEqual(0, menu.Count("keydown:i:KeyI"));
+        }
+
+        [UnityTest]
         public IEnumerator AHeldKeyIsReleasedWhenTheKeyboardGoesElsewhere()
         {
             var first = Create("first");
