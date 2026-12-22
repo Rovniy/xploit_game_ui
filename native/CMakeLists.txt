@@ -163,6 +163,9 @@ add_library(xgu_dom STATIC
     src/css/Animation.cpp
     src/css/Animator.cpp
     src/css/ComputedStyle.cpp
+    src/css/RuleIndex.cpp
+    src/css/ValueConversion.cpp
+    src/css/ComputeStyle.cpp
     src/css/StyleEngine.cpp)
 target_link_libraries(xgu_dom PUBLIC xgu_core PRIVATE lexbor::lexbor_static)
 target_include_directories(xgu_dom PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
