@@ -240,6 +240,8 @@ minor release may contain a breaking change; those are called out explicitly.
   1 (queued) for ever.
 - What a page writes to `localStorage` while the game calls
   `xgu_set_local_storage_file` is no longer lost: it is in the old file or in the new one.
+- Running out of memory while `localStorage` is written in the background no longer ends the
+  process. It is written again a second later.
 
 ## [0.17.0] — 2026-12-21
 

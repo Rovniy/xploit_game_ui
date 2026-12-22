@@ -407,6 +407,36 @@ TEST_F(StorageTest, WhatAPageSetsWhileTheFileChangesIsInOneOfTheTwo) {
     xgu::test::removeTestDirectory(directory);
 }
 
+TEST_F(StorageTest, AnExceptionWhileItIsWrittenIsOneFailedWrite) {
+    const std::filesystem::path directory = xgu::test::testDirectory("storage");
+    std::ofstream(directory / "file") << "not a folder";
+    // Half of a surrogate pair: the system takes it, but the warning that the file cannot
+    // be written has no UTF-8 for it, which is an exception.
+    const std::filesystem::path file = directory / "file" / std::wstring(1, wchar_t{0xD800});
+    LocalStorage storage;
+    storage.setFile(file);
+    storage.set(0, "", u"k", u"1");
+    double now = 1.0;
+    storage.saveIfDue(now, LocalStorage::Where::OtherThread);
+    const auto waitFor = [](const auto& condition) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!condition() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return condition();
+    };
+    EXPECT_TRUE(waitFor([] { return count("localStorage") > 0; }));
+
+    std::filesystem::remove(directory / "file");
+    std::string error;
+    EXPECT_TRUE(waitFor([&] {
+        storage.saveIfDue(now += 1.0, LocalStorage::Where::OtherThread);
+        return xgu::readStorageFile(file, error).has_value();
+    })) << "it is tried again";
+    storage.flush();
+    xgu::test::removeTestDirectory(directory);
+}
+
 TEST_F(StorageTest, TooMuchTextIsRefused) {
     load(a_, "localStorage.small = 'kept';"
              "const big = 'x'.repeat(5000000);"

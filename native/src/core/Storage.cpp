@@ -8,6 +8,7 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <iterator>
 #include <system_error>
@@ -372,10 +373,19 @@ void LocalStorage::saveIfDue(double now, Where where) {
         writer_.join(); // it has finished, or this would have returned above
     }
     writing_ = true;
-    writer_ = std::thread([this] {
-        save();
-        writing_ = false;
-    });
+    try {
+        writer_ = std::thread([this] {
+            try {
+                save();
+            } catch (...) { // it takes a copy of everything, for which there may be no memory
+                logException("writing localStorage");
+            }
+            writing_ = false;
+        });
+    } catch (...) {
+        writing_ = false; // or nothing would be written any more
+        throw;
+    }
 }
 
 void LocalStorage::flush() {
@@ -404,15 +414,19 @@ void LocalStorage::saveInOrder() {
         dirty_ = false;
     }
     std::string error;
-    const bool ok = writeOntoDisk(file, bytes, error);
-    if (!ok && !failed_) {
-        XGU_LOG_WARNING("localStorage: cannot write %s: %s", reinterpret_cast<const char*>(file.u8string().c_str()),
-                        error.c_str());
+    bool ok = false;
+    try {
+        ok = writeOntoDisk(file, bytes, error);
+    } catch (const std::exception& exception) {
+        error = exception.what();
     }
-    failed_ = !ok;
     if (!ok) {
         std::lock_guard lock(mutex_);
         dirty_ = true; // for the next second
+    }
+    if (!std::exchange(failed_, !ok) && !ok) {
+        XGU_LOG_WARNING("localStorage: cannot write %s: %s", reinterpret_cast<const char*>(file.u8string().c_str()),
+                        error.c_str());
     }
 }
 
