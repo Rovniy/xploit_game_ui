@@ -541,6 +541,9 @@ work, so number a list from the script and put a picture in an `<img>`.
 | `float` | flexbox or grid |
 | `order` | the order of the HTML, or `grid-area` in a grid |
 | `subgrid`, and the `grid` shorthand | a grid inside a grid item, and `grid-template` |
+| rules inside rules, `.menu { & .item { } }` | the whole selector, `.menu .item { }` |
+| `@import` | a `<link>` for each sheet |
+| `:has()` | a class that the script sets on the parent |
 
 ## 7. Pictures, fonts and textures of the game
 
@@ -783,6 +786,7 @@ since. What to drop:
 | puts the labels of a chart over the canvas as positioned elements, because a canvas drew no text | 0.17.0 | `fillText` and `measureText` |
 | writes `#ee82ee` for `violet`, or the hex of another colour name, because a declaration with the name was left out | 0.17.0 | the name |
 | sets a hover class from a script, or avoids `innerHTML`, because a panel blinked or fired `mouseenter` again when its content was rebuilt under the pointer | 0.18.0 | `:hover` and `mouseenter` |
-| keeps rules out of `@supports`, because its block was always left out | 0.18.0 | `@supports` |
+| keeps rules out of `@supports` or `@layer`, because their blocks were always left out | 0.18.0 | `@supports` and `@layer` |
+| makes selectors longer, or adds `!important`, so that the rules of the page win over those of a library | 0.18.0 | the library in a layer: `@layer library { }` |
 | sets a class from a script while a text field is empty, for a floating label or a button that clears it | 0.18.0 | `:placeholder-shown`, with `placeholder=" "` where there is no text to show |
 | gives an animation a duration of `0.001s`, because one of `0s` never applied and never ended | 0.18.0 | `animation: hide 0s 2s forwards` |

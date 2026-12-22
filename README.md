@@ -171,7 +171,7 @@ System fonts plus your own `@font-face` files, `line-height`, `text-align`,
 keyboard events, focus and Tab order, checkboxes, radio buttons and labels, and editable
 `<input>` and `<textarea>` with selection, caret placement and password masking.
 
-**Styling** — custom properties and `var()`, `calc()`, `min()`, `max()`, `clamp()`, `@media`, `@supports`,
+**Styling** — custom properties and `var()`, `calc()`, `min()`, `max()`, `clamp()`, `@media`, `@supports`, `@layer`,
 `:nth-child()`, `:not()`, `:is()`, sibling and attribute selectors, styles added and edited at run time.
 
 **Animation** — `transition` and `@keyframes` with the standard easings and

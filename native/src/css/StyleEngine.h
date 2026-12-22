@@ -160,8 +160,8 @@ public:
     // has to restyle even if nothing else changed.
     bool hasRunningAnimations() const { return animator_.hasRunning(); }
     // The transitions and animations that ended, and the animations that began, in
-    // the last recalcStyles(). Take
-    // them before the next one: what nobody wants is dropped there.
+    // the last recalcStyles(). Take them before the next one: what nobody wants is
+    // dropped there.
     std::vector<AnimationEvent> takeAnimationEvents() { return animator_.takeEvents(); }
     // Forces a full recalculation on the next recalcStyles().
     void invalidateAll();
@@ -196,6 +196,10 @@ private:
     void styleTextChanged(const dom::Node& node);
     void documentSheetsChanged();
     void rebuildIndex();
+    // Finds out which layers of the sheets are one, and gives them their order.
+    void orderLayers();
+    // Of a rule in `layer`, an index into the layers of its sheet.
+    static uint32_t layerOrderOf(const StyleSheet& sheet, uint32_t layer);
     // How much of an element its parent asks to be recomputed.
     enum class Recalc : uint8_t {
         IfDirty, // only what carries a dirty flag
@@ -251,9 +255,13 @@ private:
     const Substituted& parseSubstituted(std::string_view name, const std::string& text);
 
     struct Match {
-        uint64_t key = 0; // origin, specificity, order
+        // Of its layer: 0 for the user agent, and kUnlayered for a rule of the author
+        // outside any.
+        uint32_t layer = 0;
+        uint64_t key = 0; // specificity, order
         const StyleRule* rule = nullptr;
     };
+    static constexpr uint32_t kUnlayered = UINT32_MAX;
 
     dom::Document& document_;
     StyleSheet userAgentSheet_;

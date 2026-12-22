@@ -99,6 +99,7 @@ struct KeyframesRule {
     std::vector<KeyframeStep> steps;
     // Of the @media it is in, if any.
     std::shared_ptr<const MediaQueryList> media;
+    uint32_t layer = UINT32_MAX; // as StyleRule::layer
 };
 
 // --- interpolation -----------------------------------------------------------

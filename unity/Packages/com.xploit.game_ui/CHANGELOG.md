@@ -41,6 +41,9 @@ minor release may contain a breaking change; those are called out explicitly.
   and the first gradient or blur of the game no longer stops it for a moment.
 - `@supports`, with `not`, `and`, `or`, declarations and `selector()`. Its block was
   always left out before.
+- `@layer`: the order of layers, blocks with and without a name, layers in layers,
+  and `!important` that turns their order round. The rules in a layer were always
+  left out before.
 
 ### Changed
 
@@ -162,6 +165,8 @@ minor release may contain a breaking change; those are called out explicitly.
   memory until the process ends.
 - Each handler of `Unity.on` gets lists and objects of its own. They were shared, so a handler that
   changed one changed it for the next. `unity-mock.js` does the same.
+- A style sheet with thousands of `@media` blocks in one another ended the process.
+  Blocks more than 32 deep are left out, with a warning.
 
 ## [0.17.0] — 2026-12-21
 

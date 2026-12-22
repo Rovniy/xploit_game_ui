@@ -89,6 +89,7 @@ lays out and paints.
 | `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()` | done |
 | `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-of-type()`, `:nth-last-of-type()` | done |
 | `:not()`, `:is()`, `:where()` | done; an entry of `:is()` and `:where()` that is not supported is left out, and the rest of the list still counts |
+| `:has()`, `:scope`, `:target`, `:lang()`, `:any-link`, `:nth-child(2 of .item)` | not supported; a selector that names one is left out of its rule, and `querySelector()` throws |
 | escapes in names (`.w-1\/2`, `.md\:flex`, `#\31 0`) | done |
 | `::before`, `::after`, also `:before` and `:after` | done; at the end of a selector, see [deviation 46](#documented-deviations-from-browsers) |
 | other pseudo-elements (`::placeholder`, `::marker`, `::selection`, `::first-line`) | not supported; a selector that names one is left out of its rule |
@@ -122,7 +123,13 @@ lays out and paints.
 | Rule | Status | Notes |
 |---|---|---|
 | `@supports` | done | `not`, `and`, `or`, parentheses, `(property: value)` and `selector()`; a declaration is supported when the engine takes it, so `(float: left)` is not; an unknown function, as `font-tech()`, is not supported either; a condition that cannot be parsed leaves the rule out, with a warning. There is no `CSS.supports()` |
+| `@layer` | done | a statement that gives the order (`@layer reset, base, theme;`), blocks, blocks without a name, layers in layers (`@layer menu { @layer buttons { } }` is `@layer menu.buttons { }`); one order for all sheets of the page, a layer stands where it is named first; rules in no layer win over all of them, `!important` turns the order round; `@keyframes` follow their layers, `@font-face` does not. There is no `revert-layer` |
+| `@import` | not supported | left out, with a warning: give the page a `<link>` for each sheet |
+| nested rules, `&` | not supported | `.menu { & .item { } }` leaves the inner rule out, with a warning; the declarations of `.menu` count |
 | other at-rules (`@container`, `@property`, `@scope`, `@page`) | not supported | the block is left out, with a warning |
+
+More than 32 at-rules one in another are too many: what is in them is left out, with a
+warning.
 
 ## Shorthands
 

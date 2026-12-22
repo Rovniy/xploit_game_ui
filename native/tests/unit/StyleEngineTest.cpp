@@ -1201,3 +1201,107 @@ TEST_F(StyleEngineTest, ThePlaceholderAndTheStatesOfAFieldAreFollowed) {
     EXPECT_EQ(styleOf("f")->inset[kLeft], Length::px(1.0f));
     EXPECT_EQ(styleOf("f")->inset[kRight], Length::px(1.0f));
 }
+
+TEST_F(StyleEngineTest, LayersDecideBeforeSpecificity) {
+    struct Case {
+        const char* css;
+        float top;
+        const char* why;
+    };
+    const Case cases[] = {
+        {"@layer a { #d.c { top: 1px } } div { top: 2px }", 2, "what is in no layer wins"},
+        {"div { top: 2px } @layer a { #d.c { top: 1px } }", 2, "wherever it stands"},
+        {"@layer a { #d { top: 1px } } @layer b { div { top: 2px } }", 2, "the later layer wins"},
+        {"@layer b, a; @layer a { div { top: 1px } } @layer b { #d { top: 2px } }", 1, "a statement gives the order"},
+        {"@layer a { div { top: 1px } } @layer b { div { top: 2px } } @layer a { #d { top: 3px } }", 2,
+         "a layer stays where it was named first"},
+        {"@layer a { div { top: 1px } } @layer a { div { top: 2px } }", 2, "in one layer the order counts"},
+        {"@layer a { #d { top: 1px } div { top: 2px } }", 1, "and the specificity"},
+        {"@layer a { div { top: 1px } @layer b { #d { top: 2px } } }", 1, "a layer wins over those inside it"},
+        {"@layer a.b { #d { top: 2px } } @layer a { @layer c { div { top: 3px } } }", 3, "a.b and then a.c"},
+        {"@layer a.b { #d { top: 2px } } @layer b { div { top: 3px } } @layer a { @layer b { #d { top: 4px } } }", 3,
+         "a.b is not b"},
+        {"@layer a { #d { top: 1px } } @layer c { div { top: 3px } } @layer a.b { #d { top: 2px } }", 3,
+         "what is added to a stays before c"},
+        {"@layer { #d { top: 1px } } @layer { div { top: 2px } }", 2, "each without a name is another one"},
+        {"@layer { @layer a { #d { top: 1px } } } @layer a { div { top: 2px } }", 2, "the first a is out of reach"},
+        {"@layer a { div { top: 1px !important } } @layer b { #d { top: 2px !important } } #d { top: 3px !important }",
+         1, "!important turns the order round"},
+        {"@layer a { div { top: 1px !important; top: 9px !important } } #d { top: 3px }", 9, "but not inside a layer"},
+        {"@layer a { div { top: 1px } @layer b { div { top: 2px !important } } } @layer a { #d { top: 3px !important } }",
+         2, "for the layers inside one too"},
+        {"@media (min-width: 9999px) { @layer b { div { top: 1px } } } @layer a { #d { top: 1px } } "
+         "@layer b { div { top: 2px } }",
+         2, "a @media that does not match names no layer"},
+        {"@media (min-width: 1px) { @layer b { div { top: 1px } } } @layer a { div { top: 3px } } "
+         "@layer b { #d { top: 2px } }",
+         3, "and one that does names it"},
+        {"@supports (float: left) { @layer b; } @layer a, b; @layer b { div { top: 2px } } @layer a { #d { top: 1px } }",
+         2, "nor does @supports"},
+        {"@LAYER A { #d { top: 1px } } @layer a { div { top: 2px } }", 2, "the case of a name counts"},
+    };
+    for (const Case& test : cases) {
+        load("<div id=d class=c></div>", test.css);
+        ASSERT_NE(styleOf("d"), nullptr);
+        EXPECT_EQ(styleOf("d")->inset[kTop], Length::px(test.top)) << test.css << "\n" << test.why;
+        EXPECT_TRUE(engine_->warnings().empty()) << test.css;
+    }
+
+    load("<div id=d style='top: 7px'></div>", "@layer a { div { top: 1px } }");
+    EXPECT_EQ(styleOf("d")->inset[kTop], Length::px(7.0f)) << "the style attribute is in no layer";
+    load("<div id=d style='top: 7px !important'></div>", "@layer a { div { top: 1px !important } }");
+    EXPECT_EQ(styleOf("d")->inset[kTop], Length::px(7.0f));
+    load("<button id=d>x</button>", "@layer a { button { display: flex } }");
+    EXPECT_EQ(styleOf("d")->display, Display::Flex) << "a layer wins over the styles of the engine";
+}
+
+TEST_F(StyleEngineTest, LayersAreTheSameInAllSheets) {
+    files_.files["base.css"] = "@layer reset, base; @layer base { #d { top: 2px } }";
+    loadPage("<link rel=stylesheet href=base.css><style>@layer theme { div { top: 3px } } "
+             "@layer reset { #d { top: 1px; left: 1px } } @layer { #d { right: 1px } }</style>"
+             "<style id=s>@layer { div { right: 2px } }</style><div id=d></div>");
+    EXPECT_EQ(styleOf("d")->inset[kTop], Length::px(3.0f)) << "theme comes after base, which the first sheet names";
+    EXPECT_EQ(styleOf("d")->inset[kLeft], Length::px(1.0f));
+    EXPECT_EQ(styleOf("d")->inset[kRight], Length::px(2.0f)) << "layers without a name are never the same";
+
+    element("s")->setTextContent("@layer base { div { top: 4px !important } }");
+    recalc();
+    EXPECT_EQ(styleOf("d")->inset[kTop], Length::px(4.0f));
+    element("s")->setAttribute(Atom("disabled"), "");
+    recalc();
+    EXPECT_EQ(styleOf("d")->inset[kTop], Length::px(3.0f));
+}
+
+TEST_F(StyleEngineTest, TheOrderOfLayersFollowsTheMediaQueries) {
+    load("<div id=d></div>", "@media (min-width: 1000px) { @layer b, a; } @layer a { div { top: 1px } } "
+                             "@layer b { div { top: 2px } }");
+    EXPECT_EQ(styleOf("d")->inset[kTop], Length::px(2.0f));
+    engine_->recalcStyles(1200.0f, 600.0f);
+    EXPECT_EQ(styleOf("d")->inset[kTop], Length::px(1.0f));
+    engine_->recalcStyles(800.0f, 600.0f);
+    EXPECT_EQ(styleOf("d")->inset[kTop], Length::px(2.0f));
+}
+
+TEST_F(StyleEngineTest, KeyframesFollowTheirLayers) {
+    const std::string layers = "@keyframes k { from, to { top: 1px } } @layer b, a;"
+                               "@layer a { @keyframes m { from, to { top: 3px } } }"
+                               "@layer b { @keyframes k { from, to { top: 2px } } @keyframes m { from, to { top: 4px } } }";
+    load("<div id=d></div>", layers + "#d { animation: k 1s }");
+    EXPECT_EQ(at(0.5).inset[kTop], Length::px(1.0f)) << "the one in no layer";
+    load("<div id=d></div>", layers + "#d { animation: m 1s }");
+    EXPECT_EQ(at(0.5).inset[kTop], Length::px(3.0f)) << "the one in the later layer";
+}
+
+TEST_F(StyleEngineTest, AnythingCanBeInTooManyBlocks) {
+    std::string css;
+    for (const char* rule : {"@media all {", "@layer a {", "@supports (color: red) {"}) {
+        for (int i = 0; i < 3000; ++i) {
+            css += rule;
+        }
+        css += "div { top: 1px }" + std::string(3000, '}');
+    }
+    load("<div id=d></div>", css + "div { left: 1px }");
+    EXPECT_TRUE(styleOf("d")->inset[kTop].isAuto());
+    EXPECT_EQ(styleOf("d")->inset[kLeft], Length::px(1.0f)) << "what comes after them still counts";
+    EXPECT_TRUE(warned("in too many others"));
+}

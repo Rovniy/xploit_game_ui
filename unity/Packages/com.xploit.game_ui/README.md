@@ -389,8 +389,8 @@ matrix, and every documented difference from a browser, is in
 [docs/css-support.md](https://github.com/Rovniy/xploit_game_ui/blob/main/docs/css-support.md).
 The short version:
 
-- flexbox, grid, block and inline are there, and so are custom properties, `calc()`
-  and `@media`; **`float` is not**;
+- flexbox, grid, block and inline are there, and so are custom properties, `calc()`,
+  `@media` and `@layer`; **`float` is not**;
 - `transition`, `@keyframes` and `animation` work, as do gradients, shadows,
   transforms, `filter`, `mask` and `clip-path`;
 - `backdrop-filter` blurs what the page has painted, **not the game behind it**;

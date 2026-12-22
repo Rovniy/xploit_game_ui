@@ -936,3 +936,28 @@ TEST(CssParser, SupportsKeepsOrDropsItsBlock) {
     ASSERT_EQ(sheet.warnings.size(), 1u) << "what is not supported is no mistake of the page";
     EXPECT_NE(sheet.warnings[0].find("@supports ignored"), std::string::npos);
 }
+
+TEST(CssParser, LayersKeepTheirNames) {
+    const StyleSheet sheet = parseStyleSheet("@layer reset, menu.buttons;"
+                                             "@layer menu { a { color: red } @layer buttons { b { color: red } } }"
+                                             "@layer { c { color: red } }"
+                                             "d { color: red }");
+    ASSERT_EQ(sheet.layers.size(), 4u) << "reset, menu, menu.buttons and one without a name";
+    EXPECT_EQ(sheet.layers[1].name, "menu");
+    EXPECT_EQ(sheet.layers[2].name, "buttons");
+    EXPECT_EQ(sheet.layers[2].outer, 1u);
+    EXPECT_EQ(sheet.layers[3].name, "");
+    ASSERT_EQ(sheet.rules.size(), 4u);
+    EXPECT_EQ(sheet.rules[0].layer, 1u);
+    EXPECT_EQ(sheet.rules[1].layer, 2u);
+    EXPECT_EQ(sheet.rules[2].layer, 3u);
+    EXPECT_EQ(sheet.rules[3].layer, CascadeLayer::kNone);
+    EXPECT_TRUE(sheet.warnings.empty());
+
+    for (const char* bad : {"@layer;", "@layer a,;", "@layer a..b;", "@layer 1a;", "@layer a b;", "@layer initial;",
+                            "@layer a, b { p { color: red } }", "@layer a. b { p { color: red } }"}) {
+        const StyleSheet rejected = parseStyleSheet(bad);
+        EXPECT_TRUE(rejected.layers.empty() && rejected.rules.empty()) << bad;
+        EXPECT_EQ(rejected.warnings.size(), 1u) << bad;
+    }
+}

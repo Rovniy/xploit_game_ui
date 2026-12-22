@@ -30,11 +30,27 @@ struct Declaration {
 // Declarations of one rule (or of a style="" attribute), in source order.
 using DeclarationBlock = std::vector<Declaration>;
 
+// Where a sheet names a cascade layer. "@layer menu.buttons" is two of them, the
+// second in the first. Which layers of which sheets are the same one, and which of
+// them wins, only the StyleEngine can tell: it has all sheets.
+struct CascadeLayer {
+    static constexpr uint32_t kNone = UINT32_MAX;
+    std::string name;       // empty when it has none, and then nothing else can add to it
+    uint32_t outer = kNone; // the layer it is in, an index into StyleSheet::layers
+    // Of the @media it is in, if any: it takes no place in the order of the layers
+    // while that does not match.
+    std::shared_ptr<const MediaQueryList> media;
+    uint32_t order = 0; // among the layers of all sheets, set by the StyleEngine
+};
+
 struct StyleRule {
     Selector selector;
     // Shared between the selectors of one rule ("a, b { ... }").
     std::shared_ptr<const DeclarationBlock> declarations;
     uint32_t order = 0; // position in the stylesheet, for the cascade tiebreak
+    uint32_t layer = CascadeLayer::kNone; // an index into StyleSheet::layers
+    // The order of its layer; set, as `order` is for all sheets, by the StyleEngine.
+    uint32_t layerOrder = 0;
     Origin origin = Origin::Author;
     // Of the @media it is in, if any: the rule counts while that matches.
     std::shared_ptr<const MediaQueryList> media;
@@ -52,6 +68,8 @@ struct FontFaceRule {
 // A parsed stylesheet: one flattened rule per selector.
 struct StyleSheet {
     std::vector<StyleRule> rules;
+    // The @layer rules, in source order; one that is named again is here once.
+    std::vector<CascadeLayer> layers;
     // @keyframes blocks, in source order. A later one with the same name wins.
     std::vector<KeyframesRule> keyframes;
     std::vector<FontFaceRule> fontFaces;

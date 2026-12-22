@@ -2765,13 +2765,60 @@ void parseFontFace(std::string_view body, StyleSheet& sheet, const Reporter& rep
 }
 
 // Where the rules being parsed go: the sheet's order and origin, and the
-// @media they are in.
+// @media and the @layer they are in.
 struct RuleContext {
     const Reporter& report;
     Origin origin;
     uint32_t& order;
     std::shared_ptr<const MediaQueryList> media;
+    uint32_t layer = CascadeLayer::kNone;
+    int depth = 0; // of at-rules in at-rules
 };
+
+// Blocks in blocks are parsed on the stack.
+constexpr int kMaxAtRuleDepth = 32;
+
+// The names in "menu.buttons"; empty when that is no name of a layer.
+std::vector<std::string> layerPath(std::string_view text) {
+    std::vector<std::string> path;
+    for (size_t start = 0; start <= text.size();) {
+        const size_t dot = std::min(text.find('.', start), text.size());
+        const std::string_view name = text.substr(start, dot - start);
+        const bool valid = !name.empty() && !(name[0] >= '0' && name[0] <= '9') &&
+                           std::all_of(name.begin(), name.end(), [](char c) {
+                               return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' ||
+                                      static_cast<unsigned char>(c) >= 0x80;
+                           });
+        const std::string keyword = lowered(name);
+        if (!valid || keyword == "initial" || keyword == "inherit" || keyword == "unset" || keyword == "revert" ||
+            keyword == "revert-layer") {
+            return {};
+        }
+        path.emplace_back(name);
+        start = dot + 1;
+    }
+    return path;
+}
+
+// The layer `path` leads to from the one the context is in, or a new one without a
+// name when the path is empty.
+uint32_t enterLayer(const std::vector<std::string>& path, StyleSheet& sheet, const RuleContext& context) {
+    const auto add = [&](std::string name, uint32_t outer) {
+        sheet.layers.push_back(CascadeLayer{std::move(name), outer, context.media});
+        return static_cast<uint32_t>(sheet.layers.size() - 1);
+    };
+    if (path.empty()) {
+        return add({}, context.layer);
+    }
+    uint32_t layer = context.layer;
+    for (const std::string& name : path) {
+        const auto known = std::find_if(sheet.layers.begin(), sheet.layers.end(), [&](const CascadeLayer& other) {
+            return other.name == name && other.outer == layer && other.media == context.media;
+        });
+        layer = known != sheet.layers.end() ? static_cast<uint32_t>(known - sheet.layers.begin()) : add(name, layer);
+    }
+    return layer;
+}
 
 void parseRules(std::string_view text, StyleSheet& sheet, const RuleContext& context);
 
@@ -2786,11 +2833,22 @@ size_t parseAtRule(std::string_view text, size_t position, StyleSheet& sheet, co
 
     const size_t nameEnd = std::min(prelude.find_first_of(" \t\r\n\f\"'("), prelude.size());
     const std::string name = lowered(std::string_view(prelude).substr(0, nameEnd));
+    // What the rules inside have in common with this one.
+    RuleContext inside = context;
+    ++inside.depth;
+    const auto parseInside = [&] {
+        if (inside.depth > kMaxAtRuleDepth) {
+            report.add(text.data() + position, "at-rule ignored, it is in too many others: " + prelude);
+        } else {
+            parseRules(body, sheet, inside);
+        }
+    };
     if (hasBlock && name == "@keyframes") {
         const size_t before = sheet.keyframes.size();
         parseKeyframes(trim(std::string_view(prelude).substr(nameEnd)), body, sheet, report);
         if (sheet.keyframes.size() > before) {
             sheet.keyframes.back().media = context.media;
+            sheet.keyframes.back().layer = context.layer;
         }
     } else if (hasBlock && name == "@media") {
         std::vector<std::string> problems;
@@ -2799,14 +2857,34 @@ size_t parseAtRule(std::string_view text, size_t position, StyleSheet& sheet, co
         for (const std::string& problem : problems) {
             report.add(text.data() + position, problem);
         }
-        parseRules(body, sheet, RuleContext{report, context.origin, context.order,
-                                            MediaQueryList::both(context.media, std::move(media))});
+        inside.media = MediaQueryList::both(context.media, std::move(media));
+        parseInside();
     } else if (hasBlock && name == "@supports") {
         const std::optional<bool> supported = supportsCondition(std::string_view(prelude).substr(nameEnd));
         if (!supported) {
             report.add(text.data() + position, "@supports ignored, its condition cannot be parsed: " + prelude);
         } else if (*supported) {
-            parseRules(body, sheet, context);
+            parseInside();
+        }
+    } else if (name == "@layer") {
+        // "@layer reset, base;" gives the order, "@layer base { ... }" the rules of one.
+        const std::string names = trim(std::string_view(prelude).substr(nameEnd));
+        std::vector<std::vector<std::string>> paths;
+        for (size_t start = 0; start <= names.size() && !(hasBlock && names.empty());) {
+            const size_t comma = std::min(names.find(',', start), names.size());
+            paths.push_back(layerPath(trim(std::string_view(names).substr(start, comma - start))));
+            start = comma + 1;
+        }
+        const bool valid = std::none_of(paths.begin(), paths.end(), [](const auto& path) { return path.empty(); });
+        if (!valid || (hasBlock && paths.size() > 1)) {
+            report.add(text.data() + position, "@layer ignored, bad name: " + prelude);
+        } else if (hasBlock) {
+            inside.layer = enterLayer(paths.empty() ? std::vector<std::string>() : paths.front(), sheet, context);
+            parseInside();
+        } else {
+            for (const std::vector<std::string>& path : paths) {
+                enterLayer(path, sheet, context);
+            }
         }
     } else if (hasBlock && name == "@font-face") {
         parseFontFace(body, sheet, report);
@@ -2879,6 +2957,7 @@ void parseRules(std::string_view text, StyleSheet& sheet, const RuleContext& con
             rule.order = context.order++;
             rule.origin = context.origin;
             rule.media = context.media;
+            rule.layer = context.layer;
             sheet.rules.push_back(std::move(rule));
         }
     }

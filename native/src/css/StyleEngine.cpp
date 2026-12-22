@@ -1459,7 +1459,8 @@ void StyleEngine::sheetsChanged() {
     substituted_.clear();
     mediaResults_.clear();
 
-    std::vector<KeyframesRule> keyframes;
+    orderLayers();
+    std::vector<std::pair<uint32_t, KeyframesRule>> found;
     for (const std::vector<StyleSheet>* sheets : {&documentSheets_, &addedSheets_}) {
         for (const StyleSheet& sheet : *sheets) {
             if (!mediaMatches(sheet.media)) {
@@ -1467,12 +1468,76 @@ void StyleEngine::sheetsChanged() {
             }
             for (const KeyframesRule& rule : sheet.keyframes) {
                 if (mediaMatches(rule.media)) {
-                    keyframes.push_back(rule);
+                    found.emplace_back(layerOrderOf(sheet, rule.layer), rule);
                 }
             }
         }
     }
+    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<KeyframesRule> keyframes;
+    for (auto& [order, rule] : found) {
+        keyframes.push_back(std::move(rule));
+    }
     animator_.setKeyframes(std::move(keyframes));
+}
+
+uint32_t StyleEngine::layerOrderOf(const StyleSheet& sheet, uint32_t layer) {
+    return layer == CascadeLayer::kNone ? kUnlayered : sheet.layers[layer].order;
+}
+
+void StyleEngine::orderLayers() {
+    // All layers as a tree, in the order they are first named: a layer comes after
+    // the one it is in. The first stands for what is in no layer.
+    struct Node {
+        std::string_view name;
+        uint32_t outer = 0;
+        std::vector<uint32_t> inner;
+        uint32_t size = 1; // with all that is in it
+        uint32_t next = 1; // the order of the next one inside it
+    };
+    std::vector<Node> tree(1);
+    std::vector<std::pair<CascadeLayer*, uint32_t>> places;
+    for (std::vector<StyleSheet>* sheets : {&documentSheets_, &addedSheets_}) {
+        for (StyleSheet& sheet : *sheets) {
+            if (sheet.layers.empty() || !mediaMatches(sheet.media)) {
+                continue;
+            }
+            std::vector<uint32_t> nodes(sheet.layers.size(), 0);
+            for (size_t i = 0; i < sheet.layers.size(); ++i) {
+                CascadeLayer& layer = sheet.layers[i];
+                if (!mediaMatches(layer.media)) {
+                    continue; // nor does what is in it: that has the same @media around it
+                }
+                const uint32_t outer = layer.outer == CascadeLayer::kNone ? 0 : nodes[layer.outer];
+                const std::vector<uint32_t>& inner = tree[outer].inner;
+                const auto known = std::find_if(inner.begin(), inner.end(), [&](uint32_t node) {
+                    return !layer.name.empty() && tree[node].name == layer.name;
+                });
+                if (known != inner.end()) {
+                    nodes[i] = *known;
+                } else {
+                    nodes[i] = static_cast<uint32_t>(tree.size());
+                    tree[outer].inner.push_back(nodes[i]);
+                    tree.push_back(Node{layer.name, outer, {}});
+                }
+                places.emplace_back(&layer, nodes[i]);
+            }
+        }
+    }
+    // The rules right in a layer win over those in the layers inside it, so it comes
+    // after all of these.
+    for (size_t i = tree.size() - 1; i > 0; --i) {
+        tree[tree[i].outer].size += tree[i].size;
+    }
+    for (size_t i = 1; i < tree.size(); ++i) {
+        uint32_t& next = tree[tree[i].outer].next;
+        tree[i].next = next;
+        next += tree[i].size;
+    }
+    for (const auto& [layer, node] : places) {
+        // `next` has moved past what is inside by now, and that is its own place.
+        layer->order = tree[node].next;
+    }
 }
 
 bool StyleEngine::mediaMatches(const std::shared_ptr<const MediaQueryList>& media) {
@@ -1679,6 +1744,7 @@ void StyleEngine::rebuildIndex() {
         bool lastMatches = true;
         for (StyleRule& rule : sheet.rules) {
             rule.order = order++;
+            rule.layerOrder = rule.origin == Origin::UserAgent ? 0 : layerOrderOf(sheet, rule.layer);
             if (rule.media.get() != last) {
                 last = rule.media.get();
                 lastMatches = mediaMatches(rule.media);
@@ -1976,17 +2042,18 @@ StyleEngine::CascadeContents StyleEngine::collectCascade(const dom::Element& ele
             continue;
         }
         if (matcher_.matchesOriginatingElement(element, rule->selector)) {
-            const uint64_t author = rule->origin == Origin::UserAgent ? 0 : 1;
-            matches_.push_back(Match{(author << 62) | (static_cast<uint64_t>(rule->selector.specificity) << 32) |
-                                         rule->order,
-                                     rule});
+            matches_.push_back(Match{rule->layerOrder,
+                                     (static_cast<uint64_t>(rule->selector.specificity) << 32) | rule->order, rule});
         }
     }
-    std::sort(matches_.begin(), matches_.end(), [](const Match& a, const Match& b) { return a.key < b.key; });
+    std::sort(matches_.begin(), matches_.end(), [](const Match& a, const Match& b) {
+        return a.layer != b.layer ? a.layer < b.layer : a.key < b.key;
+    });
 
     // From the weakest to the strongest: the user agent's rules, the attributes that
-    // stand for style, the author's rules, the style attribute, the keyframes of an animation, and then everything
-    // !important, where the user agent has the last word.
+    // stand for style, the author's rules layer by layer, the style attribute, the
+    // keyframes of an animation, and then everything !important, where the layers
+    // count the other way round and the user agent has the last word.
     CascadeContents contents;
     bool important = false;
     const auto add = [&](const Declaration& declaration) {
@@ -2031,19 +2098,17 @@ StyleEngine::CascadeContents StyleEngine::collectCascade(const dom::Element& ele
         }
     }
     if (important) {
-        for (const Origin origin : {Origin::Author, Origin::Inline, Origin::UserAgent}) {
-            if (origin == Origin::Inline) {
-                if (inlineStyle) {
-                    addImportant(*inlineStyle);
-                }
-                continue;
-            }
-            for (const Match& match : matches_) {
-                if (match.rule->origin == origin) {
-                    addImportant(*match.rule->declarations);
-                }
-            }
+        for (auto end = matches_.end(); end != author;) {
+            const auto begin = std::partition_point(author, end, [&](const Match& match) {
+                return match.layer < std::prev(end)->layer;
+            });
+            std::for_each(begin, end, [&](const Match& match) { addImportant(*match.rule->declarations); });
+            end = begin;
         }
+        if (inlineStyle) {
+            addImportant(*inlineStyle);
+        }
+        std::for_each(matches_.begin(), author, [&](const Match& match) { addImportant(*match.rule->declarations); });
     }
     return contents;
 }
