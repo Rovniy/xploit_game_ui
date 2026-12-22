@@ -16,7 +16,7 @@
     { "page": "list-class-1000.html", "cost": 0.35, "damage": 36000 },
     { "page": "list-text-50.html", "cost": 0.3, "damage": 4500 },
     { "page": "list-text-1000.html", "cost": 3, "damage": 4500 },
-    { "page": "list-theme-50.html", "cost": 2.9 },
+    { "page": "list-theme-50.html", "cost": 4 },
     { "page": "list-theme-1000.html", "frames": 15, "cost": 13 },
     { "page": "list-rebuild-50.html", "cost": 4.7 },
     { "page": "list-rebuild-1000.html", "frames": 15, "cost": 75 }
