@@ -168,6 +168,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - A colour stop at a number without a unit, `red 10`, leaves the declaration out, as in a browser.
 - A frame records again only what has changed in it, and what is around that. What stays as it is is drawn from pictures that are kept of it, 64 MB at most for all views. Selecting one of 800 cells of an inventory took 1.6 ms on the runtime thread to record and takes 0.14 ms.
 - `#app { height: 100% }` needs a height on `body` now, as in a browser: `html, body { height: 100% }`.
+- `flex: 1` stands for `flex: 1 1 0%`, as in browsers, and `getComputedStyle` says so. It was `0px`.
 
 ### Fixed
 
@@ -342,6 +343,9 @@ minor release may contain a breaking change; those are called out explicitly.
   They were shares of the box around the parent: `min-width: 50%` in a row of 600px was 400px wide
   in a page of 800px.
 - A `min-width` in per cent does not make a box wider that takes its width from its content.
+- `flex: 1` and a `flex-basis` in per cent in a flex column without a height, or in a row that is as
+  wide as its content, make an item as large as its content, as in a browser. It was 0px high or
+  wide. `flex: 1; overflow: auto` works for the list in a window that has a `max-height` only.
 
 ## [0.17.0] — 2026-12-21
 

@@ -960,6 +960,7 @@ behave differently, is [below it](#what-0180-changed).
 | makes selectors longer, or adds `!important`, so that the rules of the page win over those of a library | 0.18.0 | the library in a layer: `@layer library { }` |
 | sets a class from a script while a text field is empty, for a floating label or a button that clears it | 0.18.0 | `:placeholder-shown`, with `placeholder=" "` where there is no text to show |
 | gives an animation a duration of `0.001s`, because one of `0s` never applied and never ended | 0.18.0 | `animation: hide 0s 2s forwards` |
+| gives the list in a window a height from a script, because `flex: 1` made nothing of it in a window with a `max-height` only | 0.18.0 | `flex: 1; overflow: auto` |
 | gives a menu `top: 100%`, or measures its button, only so that it stands below the button | 0.18.0 | `position: absolute` without `top` |
 | takes a `top` or a `left` back with a number or `unset`, because `auto` was `0` | 0.18.0 | `top: auto` |
 | computes in a script what `min()`, `max()` or `clamp()` would give inside `transform` | 0.18.0 | the function: `transform: translateX(min(40px, 10vw))` |
@@ -992,6 +993,7 @@ behave differently, is [below it](#what-0180-changed).
 | a `height`, `min-height` or `max-height` in per cent is `auto` in a parent whose height follows from its content | give the parent a height: `html, body { height: 100% }` for a page that fills the view, where `#app { height: 100% }` alone was enough before |
 | a `min-width` or `max-width` in per cent on an item of a flex row, and a `min-height` or `max-height` in per cent in a block or a column, is a share of the parent; it was one of the box around the parent | look at rows and columns with such limits: `min-width: 50%` in a row of 600px in a panel of 800px was 400px and is 300px |
 | a `min-width` in per cent does not make a box wider that takes its width from its content, a tooltip for example | give the box a `width` or a `min-width` in px |
+| `flex: 1`, or a `flex-basis` in per cent, in a flex column without a height, or in a row that is as wide as its content, leaves room for the content of the item; it was 0px high or wide there. `getComputedStyle` gives `0%` for the `flex-basis` of `flex: 1`, and no longer `0px` | give the column a `height`, or a `min-height`, where its items should share one; `flex: 1 1 0px; overflow: hidden` in a column for an item that should start from nothing |
 | a flex item with a `calc()` that has per cent in it does not get narrower or lower than its content, like any other item | `min-width: 0` or `min-height: 0` where it should |
 | a box with `position: absolute` or `fixed` and without `top` and `bottom`, or without `left` and `right`, stands where it would be in the flow | `top: 0; left: 0` for a box that belongs in the corner |
 | a box with `position: absolute` that stands in a line, after a button for example, is painted over the boxes with `position: relative` before it in that line, and takes the pointer there | nothing for a menu; a `z-index` where such a box was meant to be behind |

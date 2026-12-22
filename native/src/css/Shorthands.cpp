@@ -98,7 +98,8 @@ bool expandFlex(DeclarationBlock& out, const std::vector<CssValue>& components, 
 
     float grow = 1.0f;
     float shrink = 1.0f;
-    CssValue basis = CssValue::makeLength(Length::px(0.0f));
+    // Not 0px: in a container without a size of its own a percentage is the content.
+    CssValue basis = CssValue::makeLength(Length::percent(0.0f));
     bool sawGrow = false, sawShrink = false, sawBasis = false;
 
     for (const CssValue& component : components) {

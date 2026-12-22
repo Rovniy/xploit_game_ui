@@ -568,6 +568,16 @@ bool isMeasuredFreely(const LayoutBox& box) {
     return column && toYogaOverflow(parent.style()->overflowX) == YGOverflowScroll;
 }
 
+bool isBasisContent(const LayoutBox& box);
+
+// Whether the style gives a height that counts: not where a flex-basis stands for the
+// content, which takes its place.
+bool hasHeightInStyle(const LayoutBox& box) {
+    const Length& height = box.style()->height;
+    return !height.isAuto() && !height.isRelative() &&
+           !(isBasisContent(box) && !isRow(*box.parent()->style()));
+}
+
 // Whether a box has a height that does not follow from what is in it, so that there
 // is something to take a percentage of.
 bool hasGivenHeight(const LayoutBox& box) {
@@ -577,7 +587,7 @@ bool hasGivenHeight(const LayoutBox& box) {
     }
     const ComputedStyle& style = *box.style();
     const Length& height = style.height;
-    if (style.aspectRatio > 0.0f || (!height.isAuto() && !height.isRelative())) {
+    if (style.aspectRatio > 0.0f || hasHeightInStyle(box)) {
         return true;
     }
     if (isOutOfFlow(style)) {
@@ -690,10 +700,10 @@ bool isHeightFromAround(const LayoutBox& box) {
         return true;
     }
     const ComputedStyle& style = *box.style();
-    const bool isAuto = style.height.isAuto();
-    if (!isAuto && !style.height.isRelative()) {
+    if (hasHeightInStyle(box)) {
         return true;
     }
+    const bool isAuto = !style.height.isRelative();
     if (isOutOfFlow(style)) {
         return !isAuto || (!style.inset[css::kTop].isAuto() && !style.inset[css::kBottom].isAuto());
     }
@@ -759,6 +769,34 @@ std::optional<LayoutBox::Limits> limitsOf(const LayoutBox& box) {
         limits.height = LayoutBox::LimitsAs::Points;
     }
     return limits;
+}
+
+// Whether the flex-basis of an item is what its content needs, though the style says
+// something else. A share of a container that is as large as its content is that, and
+// Yoga would take it of the box around the container: `flex: 1` would make 0 of the item
+// and of the container. In a row a basis of 0px is no better.
+bool isBasisContent(const LayoutBox& box) {
+    const LayoutBox* parent = box.parent();
+    if (!parent || parent->kind() != BoxKind::Flex || box.isAnonymous() || !box.style()) {
+        return false;
+    }
+    const ComputedStyle& style = *box.style();
+    const Length& basis = style.flexBasis;
+    if (basis.isAuto() || isOutOfFlow(style)) {
+        return false;
+    }
+    if (isFlexRow(*parent)) {
+        return (basis.isRelative() || basis.value <= 0.0f) && widthFrom(*parent) == WidthFrom::Content;
+    }
+    // A length in a column is a minimum then, unless the item may be lower than its content.
+    if (!basis.isRelative() && (style.clipsOverflow() || !style.minHeight.isAuto())) {
+        return false;
+    }
+    const LayoutBox* outer = parent->parent();
+    const ComputedStyle& column = *parent->style();
+    const bool beginsWithContent = outer && outer->kind() == BoxKind::Flex && !isFlexRow(*outer) && !isOutOfFlow(column) &&
+                                   column.height.isAuto() && column.flexBasis.isAuto() && column.flexGrow <= 0.0f;
+    return beginsWithContent || !hasGivenHeight(*parent);
 }
 
 // The content box along the main axis as Yoga calculated it, not rounded to device
@@ -1349,7 +1387,7 @@ void LayoutEngine::limitShrinking(LayoutBox& item) {
         if (isText) {
             least = minContentWidth(item);
         } else if (!style.clipsOverflow() && !style.width.isRelative() &&
-                   style.flexShrink > 0.0f && style.flexBasis.isAuto()) {
+                   style.flexShrink > 0.0f && (style.flexBasis.isAuto() || item.basisIsContent())) {
             // Not with a flex-basis: Yoga would start from the limit instead of
             // the basis, and "flex: 1" would no longer mean equal shares.
             const css::LengthContext context = item.lengthContext();
@@ -1365,7 +1403,8 @@ void LayoutEngine::limitShrinking(LayoutBox& item) {
             }
         }
     } else if (isText || item.kind() == BoxKind::Replaced ||
-               (!style.clipsOverflow() && item.usedHeight(style.height).isAuto() && style.flexBasis.isAuto())) {
+               (!style.clipsOverflow() &&
+                (item.basisIsContent() || (item.usedHeight(style.height).isAuto() && style.flexBasis.isAuto())))) {
         // The height follows from the width, which is not known yet. The size
         // the item starts from is the one its content has.
         if (isText || item.usedHeight(style.minHeight).isAuto()) {
@@ -1434,7 +1473,8 @@ void LayoutEngine::update(LayoutBox& box, bool restyleAll) {
     // The height of a box around it may have been given, or no longer be.
     const bool percentsChanged =
         heightsMayDiffer_ && ((box.percentHeights() && *box.percentHeights() != percentHeightsCount(box)) ||
-                              (box.limits() && (box.limits() != limitsOf(box) || expectsAnotherRoom(box))));
+                              (box.limits() && (box.limits() != limitsOf(box) || expectsAnotherRoom(box))) ||
+                              box.basisIsContent() != isBasisContent(box));
     if (restyleAll || (pending & LayoutBox::kPendingStyle) || percentsChanged) {
         heightsMayDiffer_ = true;
         const YGOverflow before = YGNodeStyleGetOverflow(box.yogaNode());
@@ -1623,7 +1663,8 @@ void LayoutEngine::applyStyle(LayoutBox& box, bool again) {
     YGNodeStyleSetAlignSelf(node, keepsItsWidth ? YGAlignFlexStart : toYogaAlign(style->alignSelf, YGAlignAuto));
     YGNodeStyleSetFlexGrow(node, inFlexParent ? style->flexGrow : 0.0f);
     YGNodeStyleSetFlexShrink(node, inFlexParent ? style->flexShrink : 0.0f);
-    if (inFlexParent) {
+    box.setBasisIsContent(isBasisContent(box));
+    if (inFlexParent && !box.basisIsContent()) {
         const bool row = parent->style() && parent->style()->isFlexContainer() &&
                          (parent->style()->flexDirection == css::FlexDirection::Row ||
                           parent->style()->flexDirection == css::FlexDirection::RowReverse);
@@ -1638,14 +1679,19 @@ void LayoutEngine::applyStyle(LayoutBox& box, bool again) {
     size(
         style->width, basis.width, [&](float v) { YGNodeStyleSetWidth(node, v); },
         [&](float v) { YGNodeStyleSetWidthPercent(node, v); }, [&] { YGNodeStyleSetWidthAuto(node); });
+    // Yoga would begin with the height where the basis is the content.
+    const bool isHighAsContent = box.basisIsContent() && !isFlexRow(*parent);
     size(
-        box.usedHeight(style->height), basis.height, [&](float v) { YGNodeStyleSetHeight(node, v); },
+        isHighAsContent ? Length::automatic() : box.usedHeight(style->height), basis.height,
+        [&](float v) { YGNodeStyleSetHeight(node, v); },
         [&](float v) { YGNodeStyleSetHeightPercent(node, v); }, [&] { YGNodeStyleSetHeightAuto(node); });
     limit(
         style->minWidth, limits.width, true, basis.width, [&](float v) { YGNodeStyleSetMinWidth(node, v); },
         [&](float v) { YGNodeStyleSetMinWidthPercent(node, v); });
     limit(
-        box.usedHeight(style->minHeight), limits.height, true, basis.height,
+        isHighAsContent && style->minHeight.isAuto() && !style->flexBasis.isRelative() ? style->flexBasis
+                                                                                       : box.usedHeight(style->minHeight),
+        limits.height, true, basis.height,
         [&](float v) { YGNodeStyleSetMinHeight(node, v); }, [&](float v) { YGNodeStyleSetMinHeightPercent(node, v); });
     limit(
         style->maxWidth, limits.width, false, basis.width, [&](float v) { YGNodeStyleSetMaxWidth(node, v); },

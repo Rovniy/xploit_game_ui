@@ -143,6 +143,11 @@ public:
     const std::optional<Limits>& limits() const { return limits_; }
     void setLimits(std::optional<Limits> limits) { limits_ = limits; }
 
+    // Whether its flex-basis is not auto and yet counts as `content`, because the flex
+    // container is as large along it as what is in it.
+    bool basisIsContent() const { return basisIsContent_; }
+    void setBasisIsContent(bool content) { basisIsContent_ = content; }
+
     // --- grid -----------------------------------------------------------------
     // Yoga has no grid. The node of a grid container has one leaf in place of its
     // items, whose measure function runs the grid; the items hang off roots of
@@ -351,6 +356,7 @@ private:
     std::optional<MixedBasis> mixedBasis_;
     std::optional<bool> percentHeights_;
     std::optional<Limits> limits_;
+    bool basisIsContent_ = false;
     LayoutBox* parent_ = nullptr;
     std::vector<std::unique_ptr<LayoutBox>> children_;
     Rect borderBox_;

@@ -915,6 +915,69 @@ TEST_F(LayoutTest, ALimitInPerCentFollowsTheParent) {
     EXPECT_FLOAT_EQ(set("c", "min-height: 100%"), 100.0f);
 }
 
+TEST_F(LayoutTest, FlexOneInAColumnWithoutAHeightIsAsHighAsItsContent) {
+    // The heights are those of a browser.
+    const std::string css = "p { margin: 0; width: 80px; height: 20px } #o { display: flex; flex-direction: column }";
+    const auto heights = [&](const std::string& column, const std::string& item, const std::string& inside = "<p></p>") {
+        load("<div id='o' style='" + column + "'><p style='flex: none'></p><div id='c' style='" + item + "'>" + inside + "</div></div>", css);
+        return std::vector<float>{frame("o").height, frame("c").height};
+    };
+    using Sizes = std::vector<float>;
+    for (const char* item : {"flex: 1", "flex: 1; min-height: 0", "flex: 1; overflow: hidden", "flex: 1; overflow: auto",
+                             "flex: 1; height: 50px", "flex-basis: 50%", "flex-basis: calc(50% + 10px)", "flex: 1 1 0px"}) {
+        EXPECT_EQ(heights("", item), (Sizes{40.0f, 20.0f})) << item;
+    }
+    // A length is one, and the content makes more of it where it may not stick out.
+    EXPECT_EQ(heights("", "flex-basis: 70px"), (Sizes{90.0f, 70.0f}));
+    EXPECT_EQ(heights("", "flex-basis: 5px"), (Sizes{40.0f, 20.0f}));
+    EXPECT_EQ(heights("", "flex: 1 1 0px; overflow: hidden"), (Sizes{20.0f, 0.0f}));
+    EXPECT_EQ(heights("", "flex: 1 1 0px; min-height: 0"), (Sizes{20.0f, 0.0f}));
+    // Limits of the column: a window that is as high as its content up to a maximum, and
+    // a page with a footer at the bottom of the view that may be longer than the view.
+    const std::string tall = "<div style='height: 500px'></div>";
+    EXPECT_EQ(heights("max-height: 200px", "flex: 1; overflow: auto", tall), (Sizes{200.0f, 180.0f}));
+    EXPECT_EQ(heights("max-height: 200px", "flex: 1", tall), (Sizes{200.0f, 500.0f}));
+    EXPECT_EQ(heights("min-height: 300px", "flex: 1"), (Sizes{300.0f, 280.0f}));
+    EXPECT_EQ(heights("min-height: 300px", "flex: 1", tall), (Sizes{520.0f, 500.0f}));
+    // With a height there are shares of it, whatever is inside.
+    EXPECT_EQ(heights("height: 100px", "flex: 1; min-height: 0", tall), (Sizes{100.0f, 80.0f}));
+    // One in another, and one in a column that shrinks to the height it has.
+    EXPECT_EQ(heights("", "flex: 1; display: flex; flex-direction: column", "<div style='flex: 1'><p></p></div>"),
+              (Sizes{40.0f, 20.0f}));
+    load("<div style='display: flex; flex-direction: column; height: 300px'><div id='o' style='overflow: hidden'>"
+         "<div id='c' style='flex: 1'><p></p></div></div></div>", css);
+    EXPECT_FLOAT_EQ(frame("o").height, 20.0f);
+}
+
+TEST_F(LayoutTest, FlexOneInARowAsWideAsItsContentLeavesRoomForIt) {
+    const std::string css = "p { margin: 0; width: 80px; height: 20px } #d p { width: 10px }";
+    for (const char* row : {"position: absolute; display: flex", "display: inline-flex"}) {
+        for (const char* item : {"flex: 1", "flex: 1 1 0px", "flex-basis: 50%"}) {
+            const std::string style = std::string("' style='") + item + "'>";
+            load("<div id='o' style='" + std::string(row) + "'><div id='c" + style + "<p></p></div><div id='d" + style +
+                 "<p></p></div></div>", css);
+            EXPECT_FLOAT_EQ(frame("o").width, 90.0f) << row << ", " << item;
+            EXPECT_FLOAT_EQ(frame("c").width, 80.0f) << row << ", " << item;
+        }
+    }
+}
+
+TEST_F(LayoutTest, FlexOneFollowsTheHeightOfTheBoxesAround) {
+    load("<div id='f'><div id='o'><div id='c'><p></p></div><p></p></div></div>",
+         "p { margin: 0; height: 20px } #o { display: flex; flex-direction: column } #c { flex: 1 }");
+    const auto set = [&](const char* id, const char* style) {
+        document_->getElementById(id)->setAttribute(Atom("style"), style);
+        relayout();
+        return frame("c").height;
+    };
+    EXPECT_FLOAT_EQ(frame("c").height, 20.0f);
+    EXPECT_FLOAT_EQ(set("o", "height: 100px"), 80.0f);
+    EXPECT_FLOAT_EQ(set("o", "height: 100%"), 20.0f);
+    EXPECT_FLOAT_EQ(set("f", "height: 10px"), 0.0f);
+    EXPECT_FLOAT_EQ(set("f", "height: 200px"), 180.0f);
+    EXPECT_FLOAT_EQ(set("f", ""), 20.0f);
+}
+
 TEST_F(LayoutTest, FlexOneMeansEqualShares) {
     load("<div id=\"line\"><div id=\"a\"><div style=\"width: 80px\"></div></div><div id=\"b\"></div></div>",
          "#line { display: flex; width: 200px } #a, #b { flex: 1; height: 10px }");

@@ -619,7 +619,9 @@ TEST_P(IncrementalRenderTest, LayoutMatchesAPageBuiltFromScratch) {
 }
 
 // What a percentage of a height counts and where a positioned box stands depend on the
-// boxes around it, whose styles change without a word to the box itself.
+// boxes around it, whose styles change without a word to the box itself. So does whether a
+// flex-basis is what the content needs. There is no calc() in a width: in a box that is as
+// wide as its content the two follow each other, and where they stop is not always the same.
 TEST_P(IncrementalRenderTest, HeightsAndPlacesFollowTheBoxesAround) {
     constexpr const char* kStyles[] = {"",
                                        "height: 50%",
@@ -648,6 +650,10 @@ TEST_P(IncrementalRenderTest, HeightsAndPlacesFollowTheBoxesAround) {
                                        "position: absolute; margin: 3px 0 0 2px; right: 8px",
                                        "position: fixed; left: 9px",
                                        "position: fixed",
+                                       "flex: 1",
+                                       "flex: 1 1 0px",
+                                       "flex: 1; overflow: hidden",
+                                       "flex: 0 1 40%; height: 30px",
                                        "min-height: 50%",
                                        "min-height: 100%",
                                        "min-height: calc(50% - 5px)",
@@ -655,7 +661,6 @@ TEST_P(IncrementalRenderTest, HeightsAndPlacesFollowTheBoxesAround) {
                                        "min-width: 50%",
                                        "min-width: 100%",
                                        "max-width: 40%",
-                                       "max-width: calc(40% + 3px); width: 200px",
                                        "display: flex; width: 150px",
                                        "display: flex; width: 50%; flex-wrap: wrap"};
     std::mt19937 random(GetParam() + 8000);
