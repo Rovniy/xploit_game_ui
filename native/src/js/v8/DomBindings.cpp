@@ -248,6 +248,7 @@ void DomBindings::dispose() {
     handleOwners_.clear();
     documentWrapper_.Reset();
     listPrototype_.Reset();
+    rectTemplate_.Reset();
     handlerCaller_.Reset();
     storageDispatcher_.Reset();
     for (auto& handle : templates_) {
@@ -804,6 +805,20 @@ void DomBindings::beginFrame() {
 }
 
 // --- the rest --------------------------------------------------------------------
+
+v8::Local<v8::Object> DomBindings::rectObject(v8::Local<v8::Context> context, double x, double y, double width,
+                                              double height) {
+    // Scripts ask for many of these in a row, and setting the members one by one
+    // takes longer than measuring the element.
+    if (rectTemplate_.IsEmpty()) {
+        constexpr std::string_view kNames[] = {"x", "y", "width", "height", "top", "right", "bottom", "left"};
+        rectTemplate_.Reset(isolate_, v8::DictionaryTemplate::New(isolate_, kNames));
+    }
+    const auto number = [this](double value) { return v8::Number::New(isolate_, value).As<v8::Value>(); };
+    v8::MaybeLocal<v8::Value> values[] = {number(x), number(y),         number(width),      number(height),
+                                          number(y), number(x + width), number(y + height), number(x)};
+    return rectTemplate_.Get(isolate_)->NewInstance(context, values);
+}
 
 namespace {
 

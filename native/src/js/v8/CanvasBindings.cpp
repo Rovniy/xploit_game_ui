@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -139,13 +140,26 @@ template <int Count, typename Fn> void withNumbers(const Args& info, const char*
 
 // A CSS colour, as the context takes it. currentcolor is the colour of the
 // canvas, and black for a gradient, which belongs to no element.
-std::optional<css::Color> parseColor(std::string_view text, const dom::Element* canvas) {
+std::optional<css::Color> parseColor(const std::string& text, const dom::Element* canvas) {
+    // A page draws with few colours and sets them again for every shape. Each text has
+    // one place, where the next with the same place replaces it, so that a page
+    // that makes its colours from numbers pays next to nothing.
+    struct Remembered {
+        std::string text;
+        css::Color color;
+    };
+    thread_local std::array<Remembered, 64> memory;
+    Remembered& place = memory[std::hash<std::string>{}(text) % memory.size()];
+    if (!text.empty() && place.text == text) {
+        return place.color;
+    }
     css::DeclarationBlock block;
     if (!css::parseDeclaration("color", text, block) || block.empty()) {
         return std::nullopt;
     }
     const css::CssValue& value = block.front().value;
     if (value.isColor()) {
+        place = {text, value.color};
         return value.color;
     }
     if (value.isKeyword("currentcolor")) {

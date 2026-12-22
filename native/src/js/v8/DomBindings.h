@@ -138,6 +138,10 @@ public:
     // Element behind one of them, or nullptr.
     static dom::Element* unwrapView(v8::Local<v8::Value> value);
 
+    // A rectangle as scripts get it: a plain object, not a live DOMRect, because
+    // nothing in the engine would update it.
+    v8::Local<v8::Object> rectObject(v8::Local<v8::Context> context, double x, double y, double width, double height);
+
     // An array with the `item` method of a NodeList.
     v8::Local<v8::Value> listOf(v8::Local<v8::Context> context, const std::vector<dom::Node*>& nodes);
     // childNodes, or children. The array is frozen and stays the same object until
@@ -225,6 +229,7 @@ private:
     std::unique_ptr<ResizeObservers> resizeObservers_;
     v8::Global<v8::Object> documentWrapper_; // strong: the root of the mirrored tree
     v8::Global<v8::Object> listPrototype_;
+    v8::Global<v8::DictionaryTemplate> rectTemplate_;
     v8::Global<v8::Function> handlerCaller_;
     v8::Global<v8::Function> storageDispatcher_;
     std::array<v8::Global<v8::FunctionTemplate>, static_cast<size_t>(Interface::Count)> templates_;

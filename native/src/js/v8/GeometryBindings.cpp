@@ -22,40 +22,29 @@ void updateLayout(dom::Element& element) {
     }
 }
 
-v8::Local<v8::Object> toRect(v8::Isolate* isolate, const layout::Rect& rect) {
-    // A plain object, not a live DOMRect: nothing in the engine updates it.
-    v8::Local<v8::Context> context = isolate->GetCurrentContext();
-    v8::Local<v8::Object> object = v8::Object::New(isolate);
-    const auto set = [&](const char* name, float value) {
-        (void)object->Set(context, toV8(isolate, name), v8::Number::New(isolate, value));
-    };
-    set("x", rect.x);
-    set("y", rect.y);
-    set("left", rect.x);
-    set("top", rect.y);
-    set("width", rect.width);
-    set("height", rect.height);
-    set("right", rect.x + rect.width);
-    set("bottom", rect.y + rect.height);
-    return object;
+v8::Local<v8::Object> toRect(DomBindings& bindings, const layout::Rect& rect) {
+    return bindings.rectObject(bindings.isolate()->GetCurrentContext(), rect.x, rect.y, rect.width, rect.height);
 }
 
 void getBoundingClientRectCallback(const Args& info) {
-    if (dom::Element* element = receiverElement(info)) {
+    dom::Element* element = receiverElement(info);
+    DomBindings* bindings = element ? bindingsOf(info.GetIsolate()) : nullptr;
+    if (bindings) {
         updateLayout(*element);
-        info.GetReturnValue().Set(toRect(info.GetIsolate(), input::boundingClientRect(*element)));
+        info.GetReturnValue().Set(toRect(*bindings, input::boundingClientRect(*element)));
     }
 }
 
 void getClientRectsCallback(const Args& info) {
     dom::Element* element = receiverElement(info);
-    if (!element) {
+    DomBindings* bindings = element ? bindingsOf(info.GetIsolate()) : nullptr;
+    if (!bindings) {
         return;
     }
     updateLayout(*element);
     std::vector<v8::Local<v8::Value>> rects;
     for (const layout::Rect& rect : input::clientRects(*element)) {
-        rects.push_back(toRect(info.GetIsolate(), rect));
+        rects.push_back(toRect(*bindings, rect));
     }
     info.GetReturnValue().Set(v8::Array::New(info.GetIsolate(), rects.data(), rects.size()));
 }

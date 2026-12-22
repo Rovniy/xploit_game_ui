@@ -533,6 +533,16 @@ TEST_F(DomApiTest, AnArgumentMayMoveTheNodesItIsMeantFor) {
 }
 
 // The scripts of the engine use the built-in prototypes, which a page may change.
+TEST_F(DomApiTest, ARectangleIsAPlainObject) {
+    load("<div id='a' style='position:absolute;left:10px;top:20px;width:30px;height:40px'></div>");
+    run("const a = document.getElementById('a'); const r = a.getBoundingClientRect(); const q = a.getBoundingClientRect();");
+    EXPECT_EQ(eval("JSON.stringify(r)"),
+              R"({"x":10,"y":20,"width":30,"height":40,"top":20,"right":40,"bottom":60,"left":10})");
+    EXPECT_EQ(eval("[Object.getPrototypeOf(r) === Object.prototype, r !== q, (r.x = 5, r.extra = 1, q.x), 'extra' in q,"
+                   "Object.keys({ ...a.getClientRects()[0] }).length].join()"),
+              "true,true,10,false,8");
+}
+
 // An atom lives as long as the process, so only a name that something has may get one.
 TEST_F(DomApiTest, LookingForWhatIsNotThereLeavesNothingBehind) {
     load("<div id='box' class='a b'><p id='p' data-x='1'></p></div>");

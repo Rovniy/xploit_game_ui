@@ -33,25 +33,6 @@ ResizeObservers* observersOf(v8::Isolate* isolate) {
     return bindings ? bindings->resizeObservers() : nullptr;
 }
 
-// A plain object, like the rectangles of getBoundingClientRect.
-v8::Local<v8::Object> rectObject(v8::Local<v8::Context> context, double x, double y, double width, double height) {
-    v8::Isolate* isolate = context->GetIsolate();
-    v8::Local<v8::Object> rect = v8::Object::New(isolate);
-    const auto set = [&](const char* name, double value) {
-        (void)rect->Set(context, toV8(isolate, name), v8::Number::New(isolate, value));
-    };
-    set("x", x);
-    set("y", y);
-    set("width", width);
-    set("height", height);
-    set("top", y);
-    set("right", x + width);
-    set("bottom", y + height);
-    set("left", x);
-    (void)rect->SetIntegrityLevel(context, v8::IntegrityLevel::kFrozen);
-    return rect;
-}
-
 } // namespace
 
 ResizeObservers::ResizeObservers(DomBindings& bindings, v8::Isolate* isolate) : bindings_(bindings), isolate_(isolate) {}
@@ -377,9 +358,10 @@ v8::Local<v8::Object> ResizeObservers::createEntry(v8::Local<v8::Context> contex
         return list;
     };
     entry->SetInternalField(kEntryTargetField, bindings_.wrap(context, &target));
-    entry->SetInternalField(kEntryContentRectField, rectObject(context, measured.x, measured.y,
-                                                               measured.content.inlineSize,
-                                                               measured.content.blockSize));
+    const v8::Local<v8::Object> content = bindings_.rectObject(context, measured.x, measured.y,
+                                                               measured.content.inlineSize, measured.content.blockSize);
+    (void)content->SetIntegrityLevel(context, v8::IntegrityLevel::kFrozen);
+    entry->SetInternalField(kEntryContentRectField, content);
     entry->SetInternalField(kEntryBorderBoxSizeField, sizes(measured.border));
     entry->SetInternalField(kEntryContentBoxSizeField, sizes(measured.content));
     entry->SetInternalField(kEntryDevicePixelContentBoxSizeField, sizes(measured.devicePixels));

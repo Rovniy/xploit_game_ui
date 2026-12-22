@@ -540,6 +540,23 @@ TEST_F(CanvasTest, FontIsReadAsTheCssShorthandIs) {
 }
 
 // The numbers are those of Edge on Windows, for Segoe UI.
+TEST_F(CanvasTest, AColourSetAgainIsTheSameOne) {
+    load("", "<canvas id=c style='color:#102030'></canvas>");
+    const std::string read = "(() => { const out = [];"
+                             "for (const v of ['red', '#0f0', 'red', 'nonsense', '', 'rgba(1,2,3,0.5)', 'currentcolor', 'red',"
+                             "'currentcolor', 'nonsense', '#0f0']) { ctx.fillStyle = v; out.push(ctx.fillStyle); }"
+                             "c.style.color = '#405060'; c.offsetWidth;"
+                             "ctx.fillStyle = 'currentcolor'; out.push(ctx.fillStyle); return out.join(' '); })()";
+    EXPECT_EQ(eval(read), "#ff0000 #00ff00 #ff0000 #ff0000 #ff0000 rgba(1, 2, 3, 0.5) #102030 #ff0000 #102030 #102030 "
+                          "#00ff00 #405060");
+    // More colours than are remembered, twice each.
+    EXPECT_EQ(eval("(() => { let wrong = 0;"
+                   "for (let i = 0; i < 1000; ++i) { const v = '#' + (i * 7919 % 0xffffff).toString(16).padStart(6, '0');"
+                   "ctx.fillStyle = v; wrong += ctx.fillStyle !== v; ctx.fillStyle = v; wrong += ctx.fillStyle !== v; }"
+                   "return wrong; })()"),
+              "0");
+}
+
 TEST_F(CanvasTest, OnlyAFontInRelativeUnitsAsksForTheLayout) {
     int asked = 0;
     const auto lengths = [&asked] {

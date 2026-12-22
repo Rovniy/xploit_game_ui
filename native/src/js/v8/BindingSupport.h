@@ -16,8 +16,9 @@ struct ImageSource;
 
 // What the files that make up the DOM bindings share. Not for anyone else.
 //
-// Calls into V8 can fail at any point, because the watchdog may end a script
-// that runs for too long, so nothing here uses Check() or ToLocalChecked().
+// Calls into V8 can fail at any point, because a script is ended when its view is
+// closed or its page runs out of memory, so nothing here uses Check() or
+// ToLocalChecked().
 namespace xgu::js {
 
 using Args = v8::FunctionCallbackInfo<v8::Value>;
