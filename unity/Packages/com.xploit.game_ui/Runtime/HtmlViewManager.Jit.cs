@@ -13,7 +13,8 @@ namespace Xploit.GameUI
         /// interpreted, and the part of V8 where many of its security holes are found does
         /// not run. A page that computes a lot gets slower.
         /// <para>
-        /// Set it before the first view. V8 is set up once in a process, so in the editor a
+        /// Set it before the first view, <see cref="WarmUp"/> and
+        /// <see cref="WebDevTools.Start"/>. V8 is set up once in a process, so in the editor a
         /// change counts after a restart of the editor; until then the Console says so.
         /// </para>
         /// </summary>

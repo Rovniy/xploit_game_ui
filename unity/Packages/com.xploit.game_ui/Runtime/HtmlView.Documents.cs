@@ -204,8 +204,9 @@ namespace Xploit.GameUI
         public event Action<HtmlView> DomReady;
 
         /// <summary>
-        /// Raised once the document's scripts have run, which is the moment to send
-        /// the page its state. When JavaScript could not be started neither this nor
+        /// Raised once the document's scripts have run. The state of the page needs no
+        /// event: what <see cref="SetState"/> was given is there before the scripts, after
+        /// every load. When JavaScript could not be started neither this nor
         /// <see cref="Interactive"/> is raised; the Console says why.
         /// </summary>
         public event Action<HtmlView> JsReady;
