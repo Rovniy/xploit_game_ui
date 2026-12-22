@@ -454,8 +454,16 @@ bool Element::setInnerHTML(std::string_view htmlText) {
     }
     Node& target = templateContent() ? static_cast<Node&>(*templateContent()) : *this;
     target.removeAllChildren();
+    bool complete = true;
     while (Node* child = fragment->firstChild()) {
-        target.appendChild(*child);
+        if (!target.appendChild(*child)) {
+            child->remove(); // from the fragment, or this never ends
+            complete = false;
+        }
+    }
+    if (!complete) {
+        XGU_LOG_WARNING("dom: innerHTML of <%s>: what would be nested more than %zu deep is left out",
+                        tagName().string().c_str(), kMaxDepth);
     }
     return true;
 }

@@ -187,6 +187,9 @@ minor release may contain a breaking change; those are called out explicitly.
 - A game that finds a Visual C++ runtime older than 14.38 no longer crashes at the first
   page. No view is shown, and one error in the log names the version, the file and what
   to install.
+- A script that nested elements without end overflowed the stack and ended the game. A
+  tree is at most 10,000 levels deep; what would be deeper throws a
+  `HierarchyRequestError`.
 
 ## [0.17.0] — 2026-12-21
 

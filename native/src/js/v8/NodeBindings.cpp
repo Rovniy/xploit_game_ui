@@ -222,8 +222,14 @@ bool canInsert(v8::Isolate* isolate, const dom::Node& parent, const Nodes& nodes
     });
     if (!allowed) {
         throwDomError(isolate, "HierarchyRequestError", "the node cannot be inserted here");
+        return false;
     }
-    return allowed;
+    if (!std::all_of(nodes.begin(), nodes.end(), [&](const auto& node) { return parent.hasRoomFor(*node); })) {
+        throwDomError(isolate, "HierarchyRequestError",
+                      "nodes cannot be nested more than " + std::to_string(dom::Node::kMaxDepth) + " deep");
+        return false;
+    }
+    return true;
 }
 
 // Moves the nodes into `parent`, in front of `reference` or to the end. Throws and

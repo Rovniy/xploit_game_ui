@@ -532,6 +532,30 @@ TEST_F(ThreadedRuntimeTest, NestingWithoutEndDoesNotOverflowTheStack) {
     EXPECT_TRUE(logged("are not shown"));
 }
 
+TEST_F(ThreadedRuntimeTest, AScriptCannotNestWithoutEnd) {
+    // 200,000 levels overflowed the 16 MB of the runtime thread, whichever of these
+    // walked them first.
+    const xgu_view_id view = load("<div id=a></div>");
+    ASSERT_EQ(xgu_view_execute_js(view, "const top = document.createElement('div');"
+                                        "let inner = top, error = null, depth = 1;"
+                                        "try { for (; depth < 200000; ++depth) {"
+                                        "  inner = inner.appendChild(document.createElement('div')); } }"
+                                        "catch (e) { error = e; }"
+                                        "console.log('stopped', depth, error && error.name);"
+                                        "inner.remove(); inner = null;"
+                                        "document.body.append('x');"
+                                        "let walks = top.outerHTML.length + top.cloneNode(true).textContent.length"
+                                        "  + top.querySelectorAll('div').length;"
+                                        "top.normalize && top.normalize();"
+                                        "try { document.body.appendChild(top); } catch (e) { console.log(e.name); }"
+                                        "top.firstChild.firstChild.remove();"
+                                        "document.body.appendChild(top);"
+                                        "console.log('walked', walks);", nullptr), XGU_OK);
+    double time = 0.0;
+    EXPECT_TRUE(waitUntil([&] { xgu_tick(time += 0.016); return logged("walked"); }));
+    EXPECT_TRUE(logged("stopped 10000 HierarchyRequestError"));
+}
+
 TEST_F(ThreadedRuntimeTest, TheLastResizeWins) {
     // The size may change while a frame for the old one is being made. The frame
     // after that has to pick it up although nothing in the document changed.

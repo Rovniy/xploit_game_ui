@@ -126,8 +126,15 @@ public:
     // 0 for one without a parent, and for a ::before or ::after.
     size_t indexInParent() const;
 
+    // Much of the engine, and the destructor of a node, walk a tree on the stack. The
+    // 16 MB of the runtime thread hold several times this many levels.
+    static constexpr size_t kMaxDepth = 10000;
+    // Whether a tree is not deeper than that with `child`, and what is in it, below
+    // this node.
+    bool hasRoomFor(Node& child) const;
+
     // Mutation. `child` may come from another parent; it is moved.
-    // Returns false when the operation is invalid (cycle, wrong document, ...).
+    // Returns false when the operation is invalid (cycle, too deep, ...).
     bool appendChild(Node& child);
     bool insertBefore(Node& child, Node* referenceChild);
     bool removeChild(Node& child);
@@ -174,6 +181,8 @@ private:
     friend class ChildList;
 
     void setConnectedRecursive(bool connected);
+    // Counts the levels of this subtree again: a removal leaves them as they were.
+    void measureLevels();
 
     NodeType type_;
     Document* document_ = nullptr;
@@ -181,6 +190,9 @@ private:
     uint32_t slot_ = 0; // in the ChildList of the parent
     bool connected_ = false;
     uint16_t dirty_ = kDirtyNone;
+    // Of this subtree, itself included; at least as many as there are, and more than
+    // those of any child.
+    uint16_t levels_ = 1;
     ChildList children_;
     WrapperSlot wrapper_;
     // Allocated on the first addEventListener: most nodes never have one.

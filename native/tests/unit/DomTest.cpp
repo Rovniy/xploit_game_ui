@@ -357,3 +357,49 @@ TEST(Dom, ChildrenKeepTheirOrderWhereverTheyComeAndGo) {
         }
     }
 }
+
+TEST(Dom, ATreeHasALimitedDepth) {
+    const RefPtr<Document> document = makeDocument();
+    const auto bottomOf = [](Node& top) {
+        Node* node = &top;
+        while (node->lastChild()) {
+            node = node->lastChild();
+        }
+        return node;
+    };
+    const auto deepen = [&](Node& top, size_t levels) {
+        Node* bottom = bottomOf(top);
+        for (; levels > 0; --levels) {
+            const RefPtr<Element> element = document->createElement("div");
+            EXPECT_TRUE(bottom->appendChild(*element));
+            bottom = element.get();
+        }
+    };
+    const auto chain = [&](size_t levels) {
+        RefPtr<Element> top = document->createElement("div");
+        deepen(*top, levels - 1);
+        return top;
+    };
+
+    const RefPtr<Element> deep = chain(Node::kMaxDepth);
+    EXPECT_FALSE(bottomOf(*deep)->appendChild(*document->createElement("div")));
+    EXPECT_FALSE(document->appendChild(*deep)) << "the document is a level too";
+    bottomOf(*deep)->remove();
+    EXPECT_TRUE(document->appendChild(*deep)) << "what was taken out no longer counts";
+    EXPECT_TRUE(bottomOf(*deep)->isConnected());
+
+    const RefPtr<Element> half = chain(Node::kMaxDepth / 2);
+    const RefPtr<Element> other = chain(Node::kMaxDepth / 2 + 1);
+    EXPECT_FALSE(bottomOf(*half)->appendChild(*other)) << "two that fit only alone";
+    EXPECT_EQ(other->parentNode(), nullptr);
+    bottomOf(*other)->remove();
+    EXPECT_TRUE(bottomOf(*half)->appendChild(*other));
+
+    // What gets deeper far below its top counts there as well.
+    const RefPtr<Element> small = chain(4);
+    deepen(*small->firstChild(), 5);
+    const RefPtr<Element> tall = chain(Node::kMaxDepth - 8);
+    EXPECT_FALSE(bottomOf(*tall)->hasRoomFor(*small)) << "nine levels";
+    bottomOf(*small)->remove();
+    EXPECT_TRUE(bottomOf(*tall)->hasRoomFor(*small));
+}

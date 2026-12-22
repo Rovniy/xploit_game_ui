@@ -6,6 +6,8 @@
 #include "dom/Document.h"
 #include "dom/Element.h"
 
+#include <algorithm>
+
 namespace xgu::dom {
 
 // --- ChildList -----------------------------------------------------------------------
@@ -181,10 +183,45 @@ void Node::setConnectedRecursive(bool connected) {
     }
 }
 
+void Node::measureLevels() {
+    Node* node = this;
+    node->levels_ = 1;
+    for (;;) {
+        if (Node* child = node->firstChild()) {
+            node = child;
+            node->levels_ = 1;
+            continue;
+        }
+        for (;;) {
+            if (node == this) {
+                return;
+            }
+            node->parent_->levels_ = std::max(node->parent_->levels_, static_cast<uint16_t>(node->levels_ + 1));
+            if (Node* next = node->nextSibling()) {
+                node = next;
+                node->levels_ = 1;
+                break;
+            }
+            node = node->parent_;
+        }
+    }
+}
+
+bool Node::hasRoomFor(Node& child) const {
+    size_t above = 0;
+    for (const Node* node = this; node; node = node->parent_) {
+        ++above;
+    }
+    if (above + child.levels_ > kMaxDepth) {
+        child.measureLevels();
+    }
+    return above + child.levels_ <= kMaxDepth;
+}
+
 bool Node::appendChild(Node& child) { return insertBefore(child, nullptr); }
 
 bool Node::insertBefore(Node& child, Node* referenceChild) {
-    if (!isContainer() || &child == this || child.contains(*this)) {
+    if (!isContainer() || &child == this || (!child.children_.empty() && child.contains(*this)) || !hasRoomFor(child)) {
         return false;
     }
     if (referenceChild && referenceChild->parent_ != this) {
@@ -203,6 +240,10 @@ bool Node::insertBefore(Node& child, Node* referenceChild) {
 
     children_.insert(referenceChild ? children_.indexOf(*referenceChild) : children_.size(), protector);
     child.parent_ = this;
+    size_t levels = child.levels_ + size_t{1};
+    for (Node* node = this; node && node->levels_ < levels; node = node->parent_) {
+        node->levels_ = static_cast<uint16_t>(levels++);
+    }
     child.document_ = document_ ? document_ : (isDocument() ? static_cast<Document*>(this) : nullptr);
 
     const bool nowConnected = isDocument() || connected_;
