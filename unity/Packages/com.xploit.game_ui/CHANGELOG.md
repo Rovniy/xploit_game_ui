@@ -226,6 +226,7 @@ minor release may contain a breaking change; those are called out explicitly.
   drawn anew every time its block was measured.
 - The scrollbar of a box that is narrower than the bar no longer sticks out of the box, where it could
   stay on the screen after the box was gone.
+- `top: auto`, `right: auto`, `bottom: auto` and `left: auto` were `0`. A class that
 
 ## [0.17.0] — 2026-12-21
 

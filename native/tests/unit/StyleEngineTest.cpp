@@ -1335,3 +1335,11 @@ TEST_F(StyleEngineTest, TheSameCustomPropertiesStayTheSameObject) {
     EXPECT_NE(ofBefore(), beforeAtFirst) << "it stands on those of its element";
     EXPECT_EQ(styleOf("p")->inset[kTop], Length::px(10.0f));
 }
+
+TEST_F(StyleEngineTest, AutoTakesAnOffsetBack) {
+    load("<div id=d class='all low'></div>",
+         ".all { position: absolute; inset: 0 } .low { top: auto; right: auto; bottom: auto; left: auto }");
+    for (const Length& side : styleOf("d")->inset) {
+        EXPECT_TRUE(side.isAuto());
+    }
+}

@@ -517,16 +517,16 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
             style->position = toPosition(value);
             break;
         case PropertyId::Top:
-            style->inset[kTop] = value.length;
+            style->inset[kTop] = value.isKeyword() ? Length::automatic() : value.length;
             break;
         case PropertyId::Right:
-            style->inset[kRight] = value.length;
+            style->inset[kRight] = value.isKeyword() ? Length::automatic() : value.length;
             break;
         case PropertyId::Bottom:
-            style->inset[kBottom] = value.length;
+            style->inset[kBottom] = value.isKeyword() ? Length::automatic() : value.length;
             break;
         case PropertyId::Left:
-            style->inset[kLeft] = value.length;
+            style->inset[kLeft] = value.isKeyword() ? Length::automatic() : value.length;
             break;
         case PropertyId::ZIndex:
             if (keywordIs(value, "auto")) {
