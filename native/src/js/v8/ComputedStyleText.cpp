@@ -5,12 +5,11 @@
 #include "css/ComputedStyle.h"
 #include "css/Properties.h"
 #include "css/StyleSheet.h"
+#include "css/ValueText.h"
 #include "layout/LayoutBox.h"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
-#include <cstdio>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -20,73 +19,11 @@ namespace {
 
 using css::PropertyId;
 
-std::string number(float value) {
-    char buffer[48];
-    std::snprintf(buffer, sizeof(buffer), "%.4f", static_cast<double>(value));
-    std::string text = buffer;
-    text.erase(text.find_last_not_of('0') + 1);
-    if (text.back() == '.') {
-        text.pop_back();
-    }
-    return text == "-0" ? "0" : text;
-}
-
-std::string pixels(float value) { return number(value) + "px"; }
-std::string seconds(float value) { return number(value) + "s"; }
-
-std::string colorText(const css::Color& color) {
-    const std::string channels =
-        std::to_string(color.r) + ", " + std::to_string(color.g) + ", " + std::to_string(color.b);
-    if (color.a == 255) {
-        return "rgb(" + channels + ")";
-    }
-    return "rgba(" + channels + ", " + number(std::round(static_cast<float>(color.a) / 2.55f) / 100.0f) + ")";
-}
-
 // The name of an enumerator, from a list in the order of the enum.
 template <size_t Count, typename Enum>
 std::string nameOf(const char* const (&names)[Count], Enum value) {
     const auto index = static_cast<size_t>(value);
     return index < Count ? names[index] : "";
-}
-
-template <typename Item, typename Format>
-std::string listText(const std::vector<Item>& items, Format format) {
-    std::string text;
-    for (const Item& item : items) {
-        text += (text.empty() ? "" : ", ") + format(item);
-    }
-    return text;
-}
-
-// The shorthands with four sides leave out what repeats.
-std::string sidesText(const std::array<std::string, 4>& sides) {
-    if (sides[1] != sides[3]) {
-        return sides[0] + " " + sides[1] + " " + sides[2] + " " + sides[3];
-    }
-    if (sides[0] != sides[2]) {
-        return sides[0] + " " + sides[1] + " " + sides[2];
-    }
-    return sides[0] != sides[1] ? sides[0] + " " + sides[1] : sides[0];
-}
-
-std::string timingText(const css::TimingFunction& timing) {
-    switch (timing.kind) {
-    case css::TimingKind::Linear:
-        return "linear";
-    case css::TimingKind::Ease:
-        return "ease";
-    case css::TimingKind::EaseIn:
-        return "ease-in";
-    case css::TimingKind::EaseOut:
-        return "ease-out";
-    case css::TimingKind::EaseInOut:
-        return "ease-in-out";
-    case css::TimingKind::CubicBezier:
-        break;
-    }
-    return "cubic-bezier(" + number(timing.x1) + ", " + number(timing.y1) + ", " + number(timing.x2) + ", " +
-           number(timing.y2) + ")";
 }
 
 std::string alignText(css::Align value) {
@@ -112,7 +49,7 @@ std::string usedTracks(const layout::GridOutput& grid, bool columns) {
             text += "]";
         }
         if (line < sizes.size()) {
-            text += (text.empty() ? "" : " ") + pixels(sizes[line]);
+            text += (text.empty() ? "" : " ") + css::pixelText(sizes[line]);
         }
     }
     return text;
@@ -161,63 +98,6 @@ std::string borderStyleText(css::BorderStyle value) {
     return nameOf(kNames, value);
 }
 
-// calc(50% - 10px), as a browser writes a percentage with px added.
-std::string mixedText(const css::Length& value) {
-    return "calc(" + number(value.value) + "% " + (value.offset < 0.0f ? "- " : "+ ") +
-           number(std::fabs(value.offset)) + "px)";
-}
-
-std::string gradientText(const css::Gradient& gradient) {
-    const auto& [x, y] = gradient.center;
-    const bool centred = x == css::Length::percent(50.0f) && y == css::Length::percent(50.0f);
-    const auto length = [](const css::Length& value) {
-        return value.isMixed() ? mixedText(value) : number(value.value) + (value.isPercent() ? "%" : "px");
-    };
-    const std::string at = centred ? "" : " at " + length(x) + " " + length(y);
-    std::string text;
-    switch (gradient.kind) {
-    case css::GradientKind::Radial:
-        text = centred ? "radial-gradient(" : "radial-gradient(circle" + at + ", ";
-        break;
-    case css::GradientKind::Conic:
-        text = "conic-gradient(from " + number(gradient.angleDegrees) + "deg" + at + ", ";
-        break;
-    default:
-        text = "linear-gradient(" + number(gradient.angleDegrees) + "deg, ";
-        break;
-    }
-    text += listText(gradient.stops, [](const css::GradientStop& stop) {
-        return colorText(stop.color) + (stop.position < 0.0f ? "" : " " + number(stop.position * 100.0f) + "%");
-    });
-    return text + ")";
-}
-
-std::string filterText(const std::vector<css::FilterOperation>& filter) {
-    static const char* const kNames[] = {"blur",   "brightness", "contrast", "grayscale", "hue-rotate",
-                                         "invert", "opacity",    "saturate", "sepia",     "drop-shadow"};
-    std::string text;
-    for (const css::FilterOperation& operation : filter) {
-        text += (text.empty() ? "" : " ") + nameOf(kNames, operation.kind) + "(";
-        switch (operation.kind) {
-        case css::FilterKind::Blur:
-            text += pixels(operation.amount);
-            break;
-        case css::FilterKind::HueRotate:
-            text += number(operation.amount) + "deg";
-            break;
-        case css::FilterKind::DropShadow:
-            text += colorText(operation.color) + " " + pixels(operation.offsetX) + " " + pixels(operation.offsetY) +
-                    " " + pixels(operation.amount);
-            break;
-        default:
-            text += number(operation.amount);
-            break;
-        }
-        text += ")";
-    }
-    return text.empty() ? "none" : text;
-}
-
 // Turns the typed values of one element into text.
 // The document of an element, or of the element of a ::before or ::after.
 const dom::Document& documentOf(const dom::Element& element) {
@@ -243,23 +123,7 @@ public:
     std::string shorthand(std::string_view name) const;
 
 private:
-    std::string length(const css::Length& value) const {
-        switch (value.unit) {
-        case css::LengthUnit::Auto:
-            return "auto";
-        case css::LengthUnit::None:
-            return "none";
-        case css::LengthUnit::Percent:
-            return number(value.value) + "%";
-        case css::LengthUnit::Mixed:
-            return mixedText(value);
-        case css::LengthUnit::Number:
-            // Where a length goes, a number is the unitless zero.
-            return value.value == 0.0f ? "0px" : number(value.value);
-        default:
-            return pixels(css::resolveLength(value, lengths_));
-        }
-    }
+    std::string length(const css::Length& value) const { return css::lengthText(value, lengths_); }
     // A box knows the size in use, whatever the style said.
     std::string size(const css::Length& value, bool horizontal) const {
         if (!box_) {
@@ -267,19 +131,10 @@ private:
         }
         const layout::Rect rect =
             style_.boxSizing == css::BoxSizing::BorderBox ? box_->borderBox() : box_->contentBox();
-        return pixels(horizontal ? rect.width : rect.height);
+        return css::pixelText(horizontal ? rect.width : rect.height);
     }
-    std::string transform() const {
-        const css::Transform& t = style_.transform;
-        if (t.identity) {
-            return "none";
-        }
-        const float width = box_ ? box_->borderBox().width : 0.0f;
-        const float height = box_ ? box_->borderBox().height : 0.0f;
-        const float e = t.e + t.ew * width + t.eh * height;
-        const float f = t.f + t.fw * width + t.fh * height;
-        return "matrix(" + number(t.a) + ", " + number(t.b) + ", " + number(t.c) + ", " + number(t.d) + ", " +
-               number(e) + ", " + number(f) + ")";
+    std::string position(const std::array<css::Length, 2>& value) const {
+        return length(value[0]) + " " + length(value[1]);
     }
     // One text for each layer of the background, separated by commas.
     template <typename Text>
@@ -290,88 +145,9 @@ private:
         }
         return out;
     }
-    std::string layerImage(const css::ImageLayer& layer) const {
-        if (!layer.image.empty()) {
-            return "url(\"" + layer.image + "\")";
-        }
-        return layer.gradient.valid() ? gradientText(layer.gradient) : "none";
-    }
-    std::string layerPosition(const css::ImageLayer& layer) const {
-        return length(layer.position[0]) + " " + length(layer.position[1]);
-    }
-    static std::string layerRepeat(const css::ImageLayer& layer) {
-        static const char* const kNames[] = {"repeat", "no-repeat", "repeat-x", "repeat-y"};
-        return nameOf(kNames, layer.repeat);
-    }
-    std::string layerSize(const css::ImageLayer& layer) const {
-        switch (layer.size.kind) {
-        case css::BackgroundSizeKind::Cover:
-            return "cover";
-        case css::BackgroundSizeKind::Contain:
-            return "contain";
-        case css::BackgroundSizeKind::Explicit:
-            return length(layer.size.width) + " " + length(layer.size.height);
-        case css::BackgroundSizeKind::Auto:
-            break;
-        }
-        return "auto";
-    }
-    std::string clipPath() const {
-        const css::ClipPath& clip = style_.clipPath;
-        const auto at = [&](size_t index) {
-            const css::Length& value = clip.lengths[index];
-            return value.isAuto() ? "closest-side" : value.isNone() ? "farthest-side" : length(value);
-        };
-        switch (clip.shape) {
-        case css::ClipShape::None:
-            break;
-        case css::ClipShape::Inset: {
-            const std::string radii = sidesText({at(4), at(5), at(6), at(7)});
-            return "inset(" + sidesText({at(0), at(1), at(2), at(3)}) + (radii == "0px" ? "" : " round " + radii) + ")";
-        }
-        case css::ClipShape::Circle:
-            return "circle(" + at(0) + " at " + at(1) + " " + at(2) + ")";
-        case css::ClipShape::Ellipse:
-            return "ellipse(" + at(0) + " " + at(1) + " at " + at(2) + " " + at(3) + ")";
-        case css::ClipShape::Polygon: {
-            std::string text = clip.evenOdd ? "polygon(evenodd" : "polygon(";
-            for (size_t i = 0; i + 1 < clip.lengths.size(); i += 2) {
-                text += (text.back() == '(' ? "" : ", ") + at(i) + " " + at(i + 1);
-            }
-            return text + ")";
-        }
-        }
-        return "none";
-    }
-    std::string decoration() const {
-        std::string text;
-        const auto add = [&](uint8_t bit, const char* name) {
-            if (style_.textDecorationLine & bit) {
-                text += (text.empty() ? "" : " ") + std::string(name);
-            }
-        };
-        add(css::kDecorationUnderline, "underline");
-        add(css::kDecorationOverline, "overline");
-        add(css::kDecorationLineThrough, "line-through");
-        return text.empty() ? "none" : text;
-    }
-    std::string boxShadow() const {
-        const std::string text = listText(style_.boxShadow, [](const css::BoxShadow& shadow) {
-            return colorText(shadow.color) + " " + pixels(shadow.offsetX) + " " + pixels(shadow.offsetY) + " " +
-                   pixels(shadow.blur) + " " + pixels(shadow.spread) + (shadow.inset ? " inset" : "");
-        });
-        return text.empty() ? "none" : text;
-    }
-    std::string textShadow() const {
-        const std::string text = listText(style_.textShadow, [this](const css::TextShadow& shadow) {
-            return colorText(shadow.resolvedColor(style_.color)) + " " + pixels(shadow.offsetX) + " " +
-                   pixels(shadow.offsetY) + " " + pixels(shadow.blur);
-        });
-        return text.empty() ? "none" : text;
-    }
     template <typename Format>
     std::string transitions(const char* initial, Format format) const {
-        return style_.transitions.empty() ? initial : listText(style_.transitions, format);
+        return style_.transitions.empty() ? initial : css::listText(style_.transitions, format);
     }
 
     const css::ComputedStyle& style_;
@@ -435,13 +211,13 @@ std::string Reader::property(PropertyId id) const {
     case PropertyId::PaddingLeft:
         return length(s.padding[css::kLeft]);
     case PropertyId::BorderTopWidth:
-        return pixels(s.borderWidth[css::kTop]);
+        return css::pixelText(s.borderWidth[css::kTop]);
     case PropertyId::BorderRightWidth:
-        return pixels(s.borderWidth[css::kRight]);
+        return css::pixelText(s.borderWidth[css::kRight]);
     case PropertyId::BorderBottomWidth:
-        return pixels(s.borderWidth[css::kBottom]);
+        return css::pixelText(s.borderWidth[css::kBottom]);
     case PropertyId::BorderLeftWidth:
-        return pixels(s.borderWidth[css::kLeft]);
+        return css::pixelText(s.borderWidth[css::kLeft]);
     case PropertyId::BorderTopStyle:
         return borderStyleText(s.borderStyle[css::kTop]);
     case PropertyId::BorderRightStyle:
@@ -451,21 +227,21 @@ std::string Reader::property(PropertyId id) const {
     case PropertyId::BorderLeftStyle:
         return borderStyleText(s.borderStyle[css::kLeft]);
     case PropertyId::BorderTopColor:
-        return colorText(s.borderColor[css::kTop]);
+        return css::colorText(s.borderColor[css::kTop]);
     case PropertyId::BorderRightColor:
-        return colorText(s.borderColor[css::kRight]);
+        return css::colorText(s.borderColor[css::kRight]);
     case PropertyId::BorderBottomColor:
-        return colorText(s.borderColor[css::kBottom]);
+        return css::colorText(s.borderColor[css::kBottom]);
     case PropertyId::BorderLeftColor:
-        return colorText(s.borderColor[css::kLeft]);
+        return css::colorText(s.borderColor[css::kLeft]);
     case PropertyId::OutlineWidth:
-        return pixels(s.outlineWidth);
+        return css::pixelText(s.outlineWidth);
     case PropertyId::OutlineStyle:
         return borderStyleText(s.outlineStyle);
     case PropertyId::OutlineColor:
-        return colorText(s.outlineColor);
+        return css::colorText(s.outlineColor);
     case PropertyId::OutlineOffset:
-        return pixels(s.outlineOffset);
+        return css::pixelText(s.outlineOffset);
     case PropertyId::BorderTopLeftRadius:
         return length(s.borderRadius[css::kTopLeft]);
     case PropertyId::BorderTopRightRadius:
@@ -477,7 +253,7 @@ std::string Reader::property(PropertyId id) const {
     case PropertyId::BoxSizing:
         return s.boxSizing == css::BoxSizing::BorderBox ? "border-box" : "content-box";
     case PropertyId::AspectRatio:
-        return s.aspectRatio > 0.0f ? number(s.aspectRatio) : "auto";
+        return s.aspectRatio > 0.0f ? css::numberText(s.aspectRatio) : "auto";
     case PropertyId::OverflowX:
         return overflowText(s.overflowX);
     case PropertyId::OverflowY:
@@ -506,9 +282,9 @@ std::string Reader::property(PropertyId id) const {
     case PropertyId::AlignContent:
         return s.alignContent == css::Align::Auto ? "normal" : alignText(s.alignContent);
     case PropertyId::FlexGrow:
-        return number(s.flexGrow);
+        return css::numberText(s.flexGrow);
     case PropertyId::FlexShrink:
-        return number(s.flexShrink);
+        return css::numberText(s.flexShrink);
     case PropertyId::FlexBasis:
         return length(s.flexBasis);
     case PropertyId::RowGap:
@@ -547,47 +323,48 @@ std::string Reader::property(PropertyId id) const {
     case PropertyId::GridRowEnd:
         return css::gridLineText(s.gridLines().rowEnd);
     case PropertyId::BackgroundColor:
-        return colorText(s.backgroundColor);
+        return css::colorText(s.backgroundColor);
     case PropertyId::BackgroundImage:
-        return backgroundLayers([&](const css::ImageLayer& layer) { return layerImage(layer); });
+        return backgroundLayers([&](const css::ImageLayer& layer) { return css::imageText(layer); });
     case PropertyId::BackgroundSize:
-        return backgroundLayers([&](const css::ImageLayer& layer) { return layerSize(layer); });
+        return backgroundLayers([&](const css::ImageLayer& layer) { return css::sizeText(layer.size, lengths_); });
     case PropertyId::BackgroundPosition:
-        return backgroundLayers([&](const css::ImageLayer& layer) { return layerPosition(layer); });
+        return backgroundLayers([&](const css::ImageLayer& layer) { return position(layer.position); });
     case PropertyId::BackgroundRepeat:
-        return backgroundLayers([&](const css::ImageLayer& layer) { return layerRepeat(layer); });
+        return backgroundLayers([&](const css::ImageLayer& layer) { return css::repeatText(layer.repeat); });
     case PropertyId::MaskImage:
-        return layerImage(s.mask);
+        return css::imageText(s.mask);
     case PropertyId::MaskSize:
-        return layerSize(s.mask);
+        return css::sizeText(s.mask.size, lengths_);
     case PropertyId::MaskPosition:
-        return layerPosition(s.mask);
+        return position(s.mask.position);
     case PropertyId::MaskRepeat:
-        return layerRepeat(s.mask);
+        return css::repeatText(s.mask.repeat);
     case PropertyId::ClipPath:
-        return clipPath();
+        return css::clipPathText(s.clipPath, lengths_);
     case PropertyId::Filter:
-        return filterText(s.filter);
+        return css::filterText(s.filter);
     case PropertyId::BackdropFilter:
-        return filterText(s.backdropFilter);
+        return css::filterText(s.backdropFilter);
     case PropertyId::ObjectFit: {
         static const char* const kNames[] = {"fill", "contain", "cover", "none", "scale-down"};
         return nameOf(kNames, s.objectFit);
     }
     case PropertyId::Color:
-        return colorText(s.color);
+        return css::colorText(s.color);
     case PropertyId::Opacity:
-        return number(s.opacity);
+        return css::numberText(s.opacity);
     case PropertyId::BoxShadow:
-        return boxShadow();
+        return css::boxShadowText(s.boxShadow);
     case PropertyId::Visibility: {
         static const char* const kNames[] = {"visible", "hidden", "collapse"};
         return nameOf(kNames, s.visibility);
     }
     case PropertyId::Transform:
-        return transform();
+        return css::transformText(s.transform, box_ ? box_->borderBox().width : 0.0f,
+                                  box_ ? box_->borderBox().height : 0.0f);
     case PropertyId::TransformOrigin:
-        return length(s.transformOrigin[0]) + " " + length(s.transformOrigin[1]);
+        return position(s.transformOrigin);
     case PropertyId::PointerEvents:
         return s.pointerEvents == css::PointerEvents::None ? "none" : "auto";
     case PropertyId::Cursor:
@@ -611,14 +388,15 @@ std::string Reader::property(PropertyId id) const {
         return nameOf(kNames, s.scrollbarWidth);
     }
     case PropertyId::ScrollbarColor:
-        return s.scrollbarColorAuto ? std::string("auto")
-                                    : colorText(s.scrollbarThumbColor) + " " + colorText(s.scrollbarTrackColor);
+        return s.scrollbarColorAuto
+                   ? std::string("auto")
+                   : css::colorText(s.scrollbarThumbColor) + " " + css::colorText(s.scrollbarTrackColor);
     case PropertyId::FontFamily:
-        return listText(s.fontFamily, [](const std::string& family) {
+        return css::listText(s.fontFamily, [](const std::string& family) {
             return family.find(' ') == std::string::npos ? family : "\"" + family + "\"";
         });
     case PropertyId::FontSize:
-        return pixels(s.fontSize);
+        return css::pixelText(s.fontSize);
     case PropertyId::FontWeight:
         return std::to_string(s.fontWeight);
     case PropertyId::FontStyle: {
@@ -626,19 +404,19 @@ std::string Reader::property(PropertyId id) const {
         return nameOf(kNames, s.fontStyle);
     }
     case PropertyId::LineHeight:
-        return s.lineHeight >= 0.0f ? pixels(s.lineHeight) : "normal";
+        return s.lineHeight >= 0.0f ? css::pixelText(s.lineHeight) : "normal";
     case PropertyId::LetterSpacing:
-        return s.letterSpacing == 0.0f ? "normal" : pixels(s.letterSpacing);
+        return s.letterSpacing == 0.0f ? "normal" : css::pixelText(s.letterSpacing);
     case PropertyId::TextAlign: {
         static const char* const kNames[] = {"start", "left", "right", "center", "justify"};
         return nameOf(kNames, s.textAlign);
     }
     case PropertyId::TextDecorationLine:
-        return decoration();
+        return css::decorationText(s.textDecorationLine);
     case PropertyId::TextDecorationColor:
-        return colorText(s.textDecorationColor);
+        return css::colorText(s.textDecorationColor);
     case PropertyId::TextShadow:
-        return textShadow();
+        return css::textShadowText(s.textShadow, s.color);
     case PropertyId::TextTransform: {
         static const char* const kNames[] = {"none", "uppercase", "lowercase", "capitalize"};
         return nameOf(kNames, s.textTransform);
@@ -652,26 +430,27 @@ std::string Reader::property(PropertyId id) const {
     case PropertyId::TransitionProperty:
         return transitions("all", transitionTarget);
     case PropertyId::TransitionDuration:
-        return transitions("0s", [](const css::TransitionSpec& spec) { return seconds(spec.durationSeconds); });
+        return transitions("0s",
+                           [](const css::TransitionSpec& spec) { return css::secondsText(spec.durationSeconds); });
     case PropertyId::TransitionDelay:
-        return transitions("0s", [](const css::TransitionSpec& spec) { return seconds(spec.delaySeconds); });
+        return transitions("0s", [](const css::TransitionSpec& spec) { return css::secondsText(spec.delaySeconds); });
     case PropertyId::TransitionTimingFunction:
-        return transitions("ease", [](const css::TransitionSpec& spec) { return timingText(spec.timing); });
+        return transitions("ease", [](const css::TransitionSpec& spec) { return css::timingText(spec.timing); });
     case PropertyId::Transition:
         return transitions("all 0s ease 0s", [](const css::TransitionSpec& spec) {
-            return transitionTarget(spec) + " " + seconds(spec.durationSeconds) + " " + timingText(spec.timing) +
-                   " " + seconds(spec.delaySeconds);
+            return transitionTarget(spec) + " " + css::secondsText(spec.durationSeconds) + " " +
+                   css::timingText(spec.timing) + " " + css::secondsText(spec.delaySeconds);
         });
     case PropertyId::AnimationName:
         return s.animation.name.empty() ? "none" : s.animation.name.string();
     case PropertyId::AnimationDuration:
-        return seconds(s.animation.durationSeconds);
+        return css::secondsText(s.animation.durationSeconds);
     case PropertyId::AnimationDelay:
-        return seconds(s.animation.delaySeconds);
+        return css::secondsText(s.animation.delaySeconds);
     case PropertyId::AnimationTimingFunction:
-        return timingText(s.animation.timing);
+        return css::timingText(s.animation.timing);
     case PropertyId::AnimationIterationCount:
-        return s.animation.iterations < 0.0f ? "infinite" : number(s.animation.iterations);
+        return s.animation.iterations < 0.0f ? "infinite" : css::numberText(s.animation.iterations);
     case PropertyId::AnimationDirection: {
         static const char* const kNames[] = {"normal", "reverse", "alternate", "alternate-reverse"};
         return nameOf(kNames, s.animation.direction);
@@ -691,7 +470,7 @@ std::string Reader::shorthand(std::string_view name) const {
                                                   "border-style", "border-color", "border-radius"};
     const std::vector<PropertyId> parts = css::longhandsOf(name);
     if (parts.size() == 4 && std::find(std::begin(kSides), std::end(kSides), name) != std::end(kSides)) {
-        return sidesText({property(parts[0]), property(parts[1]), property(parts[2]), property(parts[3])});
+        return css::sidesText({property(parts[0]), property(parts[1]), property(parts[2]), property(parts[3])});
     }
     if (name == "grid-row" || name == "grid-column" || name == "grid-area") {
         const css::GridPlacement& lines = style_.gridLines();

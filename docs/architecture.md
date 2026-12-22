@@ -15,7 +15,8 @@ xgu_runtime (static library; knows nothing about Unity)
   ├── html     LexborHtmlParser → DOM
   ├── dom      Node/Element/Text/Document, IdMap, Serializer, EventTarget/Event/EventDispatcher
   ├── css      Tokenizer, ValueParser, PropertyValues, Shorthands, Parser → StyleSheet; userAgent.css;
-  │            RuleIndex, SelectorMatcher, StyleEngine, ComputeStyle → ComputedStyle; Animator
+  │            RuleIndex, SelectorMatcher, StyleEngine, ComputeStyle → ComputedStyle; Animator;
+  │            ValueText (computed values as text)
   ├── layout   LayoutTreeBuilder, LayoutBox, StyleToYoga, LayoutEngine, inline formatting context
   ├── text     FontManager, InlineContent (the text of a box, shaped and in lines), PlainUnicode (line breaks of plain text without ICU)
   ├── paint    Painter → DisplayList (SkPicture), BoxGeometry, ImageCache, FrameMailbox, Canvas2D
