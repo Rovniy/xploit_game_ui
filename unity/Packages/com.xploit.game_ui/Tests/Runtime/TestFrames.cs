@@ -9,25 +9,32 @@ namespace Xploit.GameUI.Tests
     /// in batch mode frames come without vsync, a fraction of a millisecond
     /// apart, and a document load or a bridge round trip can take longer than
     /// a dozen of them. So both a frame count and some real time have to pass.
+    /// A long frame counts as a short one: the editor stops for 200 ms now and then,
+    /// and what was sent in that frame leaves only after it.
     /// </summary>
     static class TestFrames
     {
         const float MinimumSeconds = 0.2f;
+        const float LongestFrame = 0.025f;
         const float LoadSeconds = 10f;
 
         public static IEnumerator Settle(int frames)
         {
-            var until = Time.realtimeSinceStartup + MinimumSeconds;
-            var limit = Time.realtimeSinceStartup + LoadSeconds;
-            for (int i = 0; i < frames || Time.realtimeSinceStartup < until; i++)
+            var last = Time.realtimeSinceStartup;
+            var limit = last + LoadSeconds;
+            var waited = 0f;
+            for (int i = 0; i < frames || waited < MinimumSeconds; i++)
             {
                 yield return null;
-                if (Time.realtimeSinceStartup < limit && IsAnyViewLoading())
+                var now = Time.realtimeSinceStartup;
+                waited += Mathf.Min(now - last, LongestFrame);
+                last = now;
+                if (now < limit && IsAnyViewLoading())
                 {
                     // On a busy machine the load alone takes longer than that, and what
                     // the test waits for comes after it.
                     i = 0;
-                    until = Time.realtimeSinceStartup + MinimumSeconds;
+                    waited = 0f;
                 }
             }
         }
