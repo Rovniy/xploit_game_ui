@@ -15,6 +15,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -156,6 +157,8 @@ public:
 
     // Main thread, before the load is handed to the runtime thread.
     void noteLoadQueued() { queuedLoads_.fetch_add(1, std::memory_order_acq_rel); }
+    // Instead of the load, when it could not be handed over.
+    void noteLoadLost() { settleLoad(LoadStatus::Failed); }
     LoadStatus loadStatus() const {
         return queuedLoads_.load(std::memory_order_acquire) > 0
                    ? LoadStatus::Queued
@@ -268,6 +271,10 @@ public:
     // way, so the time its loading took does not eat its first animation.
     void restartClock() { clockRunning_ = false; }
 
+    // Runs one of the three below for a load that noteLoadQueued() has counted. The load
+    // has failed when that ends with an exception, which goes on to the caller.
+    void runLoad(const std::function<void(View&)>& load);
+
     // Loads an HTML document relative to the UI root ("UI/Menu/index.html"):
     // reads it, parses it, exposes it to JavaScript and runs its <script> tags.
     // False when it cannot be read; whatever was loaded before stays.
@@ -375,6 +382,7 @@ private:
     std::string loadedHtml_;
     std::string loadedBase_;
     bool hasLoadedHtml_ = false;
+    bool loadSettled_ = true; // the load that runs has ended its Queued phase
 };
 
 } // namespace xgu

@@ -100,8 +100,10 @@ private:
     // Has the runtime thread hand the page what waits in the bridge.
     void deliverMessages(View& view);
 
-    // Takes a removed view to the runtime thread, where its isolate lives.
+    // Takes a removed view to the runtime thread, where its isolate lives. Throws nothing.
     void scheduleDisposal(std::unique_ptr<View> view);
+    // Hands one of the loads of a view to the runtime thread.
+    bool queueLoad(ViewId id, std::function<void(View&)> load);
 
     std::atomic<bool> initialized_{false};
     std::atomic<bool> warmUpAsked_{false};

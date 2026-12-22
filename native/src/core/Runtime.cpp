@@ -41,6 +41,18 @@ template <typename Work> bool onItsOwn(const View& view, const char* what, const
     }
 }
 
+// Posts a task that something has been noted for: a count, or a flag that says there is
+// one. `undo` takes the note back when there is no memory for the task, or everybody
+// would wait for it for ever.
+template <typename Task, typename Undo> void postOrUndo(RuntimeThread& thread, Task&& task, const Undo& undo) {
+    try {
+        thread.post(std::forward<Task>(task));
+    } catch (...) {
+        undo();
+        throw;
+    }
+}
+
 } // namespace
 
 Runtime::Runtime() : render_(std::make_unique<render::RenderSystem>(views_)) {
@@ -130,11 +142,13 @@ void Runtime::disposeView(std::unique_ptr<View> view) {
     if (!view) {
         return;
     }
-    view->setState(ViewState::Destroyed);
-    view->disposeJavaScript();
-    LocalStorage::instance().forget(view->id());
-    devtools::DevToolsHub::instance().forgetTarget(view->id());
-    render_->destroyView(std::move(view));
+    onItsOwn(*view, "closing a page", [&view] {
+        view->setState(ViewState::Destroyed);
+        view->disposeJavaScript();
+        LocalStorage::instance().forget(view->id());
+        devtools::DevToolsHub::instance().forgetTarget(view->id());
+    });
+    render_->destroyView(std::move(view)); // in any case: the render thread may be painting it
 }
 
 bool Runtime::destroyView(ViewId id) {
@@ -162,12 +176,18 @@ void Runtime::scheduleDisposal(std::unique_ptr<View> view) {
         devtools::DevToolsHub::instance().abandonPause(view->id());
     }
     disposals_.fetch_add(1, std::memory_order_acq_rel);
+    const auto done = [this] { disposals_.fetch_sub(1, std::memory_order_acq_rel); };
     // The JS isolate lives on the runtime thread; dispose it there. The view is
     // already unreachable from the registry, so no new work can target it.
     View* raw = view.release();
-    thread_.post([this, raw] {
-        disposeView(std::unique_ptr<View>(raw));
-        disposals_.fetch_sub(1, std::memory_order_acq_rel);
+    onItsOwn(*raw, "a closed view is never freed", [&] { // which is better than on this thread
+        postOrUndo(
+            thread_,
+            [this, raw, done] {
+                onItsOwn(*raw, "closing a view", [&] { disposeView(std::unique_ptr<View>(raw)); });
+                done();
+            },
+            done);
     });
 }
 
@@ -182,7 +202,18 @@ int Runtime::warmUpRemaining() {
     if (!warmUpAsked_.exchange(true)) {
         render_->expectWarmUpFrames(warmUpFrameCount());
         // The frames stay for the next device: after a reset it starts over.
-        thread_.post([this] { render_->setWarmUpFrames(recordWarmUpFrames()); });
+        postOrUndo(
+            thread_,
+            [this] {
+                std::vector<render::DisplayList> frames;
+                try {
+                    frames = recordWarmUpFrames();
+                } catch (...) {
+                    logException("preparing the warm-up"); // without them, or the host would wait for ever
+                }
+                render_->setWarmUpFrames(std::move(frames));
+            },
+            [this] { warmUpAsked_ = false; });
     }
     return render_->warmUpRemaining();
 }
@@ -217,14 +248,17 @@ void Runtime::onPictureDecoded() {
     if (pictureNoted_.exchange(true)) {
         return;
     }
-    thread_.post([this] {
-        pictureNoted_ = false;
-        views_.forEach([this](ViewId id, const View& view) {
-            if (view.picturesArrived()) {
-                requestPaint(id);
-            }
-        });
-    });
+    postOrUndo(
+        thread_,
+        [this] {
+            pictureNoted_ = false;
+            views_.forEach([this](ViewId id, const View& view) {
+                if (view.picturesArrived()) {
+                    requestPaint(id);
+                }
+            });
+        },
+        [this] { pictureNoted_ = false; });
 }
 
 void Runtime::paintRequested() {
@@ -290,49 +324,34 @@ bool Runtime::executeJavaScript(ViewId id, std::string source, std::string origi
     return true;
 }
 
-bool Runtime::loadDocument(ViewId id, std::string relativePath) {
+bool Runtime::queueLoad(ViewId id, std::function<void(View&)> load) {
     View* target = views_.resolve(id);
     if (!target) {
         return false;
     }
     target->noteLoadQueued();
-    thread_.post([this, id, relativePath = std::move(relativePath)] {
-        if (View* view = views_.resolve(id)) {
-            view->loadDocument(relativePath);
-            requestPaint(id);
-        }
-    });
+    postOrUndo(
+        thread_,
+        [this, id, load = std::move(load)] {
+            if (View* view = views_.resolve(id)) {
+                view->runLoad(load);
+                requestPaint(id);
+            }
+        },
+        [target] { target->noteLoadLost(); });
     return true;
+}
+
+bool Runtime::loadDocument(ViewId id, std::string relativePath) {
+    return queueLoad(id, [path = std::move(relativePath)](View& view) { view.loadDocument(path); });
 }
 
 bool Runtime::loadHtml(ViewId id, std::string html, std::string basePath) {
-    View* target = views_.resolve(id);
-    if (!target) {
-        return false;
-    }
-    target->noteLoadQueued();
-    thread_.post([this, id, html = std::move(html), basePath = std::move(basePath)] {
-        if (View* view = views_.resolve(id)) {
-            view->loadHtml(html, basePath);
-            requestPaint(id);
-        }
-    });
-    return true;
+    return queueLoad(id, [html = std::move(html), base = std::move(basePath)](View& view) { view.loadHtml(html, base); });
 }
 
 bool Runtime::reloadDocument(ViewId id) {
-    View* target = views_.resolve(id);
-    if (!target) {
-        return false;
-    }
-    target->noteLoadQueued();
-    thread_.post([this, id] {
-        if (View* view = views_.resolve(id)) {
-            view->reload();
-            requestPaint(id);
-        }
-    });
-    return true;
+    return queueLoad(id, [](View& view) { view.reload(); });
 }
 
 bool Runtime::repaintView(ViewId id) {
@@ -392,14 +411,17 @@ void Runtime::deliverMessages(View& view) {
     if (view.deliveryQueued().exchange(true, std::memory_order_acq_rel)) {
         return;
     }
-    thread_.post([this, id = view.id()] {
-        if (View* target = views_.resolve(id)) {
-            // Before the messages are taken: one that comes later has its own task.
-            target->deliveryQueued().store(false, std::memory_order_release);
-            target->pumpBridge();
-            requestEarlyPaint(*target);
-        }
-    });
+    postOrUndo(
+        thread_,
+        [this, id = view.id()] {
+            if (View* target = views_.resolve(id)) {
+                // Before the messages are taken: one that comes later has its own task.
+                target->deliveryQueued().store(false, std::memory_order_release);
+                target->pumpBridge();
+                requestEarlyPaint(*target);
+            }
+        },
+        [&view] { view.deliveryQueued().store(false, std::memory_order_release); });
 }
 
 bool Runtime::setState(ViewId id, std::string_view key, std::optional<std::string> json) {

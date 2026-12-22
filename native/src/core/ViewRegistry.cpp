@@ -12,6 +12,7 @@ ViewId ViewRegistry::add(std::unique_ptr<View> view) {
         freeList_.pop_back();
     } else {
         index = static_cast<uint32_t>(slots_.size());
+        freeList_.reserve(slots_.size() + 1); // so that remove() needs no memory
         slots_.emplace_back();
     }
     Slot& slot = slots_[index];
@@ -101,6 +102,7 @@ std::unique_ptr<View> ViewRegistry::remove(ViewId id) {
 std::vector<std::unique_ptr<View>> ViewRegistry::removeAll() {
     std::lock_guard lock(mutex_);
     std::vector<std::unique_ptr<View>> result;
+    result.reserve(slots_.size()); // before the first one is taken out
     for (uint32_t i = 0; i < slots_.size(); ++i) {
         Slot& slot = slots_[i];
         if (slot.view) {

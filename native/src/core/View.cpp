@@ -258,7 +258,22 @@ bool View::loadHtml(std::string_view html, std::string_view baseRelative) {
     return openDocument(loadedHtml_, loadedBase_);
 }
 
+void View::runLoad(const std::function<void(View&)>& load) {
+    loadSettled_ = false;
+    try {
+        load(*this);
+    } catch (...) {
+        if (loadSettled_) {
+            loadStatus_.store(static_cast<int>(LoadStatus::Failed), std::memory_order_release);
+        } else {
+            settleLoad(LoadStatus::Failed);
+        }
+        throw;
+    }
+}
+
 void View::settleLoad(LoadStatus status) {
+    loadSettled_ = true;
     // In this order, so the host never reads the status of the load before.
     loadStatus_.store(static_cast<int>(status), std::memory_order_release);
     if (queuedLoads_.load(std::memory_order_acquire) > 0) {

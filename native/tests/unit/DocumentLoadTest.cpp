@@ -102,7 +102,39 @@ protected:
     std::filesystem::path root_;
 };
 
+// Stands for the lack of memory, which any line of the log may meet.
+void failingLog(void* text, int, const char* message) {
+    if (std::string_view(message).find(static_cast<const char*>(text)) != std::string_view::npos) {
+        throw std::bad_alloc();
+    }
+}
+
 } // namespace
+
+TEST_F(DocumentLoadTest, ALoadThatEndsWithAnExceptionHasFailed) {
+    const xgu_view_id view = createView();
+    char missing[] = "cannot read";
+    xgu_set_log_callback(&failingLog, missing);
+    ASSERT_EQ(xgu_view_load(view, "missing.html"), XGU_OK);
+    EXPECT_EQ(xgu_view_load_status(view), 3) << "or a host that waits for the page waits for ever";
+    char ready[] = "DOM ready"; // this one is thrown after the new page has taken the place of the old one
+    xgu_set_log_callback(&failingLog, ready);
+    ASSERT_EQ(xgu_view_load_html(view, "<p>One</p>", nullptr), XGU_OK);
+    EXPECT_EQ(xgu_view_load_status(view), 3);
+    xgu_set_log_callback(&captureLog, nullptr);
+    ASSERT_EQ(xgu_view_load_html(view, "<p>Two</p>", nullptr), XGU_OK);
+    EXPECT_EQ(xgu_view_load_status(view), 2);
+}
+
+TEST_F(DocumentLoadTest, AViewThatClosesWithAnExceptionIsGone) {
+    const xgu_view_id view = createView();
+    ASSERT_EQ(xgu_view_load_html(view, "<script>window.a = 1</script>", nullptr), XGU_OK);
+    char disposed[] = "isolate disposed";
+    xgu_set_log_callback(&failingLog, disposed);
+    xgu_view_destroy(view);
+    xgu_set_log_callback(&captureLog, nullptr);
+    EXPECT_EQ(xgu_has_pending_garbage(), 0) << "or the host issues an event for it in every frame";
+}
 
 TEST_F(DocumentLoadTest, LoadsHtmlAndRunsInlineScripts) {
     write("UI/Menu/index.html", R"(<!DOCTYPE html>

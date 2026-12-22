@@ -546,7 +546,8 @@ XGU_API int32_t xgu_view_hit_test(xgu_view_id view, float x, float y);
      1  it is still queued; xgu_view_get_state may describe the document before
      2  it is being loaded or is the current document; the state is about it
      3  it failed (cannot be read, rejected, nothing to reload); the previous
-        document is still there and the reason is in the log */
+        document is still there and the reason is in the log. Only when the memory
+        ran out while the new document was built, the previous one is gone too */
 XGU_API int32_t xgu_view_load_status(xgu_view_id view);
 
 /* 0 once creating the JavaScript runtime has failed for the view's document; the

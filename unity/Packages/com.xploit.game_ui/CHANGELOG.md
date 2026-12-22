@@ -281,6 +281,8 @@ minor release may contain a breaking change; those are called out explicitly.
   `Paused` kept the keys from the other pages, a text field in it kept
   `AnyTextInputFocused` true, and a gamepad could step into it from a uGUI button. It now
   gives all of that up until it goes on.
+- A page load that runs out of memory is reported as failed. Before, the view counted as loading
+  for ever.
 
 ## [0.17.0] — 2026-12-21
 
