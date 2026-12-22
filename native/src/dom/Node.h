@@ -52,9 +52,13 @@ enum DirtyBits : uint16_t {
     kDirtyPaintSelf = 1 << 7,
     // The box and everything it contains: opacity, stacking, scrolling.
     kDirtyPaintChildren = 1 << 8,
+
+    // Time passed for a transition or an animation of this element. What the
+    // cascade said about it still holds.
+    kDirtyStyleClock = 1 << 9,
 };
 
-constexpr uint16_t kDirtyStyleMask = kDirtyStyleSelf | kDirtyStyleChildren | kDirtyStyleSubtree;
+constexpr uint16_t kDirtyStyleMask = kDirtyStyleSelf | kDirtyStyleChildren | kDirtyStyleSubtree | kDirtyStyleClock;
 constexpr uint16_t kDirtyLayoutMask = kDirtyLayoutTree | kDirtyLayout | kDirtyText | kDirtyLayoutChildren;
 
 // Base class of every node. Children are owned by their parent (strong), the

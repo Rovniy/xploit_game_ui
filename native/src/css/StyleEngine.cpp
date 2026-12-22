@@ -2643,30 +2643,30 @@ bool StyleEngine::noteStyleChange(dom::Element& element, const ComputedStyle& pr
     return difference.inheritedChanged || (explicitInherit_ && difference.any());
 }
 
-void StyleEngine::recalcPseudoElements(dom::Element& element, bool restyled, uint8_t withContent) {
+void StyleEngine::recalcPseudoElements(dom::Element& element, std::optional<uint8_t> withContent, bool inherited) {
     for (const PseudoElement which : {PseudoElement::Before, PseudoElement::After}) {
         dom::Element* pseudo = element.pseudoElement(which);
-        const bool dirty = pseudo && (pseudo->dirtyBits() & dom::kDirtyStyleMask) != 0;
-        if (!restyled && !dirty) {
-            continue;
-        }
+        const uint16_t dirty = pseudo ? pseudo->dirtyBits() & dom::kDirtyStyleMask : 0;
         if (pseudo) {
             pseudo->clearDirty(dom::kDirtyStyleMask);
         }
-        const bool hasContent = restyled ? (withContent & (1u << static_cast<unsigned>(which))) != 0
-                                         : pseudo->computedStyle() != nullptr;
+        const bool hasContent = withContent ? (*withContent & (1u << static_cast<unsigned>(which))) != 0
+                                            : pseudo && pseudo->computedStyle();
         if (!hasContent) {
             hidePseudoElement(element, pseudo);
             continue;
         }
+        const bool cascade = withContent || inherited || (dirty & ~dom::kDirtyStyleClock) != 0;
+        if (!cascade && dirty == 0) {
+            continue;
+        }
         const ComputedStyle& elementStyle = *element.computedStyle();
-        RefPtr<ComputedStyle> computed = computeStyle(element, elementStyle, nullptr, which);
-        if (computed->generatesPseudoBox()) {
-            dom::Element& target = element.ensurePseudoElement(which);
-            computed = animator_.apply(target, std::move(computed),
-                                       [this, &element, &elementStyle, which](const DeclarationBlock* extra) {
-                                           return computeStyle(element, elementStyle, extra, which);
-                                       });
+        const auto resolve = [this, &element, &elementStyle, which](const DeclarationBlock* extra) {
+            return computeStyle(element, elementStyle, extra, which);
+        };
+        RefPtr<ComputedStyle> computed = cascade ? resolve(nullptr) : animator_.tick(*pseudo, resolve);
+        if (cascade && computed->generatesPseudoBox()) {
+            computed = animator_.apply(element.ensurePseudoElement(which), std::move(computed), resolve);
         }
         pseudo = element.pseudoElement(which);
         if (!computed->generatesPseudoBox()) {
@@ -2728,13 +2728,17 @@ void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& pare
     const bool subtree = recalc == Recalc::Subtree || (dirty & dom::kDirtyStyleSubtree) != 0;
     const bool self = subtree || recalc == Recalc::Self || (dirty & dom::kDirtyStyleSelf) != 0 ||
                       !element.computedStyle();
-    if (!self && (dirty & dom::kDirtyStyleChildren) == 0) {
+    if (!self && (dirty & (dom::kDirtyStyleChildren | dom::kDirtyStyleClock)) == 0) {
         return;
     }
     element.clearDirty(dom::kDirtyStyleMask);
 
     Recalc forChildren = subtree ? Recalc::Subtree : Recalc::IfDirty;
-    uint8_t withContent = 0;
+    std::optional<uint8_t> withContent;
+    bool inherited = false; // a value that what is below takes over is another one
+    const auto resolve = [this, &element, &parentStyle](const DeclarationBlock* extra) {
+        return computeStyle(element, parentStyle, extra);
+    };
     if (self) {
         RefPtr<ComputedStyle> computed = computeStyle(element, parentStyle);
         if (depth_ > kMaxDepth && !computed->isDisplayNone()) {
@@ -2751,18 +2755,20 @@ void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& pare
         } else {
             // Transitions and animations turn the cascade's result into what is
             // actually shown this frame.
-            computed = animator_.apply(element, std::move(computed),
-                                       [this, &element, &parentStyle](const DeclarationBlock* extra) {
-                                           return computeStyle(element, parentStyle, extra);
-                                       });
+            computed = animator_.apply(element, std::move(computed), resolve);
         }
         withContent = pseudoContent_;
         if (const ComputedStyle* previous = element.computedStyle()) {
-            if (noteStyleChange(element, *previous, *computed) && forChildren == Recalc::IfDirty) {
-                forChildren = Recalc::Self;
-            }
+            inherited = noteStyleChange(element, *previous, *computed);
         }
         element.setComputedStyle(std::move(computed));
+    } else if (dirty & dom::kDirtyStyleClock) {
+        RefPtr<ComputedStyle> computed = animator_.tick(element, resolve);
+        inherited = noteStyleChange(element, *element.computedStyle(), *computed);
+        element.setComputedStyle(std::move(computed));
+    }
+    if (inherited && forChildren == Recalc::IfDirty) {
+        forChildren = Recalc::Self;
     }
 
     // The children of an element that is not displayed have no boxes, and most
@@ -2772,7 +2778,7 @@ void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& pare
         dropStylesBelow(element);
         return;
     }
-    recalcPseudoElements(element, self, withContent);
+    recalcPseudoElements(element, withContent, inherited);
     dom::Element* child = element.firstElementChild();
     if (!child) {
         return;
@@ -2790,6 +2796,7 @@ void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& pare
 
 void StyleEngine::recalcStyles(float viewportWidth, float viewportHeight, double timeSeconds,
                                float devicePixelRatio) {
+    const bool clockMoved = timeSeconds != animator_.time();
     animator_.setTime(timeSeconds);
     animator_.dropEvents(); // nobody asked for the previous ones
     if (const MediaEnvironment media{viewportWidth, viewportHeight, devicePixelRatio > 0.0f ? devicePixelRatio : 1.0f};
@@ -2824,9 +2831,11 @@ void StyleEngine::recalcStyles(float viewportWidth, float viewportHeight, double
         forceFullRecalc_ = true;
     }
 
-    // An element with something running restyles every frame, even when nothing
-    // else touched it. Marking it lets the walk below go straight there.
-    animator_.forEachRunning([](dom::Element& element) { element.markDirty(dom::kDirtyStyleSelf); });
+    // An element with something running gets a new style every frame, even when
+    // nothing else touched it. Marking it lets the walk below go straight there.
+    if (clockMoved) {
+        animator_.forEachRunning([](dom::Element& element) { element.markDirty(dom::kDirtyStyleClock); });
+    }
 
     bool force = forceFullRecalc_;
     if (force || (root->dirtyBits() & (dom::kDirtyStyleSelf | dom::kDirtyStyleSubtree)) != 0 ||

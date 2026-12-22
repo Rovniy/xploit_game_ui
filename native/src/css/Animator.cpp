@@ -147,11 +147,13 @@ std::optional<float> Animator::keyframeOffset(ElementState& state) const {
     return static_cast<float>(std::clamp(reversed ? 1.0 - progress : progress, 0.0, 1.0));
 }
 
-void Animator::applyKeyframes(const Keyframes& keyframes, float offset, const TimingFunction& timing,
-                              const ComputedStyle& base, const StyleResolver& resolve, StyleValues& values) const {
+void Animator::applyKeyframes(const Keyframes& keyframes, float offset, ElementState& state,
+                              const StyleResolver& resolve, StyleValues& values) const {
+    const ComputedStyle& base = *state.previousBase;
     // Each keyframe goes through the cascade on top of the element's own rules,
     // so `50% { width: 50% }` resolves exactly as a normal declaration would.
-    std::vector<RefPtr<ComputedStyle>> resolved(keyframes.steps.size());
+    std::vector<RefPtr<ComputedStyle>>& resolved = state.resolved;
+    resolved.resize(keyframes.steps.size());
     const auto styleOf = [&](size_t step) -> const ComputedStyle& {
         if (!resolved[step]) {
             resolved[step] = resolve(keyframes.steps[step].declarations.get());
@@ -175,16 +177,13 @@ void Animator::applyKeyframes(const Keyframes& keyframes, float offset, const Ti
         // A keyframe may bring the curve for the way to the next one. Its style
         // has that, or the element's when it does not say.
         const ComputedStyle& origin = from ? styleOf(*from) : base;
-        const TimingFunction& curve = from ? origin.animation.timing : timing;
+        const TimingFunction& curve = from ? origin.animation.timing : state.animation.timing;
         blendProperty(track.property, origin, to ? styleOf(*to) : base, curve.evaluate(local), values);
     }
 }
 
 RefPtr<ComputedStyle> Animator::apply(dom::Element& element, RefPtr<ComputedStyle> base,
                                       const StyleResolver& resolve) {
-    static const Atom transitionEnd("transitionend");
-    static const Atom animationEnd("animationend");
-
     auto it = states_.find(&element);
     if (it == states_.end()) {
         if (base->transitions.empty() && base->animation.empty()) {
@@ -194,9 +193,8 @@ RefPtr<ComputedStyle> Animator::apply(dom::Element& element, RefPtr<ComputedStyl
         // The class that declares a transition is often the one that changes the
         // value too, so the style before it counts. Nothing moves out of
         // `display: none`, though.
-        const ComputedStyle* before = element.computedStyle();
-        if (before && !before->isDisplayNone()) {
-            it->second.previousBase = RefPtr<const ComputedStyle>(before);
+        if (const RefPtr<ComputedStyle>& before = element.computedStyleRef(); before && !before->isDisplayNone()) {
+            it->second.previousBase = before;
         }
     }
     ElementState& state = it->second;
@@ -207,16 +205,8 @@ RefPtr<ComputedStyle> Animator::apply(dom::Element& element, RefPtr<ComputedStyl
         shown = RefPtr<const ComputedStyle>(base);
     }
     startTransitions(state, base, shown);
-    state.previousBase = RefPtr<const ComputedStyle>(base);
-
-    // The result is only a style of its own when something shows on top.
-    RefPtr<ComputedStyle> result;
-    const auto values = [&]() -> StyleValues& {
-        if (!result) {
-            result = makeRef<ComputedStyle>(static_cast<const StyleValues&>(*base));
-        }
-        return *result;
-    };
+    state.previousBase = base;
+    state.resolved.clear();
 
     const auto found = base->animation.empty() ? keyframes_.end() : keyframes_.find(base->animation.name);
     const bool missing = !base->animation.empty() && found == keyframes_.end();
@@ -233,10 +223,35 @@ RefPtr<ComputedStyle> Animator::apply(dom::Element& element, RefPtr<ComputedStyl
         if (reportedNames_.insert(state.animation.name).second) {
             XGU_LOG_WARNING("css: there are no @keyframes named \"%s\"", state.animation.name.c_str());
         }
-    } else if (found != keyframes_.end()) {
+    }
+    return advance(element, state, resolve);
+}
+
+RefPtr<ComputedStyle> Animator::tick(dom::Element& element, const StyleResolver& resolve) {
+    const auto it = states_.find(&element);
+    return it == states_.end() ? element.computedStyleRef() : advance(element, it->second, resolve);
+}
+
+RefPtr<ComputedStyle> Animator::advance(dom::Element& element, ElementState& state, const StyleResolver& resolve) {
+    static const Atom transitionEnd("transitionend");
+    static const Atom animationEnd("animationend");
+
+    // Held, because the state may be gone at the end.
+    const RefPtr<ComputedStyle> base = state.previousBase;
+    // The result is only a style of its own when something shows on top.
+    RefPtr<ComputedStyle> result;
+    const auto values = [&]() -> StyleValues& {
+        if (!result) {
+            result = makeRef<ComputedStyle>(static_cast<const StyleValues&>(*base));
+        }
+        return *result;
+    };
+
+    if (const auto found = state.animation.empty() ? keyframes_.end() : keyframes_.find(state.animation.name);
+        found != keyframes_.end()) {
         const bool wasFinished = state.animationFinished;
         if (const std::optional<float> offset = keyframeOffset(state)) {
-            applyKeyframes(found->second, *offset, state.animation.timing, *base, resolve, values());
+            applyKeyframes(found->second, *offset, state, resolve, values());
         }
         if (state.animationFinished && !wasFinished) {
             events_.push_back(AnimationEvent{RefPtr<dom::Element>(&element), animationEnd,
@@ -266,11 +281,12 @@ RefPtr<ComputedStyle> Animator::apply(dom::Element& element, RefPtr<ComputedStyl
         running_.insert(&element);
     } else {
         running_.erase(&element);
+        state.resolved.clear();
         // The state holds the previous base style, which is what tells a
         // transition that something moved. Keep it for as long as the element
         // declares one, and only forget elements that animate nothing.
         if (base->transitions.empty() && base->animation.empty()) {
-            states_.erase(it);
+            states_.erase(&element);
         }
     }
     return result ? result : base;

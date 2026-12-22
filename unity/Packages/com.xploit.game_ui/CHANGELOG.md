@@ -67,6 +67,9 @@ minor release may contain a breaking change; those are called out explicitly.
   before 4000 others with `.selected ~ .row` on the page takes 19 ms instead of 160.
 - V8 uses one background thread for every two logical cores, and four at most. It started one for
   each core, up to 16, which competed with the game for them.
+- A frame in which an animation or a transition only moves on no longer matches
+  selectors or resolves keyframes: 1000 elements with animated `opacity` take
+  0.6 ms of style instead of 3 to 3.5, with a transition 0.5 to 0.6 instead of 1.3 to 1.7.
 
 ### Fixed
 

@@ -8,6 +8,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -220,10 +221,11 @@ private:
     // Marks what going from one style of an element to the next invalidates.
     // True when the children have to compute theirs again.
     bool noteStyleChange(dom::Element& element, const ComputedStyle& previous, const ComputedStyle& next);
-    // Styles the ::before and ::after of an element: all of them when its own
-    // style was computed again, of which `withContent` tells those a rule gives
-    // content, and otherwise those that are dirty, as an animation makes them.
-    void recalcPseudoElements(dom::Element& element, bool restyled, uint8_t withContent);
+    // Styles the ::before and ::after of an element. When its cascade ran again,
+    // `withContent` has the bits of those a rule gives content. Otherwise those that
+    // show are the ones that have it, and of them the dirty ones are styled, or all
+    // when `inherited` says that a value they take from the element changed.
+    void recalcPseudoElements(dom::Element& element, std::optional<uint8_t> withContent, bool inherited);
     void hidePseudoElement(dom::Element& element, dom::Element* pseudo);
     void dropPseudoElements(dom::Element& element);
 

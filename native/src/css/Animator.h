@@ -51,6 +51,9 @@ public:
 
     // The style to use for `element` this frame; may be `base` itself.
     RefPtr<ComputedStyle> apply(dom::Element& element, RefPtr<ComputedStyle> base, const StyleResolver& resolve);
+    // The same for a running element when only the clock has moved since: its base
+    // and the keyframes resolved on top of it are those of the last time.
+    RefPtr<ComputedStyle> tick(dom::Element& element, const StyleResolver& resolve);
 
     // True when something is still moving, so the next frame has to recompute.
     bool hasRunning() const { return !running_.empty(); }
@@ -97,7 +100,10 @@ private:
 
     struct ElementState {
         // What the cascade said last time, to notice what moved. Null until then.
-        RefPtr<const ComputedStyle> previousBase;
+        RefPtr<ComputedStyle> previousBase;
+        // The keyframes on top of it, by step; null where none was needed yet.
+        // Only while the element is running.
+        std::vector<RefPtr<ComputedStyle>> resolved;
         std::vector<RunningTransition> transitions;
         AnimationSpec animation;
         double animationStart = 0.0;
@@ -107,11 +113,13 @@ private:
 
     void startTransitions(ElementState& state, const RefPtr<ComputedStyle>& base,
                           const RefPtr<const ComputedStyle>& shown);
+    // Where everything on the element stands now, on top of its previousBase.
+    RefPtr<ComputedStyle> advance(dom::Element& element, ElementState& state, const StyleResolver& resolve);
     // Where in its keyframes the animation stands, 0 to 1, or nothing when it
     // does not show at this time. Also notices that the animation has ended.
     std::optional<float> keyframeOffset(ElementState& state) const;
-    void applyKeyframes(const Keyframes& keyframes, float offset, const TimingFunction& timing,
-                        const ComputedStyle& base, const StyleResolver& resolve, StyleValues& values) const;
+    void applyKeyframes(const Keyframes& keyframes, float offset, ElementState& state, const StyleResolver& resolve,
+                        StyleValues& values) const;
 
     std::unordered_map<Atom, Keyframes> keyframes_;
     std::unordered_set<Atom> reportedNames_; // unknown ones, so that each is logged once

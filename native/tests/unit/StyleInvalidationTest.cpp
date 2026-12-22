@@ -620,3 +620,80 @@ TEST(StyleInvalidation, TheMatcherGoesBackAsFarAsItHasTo) {
     }
     EXPECT_GT(matched, 10000) << "the selectors have become too hard to say anything";
 }
+
+// An element that animates is not taken through the cascade for every frame. The
+// same page with everything restyled each time has to look the same.
+TEST(StyleInvalidation, TheClockAloneGivesTheStylesOfTheCascade) {
+    static const char* const css = R"(
+        @keyframes grow { from { font-size: 10px; left: 1em } 40% { left: 50% } to { font-size: 20px } }
+        @keyframes tint { from { color: rgb(200, 0, 0); padding-left: var(--pad) } to { color: inherit } }
+        @keyframes fade { 50% { opacity: 0; width: 3em; border-color: currentcolor } }
+        div { --pad: 10px; border: 1px solid }
+        .a { animation: grow 1s linear infinite alternate }
+        .b { animation: tint .7s ease-in .2s 2 both }
+        .c { transition: opacity .4s, color .6s linear .1s, font-size .3s; opacity: .2 }
+        .d { color: rgb(0, 0, 250); font-size: 1.5em; --pad: 30px }
+        .c.d { opacity: 1 }
+        .e::before { content: 'x'; width: 2em; animation: fade .5s linear 3 }
+        .e.d::after { content: 'y'; border: inherit; transition: color .5s; color: inherit }
+    )";
+    static const char* const classes[] = {"a", "b", "c", "d", "e"};
+    struct Side {
+        RefPtr<dom::Document> document = makeRef<dom::Document>();
+        std::unique_ptr<StyleEngine> engine;
+        std::vector<dom::Element*> elements;
+    };
+    const auto same = [](const dom::Element* one, const dom::Element* other) {
+        return (one == nullptr) == (other == nullptr) &&
+               (!one || !ComputedStyle::diff(*one->computedStyle(), *other->computedStyle()).any());
+    };
+    size_t compared = 0;
+    for (uint32_t seed = 1; seed <= 60; ++seed) {
+        std::array<Side, 2> sides; // the first is left alone
+        for (Side& side : sides) {
+            Random random(seed);
+            html::LexborHtmlParser parser;
+            parser.parseDocument("<body></body>", *side.document);
+            side.engine = std::make_unique<StyleEngine>(*side.document);
+            side.engine->addStyleSheet(css);
+            side.elements.push_back(side.document->body());
+            for (int i = 0; i < 6; ++i) {
+                RefPtr<dom::Element> element = side.document->createElement("div");
+                element->addClass(random.pick(classes));
+                random.pick(side.elements)->appendChild(*element);
+                side.elements.push_back(element.get());
+            }
+        }
+        Random random(seed + 1000);
+        for (int frame = 0; frame < 60; ++frame) {
+            const bool changes = random.oneIn(6);
+            const size_t element = static_cast<size_t>(1 + random.below(6));
+            const char* const name = random.pick(classes);
+            for (Side& side : sides) {
+                if (changes) {
+                    side.elements[element]->toggleClass(name);
+                }
+                if (&side != &sides[0]) {
+                    side.engine->invalidateAll();
+                }
+                side.engine->recalcStyles(800.0f, 600.0f, frame * 0.05);
+            }
+            ASSERT_EQ(sides[0].engine->hasRunningAnimations(), sides[1].engine->hasRunningAnimations());
+            ASSERT_EQ(sides[0].engine->takeAnimationEvents().size(), sides[1].engine->takeAnimationEvents().size());
+            for (size_t i = 1; i < sides[0].elements.size(); ++i) {
+                const dom::Element* one = sides[0].elements[i];
+                const dom::Element* other = sides[1].elements[i];
+                ASSERT_TRUE(same(one, other) && same(one->shownPseudoElement(PseudoElement::Before),
+                                                     other->shownPseudoElement(PseudoElement::Before)) &&
+                            same(one->shownPseudoElement(PseudoElement::After),
+                                 other->shownPseudoElement(PseudoElement::After)))
+                    << "seed " << seed << ", frame " << frame << ", " << one->outerHTML();
+                ++compared;
+            }
+        }
+        for (Side& side : sides) {
+            side.engine.reset();
+        }
+    }
+    EXPECT_EQ(compared, 60u * 60u * 6u);
+}
