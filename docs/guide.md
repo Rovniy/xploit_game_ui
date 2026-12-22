@@ -547,8 +547,10 @@ relative to the document, or to the style sheet file that names them, as in a
 browser. There is no SVG. An `<img>` fires `load` or `error` after the script
 that set its `src`, and `new Image()` makes one that is not shown, as in a
 browser.
-A picture that is drawn smaller than it is uses mipmaps, and decoded pictures are
-kept up to 256 MB.
+A picture that is drawn smaller than it is uses mipmaps. Decoded pictures are kept
+up to 256 MB, and those on the screen always. When these alone take more, the log
+says so once for each page. The size of the file does not matter here: a picture of
+1024 by 1024 pixels takes 5.6 MB, so make the files about as large as they are shown.
 
 **Fonts.**
 

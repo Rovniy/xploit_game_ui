@@ -108,6 +108,9 @@ minor release may contain a breaking change; those are called out explicitly.
   their number was bounded, so large ones could take gigabytes when one side did not read. The
   oldest events are dropped beyond that, with a warning, as before.
 - When a handler disabled or destroyed a view, the view after it missed that frame.
+- A page that shows more than 256 MB of decoded pictures, some 46 of 1024 by 1024 pixels, no
+  longer decodes all of them in every frame, which took seconds. The pictures on the screen
+  are always kept, and a warning in the log says once when they take more than that.
 
 ## [0.17.0] — 2026-12-21
 

@@ -334,6 +334,7 @@ render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_
     paintInto(*canvas);
 
     list.picture = recorder.finishRecordingAsPicture();
+    keepPictures();
     list.backdrops = std::move(backdrops_);
     backdrops_.clear();
     const SkIRect whole = SkIRect::MakeWH(widthPx, heightPx);
@@ -497,7 +498,7 @@ void Painter::paintBackdrop(SkCanvas& canvas, const LayoutBox& box) {
             mask = gradientShader(style.mask.gradient, box.borderBox());
         } else if (const auto placed = placeImage(document_, style.mask, box.lengthContext(), box.borderBox())) {
             mask = placed->shader();
-            noteHostImage(canvas, placed->source, border);
+            noteImage(canvas, placed->source, border);
             if (const SkRect covered = placed->covered(border); !covered.isEmpty()) {
                 canvas.clipRect(covered, true);
             } else {
@@ -791,8 +792,9 @@ bool Painter::trackDamage(SkCanvas& canvas, LayoutBox& box, bool repaint) {
     return !device.isEmpty();
 }
 
-void Painter::noteHostImage(const SkCanvas& canvas, const ImageSource& source, const SkRect& area) {
+void Painter::noteImage(const SkCanvas& canvas, const ImageSource& source, const SkRect& area) {
     if (!source.texture) {
+        pictures_.push_back(source.image);
         return;
     }
     const SkIRect device = deviceBounds(canvas, area);
@@ -806,6 +808,35 @@ void Painter::noteHostImage(const SkCanvas& canvas, const ImageSource& source, c
         known->boundsPx.join(device);
     } else {
         hostImages_.push_back({source.texture, device});
+    }
+}
+
+void Painter::keepPictures() {
+    heldPictures_.swap(pictures_);
+    pictures_.clear();
+    ImageCache& cache = ImageCache::instance();
+    cache.dropUnused();
+    if (warnedAboutPictures_ || cache.bytes() <= cache.budget()) {
+        return;
+    }
+    // Other documents may share the cache, so this one counts its own.
+    std::vector<const SkImage*> distinct;
+    for (const sk_sp<SkImage>& picture : heldPictures_) {
+        distinct.push_back(picture.get());
+    }
+    std::sort(distinct.begin(), distinct.end());
+    distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
+    size_t bytes = 0;
+    for (const SkImage* picture : distinct) {
+        bytes += ImageCache::bytesOf(*picture);
+    }
+    if (bytes > cache.budget()) {
+        constexpr double kMegabyte = 1024.0 * 1024.0;
+        warnedAboutPictures_ = true;
+        XGU_LOG_WARNING("image: the %zu pictures on the screen take %.0f MB decoded, more than the %.0f MB the engine "
+                        "is meant to keep: make the files as large as they are shown",
+                        distinct.size(), static_cast<double>(bytes) / kMegabyte,
+                        static_cast<double>(cache.budget()) / kMegabyte);
     }
 }
 
@@ -1017,7 +1048,7 @@ void Painter::paintImageLayer(SkCanvas& canvas, const LayoutBox& box, const css:
     }
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.clipRRect(clip, true);
-    noteHostImage(canvas, placed->source, clip.rect());
+    noteImage(canvas, placed->source, clip.rect());
     if (layer.repeat == css::BackgroundRepeat::NoRepeat) {
         canvas.drawImageRect(placed->source.image, placed->target, kImageSampling);
         return;
@@ -1181,7 +1212,7 @@ void Painter::paintReplaced(SkCanvas& canvas, const LayoutBox& box) {
         const ImageSource source = findImage(document_, *reference);
         image = source.image;
         if (image) {
-            noteHostImage(canvas, source, toSkRect(content));
+            noteImage(canvas, source, toSkRect(content));
         }
     }
     if (!image) {

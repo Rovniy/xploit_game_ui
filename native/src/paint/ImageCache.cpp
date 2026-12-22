@@ -36,12 +36,12 @@ sk_sp<SkImage> decodeImage(const std::string& bytes, const std::string& what) {
     return withMipmaps ? std::move(withMipmaps) : std::move(decoded);
 }
 
-size_t decodedBytes(const SkImage& image) {
+} // namespace
+
+size_t ImageCache::bytesOf(const SkImage& image) {
     const size_t base = image.imageInfo().computeMinByteSize();
     return image.hasMipmaps() ? base + base / 3 : base;
 }
-
-} // namespace
 
 ImageCache& ImageCache::instance() {
     static ImageCache* cache = new ImageCache(); // outlives static destructors
@@ -118,7 +118,7 @@ sk_sp<SkImage> ImageCache::remember(const std::string& key, sk_sp<SkImage> image
     if (const auto it = index_.find(key); it != index_.end()) {
         erase(it->second);
     }
-    entries_.push_front(Entry{key, image, image ? decodedBytes(*image) : 0});
+    entries_.push_front(Entry{key, image, image ? bytesOf(*image) : 0});
     index_[key] = entries_.begin();
     bytes_ += entries_.front().bytes;
     trim();
@@ -132,10 +132,21 @@ void ImageCache::erase(Entries::iterator entry) {
 }
 
 void ImageCache::trim() {
-    // The newest image stays even when it is over the budget on its own.
-    while (bytes_ > budget_ && entries_.size() > 1) {
-        erase(std::prev(entries_.end()));
+    for (auto next = entries_.end(); bytes_ > budget_ && next != entries_.begin();) {
+        const auto entry = std::prev(next);
+        // The newest image stays even when it is over the budget on its own. An image
+        // that is held elsewhere would free nothing, and a failure takes no room.
+        if (entry == entries_.begin() || !entry->image || !entry->image->unique()) {
+            next = entry;
+        } else {
+            erase(entry);
+        }
     }
+}
+
+void ImageCache::dropUnused() {
+    std::lock_guard lock(mutex_);
+    trim();
 }
 
 template <typename Predicate>
@@ -170,6 +181,11 @@ void ImageCache::setBudget(size_t bytes) {
     std::lock_guard lock(mutex_);
     budget_ = bytes;
     trim();
+}
+
+size_t ImageCache::budget() const {
+    std::lock_guard lock(mutex_);
+    return budget_;
 }
 
 size_t ImageCache::size() const {

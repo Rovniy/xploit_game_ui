@@ -25,7 +25,9 @@ namespace xgu::paint {
 
 // Decoded images, keyed by the UI root and the path they were loaded from: two
 // views may have the same "img/icon.png" under different roots. The ones used
-// longest ago go when the decoded pixels outgrow the budget.
+// longest ago go when the decoded pixels outgrow the budget, but never one that
+// somebody still holds: the pictures of the last frame are held by its Painter, and
+// without them every frame would decode anew what the one before it threw out.
 //
 // Decoding is synchronous on first use: UI images are small and the runtime
 // thread owns both layout and paint, so a background decoder would only add
@@ -54,9 +56,15 @@ public:
     void evict(const std::string& root);
     void clear();
 
+    // Lets go of what is over the budget. For after the last holder of an image let go.
+    void dropUnused();
+
     void setBudget(size_t bytes);
+    size_t budget() const;
     size_t size() const;
     size_t bytes() const;
+    // What the decoded pixels of an image take, with its mipmaps.
+    static size_t bytesOf(const SkImage& image);
 
 private:
     struct Entry {

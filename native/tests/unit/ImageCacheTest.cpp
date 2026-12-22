@@ -14,9 +14,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 using xgu::paint::ImageCache;
 
@@ -110,6 +112,82 @@ TEST_F(ImageCacheTest, AnImageOverTheBudgetStillWorks) {
     const sk_sp<SkImage> image = cache().get(*a_, "", "big.png");
     EXPECT_TRUE(image);
     EXPECT_EQ(cache().get(*a_, "", "big.png"), image) << "or it would be decoded for every frame";
+}
+
+TEST_F(ImageCacheTest, WhatSomebodyHoldsStaysHoweverSmallTheBudget) {
+    for (const char* name : {"a/1.png", "a/2.png", "a/3.png", "a/4.png"}) {
+        writeImage(name, SK_ColorRED);
+    }
+    sk_sp<SkImage> first = cache().get(*a_, "", "1.png");
+    ASSERT_TRUE(first);
+    EXPECT_FALSE(cache().get(*a_, "", "missing.png"));
+    cache().setBudget(cache().bytes() * 3 / 2); // one fits, two do not
+    const sk_sp<SkImage> second = cache().get(*a_, "", "2.png");
+    ASSERT_TRUE(cache().get(*a_, "", "3.png"));
+    EXPECT_EQ(cache().get(*a_, "", "1.png"), first);
+    EXPECT_EQ(cache().get(*a_, "", "2.png"), second);
+    cache().dropUnused();
+    EXPECT_EQ(cache().size(), 3u) << "the two that are held, and that there is no missing.png";
+    first = nullptr;
+    cache().dropUnused();
+    EXPECT_EQ(cache().size(), 2u) << "the older one goes as soon as nobody holds it";
+    EXPECT_EQ(cache().get(*a_, "", "2.png"), second);
+}
+
+TEST_F(ImageCacheTest, ThePicturesOnTheScreenAreDecodedOnce) {
+    static std::vector<std::string> logs;
+    logs.clear();
+    const auto capture = [](void*, int, const char* message) { logs.emplace_back(message ? message : ""); };
+    xgu_init_desc init{};
+    init.struct_size = sizeof(init);
+    init.flags = XGU_INIT_SINGLE_THREADED;
+    ASSERT_EQ(xgu_initialize(&init), XGU_OK);
+    xgu_set_log_callback(capture, nullptr);
+    xgu::Runtime::instance().render().setNoDevice();
+    std::string body = "<style>html,body{margin:0} img{float:left;display:block;width:20px;height:20px}</style>"
+                       "<body style=\"display:flex\">";
+    for (int i = 0; i < 5; ++i) {
+        const std::string name = std::to_string(i) + ".png";
+        writeImage("a/" + name, SK_ColorRED);
+        body += "<img src=\"" + name + "\">";
+    }
+    cache().setBudget(64 * 64 * 4 * 3); // two of them
+    const std::string root = rootOf("a");
+    xgu_view_desc desc{};
+    desc.struct_size = sizeof(desc);
+    desc.width = 100;
+    desc.height = 20;
+    desc.device_pixel_ratio = 1.0f;
+    desc.format = XGU_FORMAT_RGBA8;
+    desc.provider = XGU_PROVIDER_CPU;
+    desc.ui_root = root.c_str();
+    const xgu_view_id view = xgu_view_create(&desc);
+    ASSERT_EQ(xgu_view_load_html(view, body.c_str(), "index.html"), XGU_OK);
+    xgu_tick(1.0);
+    EXPECT_EQ(cache().size(), 5u);
+    for (int i = 0; i < 5; ++i) {
+        std::filesystem::remove(directory_ / "a" / (std::to_string(i) + ".png"));
+    }
+    for (int frame = 0; frame < 4; ++frame) {
+        ASSERT_EQ(xgu_view_repaint(view), XGU_OK);
+    }
+    const void* data = nullptr;
+    ASSERT_TRUE(xgu_view_acquire_pixels(view, &data, nullptr, nullptr, nullptr, nullptr));
+    for (int i = 0; i < 5; ++i) {
+        EXPECT_EQ(static_cast<const uint8_t*>(data)[(10 * 100 + i * 20 + 10) * 4], 255) << "picture " << i;
+    }
+    xgu_view_release_pixels(view);
+    EXPECT_EQ(std::count_if(logs.begin(), logs.end(),
+                            [](const std::string& line) { return line.find("5 pictures on the screen") != std::string::npos; }),
+              1)
+        << "a warning, but not in every frame";
+
+    // They go with the page.
+    ASSERT_EQ(xgu_view_destroy(view), XGU_OK);
+    cache().dropUnused();
+    EXPECT_LE(cache().bytes(), cache().budget());
+    xgu_set_log_callback(nullptr, nullptr);
+    xgu_views_destroy_all();
 }
 
 TEST_F(ImageCacheTest, AFailureIsRememberedUntilTheNextDocument) {

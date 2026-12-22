@@ -2,6 +2,7 @@
 
 #include "render/DisplayList.h"
 
+#include <include/core/SkImage.h>
 #include <include/core/SkImageFilter.h>
 #include <include/core/SkMatrix.h>
 #include <include/core/SkRRect.h>
@@ -131,9 +132,13 @@ private:
         const SkIRect before_;
     };
 
-    // Notes where a texture of the host is drawn, so that new contents can be shown
-    // without recording the page again. Nothing to do for any other image.
-    void noteHostImage(const SkCanvas& canvas, const ImageSource& source, const SkRect& area);
+    // Notes a picture that is drawn in `area`: one from a file, to hold it, and where a
+    // texture of the host is, so that new contents can be shown without recording the
+    // page again.
+    void noteImage(const SkCanvas& canvas, const ImageSource& source, const SkRect& area);
+    // Once the frame is recorded: holds its pictures until the next one is, and warns
+    // when they are more than the cache is meant for.
+    void keepPictures();
 
     dom::Document& document_;
     layout::LayoutEngine& layout_;
@@ -144,6 +149,9 @@ private:
     SkIRect clip_ = SkIRect::MakeEmpty();
     std::vector<render::HostImage> hostImages_; // of this frame
     std::vector<SkIRect> backdrops_;            // of this frame, see DisplayList
+    std::vector<sk_sp<SkImage>> pictures_;      // from files, of this frame
+    std::vector<sk_sp<SkImage>> heldPictures_;  // of the last one, see ImageCache
+    bool warnedAboutPictures_ = false;
     // The filters around what is being painted, the outermost first.
     struct ActiveFilter {
         sk_sp<SkImageFilter> filter;
