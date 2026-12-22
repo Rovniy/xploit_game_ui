@@ -165,6 +165,7 @@ add_library(xgu_dom STATIC
     src/css/Parser.cpp
     src/css/Serialize.cpp
     src/css/Animation.cpp
+    src/css/Blend.cpp
     src/css/Animator.cpp
     src/css/ComputedStyle.cpp
     src/css/ValueText.cpp
