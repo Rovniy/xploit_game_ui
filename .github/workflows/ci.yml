@@ -39,6 +39,10 @@ jobs:
 
       - name: Build and test
         shell: pwsh
+        env:
+          # The references are drawn on another machine, with other fonts and
+          # another compiler than those of the runner.
+          XGU_GOLDEN_LOOSE: 1
         run: |
           $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
           .\tools\build.ps1 -SkipCopy

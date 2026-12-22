@@ -51,6 +51,8 @@ jobs:
       # upload them automatically when they exist.
       - name: Build and test
         shell: pwsh
+        env:
+          XGU_GOLDEN_LOOSE: 1 # as in ci.yml
         run: |
           $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
           .\tools\build.ps1 -Ltcg

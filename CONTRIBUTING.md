@@ -76,8 +76,12 @@ Every change needs a test, and the project has four kinds:
 - **Golden image tests** (`native/tests/testdata/golden`) for anything that
   changes pixels. Set `XGU_UPDATE_GOLDEN=1` to regenerate the references, then
   **look at the new PNG before committing it** — a golden test that was updated
-  without being looked at is worse than no test. On a mismatch the run writes
-  `<name>.actual.png` and `<name>.diff.png` next to the reference.
+  without being looked at is worse than no test. A page has to come out exactly
+  as its reference: a shadow that is one pixel off changes no channel by more
+  than 5. On a mismatch the test says how far off the page is and writes
+  `<name>.actual.png` and `<name>.diff.png` into the build directory. If the
+  tests fail on your machine without your change, its processor or its fonts
+  draw a little differently: `XGU_GOLDEN_LOOSE=1` allows for that, as CI does.
 - **C# tests without Unity** (`unity/ManagedTests`) for the parts of the package that
   do not need it, such as the JSON of the bridge. The project compiles those sources
   and their tests from the package, with stand-ins for the few things they take from

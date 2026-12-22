@@ -260,9 +260,9 @@ $bin = ".\native\out\x64-windows-release\bin"
 ctest --preset x64-windows-release --output-on-failure -j
 ```
 
-Nearly a thousand native tests, including golden image comparisons; `-j` runs them side by side. Set `XGU_UPDATE_GOLDEN=1`
+More than a thousand native tests, including golden image comparisons; `-j` runs them side by side. Set `XGU_UPDATE_GOLDEN=1`
 to regenerate the reference images; on a mismatch a test writes
-`<name>.actual.png` and `<name>.diff.png` beside the reference.
+`<name>.actual.png` and `<name>.diff.png` into the build directory.
 
 The Unity PlayMode suite runs against a real D3D12 device:
 

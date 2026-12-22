@@ -1,12 +1,14 @@
 // Stage 5: whole-image comparison against checked-in PNGs.
 //
-// The fixtures in tests/testdata/golden contain no text, so the expected images
-// do not depend on the fonts a machine happens to have. Text is covered by the
-// pixel probes in PaintTest.cpp.
-//
 // Set XGU_UPDATE_GOLDEN=1 to rewrite the expected images from the current build.
-// When a comparison fails the actual and diff images are written next to the
-// working directory so the difference can be looked at.
+// When a comparison fails, the actual image and the differing pixels are written
+// into the working directory, so that the difference can be looked at.
+//
+// The pages are drawn by the CPU, which gives the same bytes every time, so the
+// images have to be equal. XGU_GOLDEN_LOOSE=1 lets small differences pass, for a
+// machine that rounds otherwise, by its compiler or by the instructions Skia finds
+// in its processor, or that has other versions of the fonts (canvas-text.html is
+// set in Segoe UI): the hosted runner of ci.yml.
 
 #include "core/Runtime.h"
 #include "render/RenderSystem.h"
@@ -30,15 +32,17 @@
 
 namespace {
 
-// A pixel counts as different when any channel is off by more than this.
-constexpr int kChannelTolerance = 8;
-// And the comparison fails when more than this share of pixels differ.
-constexpr double kMaxDifferingShare = 0.001;
+struct Tolerance {
+    int channel; // a pixel counts as different when a channel is off by more than this
+    double share; // and the comparison fails when more than this share of the pixels do
+};
+constexpr Tolerance kStrict{0, 0.0};
+constexpr Tolerance kLoose{8, 0.001};
 
 std::filesystem::path goldenDir() { return std::filesystem::path(XGU_TESTDATA_DIR) / "golden"; }
 
-bool updatingGoldens() {
-    const char* value = std::getenv("XGU_UPDATE_GOLDEN");
+bool isSet(const char* variable) {
+    const char* value = std::getenv(variable);
     return value && *value && std::string(value) != "0";
 }
 
@@ -128,7 +132,7 @@ protected:
         xgu_view_destroy(view);
 
         const std::filesystem::path expectedPath = goldenDir() / (name + ".png");
-        if (updatingGoldens()) {
+        if (isSet("XGU_UPDATE_GOLDEN")) {
             ASSERT_TRUE(writePng(expectedPath, actual)) << "cannot write " << expectedPath.string();
             GTEST_SKIP() << "rewrote " << expectedPath.string();
         }
@@ -143,14 +147,21 @@ protected:
         diff.width = actual.width;
         diff.height = actual.height;
         diff.pixels.assign(actual.pixels.size(), 0);
+        const Tolerance tolerance = isSet("XGU_GOLDEN_LOOSE") ? kLoose : kStrict;
         size_t differing = 0;
+        int furthest = 0; // the largest difference, and where it is
+        size_t furthestAt = 0;
         for (size_t i = 0; i < actual.pixels.size(); i += 4) {
             int worst = 0;
             for (size_t channel = 0; channel < 4; ++channel) {
                 worst = std::max(worst, std::abs(static_cast<int>(actual.pixels[i + channel]) -
                                                  static_cast<int>(expected.pixels[i + channel])));
             }
-            if (worst > kChannelTolerance) {
+            if (worst > furthest) {
+                furthest = worst;
+                furthestAt = i / 4;
+            }
+            if (worst > tolerance.channel) {
                 ++differing;
                 diff.pixels[i] = 255;
                 diff.pixels[i + 3] = 255;
@@ -159,14 +170,20 @@ protected:
 
         const size_t total = actual.pixels.size() / 4;
         const double share = static_cast<double>(differing) / static_cast<double>(total);
-        if (share > kMaxDifferingShare) {
+        if (share > tolerance.share) {
             const std::filesystem::path actualPath = std::filesystem::current_path() / (name + ".actual.png");
             const std::filesystem::path diffPath = std::filesystem::current_path() / (name + ".diff.png");
             writePng(actualPath, actual);
             writePng(diffPath, diff);
-            FAIL() << differing << " of " << total << " pixels differ by more than " << kChannelTolerance
-                   << "/255 (" << share * 100.0 << "%); wrote " << actualPath.string() << " and "
-                   << diffPath.string();
+            const size_t rowLength = static_cast<size_t>(actual.width);
+            FAIL() << differing << " of " << total << " pixels (" << share * 100.0 << "%) differ by more than "
+                   << tolerance.channel << "/255, the most by " << furthest << " at x " << furthestAt % rowLength
+                   << ", y " << furthestAt / rowLength << "; wrote " << actualPath.string() << " and "
+                   << diffPath.string()
+                   << (furthest <= kLoose.channel
+                           ? "\nThat little can also be another processor, compiler or font version: "
+                             "XGU_GOLDEN_LOOSE=1 lets it pass. Compare with a build without your change first."
+                           : "");
         }
     }
 };
