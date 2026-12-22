@@ -15,11 +15,13 @@ enum class BridgeMessageKind : uint8_t {
     Send,  // host -> page: view.Send(name, ...args)
     Call,  // page -> host: Unity.call(name, ...args); expects a Reply
     Reply, // host -> page: the result of a Call
+    // page -> host: a step of the focus found nothing in the direction `name`
+    NavigateOut,
 };
 
 struct BridgeMessage {
     BridgeMessageKind kind = BridgeMessageKind::Emit;
-    // Correlates a Call with its Reply; zero for Emit and Send.
+    // Correlates a Call with its Reply; zero for the others.
     uint64_t id = 0;
     // Reply only: false means `json` holds {name, message, stack} and the page's
     // promise is rejected.

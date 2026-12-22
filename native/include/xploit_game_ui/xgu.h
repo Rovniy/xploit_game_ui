@@ -378,20 +378,39 @@ XGU_API xgu_status xgu_view_send_input(xgu_view_id view, const xgu_input_event* 
    moves the focus. */
 XGU_API xgu_status xgu_view_set_focus(xgu_view_id view, const char* element_id);
 
+typedef enum xgu_direction {
+    XGU_DIR_UP = 0,
+    XGU_DIR_DOWN = 1,
+    XGU_DIR_LEFT = 2,
+    XGU_DIR_RIGHT = 3
+} xgu_direction;
+
+/* Moves keyboard focus one step up, down, left or right (an xgu_direction), as the
+   stick or the pad of a gamepad does: to the next element there that can take it, or
+   what is around it scrolls. The focused element matches :focus-visible. Queued like
+   an input event, and a paused view does nothing. The page hears of it first and may
+   do something else (`navbeforefocus`). When there is nothing in that direction the
+   host gets an XGU_MSG_NAVIGATE_OUT, to give the keyboard to another view for example. */
+XGU_API xgu_status xgu_view_navigate(xgu_view_id view, int32_t direction);
+
 /* -------------------------------------------------------------------------- */
 /* Bridge                                                                      */
 /* -------------------------------------------------------------------------- */
 
-/* What the page sent. Only these two kinds travel page -> host. */
+/* What the page sent. Skip a kind you do not know: there may be more later. */
 typedef enum xgu_message_kind {
     XGU_MSG_EMIT = 0, /* Unity.emit(name, ...args): no reply expected */
-    XGU_MSG_CALL = 1  /* Unity.call(name, ...args): answer with xgu_view_reply */
+    XGU_MSG_CALL = 1, /* Unity.call(name, ...args): answer with xgu_view_reply */
+    /* A step of the focus found nothing in its direction, whether xgu_view_navigate or
+       the page's own navigate() asked for it. `name` is "up", "down", "left" or
+       "right", `json` is NULL, and no reply is expected. */
+    XGU_MSG_NAVIGATE_OUT = 2
 } xgu_message_kind;
 
 typedef struct xgu_message {
     uint32_t struct_size;
     xgu_message_kind kind;
-    /* Correlates a call with its reply; zero for XGU_MSG_EMIT. */
+    /* Correlates a call with its reply; zero for the other kinds. */
     uint64_t id;
     /* UTF-8, owned by the runtime. Valid until the next xgu_view_poll_message
        on the same view, so copy what you need before polling again. */

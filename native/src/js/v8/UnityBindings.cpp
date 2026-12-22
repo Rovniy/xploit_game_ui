@@ -566,6 +566,7 @@ void UnityBindings::deliver(const BridgeMessage& message) {
         break;
     case BridgeMessageKind::Emit:
     case BridgeMessageKind::Call:
+    case BridgeMessageKind::NavigateOut:
         break; // page to host only
     }
     runtime_.performMicrotaskCheckpoint();

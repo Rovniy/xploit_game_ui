@@ -11,7 +11,7 @@ namespace xgu::bridge {
 namespace {
 
 bool droppable(const BridgeMessage& message) {
-    return message.kind == BridgeMessageKind::Emit || message.kind == BridgeMessageKind::Send;
+    return message.kind != BridgeMessageKind::Call && message.kind != BridgeMessageKind::Reply;
 }
 
 size_t bytesOf(const BridgeMessage& message) {

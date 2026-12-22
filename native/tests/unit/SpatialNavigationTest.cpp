@@ -1,4 +1,5 @@
-// Moving the focus up, down, left and right: window.navigate() and `navbeforefocus`.
+// Moving the focus up, down, left and right: window.navigate(), `navbeforefocus` and
+// xgu_view_navigate().
 
 #include "core/Runtime.h"
 #include "render/RenderSystem.h"
@@ -93,6 +94,18 @@ protected:
         event.type = XGU_INPUT_MOUSE_UP;
         event.buttons = 0;
         ASSERT_EQ(xgu_view_send_input(view_, &event), XGU_OK);
+    }
+
+    // The names of the messages that say nothing was found, and "?" for any other.
+    std::string leftTo() {
+        std::string names;
+        xgu_message message{};
+        message.struct_size = sizeof(message);
+        while (xgu_view_poll_message(view_, &message)) {
+            const bool expected = message.kind == XGU_MSG_NAVIGATE_OUT && message.id == 0 && !message.json;
+            names += (names.empty() ? "" : " ") + std::string(expected ? message.name : "?");
+        }
+        return names;
     }
 
     xgu_view_id view_ = XGU_INVALID_VIEW;
@@ -352,4 +365,64 @@ TEST_F(SpatialNavigationTest, SaysWhatItDoesNotKnow) {
                    "new NavigationEvent('navbeforefocus', { dir: 'up', relatedTarget: $('a'), bubbles: true }))"),
               "upatrue");
     EXPECT_EQ(eval("typeof window.navigate + Object.keys(window).includes('navigate')"), "functionfalse");
+}
+
+// --- from the host ---------------------------------------------------------------------------
+
+TEST_F(SpatialNavigationTest, TheHostMovesTheFocus) {
+    load(kGrid);
+    click(80.0f, 45.0f);
+    EXPECT_EQ(eval("at() + $('e').matches(':focus-visible')"), "efalse");
+    ASSERT_EQ(xgu_view_navigate(view_, XGU_DIR_UP), XGU_OK);
+    EXPECT_EQ(eval("at() + $('b').matches(':focus-visible')"), "btrue");
+    ASSERT_EQ(xgu_view_navigate(view_, XGU_DIR_LEFT), XGU_OK);
+    EXPECT_EQ(eval("at()"), "a");
+    ASSERT_EQ(xgu_view_navigate(view_, XGU_DIR_DOWN), XGU_OK);
+    EXPECT_EQ(eval("at()"), "d");
+    ASSERT_EQ(xgu_view_navigate(view_, XGU_DIR_RIGHT), XGU_OK);
+    EXPECT_EQ(eval("at()"), "e");
+    EXPECT_EQ(leftTo(), "");
+}
+
+// So that the game can go on to another view.
+TEST_F(SpatialNavigationTest, TheHostHearsThatThereIsNothing) {
+    load(std::string(kGrid) + R"html(<div id="text" tabindex="0" style="position:absolute; left:0; top:120px;
+        width:200px; height:40px; overflow-y:auto"><div style="height:60px"></div></div>)html");
+    eval("$('a').focus()");
+    ASSERT_EQ(xgu_view_navigate(view_, XGU_DIR_LEFT), XGU_OK);
+    ASSERT_EQ(xgu_view_navigate(view_, XGU_DIR_UP), XGU_OK);
+    EXPECT_EQ(leftTo(), "left up");
+    EXPECT_EQ(eval("walk('up', 'right')"), "a b");
+    EXPECT_EQ(leftTo(), "up") << "also when the page asked for the step";
+
+    eval("$('text').focus()");
+    ASSERT_EQ(xgu_view_navigate(view_, XGU_DIR_DOWN), XGU_OK);
+    EXPECT_EQ(leftTo(), "") << "the text has scrolled";
+    ASSERT_EQ(xgu_view_navigate(view_, XGU_DIR_DOWN), XGU_OK);
+    EXPECT_EQ(leftTo(), "down");
+
+    eval("document.addEventListener('navbeforefocus', e => e.preventDefault())");
+    ASSERT_EQ(xgu_view_navigate(view_, XGU_DIR_DOWN), XGU_OK);
+    EXPECT_EQ(leftTo(), "") << "the page has done something else";
+}
+
+TEST_F(SpatialNavigationTest, TheHostLeavesATextField) {
+    load(R"html(
+      <div style="display:flex"><input id="field" value="abc" style="width:60px"><button id="next"></button></div>)html");
+    eval("$('field').focus()");
+    ASSERT_EQ(xgu_view_navigate(view_, XGU_DIR_RIGHT), XGU_OK);
+    EXPECT_EQ(eval("at()"), "next");
+}
+
+TEST_F(SpatialNavigationTest, TheHostGetsAnErrorForWhatIsNoDirection) {
+    EXPECT_EQ(xgu_view_navigate(XGU_INVALID_VIEW, XGU_DIR_UP), XGU_ERR_INVALID_VIEW);
+    load(kGrid);
+    EXPECT_EQ(xgu_view_navigate(view_, -1), XGU_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(xgu_view_navigate(view_, 4), XGU_ERR_INVALID_ARGUMENT);
+
+    ASSERT_EQ(xgu_view_set_paused(view_, true), XGU_OK);
+    EXPECT_EQ(xgu_view_navigate(view_, XGU_DIR_UP), XGU_OK);
+    ASSERT_EQ(xgu_view_set_paused(view_, false), XGU_OK);
+    EXPECT_EQ(eval("at()"), "-") << "nobody saw the page";
+    EXPECT_EQ(leftTo(), "");
 }

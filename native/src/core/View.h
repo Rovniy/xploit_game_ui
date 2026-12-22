@@ -198,8 +198,9 @@ public:
     // Routes one host input event into the DOM. Returns true when the document
     // changed and a repaint is due.
     bool sendInput(const input::InputEvent& event);
-    // Moves the focus one step in a direction, see InputRouter::navigate().
-    bool navigate(input::Direction direction);
+    // Moves the focus one step in a direction, see InputRouter::navigate(). The host
+    // hears of it when there is nothing.
+    void navigate(input::Direction direction);
 
     // What the last frames cost, so the host and the benchmark can see where
     // the time goes without a profiler attached.

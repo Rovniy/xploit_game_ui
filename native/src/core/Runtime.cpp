@@ -418,6 +418,23 @@ bool Runtime::setFocus(ViewId id, std::string elementId) {
     return true;
 }
 
+bool Runtime::navigate(ViewId id, input::Direction direction) {
+    const View* target = views_.resolve(id);
+    if (!target) {
+        return false;
+    }
+    if (target->paused()) {
+        return true; // as for input
+    }
+    thread_.post([this, id, direction] {
+        if (View* view = views_.resolve(id)) {
+            view->navigate(direction);
+            requestEarlyPaint(*view);
+        }
+    });
+    return true;
+}
+
 bool Runtime::setTexturePixels(const std::shared_ptr<HostTexture>& texture, const void* rgba, size_t size) {
     const SkImageInfo info = SkImageInfo::Make(static_cast<int>(texture->width()), static_cast<int>(texture->height()),
                                                kRGBA_8888_SkColorType, kPremul_SkAlphaType);

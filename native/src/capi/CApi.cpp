@@ -417,6 +417,19 @@ XGU_API xgu_status xgu_view_set_focus(xgu_view_id view, const char* element_id) 
 }
 XGU_CATCH(XGU_ERR_INTERNAL)
 
+XGU_API xgu_status xgu_view_navigate(xgu_view_id view, int32_t direction) try {
+    if (!Runtime::instance().initialized()) {
+        return XGU_ERR_NOT_INITIALIZED;
+    }
+    if (direction < XGU_DIR_UP || direction > XGU_DIR_RIGHT) {
+        return XGU_ERR_INVALID_ARGUMENT;
+    }
+    return Runtime::instance().navigate(static_cast<ViewId>(view), static_cast<input::Direction>(direction))
+               ? XGU_OK
+               : XGU_ERR_INVALID_VIEW;
+}
+XGU_CATCH(XGU_ERR_INTERNAL)
+
 XGU_API bool xgu_view_poll_message(xgu_view_id view, xgu_message* out_message) try {
     if (!Runtime::instance().initialized() || !out_message || !hasField(out_message, &xgu_message::json)) {
         return false;
@@ -428,7 +441,9 @@ XGU_API bool xgu_view_poll_message(xgu_view_id view, xgu_message* out_message) t
     std::lock_guard lock(g_polledMutex);
     BridgeMessage& held = g_polled[view];
     held = std::move(message);
-    out_message->kind = held.kind == BridgeMessageKind::Call ? XGU_MSG_CALL : XGU_MSG_EMIT;
+    out_message->kind = held.kind == BridgeMessageKind::Call          ? XGU_MSG_CALL
+                        : held.kind == BridgeMessageKind::NavigateOut ? XGU_MSG_NAVIGATE_OUT
+                                                                      : XGU_MSG_EMIT;
     out_message->id = held.id;
     out_message->name = held.name.c_str();
     out_message->json = held.json.empty() ? nullptr : held.json.c_str();

@@ -9,7 +9,7 @@ namespace xgu::bridge {
 
 // The default bridge: two queues behind a mutex, bounded in messages and in bytes.
 //
-// Only Emit messages are ever dropped when a queue is full, and the oldest go
+// Calls and replies are never dropped when a queue is full; of the others the oldest go
 // first: losing a stale notification is better than stalling the page, while a
 // Call or a Reply must not vanish or a promise would hang for ever.
 class QueueBridge final : public IBridge {

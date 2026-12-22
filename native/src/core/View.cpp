@@ -394,7 +394,15 @@ bool View::sendInput(const input::InputEvent& event) {
     return inputRouter_->handle(event);
 }
 
-bool View::navigate(input::Direction direction) { return inputRouter_ && inputRouter_->navigate(direction); }
+void View::navigate(input::Direction direction) {
+    if (!inputRouter_ || inputRouter_->navigate(direction)) {
+        return;
+    }
+    BridgeMessage message;
+    message.kind = BridgeMessageKind::NavigateOut;
+    message.name = input::directionName(direction);
+    bridge().postToHost(std::move(message));
+}
 
 void View::advanceClock(double hostSeconds) {
     // A host clock that went backwards is a new clock (Unity starts one over with
