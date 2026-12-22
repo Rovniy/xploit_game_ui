@@ -1305,3 +1305,33 @@ TEST_F(StyleEngineTest, AnythingCanBeInTooManyBlocks) {
     EXPECT_EQ(styleOf("d")->inset[kLeft], Length::px(1.0f)) << "what comes after them still counts";
     EXPECT_TRUE(warned("in too many others"));
 }
+
+TEST_F(StyleEngineTest, TheSameCustomPropertiesStayTheSameObject) {
+    load("<div id=d><p id=p><b id=b>x</b></p></div>",
+         "#d { --a: 1px; --b: calc(var(--a) * 2) } #d::before { content: 'x'; --c: 3px } .big { --a: 2px }"
+         ".wide { left: 1px } #p { top: var(--b) }");
+    const auto propertiesOf = [&](const char* id) { return styleOf(id)->customProperties; };
+    const auto ofBefore = [&] {
+        return element("d")->pseudoElement(PseudoElement::Before)->computedStyle()->customProperties;
+    };
+    const auto atFirst = propertiesOf("d");
+    const auto beforeAtFirst = ofBefore();
+    ASSERT_NE(atFirst, nullptr);
+    ASSERT_NE(beforeAtFirst, atFirst);
+
+    // Each element below compares what it inherits, so a new object with the same
+    // properties would cost all of them a look at every one.
+    element("d")->setAttribute(Atom("class"), "wide");
+    recalc();
+    EXPECT_EQ(styleOf("d")->inset[kLeft], Length::px(1.0f));
+    EXPECT_EQ(propertiesOf("d"), atFirst);
+    EXPECT_EQ(propertiesOf("b"), atFirst);
+    EXPECT_EQ(ofBefore(), beforeAtFirst);
+
+    element("d")->setAttribute(Atom("style"), "--a: 5px");
+    recalc();
+    EXPECT_NE(propertiesOf("d"), atFirst);
+    EXPECT_EQ(propertiesOf("b"), propertiesOf("d"));
+    EXPECT_NE(ofBefore(), beforeAtFirst) << "it stands on those of its element";
+    EXPECT_EQ(styleOf("p")->inset[kTop], Length::px(10.0f));
+}

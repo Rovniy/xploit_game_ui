@@ -945,8 +945,8 @@ void setDependentInitial(PropertyId property, ComputedStyle& style) {
 class CustomPropertyResolver {
 public:
     CustomPropertyResolver(const std::vector<const Declaration*>& cascade,
-                           std::shared_ptr<const CustomProperties> inherited)
-        : inherited_(std::move(inherited)), level_(std::make_shared<CustomProperties>()) {
+                           const std::shared_ptr<const CustomProperties>& inherited)
+        : inherited_(inherited), level_(std::make_shared<CustomProperties>()) {
         for (const Declaration* declaration : cascade) {
             if (declaration->property != PropertyId::Custom) {
                 continue;
@@ -967,7 +967,9 @@ public:
         });
     }
 
-    std::shared_ptr<const CustomProperties> resolve() {
+    // `previous` is what the element had before. The same object again tells what is
+    // below at a glance that nothing changed, however many properties there are.
+    std::shared_ptr<const CustomProperties> resolve(const std::shared_ptr<const CustomProperties>& previous) {
         if (entries_.empty()) {
             return inherited_;
         }
@@ -976,6 +978,9 @@ public:
         level_->own.resize(entries_.size());
         for (size_t i = 0; i < entries_.size(); ++i) {
             compute(i, 0);
+        }
+        if (previous && previous->parent == inherited_ && previous->own == level_->own) {
+            return previous;
         }
         return level_;
     }
@@ -1048,7 +1053,6 @@ private:
     std::vector<Entry> entries_;
     int cycleStart_ = kNoCycle;
 };
-
 
 // A url() in a style sheet from a file is relative to that file, as in a
 // browser, and not to the page: it becomes the file: URL of the place it names,
@@ -2230,7 +2234,10 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
     const CascadeContents contents = collectCascade(element, extra, pseudo);
     std::vector<std::shared_ptr<const DeclarationBlock>> substituted; // keeps what cascade_ points to
     if (contents.custom) {
-        style->customProperties = CustomPropertyResolver(cascade_, style->customProperties).resolve();
+        const dom::Element* owner = pseudo == PseudoElement::None ? &element : element.pseudoElement(pseudo);
+        const ComputedStyle* before = owner ? owner->computedStyle() : nullptr;
+        style->customProperties = CustomPropertyResolver(cascade_, style->customProperties)
+                                      .resolve(before ? before->customProperties : nullptr);
     }
     if (contents.variables) {
         substituteCascade(*style, substituted);

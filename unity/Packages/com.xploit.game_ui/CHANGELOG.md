@@ -126,6 +126,8 @@ minor release may contain a breaking change; those are called out explicitly.
   used to stop them for as long as its shader compiled.
 - Saving `localStorage` no longer holds up the pages: the file is written by a thread of its own.
 - `localStorage.removeItem` is as fast with thousands of keys as with a few.
+- A page with a large theme of custom properties on `:root` restyles faster when
+  something other than the theme changes: about 1.6 times with 500 variables.
 
 ### Fixed
 
