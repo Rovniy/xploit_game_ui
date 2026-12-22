@@ -1,5 +1,6 @@
 #include "core/Atom.h"
 
+#include <algorithm>
 #include <cctype>
 #include <memory>
 #include <mutex>
@@ -21,6 +22,16 @@ InternTable& table() {
 }
 
 char asciiLower(char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; }
+
+bool hasUpper(std::string_view text) {
+    return std::any_of(text.begin(), text.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+}
+
+std::string asciiLowered(std::string_view text) {
+    std::string lowered(text);
+    std::transform(lowered.begin(), lowered.end(), lowered.begin(), asciiLower);
+    return lowered;
+}
 
 } // namespace
 
@@ -44,22 +55,18 @@ Atom::Atom() : entry_(intern(std::string_view{})) {}
 Atom::Atom(std::string_view text) : entry_(intern(text)) {}
 
 Atom Atom::lowered(std::string_view text) {
-    bool needsLowering = false;
-    for (char c : text) {
-        if (c >= 'A' && c <= 'Z') {
-            needsLowering = true;
-            break;
-        }
-    }
-    if (!needsLowering) {
-        return Atom(text);
-    }
-    std::string lowered;
-    lowered.reserve(text.size());
-    for (char c : text) {
-        lowered.push_back(asciiLower(c));
-    }
-    return Atom(lowered);
+    return hasUpper(text) ? Atom(asciiLowered(text)) : Atom(text);
+}
+
+std::optional<Atom> Atom::find(std::string_view text) {
+    InternTable& t = table();
+    std::lock_guard lock(t.mutex);
+    const auto it = t.map.find(text);
+    return it == t.map.end() ? std::nullopt : std::optional(Atom(it->second.get()));
+}
+
+std::optional<Atom> Atom::findLowered(std::string_view text) {
+    return hasUpper(text) ? find(asciiLowered(text)) : find(text);
 }
 
 bool Atom::equalsIgnoringCase(std::string_view other) const {

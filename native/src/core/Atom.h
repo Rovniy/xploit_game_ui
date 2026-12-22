@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -17,6 +18,12 @@ public:
 
     // Interns the ASCII-lowercased form (HTML tag and attribute names).
     static Atom lowered(std::string_view text);
+
+    // The atom of a text that has one already, for looking something up: what was
+    // never interned is the name of nothing, and asking for it must not make it live
+    // for ever. The second lowers the text as above.
+    static std::optional<Atom> find(std::string_view text);
+    static std::optional<Atom> findLowered(std::string_view text);
 
     const std::string& string() const { return entry_->text; }
     const char* c_str() const { return entry_->text.c_str(); }

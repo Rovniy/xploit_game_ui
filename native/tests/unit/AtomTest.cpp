@@ -39,6 +39,17 @@ TEST(Atom, CaseInsensitiveCompare) {
     EXPECT_FALSE(Atom("type").equalsIgnoringCase("typed"));
 }
 
+TEST(Atom, FindMakesNoAtom) {
+    const size_t before = Atom::internedCount();
+    EXPECT_FALSE(Atom::find("a name nobody has used"));
+    EXPECT_FALSE(Atom::findLowered("A Name Nobody Has Used"));
+    EXPECT_EQ(Atom::internedCount(), before);
+    const Atom used("a-name-somebody-uses");
+    EXPECT_EQ(Atom::find("a-name-somebody-uses"), used);
+    EXPECT_EQ(Atom::findLowered("A-Name-somebody-USES"), used);
+    EXPECT_FALSE(Atom::find("A-Name-somebody-USES"));
+}
+
 TEST(Atom, WorksAsHashKey) {
     std::unordered_map<Atom, int> map;
     map[Atom("a")] = 1;
