@@ -833,6 +833,88 @@ TEST_F(LayoutTest, APercentageFollowsTheHeightOfTheBoxesAroundIt) {
     EXPECT_FLOAT_EQ(set("f", ""), 10.0f);
 }
 
+TEST_F(LayoutTest, AWidthLimitInPerCentIsAShareOfTheRow) {
+    const std::string css = "p { margin: 0; width: 80px; height: 20px } #f { display: flex; width: 600px }";
+    const auto widthOf = [&](const std::string& item, const std::string& row = "", const std::string& inside = "<p></p>") {
+        load("<div id='f' style='" + row + "'><div id='c' style='" + item + "'>" + inside + "</div><div id='d'></div></div>", css);
+        return frame("c").width;
+    };
+    EXPECT_FLOAT_EQ(widthOf("min-width: 50%"), 300.0f);
+    EXPECT_FLOAT_EQ(frame("d").x, 300.0f);
+    EXPECT_FLOAT_EQ(widthOf("min-width: calc(50% - 10px)"), 290.0f);
+    EXPECT_FLOAT_EQ(widthOf("min-width: 50%; padding: 0 10px"), 320.0f);
+    EXPECT_FLOAT_EQ(widthOf("min-width: 50%", "padding: 0 50px"), 300.0f);
+    EXPECT_FLOAT_EQ(widthOf("max-width: 50%; width: 500px"), 300.0f);
+    EXPECT_FLOAT_EQ(widthOf("max-width: 25%; flex: 1"), 150.0f);
+    // The content does not keep an item from getting as narrow as its maximum.
+    load("<div id='f'><div id='c' style='max-width: 10%'><p></p></div><div style='width: 900px'></div></div>", css);
+    EXPECT_FLOAT_EQ(frame("c").width, 60.0f);
+    // Two halves are in one line, also of a width between two pixels.
+    load("<div style='width: 333.7px'><div id='f' style='flex-wrap: wrap; width: auto'><div id='c' style='min-width: 50%'><p></p>"
+         "</div><div id='d' style='min-width: 50%'><p></p></div></div></div>", css);
+    EXPECT_FLOAT_EQ(frame("d").y, 0.0f);
+    // The width of the row comes from around it in all of these.
+    const std::string row = "<div id='f' style='width: auto'><div id='c' style='min-width: 50%'><p></p></div></div>";
+    const auto within = [&](const std::string& html) {
+        load(html, css);
+        return frame("c").width;
+    };
+    EXPECT_FLOAT_EQ(within("<div style='width: 400px'>" + row + "</div>"), 200.0f);
+    EXPECT_FLOAT_EQ(within("<div style='position: fixed; left: 0; right: 100px'>" + row + "</div>"), 350.0f);
+    EXPECT_FLOAT_EQ(within("<div style='display: flex; width: 600px'><div style='flex: 1'>" + row +
+                           "</div><div style='flex: 1'></div></div>"), 150.0f);
+    EXPECT_FLOAT_EQ(within("<div style='display: flex; width: 600px'><div style='width: 100px'></div>"
+                           "<div style='flex-grow: 1'>" + row + "</div></div>"), 250.0f);
+    EXPECT_FLOAT_EQ(within("<div style='display: grid; width: 600px; grid-template-columns: 1fr 1fr'>" + row + "</div>"), 150.0f);
+}
+
+TEST_F(LayoutTest, AHeightLimitInPerCentIsAShareOfTheParent) {
+    // What follows makes the box around #o another size than #o.
+    const std::string css = "p { margin: 0; height: 20px } #rest { height: 100px }";
+    const auto heightIn = [&](const std::string& outer, const std::string& style = "min-height: 50%") {
+        load("<div id='o' style='" + outer + "'><div id='c' style='" + style + "'><p></p></div></div><div id='rest'></div>", css);
+        return frame("c").height;
+    };
+    EXPECT_FLOAT_EQ(heightIn("height: 200px"), 100.0f);
+    EXPECT_FLOAT_EQ(heightIn("height: 200px; padding: 30px 0"), 100.0f);
+    EXPECT_FLOAT_EQ(heightIn("height: 200px", "min-height: calc(50% + 5px)"), 105.0f);
+    EXPECT_FLOAT_EQ(heightIn("height: 200px", "max-height: 25%; height: 180px"), 50.0f);
+    EXPECT_FLOAT_EQ(heightIn("height: 200px; display: flex; flex-direction: column"), 100.0f);
+    EXPECT_FLOAT_EQ(heightIn("height: 200px; position: absolute"), 100.0f);
+    EXPECT_FLOAT_EQ(heightIn("top: 100px; bottom: 100px; position: absolute"), 200.0f);
+    EXPECT_FLOAT_EQ(heightIn(""), 20.0f);
+}
+
+TEST_F(LayoutTest, AMinimumInPerCentDoesNotMakeAParentWider) {
+    const std::string css = "p { margin: 0; width: 80px; height: 20px }";
+    const std::string item = "<div id='c' style='min-width: 50%'><p></p></div>";
+    for (const char* style : {"position: absolute", "position: absolute; display: flex", "display: inline-flex"}) {
+        load("<div id='o' style='" + std::string(style) + "'>" + item + "</div>", css);
+        EXPECT_FLOAT_EQ(frame("o").width, 80.0f) << style;
+        EXPECT_FLOAT_EQ(frame("c").width, 80.0f) << style;
+    }
+}
+
+TEST_F(LayoutTest, ALimitInPerCentFollowsTheParent) {
+    load("<div id='f'><div id='o'><div id='c'><p></p></div></div><div id='rest'></div></div>",
+         "p { margin: 0; width: 10px; height: 10px } #f { width: 600px } #o { display: flex; height: 100px }"
+         "#c { min-width: 50% } #rest { height: 50px }");
+    const auto set = [&](const char* id, const char* style) {
+        document_->getElementById(id)->setAttribute(Atom("style"), style);
+        relayout();
+        return id[0] == 'c' ? frame("c").height : frame("c").width;
+    };
+    EXPECT_FLOAT_EQ(frame("c").width, 300.0f);
+    EXPECT_FLOAT_EQ(set("f", "width: 200px"), 100.0f);
+    EXPECT_FLOAT_EQ(set("f", "position: absolute; width: auto"), 10.0f);
+    EXPECT_FLOAT_EQ(set("f", "display: flex"), 10.0f) << "#o is an item as wide as its content";
+    EXPECT_FLOAT_EQ(set("o", "flex: 1; padding: 0 50px"), 250.0f);
+    EXPECT_FLOAT_EQ(set("f", "width: 300px"), 100.0f);
+    EXPECT_FLOAT_EQ(set("o", "display: block"), 300.0f) << "in a block it is as wide as the block";
+    EXPECT_FLOAT_EQ(set("c", "min-height: 50%"), 50.0f);
+    EXPECT_FLOAT_EQ(set("c", "min-height: 100%"), 100.0f);
+}
+
 TEST_F(LayoutTest, FlexOneMeansEqualShares) {
     load("<div id=\"line\"><div id=\"a\"><div style=\"width: 80px\"></div></div><div id=\"b\"></div></div>",
          "#line { display: flex; width: 200px } #a, #b { flex: 1; height: 10px }");

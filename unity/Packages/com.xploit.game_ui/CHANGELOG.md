@@ -337,6 +337,11 @@ minor release may contain a breaking change; those are called out explicitly.
   not shrink below its content.
 - What is in a box with a `mask`, a `clip-path`, or round corners and `overflow: hidden` is redrawn when only the size of the box changes. The old corner or the old shade could stay on the screen.
 - The background of a `<span>` that goes over several lines ends with the last letter of each line, as in a browser. It had the blank at which the line was broken, which could stick out of the box and stay on the screen after the text had changed. `getClientRects()` gives the same.
+- `min-width` and `max-width` in per cent on an item of a flex row, and `min-height` and
+  `max-height` in per cent in a block or a flex column, are shares of the parent, as in a browser.
+  They were shares of the box around the parent: `min-width: 50%` in a row of 600px was 400px wide
+  in a page of 800px.
+- A `min-width` in per cent does not make a box wider that takes its width from its content.
 
 ## [0.17.0] — 2026-12-21
 

@@ -122,6 +122,27 @@ public:
         return percentHeights_ == false && height.isRelative() ? css::Length::automatic() : height;
     }
 
+    // How a minimum and a maximum in per cent go to Yoga. Along the parent, the width in a
+    // flex row and the height in a column or a block, Yoga takes such a percentage of the
+    // box around the parent.
+    enum class LimitsAs : uint8_t {
+        Percent,
+        // Of what the parent has, along it. Where its size has something to do with this
+        // box that would come back, and it stays a percentage.
+        Points,
+        // The parent is as wide as its content. A minimum does not make it wider.
+        MaximumOnly,
+    };
+    struct Limits {
+        LimitsAs width = LimitsAs::Percent;
+        LimitsAs height = LimitsAs::Percent;
+        bool operator==(const Limits&) const = default;
+        bool hasPoints() const { return width == LimitsAs::Points || height == LimitsAs::Points; }
+    };
+    // Unknown when there are none in per cent.
+    const std::optional<Limits>& limits() const { return limits_; }
+    void setLimits(std::optional<Limits> limits) { limits_ = limits; }
+
     // --- grid -----------------------------------------------------------------
     // Yoga has no grid. The node of a grid container has one leaf in place of its
     // items, whose measure function runs the grid; the items hang off roots of
@@ -175,20 +196,23 @@ public:
         return pending;
     }
 
-    // What its percentages with px added were resolved against, when it has any:
-    // Yoga gets what a calc() of the two makes of that, and it has to be made again
-    // when the containing block turns out to be of another size.
+    // What its percentages with px added were resolved against, when it has any, and
+    // its limits in points: Yoga gets what a calc() of the two makes of that, and it has
+    // to be made again when the containing block turns out to be of another size.
     struct MixedBasis {
-        float width = 0.0f; // of the containing block
+        // Not another size only because it was calculated on another way.
+        static constexpr float kNear = 0.005f;
+        static constexpr float kNearAlong = 0.0005f; // half of what is lost when frames are rounded to pixels
+
+        bool ofParent = false; // whether it has any of the containing block
+        float width = 0.0f;
         float height = 0.0f;
-        float ownWidth = 0.0f; // of its own content box, for the gaps
+        bool ofOwn = false; // of its own content box, the gaps
+        float ownWidth = 0.0f;
         float ownHeight = 0.0f;
-        // Not another only because it was calculated on another way.
-        bool isNear(const MixedBasis& other) const {
-            const auto same = [](float a, float b) { return std::abs(a - b) < 0.005f; };
-            return same(width, other.width) && same(height, other.height) && same(ownWidth, other.ownWidth) &&
-                   same(ownHeight, other.ownHeight);
-        }
+        bool ofRoom = false; // of what the parent has along it, the limits
+        float room = 0.0f;
+        std::optional<float> expectedRoom; // before the layout, see LayoutEngine::expectedContentSize()
     };
     const std::optional<MixedBasis>& mixedBasis() const { return mixedBasis_; }
     void setMixedBasis(std::optional<MixedBasis> basis) { mixedBasis_ = basis; }
@@ -326,6 +350,7 @@ private:
     bool gridItemsAreTried_ = false;
     std::optional<MixedBasis> mixedBasis_;
     std::optional<bool> percentHeights_;
+    std::optional<Limits> limits_;
     LayoutBox* parent_ = nullptr;
     std::vector<std::unique_ptr<LayoutBox>> children_;
     Rect borderBox_;

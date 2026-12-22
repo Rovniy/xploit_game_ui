@@ -614,6 +614,165 @@ bool percentHeightsCount(const LayoutBox& box) {
     return !parent || isOutOfFlow(*box.style()) || isGridItem(box) || parent->isAnonymous() || hasGivenHeight(*parent);
 }
 
+bool isFlexRow(const LayoutBox& box) { return box.kind() == BoxKind::Flex && isRow(*box.style()); }
+
+// What decides about the width of a box. A share of it that goes to something inside
+// must not come back to it: the box would keep the width it once had.
+enum class WidthFrom : uint8_t {
+    Around, // its style and the boxes around it
+    Both,   // it begins with what its content needs, and gets a part of the room that is left
+    Content,
+};
+
+WidthFrom widthFrom(const LayoutBox& box) {
+    const LayoutBox* parent = box.parent();
+    if (!parent) {
+        return WidthFrom::Around;
+    }
+    const ComputedStyle& style = *box.style();
+    const bool isAuto = style.width.isAuto();
+    if (!isAuto && !style.width.isRelative()) {
+        return WidthFrom::Around;
+    }
+    if (isOutOfFlow(style)) {
+        const bool between = !style.inset[css::kLeft].isAuto() && !style.inset[css::kRight].isAuto();
+        return !isAuto || between ? WidthFrom::Around : WidthFrom::Content;
+    }
+    if (parent->isAnonymous()) { // in a line
+        return isAuto ? WidthFrom::Content : WidthFrom::Both;
+    }
+    if (isAuto && style.aspectRatio > 0.0f) {
+        return WidthFrom::Both;
+    }
+    const WidthFrom around = widthFrom(*parent);
+    if (around == WidthFrom::Content || !isAuto) {
+        return around;
+    }
+    const ComputedStyle& outer = *parent->style();
+    const bool hasAutoMargin = style.margin[css::kLeft].isAuto() || style.margin[css::kRight].isAuto();
+    if (isGridItem(box)) {
+        if (hasAutoMargin || alignmentOf(box, outer).across != YGAlignStretch) {
+            return WidthFrom::Content;
+        }
+        const std::vector<css::GridTrackSize>& columns = outer.gridStyle().columns.tracks;
+        const auto isIntrinsic = [](const css::GridTrackSize& size) { return size.max.isIntrinsic(); };
+        return columns.empty() || std::any_of(columns.begin(), columns.end(), isIntrinsic) ? WidthFrom::Both : around;
+    }
+    if (isFlexRow(*parent)) {
+        if (!style.flexBasis.isAuto()) {
+            return around;
+        }
+        if (style.flexGrow <= 0.0f) {
+            return WidthFrom::Content;
+        }
+        // The only one that grows gets what the others leave, whatever it begins with.
+        const auto growsToo = [&box](const std::unique_ptr<LayoutBox>& child) {
+            return child.get() != &box && !child->isAnonymous() && child->style() && child->style()->flexGrow > 0.0f &&
+                   !isOutOfFlow(*child->style());
+        };
+        const bool only = std::none_of(parent->children().begin(), parent->children().end(), growsToo);
+        return only && style.flexShrink > 0.0f ? around : WidthFrom::Both;
+    }
+    css::Align align = css::Align::Stretch;
+    if (parent->kind() == BoxKind::Flex) {
+        align = style.alignSelf == css::Align::Auto ? outer.alignItems : style.alignSelf;
+    }
+    const bool stretched = (align == css::Align::Stretch || align == css::Align::Auto) && !hasAutoMargin &&
+                           box.kind() != BoxKind::Replaced;
+    return stretched ? around : WidthFrom::Content;
+}
+
+// The same of its height: whether only the style and the boxes around it decide. Less
+// than hasGivenHeight(), which is about what CSS takes a percentage of.
+bool isHeightFromAround(const LayoutBox& box) {
+    const LayoutBox* parent = box.parent();
+    if (!parent) {
+        return true;
+    }
+    const ComputedStyle& style = *box.style();
+    const bool isAuto = style.height.isAuto();
+    if (!isAuto && !style.height.isRelative()) {
+        return true;
+    }
+    if (isOutOfFlow(style)) {
+        return !isAuto || (!style.inset[css::kTop].isAuto() && !style.inset[css::kBottom].isAuto());
+    }
+    if (parent->isAnonymous()) {
+        return false;
+    }
+    if (isAuto && style.aspectRatio > 0.0f) {
+        return widthFrom(box) == WidthFrom::Around;
+    }
+    const ComputedStyle& outer = *parent->style();
+    const bool hasAutoMargin = style.margin[css::kTop].isAuto() || style.margin[css::kBottom].isAuto();
+    if (isGridItem(box)) {
+        // A row that gets a share of the room is never lower than what is in it.
+        const std::vector<css::GridTrackSize>& rows = outer.gridStyle().rows.tracks;
+        const auto isPoints = [](const css::GridBreadth& size) {
+            return size.kind == css::GridSizeKind::Length && !size.length.isRelative();
+        };
+        return (!isAuto || (alignmentOf(box, outer).stretchesDown && !hasAutoMargin)) && !rows.empty() &&
+               std::all_of(rows.begin(), rows.end(), [&isPoints](const css::GridTrackSize& size) {
+                   return isPoints(size.min) && isPoints(size.max);
+               });
+    }
+    if (!isHeightFromAround(*parent)) {
+        return false;
+    }
+    if (!isAuto) {
+        return true;
+    }
+    if (parent->kind() != BoxKind::Flex) {
+        return false;
+    }
+    if (!isRow(outer)) {
+        return !style.flexBasis.isAuto();
+    }
+    const css::Align align = style.alignSelf == css::Align::Auto ? outer.alignItems : style.alignSelf;
+    return (align == css::Align::Stretch || align == css::Align::Auto) && !hasAutoMargin &&
+           box.kind() != BoxKind::Replaced && outer.flexWrap == css::FlexWrap::NoWrap;
+}
+
+// How the limits in per cent go to Yoga, if the box has any.
+std::optional<LayoutBox::Limits> limitsOf(const LayoutBox& box) {
+    const ComputedStyle& style = *box.style();
+    const bool ofWidth = style.minWidth.isRelative() || style.maxWidth.isRelative();
+    const bool ofHeight = style.minHeight.isRelative() || style.maxHeight.isRelative();
+    if (!ofWidth && !ofHeight) {
+        return std::nullopt;
+    }
+    LayoutBox::Limits limits;
+    const LayoutBox* parent = box.parent();
+    if (!parent || parent->isAnonymous() || parent->kind() == BoxKind::Grid || isOutOfFlow(style)) {
+        return limits; // not part of the tree of its parent, or not in its flow
+    }
+    const bool row = isFlexRow(*parent);
+    if (ofWidth) {
+        const WidthFrom from = widthFrom(*parent);
+        if (from == WidthFrom::Content) {
+            limits.width = LayoutBox::LimitsAs::MaximumOnly;
+        } else if (row && from == WidthFrom::Around) {
+            limits.width = LayoutBox::LimitsAs::Points;
+        }
+    }
+    if (ofHeight && !row && isHeightFromAround(*parent)) {
+        limits.height = LayoutBox::LimitsAs::Points;
+    }
+    return limits;
+}
+
+// The content box along the main axis as Yoga calculated it, not rounded to device
+// pixels: two halves of the rounded size may be more than there is. Undefined before the
+// first layout.
+float mainContentSize(const LayoutBox& box) {
+    YGNodeConstRef node = box.yogaNode();
+    const auto edge = [node](YGEdge side) { return YGNodeLayoutGetPadding(node, side) + YGNodeLayoutGetBorder(node, side); };
+    const bool row = isFlexRow(box);
+    const float outer = row ? YGNodeLayoutGetWidth(node) : YGNodeLayoutGetHeight(node);
+    const float edges = row ? edge(YGEdgeLeft) + edge(YGEdgeRight) : edge(YGEdgeTop) + edge(YGEdgeBottom);
+    return std::isnan(outer) ? outer : std::max(0.0f, outer - edges);
+}
+
 float outerWidth(YGNodeConstRef node) {
     return YGNodeLayoutGetMargin(node, YGEdgeLeft) + YGNodeLayoutGetWidth(node) +
            YGNodeLayoutGetMargin(node, YGEdgeRight);
@@ -1200,6 +1359,10 @@ void LayoutEngine::limitShrinking(LayoutBox& item) {
             if (style.boxSizing == css::BoxSizing::ContentBox) {
                 least = std::max(0.0f, least - horizontalEdges(style, context));
             }
+            const YGValue most = YGNodeStyleGetMaxWidth(node);
+            if (style.maxWidth.isRelative() && most.unit == YGUnitPoint) {
+                least = std::min(least, most.value);
+            }
         }
     } else if (isText || item.kind() == BoxKind::Replaced ||
                (!style.clipsOverflow() && item.usedHeight(style.height).isAuto() && style.flexBasis.isAuto())) {
@@ -1213,6 +1376,17 @@ void LayoutEngine::limitShrinking(LayoutBox& item) {
     if (isText || style.minWidth.isAuto()) {
         YGNodeStyleSetMinWidth(node, least);
     }
+}
+
+bool LayoutEngine::expectsAnotherRoom(const LayoutBox& box) const {
+    if (!box.mixedBasis() || !box.mixedBasis()->ofRoom) {
+        return false;
+    }
+    const std::optional<float>& before = box.mixedBasis()->expectedRoom;
+    const std::optional<float> now =
+        expectedContentSize(*box.parent(), box.limits()->width == LayoutBox::LimitsAs::Points);
+    return before.has_value() != now.has_value() ||
+           (now && std::abs(*now - *before) >= LayoutBox::MixedBasis::kNearAlong);
 }
 
 void LayoutEngine::update(LayoutBox& box, bool restyleAll) {
@@ -1259,7 +1433,8 @@ void LayoutEngine::update(LayoutBox& box, bool restyleAll) {
     }
     // The height of a box around it may have been given, or no longer be.
     const bool percentsChanged =
-        heightsMayDiffer_ && box.percentHeights() && *box.percentHeights() != percentHeightsCount(box);
+        heightsMayDiffer_ && ((box.percentHeights() && *box.percentHeights() != percentHeightsCount(box)) ||
+                              (box.limits() && (box.limits() != limitsOf(box) || expectsAnotherRoom(box))));
     if (restyleAll || (pending & LayoutBox::kPendingStyle) || percentsChanged) {
         heightsMayDiffer_ = true;
         const YGOverflow before = YGNodeStyleGetOverflow(box.yogaNode());
@@ -1292,7 +1467,68 @@ void LayoutEngine::update(LayoutBox& box, bool restyleAll) {
     }
 }
 
-void LayoutEngine::applyStyle(LayoutBox& box) {
+std::optional<float> LayoutEngine::expectedContentSize(const LayoutBox& box, bool ofWidth) const {
+    const LayoutBox* parent = box.parent();
+    const ComputedStyle& style = *box.style();
+    const css::LengthContext context = box.lengthContext();
+    const Length& size = ofWidth ? style.width : style.height;
+    const css::Side start = ofWidth ? css::kLeft : css::kTop;
+    const css::Side end = ofWidth ? css::kRight : css::kBottom;
+    std::optional<float> around; // what a percentage is a share of
+    if (!parent) {
+        around = ofWidth ? viewportWidth_ : viewportHeight_;
+    } else if (!parent->isAnonymous() && parent->kind() != BoxKind::Grid && !isOutOfFlow(style)) {
+        around = expectedContentSize(*parent, ofWidth);
+    }
+    // Empty for a percentage of something that is not known.
+    const auto resolved = [&](const Length& length, const std::optional<float>& basis) -> std::optional<float> {
+        if (length.isRelative() && !basis) {
+            return std::nullopt;
+        }
+        return length.isAuto() || length.isNone() ? 0.0f : css::resolveAgainst(length, basis.value_or(0.0f), context);
+    };
+    const std::optional<float> acrossBasis = ofWidth ? around : std::nullopt; // a padding is a share of the width
+    const std::optional<float> before = resolved(style.padding[start], acrossBasis);
+    const std::optional<float> after = resolved(style.padding[end], acrossBasis);
+    const std::optional<float> margins = [&]() -> std::optional<float> {
+        const std::optional<float> first = resolved(style.margin[start], acrossBasis);
+        const std::optional<float> second = resolved(style.margin[end], acrossBasis);
+        return first && second ? std::optional<float>(*first + *second) : std::nullopt;
+    }();
+    if (!before || !after) {
+        return std::nullopt;
+    }
+    const float edges = (*before + style.borderWidth[start]) + (*after + style.borderWidth[end]);
+    std::optional<float> outer; // the border box
+    const bool contentBox = style.boxSizing == css::BoxSizing::ContentBox;
+    if (!size.isAuto()) {
+        outer = resolved(size, around);
+        if (outer && contentBox) {
+            *outer += edges;
+        }
+    } else if (around && margins && (!parent || (ofWidth && !isFlexRow(*parent)))) {
+        outer = *around - *margins;
+    }
+    if (!outer) {
+        return std::nullopt;
+    }
+    const Length& most = ofWidth ? style.maxWidth : style.maxHeight;
+    const Length& least = ofWidth ? style.minWidth : style.minHeight;
+    for (const Length* limit : {&most, &least}) {
+        if (limit->isAuto() || limit->isNone()) {
+            continue;
+        }
+        std::optional<float> value = resolved(*limit, around);
+        if (!value) {
+            return std::nullopt;
+        }
+        *value += contentBox ? edges : 0.0f;
+        outer = limit == &most ? std::min(*outer, *value) : std::max(*outer, *value);
+    }
+    return std::max(0.0f, *outer - edges);
+}
+
+void LayoutEngine::applyStyle(LayoutBox& box, bool again) {
     const ComputedStyle* style = box.style();
     YGNodeRef node = box.yogaNode();
     if (!style) {
@@ -1306,6 +1542,20 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
     const Rect own = box.contentBox();
     const bool hasPercentHeight = style->height.isRelative() || style->minHeight.isRelative() || style->maxHeight.isRelative();
     box.setPercentHeights(hasPercentHeight ? std::optional<bool>(percentHeightsCount(box)) : std::nullopt);
+    box.setLimits(limitsOf(box));
+    const LayoutBox::Limits limits = box.limits().value_or(LayoutBox::Limits{});
+    LayoutBox::MixedBasis used{.width = basis.width, .height = basis.height, .ownWidth = own.width, .ownHeight = own.height};
+    if (limits.hasPoints()) {
+        const bool ofWidth = limits.width == LayoutBox::LimitsAs::Points;
+        used.ofRoom = true;
+        used.expectedRoom = expectedContentSize(*box.parent(), ofWidth);
+        used.room = mainContentSize(*box.parent());
+        if (!again && used.expectedRoom) {
+            used.room = *used.expectedRoom;
+        } else if (std::isnan(used.room)) {
+            used.room = ofWidth ? basis.width : basis.height;
+        }
+    }
     bool mixed = false;
     const auto apply = [&](const Length& value, float along, bool mayBeNegative, auto setPoint, auto setPercent,
                            auto setAuto) {
@@ -1330,6 +1580,18 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
     };
     const auto signedLength = [&](const Length& value, float along, auto setPoint, auto setPercent, auto setAuto) {
         apply(value, along, true, setPoint, setPercent, setAuto);
+    };
+    const auto limit = [&](const Length& value, LayoutBox::LimitsAs as, bool isMinimum, float along, auto setPoint,
+                           auto setPercent) {
+        if (value.isRelative() && as == LayoutBox::LimitsAs::Points) {
+            // Two halves of a little less, so that they are never more than there is.
+            const float room = isMinimum ? used.room - LayoutBox::MixedBasis::kNearAlong : used.room;
+            setPoint(std::max(0.0f, value.value / 100.0f * room + value.offset));
+        } else if (value.isRelative() && isMinimum && as == LayoutBox::LimitsAs::MaximumOnly) {
+            setPoint(YGUndefined);
+        } else {
+            size(value, along, setPoint, setPercent, [&] { setPoint(YGUndefined); });
+        }
     };
 
     YGNodeStyleSetDisplay(node, style->display == css::Display::None ? YGDisplayNone : YGDisplayFlex);
@@ -1379,20 +1641,18 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
     size(
         box.usedHeight(style->height), basis.height, [&](float v) { YGNodeStyleSetHeight(node, v); },
         [&](float v) { YGNodeStyleSetHeightPercent(node, v); }, [&] { YGNodeStyleSetHeightAuto(node); });
-    size(
-        style->minWidth, basis.width, [&](float v) { YGNodeStyleSetMinWidth(node, v); },
-        [&](float v) { YGNodeStyleSetMinWidthPercent(node, v); }, [&] { YGNodeStyleSetMinWidth(node, YGUndefined); });
-    size(
-        box.usedHeight(style->minHeight), basis.height, [&](float v) { YGNodeStyleSetMinHeight(node, v); },
-        [&](float v) { YGNodeStyleSetMinHeightPercent(node, v); },
-        [&] { YGNodeStyleSetMinHeight(node, YGUndefined); });
-    size(
-        style->maxWidth, basis.width, [&](float v) { YGNodeStyleSetMaxWidth(node, v); },
-        [&](float v) { YGNodeStyleSetMaxWidthPercent(node, v); }, [&] { YGNodeStyleSetMaxWidth(node, YGUndefined); });
-    size(
-        box.usedHeight(style->maxHeight), basis.height, [&](float v) { YGNodeStyleSetMaxHeight(node, v); },
-        [&](float v) { YGNodeStyleSetMaxHeightPercent(node, v); },
-        [&] { YGNodeStyleSetMaxHeight(node, YGUndefined); });
+    limit(
+        style->minWidth, limits.width, true, basis.width, [&](float v) { YGNodeStyleSetMinWidth(node, v); },
+        [&](float v) { YGNodeStyleSetMinWidthPercent(node, v); });
+    limit(
+        box.usedHeight(style->minHeight), limits.height, true, basis.height,
+        [&](float v) { YGNodeStyleSetMinHeight(node, v); }, [&](float v) { YGNodeStyleSetMinHeightPercent(node, v); });
+    limit(
+        style->maxWidth, limits.width, false, basis.width, [&](float v) { YGNodeStyleSetMaxWidth(node, v); },
+        [&](float v) { YGNodeStyleSetMaxWidthPercent(node, v); });
+    limit(
+        box.usedHeight(style->maxHeight), limits.height, false, basis.height,
+        [&](float v) { YGNodeStyleSetMaxHeight(node, v); }, [&](float v) { YGNodeStyleSetMaxHeightPercent(node, v); });
 
     for (int side = 0; side < 4; ++side) {
         const YGEdge edge = kEdges[side];
@@ -1424,6 +1684,7 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
 
     YGNodeStyleSetAspectRatio(node, style->aspectRatio > 0.0f ? style->aspectRatio : YGUndefined);
 
+    used.ofParent = std::exchange(mixed, false);
     length(
         style->rowGap, own.height, [&](float v) { YGNodeStyleSetGap(node, YGGutterRow, v); },
         [&](float v) { YGNodeStyleSetGapPercent(node, YGGutterRow, v); },
@@ -1433,8 +1694,9 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
         [&](float v) { YGNodeStyleSetGapPercent(node, YGGutterColumn, v); },
         [&] { YGNodeStyleSetGap(node, YGGutterColumn, 0.0f); });
 
-    if (mixed) {
-        box.setMixedBasis(LayoutBox::MixedBasis{basis.width, basis.height, own.width, own.height});
+    used.ofOwn = mixed;
+    if (used.ofParent || used.ofOwn || used.ofRoom) {
+        box.setMixedBasis(used);
         mixedBoxes_.insert(&box);
     } else if (box.mixedBasis()) {
         box.setMixedBasis(std::nullopt);
@@ -1464,6 +1726,23 @@ Rect LayoutEngine::percentBasis(const LayoutBox& box) const {
     return reference ? known(reference->contentBox()) : viewport;
 }
 
+bool LayoutEngine::hasOtherBasis(const LayoutBox& box, const LayoutBox::MixedBasis& used) const {
+    const auto differ = [](float a, float b) { return std::abs(a - b) >= LayoutBox::MixedBasis::kNear; };
+    if (used.ofParent) {
+        const Rect basis = percentBasis(box);
+        if (differ(used.width, basis.width) || differ(used.height, basis.height)) {
+            return true;
+        }
+    }
+    if (used.ofOwn) {
+        const Rect own = box.contentBox();
+        if (differ(used.ownWidth, own.width) || differ(used.ownHeight, own.height)) {
+            return true;
+        }
+    }
+    return used.ofRoom && std::abs(used.room - mainContentSize(*box.parent())) >= LayoutBox::MixedBasis::kNearAlong;
+}
+
 bool LayoutEngine::reapplyMixed() {
     // A copy: applying a style may take a box out of the set.
     const std::vector<LayoutBox*> boxes(mixedBoxes_.begin(), mixedBoxes_.end());
@@ -1473,10 +1752,8 @@ bool LayoutEngine::reapplyMixed() {
         if (!used) {
             continue;
         }
-        const Rect basis = percentBasis(*box);
-        const Rect own = box->contentBox();
-        if (!used->isNear({basis.width, basis.height, own.width, own.height})) {
-            applyStyle(*box);
+        if (hasOtherBasis(*box, *used)) {
+            applyStyle(*box, true);
             if (box->parent() && box->parent()->kind() == BoxKind::Flex) {
                 limitShrinking(*box); // the style alone lets it get lower and narrower than its content
             }

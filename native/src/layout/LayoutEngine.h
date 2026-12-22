@@ -110,7 +110,14 @@ private:
     float minContentWidth(LayoutBox& box);
     float outerMinWidth(LayoutBox& box);
     void rebuildText(LayoutBox& box);
-    void applyStyle(LayoutBox& box);
+    // With `again` after a round of the layout, whose frames say how large things are.
+    void applyStyle(LayoutBox& box, bool again = false);
+    // The width or the height that the content box of `box` is going to have, where the
+    // styles of the boxes around it say it: the layout that starts from it needs no second
+    // round. Empty where only a layout tells.
+    std::optional<float> expectedContentSize(const LayoutBox& box, bool ofWidth) const;
+    // Whether its limits in points were made of another size than its parent will have.
+    bool expectsAnotherRoom(const LayoutBox& box) const;
     // What the percentages of a box are shares of, from the frames of the last
     // layout: the content box of its parent, the padding box of the containing
     // block of a positioned box, the viewport of a fixed one, and the viewport
@@ -120,6 +127,7 @@ private:
     // resolved against another size than their containing block has now. True
     // when there was one, and the layout has to run again.
     bool reapplyMixed();
+    bool hasOtherBasis(const LayoutBox& box, const LayoutBox::MixedBasis& used) const;
 
     // --- reading the result back ----------------------------------------------
     void transferFrames(LayoutBox& box, float parentX, float parentY);
