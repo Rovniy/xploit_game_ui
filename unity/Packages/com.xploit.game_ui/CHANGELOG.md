@@ -61,6 +61,8 @@ minor release may contain a breaking change; those are called out explicitly.
   engine shows, instead of ending without a message.
 - `RegisterFunction` with a handler that returns a `Task` gave the page a meaningless object.
   It is an error now that names `RegisterFunctionAsync`, and the page's promise is rejected.
+- A page whose frame could not be painted, for want of memory for example, is painted again by
+  itself, and no longer only when something on it changes.
 
 ## [0.17.0] — 2026-12-21
 

@@ -16,10 +16,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -136,6 +138,13 @@ protected:
     void signalAndWait() {
         ASSERT_HRESULT_SUCCEEDED(queue_->Signal(fence_.Get(), ++fenceValue_));
         ASSERT_HRESULT_SUCCEEDED(fence_->SetEventOnCompletion(fenceValue_, nullptr));
+    }
+
+    uint64_t published() const {
+        xgu_frame_stats stats{};
+        stats.struct_size = sizeof(stats);
+        EXPECT_TRUE(xgu_view_get_stats(view_, &stats));
+        return stats.frames_published;
     }
 
     void recolour(uint32_t box, size_t colour) {
@@ -456,6 +465,40 @@ TEST_P(D3D12ProviderTest, FiltersMasksAndBackdrops) {
         worst = std::max(worst, std::abs(int{part[i]} - int{whole[i]}));
     }
     EXPECT_LE(worst, 3);
+}
+
+TEST_P(D3D12ProviderTest, AFrameThatFailedIsAskedForAgain) {
+    const auto start = std::chrono::steady_clock::now();
+    // Wider than a texture can be, so there is nothing to paint the frame into.
+    ASSERT_EQ(xgu_view_resize(view_, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION + 1, 8, 1.0f), XGU_OK);
+    frame();
+    const uint64_t first = published();
+    frame();
+    EXPECT_EQ(published(), first + 1) << "the page has not changed, but nobody has seen it";
+    for (int i = 0; i < 10; ++i) {
+        frame();
+    }
+    const auto took = std::chrono::steady_clock::now() - start;
+    EXPECT_LE(published(), first + 1 + static_cast<uint64_t>(took / std::chrono::milliseconds(500)))
+        << "but not in every frame when it goes on failing";
+    std::this_thread::sleep_for(std::chrono::milliseconds(550));
+    const uint64_t waited = published();
+    frame();
+    EXPECT_EQ(published(), waited + 1);
+
+    ASSERT_EQ(xgu_view_resize(view_, kWidth, kHeight, 1.0f), XGU_OK);
+    frame();
+    EXPECT_EQ(wrongPixels(), 0);
+    const uint64_t shown = published();
+    std::this_thread::sleep_for(std::chrono::milliseconds(550));
+    frame();
+    EXPECT_EQ(published(), shown) << "a frame that arrived is not asked for";
+
+    // The debug layer has a word to say about the size, which is not what TearDown is after.
+    ComPtr<ID3D12InfoQueue> messages;
+    if (SUCCEEDED(device_.As(&messages))) {
+        messages->ClearStoredMessages();
+    }
 }
 
 constexpr std::array<uint8_t, 4> kRed{255, 0, 0, 255}; // as {r, g, b, a}

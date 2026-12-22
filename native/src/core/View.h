@@ -224,6 +224,13 @@ public:
     // looks unchanged; a resize or a new surface needs one. Any thread.
     void invalidateFrame() { frameInvalid_.store(true, std::memory_order_release); }
 
+    // Whether a frame taken from the mailbox has reached the surface. One that has
+    // not is made again, although the page stays the same: in the next frame, and
+    // while it goes on failing (no memory, a size the GPU does not take) after half
+    // a second, a second, two and so on up to 16, because every attempt logs an
+    // error. The thread that paints.
+    void framePainted(bool ok);
+
     // The view's own clock, in seconds: transitions, animations, timers and
     // performance.now all read it. It only moves with the host's ticks, and
     // stands still while the view is paused.
@@ -272,6 +279,8 @@ private:
     void fireAnimationEvents();
     // Lays out again what shows a name that got another texture, or lost it.
     void applyHostTextures();
+    // True once when a frame that failed is due again.
+    bool takeRetry();
     // Ends the Queued phase of one load.
     void settleLoad(LoadStatus status);
 
@@ -318,6 +327,8 @@ private:
     double pendingStyleMs_ = 0.0;
     double pendingLayoutMs_ = 0.0;
     std::atomic<bool> frameInvalid_{true};
+    std::atomic<int64_t> retryAt_{0}; // when to make a frame that failed again, in steady_clock ticks; 0 for never
+    int failedPaints_ = 0;            // in a row; the thread that paints
     Viewport laidOut_; // what the last layout was for
     Viewport painted_; // what the last painted frame was for
     HitMap hitMap_;

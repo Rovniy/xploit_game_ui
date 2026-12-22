@@ -90,6 +90,23 @@ void View::requestResize(uint32_t width, uint32_t height, float dpr) {
     }
 }
 
+void View::framePainted(bool ok) {
+    if (ok) {
+        retryAt_.store(0, std::memory_order_release);
+    } else {
+        const std::chrono::milliseconds delay(failedPaints_ == 0 ? 0 : 500 << std::min(failedPaints_ - 1, 5));
+        retryAt_.store((std::chrono::steady_clock::now() + delay).time_since_epoch().count(),
+                       std::memory_order_release);
+    }
+    failedPaints_ = ok ? 0 : failedPaints_ + 1;
+}
+
+bool View::takeRetry() {
+    int64_t due = retryAt_.load(std::memory_order_acquire);
+    return due != 0 && std::chrono::steady_clock::now().time_since_epoch().count() >= due &&
+           retryAt_.compare_exchange_strong(due, 0, std::memory_order_acq_rel);
+}
+
 uint32_t View::readStatus(uint32_t clearMask) {
     uint32_t current = status_.load(std::memory_order_acquire);
     if (clearMask != 0) {
@@ -407,7 +424,8 @@ bool View::updateAndPaint() {
     const bool animating = (styleEngine_ && styleEngine_->hasRunningAnimations()) || !animationEvents_.empty();
     // Taken before the size is read: a resize that lands after this sets the flag
     // again, and the next frame picks the new size up.
-    const bool invalid = frameInvalid_.exchange(false, std::memory_order_acq_rel);
+    const bool retry = takeRetry();
+    const bool invalid = frameInvalid_.exchange(false, std::memory_order_acq_rel) || retry;
     const bool unchanged = !invalid && !document_->dirty() && !animating && !hostTextures_.changed();
     // Layout is up to date when nothing has changed, so the observed sizes can be
     // compared: one that was not reported yet still needs this frame.
