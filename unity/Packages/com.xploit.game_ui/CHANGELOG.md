@@ -7,6 +7,12 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Fixed
+
+- An element moved into an element that is not displayed, deeper than its direct
+  children, kept the style of the place it came from, and `getComputedStyle()`
+  answered with it.
+
 ## [0.17.0] — 2026-12-21
 
 `localStorage` that lasts across runs, `<canvas>` with the `2d` context, `load` and `error` of

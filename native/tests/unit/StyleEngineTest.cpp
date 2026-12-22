@@ -1058,3 +1058,13 @@ TEST_F(StyleEngineTest, ValuesWithVariablesFollowTheirVariables) {
     recalc();
     EXPECT_EQ(styleOf("b")->width, Length::px(8.0f));
 }
+
+TEST_F(StyleEngineTest, AnElementMovedIntoSomethingHiddenLosesItsStyle) {
+    load("<div class=\"off\"><p id=\"p\"></p></div><div id=\"d\">x</div>",
+         ".off { display: none } .off #d { color: #010203 }");
+    ASSERT_NE(styleOf("d"), nullptr);
+    element("p")->appendChild(*element("d"));
+    recalc();
+    EXPECT_EQ(styleOf("d"), nullptr) << "it was styled where it came from";
+    EXPECT_EQ(engine_->styleOnDemand(*element("d"))->color, Color::rgba(1, 2, 3));
+}

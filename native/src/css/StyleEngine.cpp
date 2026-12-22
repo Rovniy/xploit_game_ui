@@ -2647,9 +2647,13 @@ void StyleEngine::dropStylesBelow(dom::Element& element) {
             continue;
         }
         auto& descendant = static_cast<dom::Element&>(*child);
+        // Without a style nothing below it has one, unless an element that did was
+        // moved in here, and that left its flag on the way down.
+        const bool holdsStyles =
+            descendant.computedStyle() || (descendant.dirtyBits() & dom::kDirtyStyleChildren) != 0;
         descendant.clearDirty(dom::kDirtyStyleMask);
-        if (!descendant.computedStyle()) {
-            continue; // never styled, so nothing below it was either
+        if (!holdsStyles) {
+            continue;
         }
         animator_.forget(descendant);
         descendant.setComputedStyle(nullptr);
