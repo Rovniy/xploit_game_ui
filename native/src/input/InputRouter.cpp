@@ -189,15 +189,20 @@ void InputRouter::subtreeWillDetach(dom::Node& subtree) {
         }
         focused_ = nullptr;
     }
+    // The pointer is still over what the subtree was in, so that stays hovered and
+    // active: a list that is filled anew under a resting pointer is not entered a second
+    // time, and no :hover style of the panel around it starts over. What is under the
+    // pointer now is found once the page is laid out, see refreshHover().
     if (isRemoved(hovered_)) {
-        for (Element* element : chainOf(hovered_)) {
+        Element* around = subtree.parentElement();
+        for (Element* element = hovered_; element && element != around; element = element->parentElement()) {
             element->setState(Element::kStateHover, false);
         }
-        hovered_ = nullptr;
+        hovered_ = around;
     }
-    if (std::any_of(activeChain_.begin(), activeChain_.end(), isRemoved)) {
-        setActiveChain(nullptr);
-    }
+    std::erase_if(activeChain_, [&isRemoved](Element* element) {
+        return isRemoved(element) && (element->setState(Element::kStateActive, false), true);
+    });
     if (isRemoved(pressTarget_)) {
         pressTarget_ = nullptr;
         clickCount_ = 0;
@@ -208,6 +213,7 @@ void InputRouter::subtreeWillDetach(dom::Node& subtree) {
     }
     if (isRemoved(spaceTarget_)) {
         spaceTarget_ = nullptr;
+        setActiveChain(nullptr); // the release of the key has nowhere to go
     }
     if (isRemoved(activeBar_.element)) {
         activeBar_ = {};

@@ -747,3 +747,4 @@ since. What to drop:
 | waits for a picture with a timer, or reads `naturalWidth` again and again, because an `<img>` fired no `load` | 0.17.0 | `onload`, or `await img.decode()` |
 | puts the labels of a chart over the canvas as positioned elements, because a canvas drew no text | 0.17.0 | `fillText` and `measureText` |
 | writes `#ee82ee` for `violet`, or the hex of another colour name, because a declaration with the name was left out | 0.17.0 | the name |
+| sets a hover class from a script, or avoids `innerHTML`, because a panel blinked or fired `mouseenter` again when its content was rebuilt under the pointer | 0.18.0 | `:hover` and `mouseenter` |

@@ -210,10 +210,10 @@ TEST(InputRouterLifetime, RemovingPressedAndFocusedSubtreeClearsInteractionRefer
         panel.reset();
         document->body()->removeAllChildren();
         EXPECT_EQ(router.focusedElement(), nullptr);
-        EXPECT_EQ(router.hoveredElement(), nullptr);
+        EXPECT_EQ(router.hoveredElement(), document->body()) << "the pointer is still over what is left";
         EXPECT_FALSE(router.isFocusWithin(*document->body()));
-        EXPECT_FALSE(router.isHovered(*document->body()));
-        EXPECT_FALSE(router.isActive(*document->body()));
+        EXPECT_TRUE(router.isHovered(*document->body()));
+        EXPECT_TRUE(router.isActive(*document->body())) << "until the button is released";
         styles.recalcStyles(kViewportSize, kViewportSize);
         layout.layout(kViewportSize, kViewportSize);
         // Exercise the old press/drag references after the node was freed.
@@ -224,7 +224,9 @@ TEST(InputRouterLifetime, RemovingPressedAndFocusedSubtreeClearsInteractionRefer
         release.type = input::InputEventType::MouseUp;
         release.buttons = 0;
         router.handle(release);
+        EXPECT_FALSE(router.isActive(*document->body()));
         router.reset();
+        EXPECT_FALSE(router.isHovered(*document->body()));
     }
 }
 
@@ -402,6 +404,83 @@ TEST_F(InputTest, HoverMovesThroughOverOutEnterLeave) {
     EXPECT_TRUE(logged("mouseleave:a:b"));
     EXPECT_TRUE(logged("mouseover:b:a"));
     EXPECT_TRUE(logged("mouseenter:b:a"));
+}
+
+TEST_F(InputTest, ContentRebuiltUnderThePointerIsNoNewHover) {
+    const xgu_view_id view = load(R"html(
+      <style>
+        body { pointer-events: auto }
+        #panel { width: 100px; height: 100px; opacity: 0.5; transition: opacity 1s linear }
+        #panel:hover { opacity: 1 }
+        .item { height: 50px }
+      </style>
+      <div id="panel"><div id="list"><div class="item" id="old"></div></div></div>
+      <script>
+        const panel = document.getElementById('panel');
+        const list = document.getElementById('list');
+        for (const element of [panel, document.body]) {
+          for (const type of ['mouseenter', 'mouseleave']) {
+            element.addEventListener(type, () => console.log(type + ' ' + (element.id || 'body')));
+          }
+        }
+        for (const type of ['mouseover', 'mouseout']) {
+          list.addEventListener(type, e =>
+              console.log(type + ' ' + e.target.id + ' ' + (e.relatedTarget ? e.relatedTarget.id : 'null')));
+        }
+      </script>)html");
+    xgu_tick(1.0);
+    mouseMove(view, 20.0f, 20.0f);
+    xgu_tick(2.0);
+    xgu_tick(4.0); // the transition is over
+    EXPECT_EQ(transcript().find("mouseenter panel"), transcript().rfind("mouseenter panel"));
+    run(view, "console.log('--- rebuilt'); list.innerHTML = '<div class=\"item\" id=\"new\"></div>';"
+              "console.log('hovered ' + panel.matches(':hover') + ' ' + list.matches(':hover'));");
+    xgu_tick(4.1);
+    xgu_tick(4.2);
+    run(view, "console.log('opacity ' + getComputedStyle(panel).opacity + ' ' + document.querySelector('#new:hover').id)");
+    std::string after = transcript();
+    after.erase(0, after.find("--- rebuilt"));
+    EXPECT_NE(after.find("hovered true true"), std::string::npos) << "the pointer is still over what was around it";
+    EXPECT_NE(after.find("opacity 1 new"), std::string::npos) << "nothing fades in again\n" << after;
+    EXPECT_EQ(after.find("mouseenter"), std::string::npos) << after;
+    EXPECT_EQ(after.find("mouseleave"), std::string::npos) << after;
+    // What was removed hears nothing, and the new content comes from its parent.
+    EXPECT_NE(after.find("mouseout list new"), std::string::npos) << after;
+    EXPECT_NE(after.find("mouseover new list"), std::string::npos) << after;
+
+    mouseMove(view, 150.0f, 20.0f);
+    after = transcript();
+    after.erase(0, after.find("--- rebuilt"));
+    EXPECT_NE(after.find("mouseleave panel"), std::string::npos) << "and it is left once";
+    EXPECT_EQ(after.find("mouseleave panel"), after.rfind("mouseleave panel"));
+    EXPECT_EQ(after.find("mouseleave body"), std::string::npos) << after;
+}
+
+TEST_F(InputTest, ContentRebuiltUnderAPressLeavesTheRestActive) {
+    const xgu_view_id view = load(R"html(
+      <button id="button" style="position:absolute;left:0;top:0;width:100px;height:40px"><b id="label">Go</b></button>
+      <script>
+        const button = document.getElementById('button');
+        const show = when => console.log(when + ' ' + button.matches(':active'));
+        button.addEventListener('mousedown', () => { button.innerHTML = '<b>Going</b>'; show('pressed'); });
+      </script>)html");
+    mouseDown(view, 50.0f, 20.0f);
+    xgu_tick(1.0);
+    run(view, "show('held')");
+    mouseUp(view, 50.0f, 20.0f);
+    run(view, "show('released')");
+    EXPECT_TRUE(logged("pressed true"));
+    EXPECT_TRUE(logged("held true"));
+    EXPECT_TRUE(logged("released false"));
+
+    // The space bar presses what has the focus. Without it, nobody would release the rest.
+    run(view, "const inner = document.createElement('div'); inner.tabIndex = 0; document.body.id = 'body';"
+              "document.body.innerHTML = '<button id=\"other\">x</button>'; document.getElementById('other').focus();");
+    key(view, XGU_INPUT_KEY_DOWN, " ", "Space");
+    run(view, "console.log('space ' + document.body.matches(':active')); document.getElementById('other').remove();"
+              "console.log('gone ' + document.body.matches(':active'));");
+    EXPECT_TRUE(logged("space true"));
+    EXPECT_TRUE(logged("gone false"));
 }
 
 TEST_F(InputTest, HoverRestylesThroughTheSelector) {

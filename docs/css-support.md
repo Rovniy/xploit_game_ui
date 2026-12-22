@@ -167,7 +167,7 @@ their names with `-webkit-`.
 
 | Feature | Status | Notes |
 |---|---|---|
-| Mouse: `mousedown`, `mouseup`, `click`, `dblclick`, `mousemove`, `mouseover`, `mouseout`, `mouseenter`, `mouseleave`, `contextmenu` | done | `click` fires on the common ancestor of the press and the release; `dblclick` within 500 ms and 4 px; while a button is held, moves and the release outside the view go to `<html>`; hover follows what moves or scrolls under a resting pointer; `contextmenu` comes with the release of the right button, the Menu key or Shift+F10 |
+| Mouse: `mousedown`, `mouseup`, `click`, `dblclick`, `mousemove`, `mouseover`, `mouseout`, `mouseenter`, `mouseleave`, `contextmenu` | done | `click` fires on the common ancestor of the press and the release; `dblclick` within 500 ms and 4 px; while a button is held, moves and the release outside the view go to `<html>`; hover follows what moves or scrolls under a resting pointer, and content that is replaced under it leaves the elements around it hovered, without another `mouseenter`; `contextmenu` comes with the release of the right button, the Menu key or Shift+F10 |
 | Wheel: `wheel` | done | `deltaMode` is always 0 (pixels); the host converts notches |
 | Keyboard: `keydown`, `keyup` | done | delivered to the focused element, or to `body`; `key` is the character on the player's layout, `code` the physical key; a held key repeats with `repeat` set; preventing the default of a character key also keeps the character out of the field; Enter and Space click the focused control |
 | Text: `beforeinput`, `input`, `change` | done | `change` fires on blur, and on Enter in a single-line field |

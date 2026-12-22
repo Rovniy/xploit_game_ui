@@ -84,6 +84,9 @@ minor release may contain a breaking change; those are called out explicitly.
   One in a `queueMicrotask` callback is an uncaught error, no longer a promise rejection.
 - Keys that the game has removed with `RemoveState` cost nothing any more. Every key ever set
   stayed in the view and was looked at in every frame.
+- Content that is replaced under a resting pointer no longer ends the `:hover` of the elements
+  around it: a panel gets no second `mouseenter`, and its transition does not start over. A
+  button that changes its label on `mousedown` keeps `:active` until the release.
 
 ## [0.17.0] — 2026-12-21
 
