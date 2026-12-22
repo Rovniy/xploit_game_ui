@@ -35,6 +35,10 @@ minor release may contain a breaking change; those are called out explicitly.
 - Rules about an ancestor that an element does not have (`.shop .item .name` while
   the inventory is open) are skipped without a walk up the tree. A full restyle of
   2000 elements with 150 such rules takes 1.6 ms instead of 8.
+- `:nth-child()` and the other selectors about the place among siblings no longer
+  cost the square of the number of siblings: with `.row:nth-child(even)` a restyle
+  of 8000 rows takes 17 ms instead of 236, and `querySelectorAll()` 1.3 ms instead
+  of 223.
 
 ### Fixed
 

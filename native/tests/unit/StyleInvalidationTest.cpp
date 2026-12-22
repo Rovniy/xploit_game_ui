@@ -304,6 +304,10 @@ public:
         writeRules();
         root_->appendChild(*tree(3));
         root_->appendChild(*tree(3));
+        // Many siblings: the matcher counts their places in another way.
+        for (int i = seed % 8 == 0 ? 20 : 0; i > 0; --i) {
+            root_->appendChild(*tree(0));
+        }
     }
 
     // False at the first element with another style than its rules give.

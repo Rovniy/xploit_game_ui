@@ -91,9 +91,7 @@ bool matchesAttribute(const dom::Element& element, const AttributeSelector& sele
     return false;
 }
 
-// Position of the element among its siblings, counted from the start or from the
-// end, all of them or only those with the same tag. 1-based.
-int positionOf(const dom::Element& element, bool fromEnd, bool sameType) {
+int walkToPosition(const dom::Element& element, bool fromEnd, bool sameType) {
     int position = 1;
     const dom::Element* sibling = &element;
     while ((sibling = fromEnd ? sibling->nextElementSibling() : sibling->previousElementSibling()) != nullptr) {
@@ -134,6 +132,53 @@ const Atom& checkedAttribute() {
 }
 
 } // namespace
+
+int SelectorMatcher::positionOf(const dom::Element& element, bool fromEnd, bool sameType) const {
+    const dom::Node& parent = *element.parentNode();
+    // Below this a walk is no slower than looking the parent up.
+    constexpr size_t kFewChildren = 16;
+    if (parent.childCount() < kFewChildren || !element.document()) {
+        return walkToPosition(element, fromEnd, sameType);
+    }
+    if (!places_) {
+        places_ = std::make_unique<Places>();
+    }
+    if (const uint64_t version = element.document()->treeVersion(); places_->treeVersion != version) {
+        places_->treeVersion = version;
+        places_->children.clear();
+    }
+    const auto [found, first] = places_->children.try_emplace(&parent);
+    if (first) {
+        // Asked once, as by matches() from a script, a walk costs less.
+        return walkToPosition(element, fromEnd, sameType);
+    }
+    std::vector<Place>& children = found->second;
+    if (children.empty()) {
+        children.resize(parent.childCount());
+        std::unordered_map<Atom, int> ofType;
+        int count = 0;
+        const auto forEachElement = [&](auto&& visit) {
+            for (size_t i = 0; i < children.size(); ++i) {
+                if (const dom::Node* child = parent.childAt(i); child->isElement()) {
+                    visit(children[i], ofType[static_cast<const dom::Element*>(child)->tagName()]);
+                }
+            }
+        };
+        forEachElement([&](Place& place, int& sameTag) {
+            place.fromStart = ++count;
+            place.fromStartOfType = ++sameTag;
+        });
+        forEachElement([&](Place& place, int& sameTag) {
+            place.fromEnd = count - place.fromStart + 1;
+            place.fromEndOfType = sameTag - place.fromStartOfType + 1;
+        });
+    }
+    const Place& place = children[element.indexInParent()];
+    if (sameType) {
+        return fromEnd ? place.fromEndOfType : place.fromStartOfType;
+    }
+    return fromEnd ? place.fromEnd : place.fromStart;
+}
 
 bool SelectorMatcher::matchesPseudo(const dom::Element& element, const PseudoSelector& pseudo) const {
     switch (pseudo.kind) {

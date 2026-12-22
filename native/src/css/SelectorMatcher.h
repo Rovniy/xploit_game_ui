@@ -2,6 +2,8 @@
 
 #include "css/Selector.h"
 
+#include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace xgu::dom {
@@ -40,6 +42,9 @@ public:
     std::vector<dom::Element*> queryAll(dom::Node& root, const SelectorList& list) const;
 
 private:
+    // Position of the element among its siblings, counted from the start or from the
+    // end, all of them or only those with the same tag. 1-based.
+    int positionOf(const dom::Element& element, bool fromEnd, bool sameType) const;
     bool matchesCompound(const dom::Element& element, const CompoundSelector& compound) const;
     bool matchesPseudo(const dom::Element& element, const PseudoSelector& pseudo) const;
 
@@ -56,6 +61,20 @@ private:
     Result matchesFrom(const dom::Element& element, const Selector& selector, size_t compoundIndex) const;
 
     const ElementStateProvider* state_ = nullptr;
+
+    // The places of all children of a parent, counted in one go. Walking to each
+    // of them made `.row:nth-child(even)` cost the square of the number of rows.
+    struct Place {
+        int fromStart = 0;
+        int fromEnd = 0;
+        int fromStartOfType = 0;
+        int fromEndOfType = 0;
+    };
+    struct Places {
+        uint64_t treeVersion = 0; // of the document, when they were counted
+        std::unordered_map<const dom::Node*, std::vector<Place>> children;
+    };
+    mutable std::unique_ptr<Places> places_;
 };
 
 } // namespace xgu::css
