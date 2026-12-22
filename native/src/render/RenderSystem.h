@@ -62,8 +62,8 @@ public:
     // --- main thread ---
     // Resolves Auto to the active provider. Never null. Any thread.
     ITextureProvider* providerFor(View& view);
-    // Gives a new view its surface, before it is registered.
-    void prepareView(View& view);
+    // Gives a new view its surface and registers it.
+    ViewId addView(std::unique_ptr<View> view);
     // Takes ownership of a view that is out of the registry; its surface is retired on
     // the submission thread.
     void destroyView(std::unique_ptr<View> view);
@@ -121,7 +121,7 @@ private:
     static constexpr Clock::rep kNever = std::numeric_limits<Clock::rep>::max();
 
     // For a D3D12 view that has none, if there is a device. Any thread.
-    void createFirstSurface(View& view);
+    void createFirstSurface(View& view); // the device mutex held by the caller
     void warmUpNext();
     void drewWithSkia(); // mutex_ held by the caller
     // True when the device is gone. Then every view of it has lost its surface and says so,

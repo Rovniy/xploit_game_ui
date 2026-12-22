@@ -255,6 +255,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - After a frame that could not be painted for want of memory, a view of the software provider
   shows the page again. It stayed wrong until its size changed.
 - A warm-up of the shaders ends also when one of its frames cannot be drawn.
+- A view that is created while the graphics device is reset gets a texture of the new device.
 
 ## [0.17.0] — 2026-12-21
 

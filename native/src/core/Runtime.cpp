@@ -120,9 +120,7 @@ void Runtime::shutdown() {
 }
 
 ViewId Runtime::createView(ViewDesc desc) {
-    auto view = std::make_unique<View>(std::move(desc));
-    render_->prepareView(*view);
-    const ViewId id = views_.add(std::move(view));
+    const ViewId id = render_->addView(std::make_unique<View>(std::move(desc)));
     XGU_LOG_DEBUG("view %llu created (slot %u, generation %u)", static_cast<unsigned long long>(id),
                   ViewRegistry::indexOf(id), ViewRegistry::generationOf(id));
     return id;

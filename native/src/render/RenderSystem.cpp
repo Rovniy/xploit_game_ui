@@ -108,18 +108,19 @@ ITextureProvider* RenderSystem::providerFor(View& view) {
 }
 
 void RenderSystem::createFirstSurface(View& view) {
-    std::lock_guard lock(context_->deviceMutex());
     if (!deviceLost_ && context_->hasDevice()) {
         d3d12_->createFirstSurface(view);
     }
 }
 
-void RenderSystem::prepareView(View& view) {
-    if (providerFor(view) == cpu_.get()) {
-        cpu_->ensureSurface(view);
-        return;
+ViewId RenderSystem::addView(std::unique_ptr<View> view) {
+    if (providerFor(*view) == cpu_.get()) {
+        cpu_->ensureSurface(*view);
+        return views_.add(std::move(view));
     }
-    createFirstSurface(view); // Skia hears of it when the view is first painted
+    std::lock_guard lock(context_->deviceMutex()); // or a reset between the two would not find the view
+    createFirstSurface(*view); // Skia hears of it when the view is first painted
+    return views_.add(std::move(view));
 }
 
 void RenderSystem::destroyView(std::unique_ptr<View> view) {
@@ -180,6 +181,7 @@ void* RenderSystem::nativeTexture(View& view, uint32_t* outWidth, uint32_t* outH
     }
     // The device was not there yet when the view was created, or has been reset.
     if (providerFor(view) == d3d12_.get()) {
+        std::lock_guard lock(context_->deviceMutex());
         createFirstSurface(view);
     }
     return view.hostTexture(outWidth, outHeight);

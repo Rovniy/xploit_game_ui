@@ -2,6 +2,7 @@
 // the host gets holds the whole page after every frame, although a frame only
 // paints and copies what it changed.
 
+#include "core/Log.h"
 #include "core/Runtime.h"
 #include "core/WarmUp.h"
 #include "render/RenderSystem.h"
@@ -731,6 +732,39 @@ TEST_P(D3D12ProviderTest, AWarmUpFrameThatThrowsIsOneStepToo) {
     }
     frame();
     EXPECT_EQ(wrongPixels(), 0);
+}
+
+TEST_P(D3D12ProviderTest, AViewMadeDuringAResetKeepsNoTextureOfTheOldDevice) {
+    signalAndWait();
+    int kept = 0;
+    xgu::Log::setCallback([](void*, int, const char*) {}, nullptr);
+    for (int round = 0; round < 500; ++round) {
+        setDevice();
+        std::atomic<int> count{0};
+        std::atomic<bool> stop{false};
+        std::vector<xgu_view_id> views;
+        std::thread game([&] {
+            while (!stop) {
+                views.push_back(createView());
+                ++count;
+            }
+        });
+        while (count < 3) {
+            std::this_thread::yield();
+        }
+        render().shutdownDevice(false);
+        stop = true;
+        game.join();
+        for (const xgu_view_id view : views) {
+            kept += xgu_view_get_native_texture(view, nullptr, nullptr) != nullptr ? 1 : 0;
+            xgu_view_destroy(view);
+        }
+        event(XGU_EVT_GC, XGU_INVALID_VIEW);
+    }
+    xgu::Log::setCallback(nullptr, nullptr);
+    setDevice();
+    frame();
+    EXPECT_EQ(kept, 0);
 }
 
 TEST(WarmUpTest, EveryFrameDrawsSomething) {
