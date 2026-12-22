@@ -20,6 +20,10 @@ minor release may contain a breaking change; those are called out explicitly.
 - Setting `font`, `letterSpacing` or `wordSpacing` of a canvas context lays the page out only
   for a value in `em`, `rem`, `%`, `vw` and the like. With a value in `px` it did so too, which
   was slow between changes of the page.
+- `SetState` and `Send` make no garbage for numbers, bools, strings and enums, and
+  `SetState` none for lists and dictionaries of them that have not changed. New generic
+  overloads take such values without boxing; the compiler picks them by itself. Messages of
+  the page cost less garbage too.
 
 ### Fixed
 

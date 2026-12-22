@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 
@@ -26,9 +27,11 @@ namespace Xploit.GameUI
         }
 
         /// <summary>Builds the arguments from a parsed JSON array payload.</summary>
-        internal static WebArguments FromJson(string json)
+        internal static WebArguments FromJson(string json) => FromJson(json.AsSpan());
+
+        internal static WebArguments FromJson(ReadOnlySpan<char> json)
         {
-            if (string.IsNullOrEmpty(json))
+            if (json.IsEmpty)
             {
                 return None;
             }
@@ -41,7 +44,7 @@ namespace Xploit.GameUI
             {
                 return new WebArguments(new List<WebValue> { parsed });
             }
-            return new WebArguments(new List<WebValue>(parsed.Items));
+            return new WebArguments(parsed.ItemList);
         }
 
         public int Count => m_values.Count;
@@ -77,6 +80,8 @@ namespace Xploit.GameUI
             }
             return result;
         }
+
+        internal void WriteTo(WebJsonWriter writer) => WebValue.WriteItems(writer, m_values);
 
         public IEnumerator<WebValue> GetEnumerator() => m_values.GetEnumerator();
 

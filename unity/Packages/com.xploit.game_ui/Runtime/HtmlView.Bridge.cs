@@ -1,0 +1,380 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace Xploit.GameUI
+{
+    // Messages between the game and the page: Send and On, and the functions that the
+    // page calls.
+    public sealed partial class HtmlView
+    {
+        // Largest payload the runtime takes in one message (QueueBridge::kMaxPayloadBytes).
+        const int MaxPayloadBytes = 4 * 1024 * 1024;
+
+        // The arrays are replaced, never changed, so that a handler may call On or
+        // Off while its event is being delivered, without a copy for every event.
+        readonly Dictionary<string, Action<WebEvent>[]> m_eventHandlers = new Dictionary<string, Action<WebEvent>[]>();
+        readonly Dictionary<string, Func<WebArguments, object>> m_functions =
+            new Dictionary<string, Func<WebArguments, object>>();
+        readonly Dictionary<string, Func<WebArguments, Task<object>>> m_asyncFunctions =
+            new Dictionary<string, Func<WebArguments, Task<object>>>();
+
+        // ---- to the page ---------------------------------------------------
+
+        /// <summary>
+        /// Sends an event to the page: every handler registered with
+        /// Unity.on(eventName, ...) runs with these arguments. Values are
+        /// serialised as JSON, so primitives, strings, arrays, dictionaries and
+        /// [Serializable] types all cross. One call carries up to 4 MB of JSON.
+        /// An array is one argument, except for an object[], which is the whole
+        /// list of arguments.
+        /// </summary>
+        public void Send(string eventName, params object[] args)
+        {
+            if (!CanSend(eventName))
+            {
+                return;
+            }
+            if (args == null || args.Length == 0)
+            {
+                SendJson(eventName, null, 0);
+                return;
+            }
+            using var json = WebJsonWriter.Rent();
+            if (args.GetType() != typeof(object[]))
+            {
+                // A string[] is a value, not the argument list.
+                json.Append('[');
+                json.WriteValue<object>(args);
+                json.Append(']');
+            }
+            else
+            {
+                WebJson.WriteArguments(json, args);
+            }
+            SendJson(eventName, json);
+        }
+
+        /// <summary>
+        /// The same with one argument. The compiler picks this one and the two below by
+        /// itself: a number then reaches the page without an object made for it.
+        /// </summary>
+        public void Send<T>(string eventName, T argument)
+        {
+            if (!CanSend(eventName))
+            {
+                return;
+            }
+            using var json = WebJsonWriter.Rent();
+            json.Append('[');
+            json.WriteValue(argument);
+            json.Append(']');
+            SendJson(eventName, json);
+        }
+
+        /// <summary>The same with two arguments.</summary>
+        public void Send<T1, T2>(string eventName, T1 first, T2 second)
+        {
+            if (!CanSend(eventName))
+            {
+                return;
+            }
+            using var json = WebJsonWriter.Rent();
+            json.Append('[');
+            json.WriteValue(first);
+            json.Append(',');
+            json.WriteValue(second);
+            json.Append(']');
+            SendJson(eventName, json);
+        }
+
+        /// <summary>The same with three arguments.</summary>
+        public void Send<T1, T2, T3>(string eventName, T1 first, T2 second, T3 third)
+        {
+            if (!CanSend(eventName))
+            {
+                return;
+            }
+            using var json = WebJsonWriter.Rent();
+            json.Append('[');
+            json.WriteValue(first);
+            json.Append(',');
+            json.WriteValue(second);
+            json.Append(',');
+            json.WriteValue(third);
+            json.Append(']');
+            SendJson(eventName, json);
+        }
+
+        bool CanSend(string eventName)
+        {
+            if (!IsCreated)
+            {
+                Debug.LogWarning($"[xploit_game_ui] Send on a view that is not created (\"{name}\")");
+                return false;
+            }
+            if (string.IsNullOrEmpty(eventName))
+            {
+                Debug.LogError("[xploit_game_ui] Send: the event name is empty");
+                return false;
+            }
+            return true;
+        }
+
+        void SendJson(string eventName, WebJsonWriter arguments)
+        {
+            var json = arguments.ToUtf8(out var length);
+            SendJson(eventName, json, length);
+        }
+
+        void SendJson(string eventName, byte[] json, int length)
+        {
+            if (length > MaxPayloadBytes)
+            {
+                Debug.LogError($"[xploit_game_ui] Send(\"{eventName}\"): {DescribeTooLarge(length)}; nothing was sent", this);
+                return;
+            }
+            var status = Native.xgu_view_send_event(m_handle, eventName, json);
+            if (status != Native.Status.Ok)
+            {
+                Debug.LogError($"[xploit_game_ui] Send(\"{eventName}\") failed: {status}");
+            }
+        }
+
+        static string DescribeTooLarge(int bytes)
+        {
+            return $"{bytes / (1024f * 1024f):0.0} MB of JSON is more than the " +
+                   $"{MaxPayloadBytes / (1024 * 1024)} MB one message can carry";
+        }
+
+        // ---- from the page -------------------------------------------------
+
+        /// <summary>Subscribes to Unity.emit(eventName, ...) from page script.</summary>
+        public void On(string eventName, Action<WebEvent> callback)
+        {
+            if (string.IsNullOrEmpty(eventName) || callback == null)
+            {
+                return;
+            }
+            if (!m_eventHandlers.TryGetValue(eventName, out var handlers))
+            {
+                handlers = Array.Empty<Action<WebEvent>>();
+            }
+            var longer = new Action<WebEvent>[handlers.Length + 1];
+            handlers.CopyTo(longer, 0);
+            longer[handlers.Length] = callback;
+            m_eventHandlers[eventName] = longer;
+        }
+
+        /// <summary>
+        /// Removes one handler, or every handler for the event when
+        /// <paramref name="callback"/> is null.
+        /// </summary>
+        public void Off(string eventName, Action<WebEvent> callback = null)
+        {
+            if (string.IsNullOrEmpty(eventName) || !m_eventHandlers.TryGetValue(eventName, out var handlers))
+            {
+                return;
+            }
+            if (callback == null)
+            {
+                m_eventHandlers.Remove(eventName);
+                return;
+            }
+            var index = Array.IndexOf(handlers, callback);
+            if (index < 0)
+            {
+                return;
+            }
+            if (handlers.Length == 1)
+            {
+                m_eventHandlers.Remove(eventName);
+                return;
+            }
+            var shorter = new Action<WebEvent>[handlers.Length - 1];
+            Array.Copy(handlers, 0, shorter, 0, index);
+            Array.Copy(handlers, index + 1, shorter, index, shorter.Length - index);
+            m_eventHandlers[eventName] = shorter;
+        }
+
+        /// <summary>
+        /// Registers a function the page can await through Unity.call(name, ...).
+        /// The handler runs on Unity's main thread; whatever it returns becomes
+        /// the resolved value, and an exception rejects the page's promise.
+        /// </summary>
+        public void RegisterFunction(string name, Func<WebArguments, object> callback)
+        {
+            if (string.IsNullOrEmpty(name) || callback == null)
+            {
+                return;
+            }
+            m_asyncFunctions.Remove(name);
+            m_functions[name] = callback;
+        }
+
+        /// <summary>
+        /// Same as <see cref="RegisterFunction"/> for work that takes more than a
+        /// frame. The page's promise settles when the task does.
+        /// </summary>
+        public void RegisterFunctionAsync(string name, Func<WebArguments, Task<object>> callback)
+        {
+            if (string.IsNullOrEmpty(name) || callback == null)
+            {
+                return;
+            }
+            m_functions.Remove(name);
+            m_asyncFunctions[name] = callback;
+        }
+
+        public void UnregisterFunction(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                return;
+            }
+            m_functions.Remove(name);
+            m_asyncFunctions.Remove(name);
+        }
+
+        /// <summary>
+        /// Delivers what the page queued. Called once a frame by
+        /// <see cref="HtmlViewManager"/>, on the main thread.
+        /// </summary>
+        internal void PumpMessages()
+        {
+            if (!IsCreated)
+            {
+                return;
+            }
+            var message = new Native.Message
+            {
+                StructSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Native.Message>(),
+            };
+            // A handler may call Send or even Load, so the loop re-reads the
+            // handle state every time. Bounded, because the page answers on a thread
+            // of its own and may do so faster than the handlers run.
+            const int maxPerFrame = 1024;
+            for (int i = 0; i < maxPerFrame && IsCreated && Native.xgu_view_poll_message(m_handle, ref message); i++)
+            {
+                var name = Utf8Text.Name(message.Name);
+                if (message.Kind == Native.MessageKind.Emit)
+                {
+                    DispatchEmit(name, message.Json);
+                }
+                else
+                {
+                    DispatchCall(message.Id, name, WebArguments.FromJson(Utf8Text.Decode(message.Json)));
+                }
+            }
+        }
+
+        void DispatchEmit(string eventName, IntPtr json)
+        {
+            if (!m_eventHandlers.TryGetValue(eventName, out var handlers))
+            {
+                if (EnableDebug)
+                {
+                    Debug.Log($"[xploit_game_ui] no handler for Unity.emit(\"{eventName}\")");
+                }
+                return;
+            }
+            var webEvent = new WebEvent(eventName, WebArguments.FromJson(Utf8Text.Decode(json)), this);
+            foreach (var handler in handlers)
+            {
+                try
+                {
+                    handler(webEvent);
+                }
+                catch (Exception error)
+                {
+                    // One bad handler must not stop the others or the frame.
+                    Debug.LogException(error, this);
+                }
+            }
+        }
+
+        void DispatchCall(ulong id, string functionName, WebArguments args)
+        {
+            var handle = m_handle;
+            if (m_functions.TryGetValue(functionName, out var sync))
+            {
+                try
+                {
+                    Reply(handle, id, functionName, true, sync(args));
+                }
+                catch (Exception error)
+                {
+                    Reject(handle, id, functionName, error);
+                    Debug.LogException(error, this);
+                }
+                return;
+            }
+            if (m_asyncFunctions.TryGetValue(functionName, out var async))
+            {
+                RunAsyncCall(handle, id, functionName, async, args);
+                return;
+            }
+            Reject(handle, id, functionName, "ReferenceError", $"no C# function is registered as \"{functionName}\"");
+        }
+
+        async void RunAsyncCall(ulong handle, ulong id, string functionName, Func<WebArguments, Task<object>> handler,
+            WebArguments args)
+        {
+            try
+            {
+                var result = await handler(args);
+                Reply(handle, id, functionName, true, result);
+            }
+            catch (Exception error)
+            {
+                Reject(handle, id, functionName, error);
+                Debug.LogError($"[xploit_game_ui] Unity.call(\"{functionName}\") failed: {error}", this);
+            }
+        }
+
+        void Reply(ulong handle, ulong id, string functionName, bool ok, object value)
+        {
+            if (!IsCreated || m_handle != handle)
+            {
+                return; // the view that asked went away while the call was running
+            }
+            using var writer = WebJsonWriter.Rent();
+            writer.WriteValue(value);
+            var json = writer.ToUtf8(out var length);
+            if (length > MaxPayloadBytes)
+            {
+                // The page is waiting, so it has to hear about it as well.
+                var reason = DescribeTooLarge(length);
+                Debug.LogError($"[xploit_game_ui] Unity.call(\"{functionName}\"): {reason}; the call is rejected", this);
+                Reject(handle, id, functionName, "RangeError", reason);
+                return;
+            }
+            var status = Native.xgu_view_reply(m_handle, id, ok, json);
+            if (status != Native.Status.Ok && EnableDebug)
+            {
+                Debug.LogWarning($"[xploit_game_ui] the answer to Unity.call(\"{functionName}\") was not delivered: {status}",
+                    this);
+            }
+        }
+
+        void Reject(ulong handle, ulong id, string functionName, Exception error)
+        {
+            Reply(handle, id, functionName, false, new Dictionary<string, object>
+            {
+                { "name", error.GetType().Name },
+                { "message", error.Message },
+                { "stack", error.StackTrace ?? string.Empty },
+            });
+        }
+
+        void Reject(ulong handle, ulong id, string functionName, string errorName, string message)
+        {
+            Reply(handle, id, functionName, false, new Dictionary<string, object>
+            {
+                { "name", errorName },
+                { "message", message },
+            });
+        }
+    }
+}

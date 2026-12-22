@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Text;
 using UnityEngine;
 
 namespace Xploit.GameUI
@@ -46,7 +45,10 @@ namespace Xploit.GameUI
             m_members = members;
         }
 
-        internal static WebValue FromBool(bool value) => new WebValue(Kind.Bool, value, 0, null, null, null);
+        static readonly WebValue True = new WebValue(Kind.Bool, true, 0, null, null, null);
+        static readonly WebValue False = new WebValue(Kind.Bool, false, 0, null, null, null);
+
+        internal static WebValue FromBool(bool value) => value ? True : False;
         internal static WebValue FromNumber(double value) => new WebValue(Kind.Number, false, value, null, null, null);
         internal static WebValue FromString(string value) => new WebValue(Kind.String, false, 0, value, null, null);
         internal static WebValue FromArray(List<WebValue> items) =>
@@ -143,6 +145,8 @@ namespace Xploit.GameUI
         }
 
         public IEnumerable<WebValue> Items => m_items ?? EmptyItems;
+
+        internal List<WebValue> ItemList => m_items;
 
         /// <summary>
         /// Converts to a number, a string, a bool, an enum (by name, in any case, or
@@ -285,7 +289,7 @@ namespace Xploit.GameUI
         }
 
         // A whole number the way JavaScript writes it: "R" turns 1e15 into "1E+15".
-        internal static string FormatNumber(double number)
+        static string FormatNumber(double number)
         {
             return Math.Abs(number) < 1e18 && Math.Floor(number) == number
                 ? ((long)number).ToString(CultureInfo.InvariantCulture)
@@ -455,55 +459,55 @@ namespace Xploit.GameUI
         /// <summary>The value back as JSON.</summary>
         public string ToJson()
         {
-            var builder = new StringBuilder(32);
-            Write(builder);
-            return builder.ToString();
+            using var writer = WebJsonWriter.Rent();
+            WriteTo(writer);
+            return writer.ToString();
         }
 
         public override string ToString() => ToJson();
 
-        void Write(StringBuilder builder)
+        internal void WriteTo(WebJsonWriter writer)
         {
             switch (Type)
             {
                 case Kind.Null:
-                    builder.Append("null");
+                    writer.WriteNull();
                     break;
                 case Kind.Bool:
-                    builder.Append(m_bool ? "true" : "false");
+                    writer.WriteBool(m_bool);
                     break;
                 case Kind.Number:
-                    builder.Append(FormatNumber(m_number));
+                    writer.WriteDouble(m_number);
                     break;
                 case Kind.String:
-                    builder.Append(WebJson.Serialize(m_string));
+                    writer.WriteString(m_string);
                     break;
                 case Kind.Array:
-                    builder.Append('[');
-                    for (int i = 0; i < m_items.Count; i++)
-                    {
-                        if (i > 0)
-                        {
-                            builder.Append(',');
-                        }
-                        m_items[i].Write(builder);
-                    }
-                    builder.Append(']');
+                    WriteItems(writer, m_items);
                     break;
                 case Kind.Object:
-                    builder.Append('{');
+                    writer.Append('{');
                     for (int i = 0; i < m_members.Count; i++)
                     {
-                        if (i > 0)
-                        {
-                            builder.Append(',');
-                        }
-                        builder.Append(WebJson.Serialize(m_members[i].Key)).Append(':');
-                        m_members[i].Value.Write(builder);
+                        writer.Separate(i);
+                        writer.WriteString(m_members[i].Key);
+                        writer.Append(':');
+                        m_members[i].Value.WriteTo(writer);
                     }
-                    builder.Append('}');
+                    writer.Append('}');
                     break;
             }
+        }
+
+        internal static void WriteItems(WebJsonWriter writer, List<WebValue> items)
+        {
+            writer.Append('[');
+            for (int i = 0; i < items.Count; i++)
+            {
+                writer.Separate(i);
+                items[i].WriteTo(writer);
+            }
+            writer.Append(']');
         }
     }
 }

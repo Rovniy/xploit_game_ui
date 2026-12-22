@@ -287,7 +287,10 @@ Unity.watch('health', (health) => {
 - `Unity.state.health` reads the value at once, also in the handler of a `Send`
   that came after the `SetState`.
 - Setting the value that is there already costs its serialisation to JSON and
-  nothing else, so `SetState` in `Update` is fine.
+  nothing else, so `SetState` in `Update` is fine. Numbers, bools, strings, enums, and
+  lists and dictionaries of them make no garbage for the collector either, also when a
+  number changes. A `[Serializable]` type does, because `JsonUtility` makes a new
+  string of it every time: set such a value when it changes.
 - `SetState` works before the view is created, and the view gets the value
   when it is.
 - `HtmlViewManager.SetState(key, value)` gives a value to every view, the ones

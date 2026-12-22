@@ -287,7 +287,9 @@ view.Log         += m => { };   // console.* and errors from this page
 A value of the state stays in the view: every document it loads reads it from its
 first script on, and a view that is not created yet keeps it for when it is. The
 watchers of the page run once a frame at most, however often the value changes, so
-`SetState` in `Update` is fine. A view's own value wins over the manager's.
+`SetState` in `Update` is fine: a number, a bool, a string or an enum costs no garbage,
+nor does a list or a dictionary of them that has not changed. A view's own value wins
+over the manager's.
 
 A frame delivers up to 1024 messages of a page, and the rest in the next ones. Up to
 10,000 wait in each direction; beyond that the oldest events are dropped, with a

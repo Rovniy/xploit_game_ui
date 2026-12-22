@@ -29,9 +29,12 @@
   <ItemGroup>
     <Compile Include="*.cs" />
     <Compile Include="$(Package)/Runtime/WebJson.cs" />
+    <Compile Include="$(Package)/Runtime/WebJsonWriter.cs" />
     <Compile Include="$(Package)/Runtime/WebValue.cs" />
     <Compile Include="$(Package)/Runtime/WebArguments.cs" />
+    <Compile Include="$(Package)/Runtime/WebState.cs" />
     <Compile Include="$(Package)/Tests/Runtime/ValueConversionTests.cs" />
+    <Compile Include="$(Package)/Tests/Runtime/JsonWriterTests.cs" />
   </ItemGroup>
 
 </Project>

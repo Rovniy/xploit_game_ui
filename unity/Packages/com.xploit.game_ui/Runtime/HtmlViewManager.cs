@@ -37,7 +37,7 @@ namespace Xploit.GameUI
         {
             s_instance = null;
             s_quitting = false;
-            s_sharedState.Clear(); // the state of the game that played last
+            SharedState.Clear(); // the state of the game that played last
             s_localStorageFile = null;
             s_localStorageFileSet = false;
         }
@@ -262,7 +262,7 @@ namespace Xploit.GameUI
 
         // ---- state for every view ---------------------------------------------
 
-        static readonly Dictionary<string, string> s_sharedState = new Dictionary<string, string>(StringComparer.Ordinal);
+        internal static readonly WebState SharedState = new WebState();
 
         /// <summary>
         /// Gives every view the value under <paramref name="key"/>, the views there now
@@ -270,35 +270,31 @@ namespace Xploit.GameUI
         /// such as the gold of the player. A page reads it as <c>Unity.state[key]</c>.
         /// A view's own <see cref="HtmlView.SetState"/> of the same key wins over it.
         /// </summary>
-        public static void SetState(string key, object value)
+        public static void SetState(string key, object value) => SetState<object>(key, value);
+
+        /// <summary>
+        /// The same for a value whose type is known where it is called, which the compiler
+        /// picks by itself. Numbers, bools, strings and enums then cost no garbage.
+        /// </summary>
+        public static void SetState<T>(string key, T value)
         {
-            if (!HtmlView.ReadStateValue("HtmlViewManager.SetState", key, value, null, out var json))
+            using var json = WebJsonWriter.Rent();
+            if (HtmlView.WriteStateValue("HtmlViewManager.SetState", key, value, null, json) && SharedState.Set(key, json))
             {
-                return;
+                TellViews(key, SharedState[key]);
             }
-            if (s_sharedState.TryGetValue(key, out var old) && old == json)
-            {
-                return;
-            }
-            s_sharedState[key] = json;
-            TellViews(key, json);
         }
 
         /// <summary>Takes back a value of <see cref="SetState"/> from every view.</summary>
         public static void RemoveState(string key)
         {
-            if (key != null && s_sharedState.Remove(key))
+            if (key != null && SharedState.Remove(key))
             {
                 TellViews(key, null);
             }
         }
 
-        internal static string SharedStateOf(string key) =>
-            s_sharedState.TryGetValue(key, out var json) ? json : null;
-
-        internal static IEnumerable<KeyValuePair<string, string>> SharedState => s_sharedState;
-
-        static void TellViews(string key, string json)
+        static void TellViews(string key, byte[] json)
         {
             if (s_instance == null)
             {
@@ -406,7 +402,10 @@ namespace Xploit.GameUI
             m_views.Remove(view);
         }
 
-        void LateUpdate()
+        void LateUpdate() => Frame();
+
+        // What happens once a frame; the tests call it to see what one costs.
+        internal void Frame()
         {
             if (!IsCurrent)
             {

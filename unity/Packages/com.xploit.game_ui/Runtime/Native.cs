@@ -342,19 +342,20 @@ namespace Xploit.GameUI
         [return: MarshalAs(UnmanagedType.I1)]
         public static extern bool xgu_view_poll_message(ulong view, ref Message message);
 
+        // The JSON is UTF-8 with a zero at the end, see WebJsonWriter.ToUtf8. Unity hands
+        // over the array itself, without a copy; null is NULL.
+
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern Status xgu_view_send_event(ulong view,
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string name,
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string name, byte[] json);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern Status xgu_view_reply(ulong view, ulong id, [MarshalAs(UnmanagedType.I1)] bool ok,
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+            byte[] json);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern Status xgu_view_set_state(ulong view,
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string key,
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string key, byte[] json);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern ulong xgu_view_bridge_dropped(ulong view);
