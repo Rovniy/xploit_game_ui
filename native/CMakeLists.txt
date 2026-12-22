@@ -214,6 +214,7 @@ add_library(xgu_render STATIC
     src/render/skia/D3D12TextureProvider.cpp
     src/render/skia/CpuTextureProvider.cpp
     src/render/skia/HostImageCanvas.cpp
+    src/render/skia/ScaledImages.cpp
     src/render/skia/TestFrame.cpp)
 target_link_libraries(xgu_render PUBLIC xgu_core xgu_skia)
 
@@ -387,6 +388,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/FrameMailboxTest.cpp
         tests/unit/RuntimeThreadTest.cpp
         tests/unit/CpuProviderTest.cpp
+        tests/unit/ScaledImagesTest.cpp
         tests/unit/D3D12ProviderTest.cpp
         tests/unit/HostTextureTest.cpp
         tests/unit/ImageCacheTest.cpp

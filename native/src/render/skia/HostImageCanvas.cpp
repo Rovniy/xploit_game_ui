@@ -23,8 +23,8 @@ struct Replacement {
 
 class HostImageCanvas final : public SkPaintFilterCanvas {
 public:
-    HostImageCanvas(SkCanvas* target, std::vector<Replacement> replacements)
-        : SkPaintFilterCanvas(target), replacements_(std::move(replacements)) {}
+    HostImageCanvas(SkCanvas* target, std::vector<Replacement> replacements, ScaledImages* scaled)
+        : SkPaintFilterCanvas(target), target_(*target), replacements_(std::move(replacements)), scaled_(scaled) {}
 
 protected:
     // A repeated background comes as a rectangle with the image in its shader.
@@ -48,9 +48,10 @@ protected:
         if (const Replacement* replacement = find(*image)) {
             image = replacement->image.get();
         }
-        if (image) {
-            SkPaintFilterCanvas::onDrawImageRect2(image, source, target, sampling, paint, constraint);
+        if (!image || (scaled_ && scaled_->draw(target_, *image, source, target, sampling, paint, constraint))) {
+            return;
         }
+        SkPaintFilterCanvas::onDrawImageRect2(image, source, target, sampling, paint, constraint);
     }
 
 private:
@@ -78,13 +79,15 @@ private:
         return it == replacements_.end() ? nullptr : &*it;
     }
 
+    SkCanvas& target_;
     std::vector<Replacement> replacements_;
+    ScaledImages* scaled_;
 };
 
 } // namespace
 
 DamageRegion drawFrame(SkCanvas& canvas, const DisplayList& frame, SkISize size, bool everything,
-                       const std::function<sk_sp<SkImage>(HostTexture&)>& contents) {
+                       const std::function<sk_sp<SkImage>(HostTexture&)>& contents, ScaledImages* scaled) {
     const SkIRect whole = SkIRect::MakeSize(size);
     // Damage of a frame made for another size says nothing about this surface.
     const bool sameSize = frame.sizePx == size;
@@ -115,10 +118,10 @@ DamageRegion drawFrame(SkCanvas& canvas, const DisplayList& frame, SkISize size,
             canvas.scale(static_cast<float>(size.width()) / static_cast<float>(frame.sizePx.width()),
                          static_cast<float>(size.height()) / static_cast<float>(frame.sizePx.height()));
         }
-        if (replacements.empty()) {
+        if (replacements.empty() && !scaled) {
             canvas.drawPicture(frame.picture);
         } else {
-            HostImageCanvas filter(&canvas, replacements);
+            HostImageCanvas filter(&canvas, replacements, scaled);
             frame.picture->playback(&filter); // drawPicture would pass the picture on as a whole
         }
     }

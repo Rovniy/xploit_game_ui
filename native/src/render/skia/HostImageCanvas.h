@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/DisplayList.h"
+#include "render/skia/ScaledImages.h"
 
 #include <include/core/SkImage.h>
 #include <include/core/SkRefCnt.h>
@@ -17,8 +18,8 @@ namespace xgu::render {
 //
 // The picture comes with the present contents of the host's textures in the place of
 // their placeholders. `contents` returns null for a texture that has none yet, which
-// then draws nothing.
+// then draws nothing. `scaled` is for a canvas on the CPU: see there.
 DamageRegion drawFrame(SkCanvas& canvas, const DisplayList& frame, SkISize size, bool everything,
-                       const std::function<sk_sp<SkImage>(HostTexture&)>& contents);
+                       const std::function<sk_sp<SkImage>(HostTexture&)>& contents, ScaledImages* scaled = nullptr);
 
 } // namespace xgu::render

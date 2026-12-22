@@ -130,6 +130,23 @@ TEST_F(CpuProviderTest, EveryFrameIsCompleteWhateverTheHostTakes) {
     }
 }
 
+TEST_F(CpuProviderTest, TheHostGetsTheOrderOfColoursThatItAskedFor) {
+    xgu_view_desc desc{};
+    desc.struct_size = sizeof(desc);
+    desc.width = 8;
+    desc.height = 8;
+    desc.device_pixel_ratio = 1.0f;
+    desc.format = XGU_FORMAT_BGRA8;
+    desc.provider = XGU_PROVIDER_CPU;
+    const xgu_view_id view = xgu_view_create(&desc);
+    ASSERT_EQ(xgu_view_load_html(view, "<body style='background:#ff8000'></body>", nullptr), XGU_OK);
+    const void* data = nullptr;
+    ASSERT_TRUE(xgu_view_acquire_pixels(view, &data, nullptr, nullptr, nullptr, nullptr));
+    const std::array<uint8_t, 4> bgra{0, 0x80, 0xFF, 0xFF};
+    EXPECT_TRUE(std::equal(bgra.begin(), bgra.end(), static_cast<const uint8_t*>(data)));
+    xgu_view_release_pixels(view);
+}
+
 TEST_F(CpuProviderTest, BorrowedPixelsOutliveAResize) {
     const uint8_t* pixels = acquire();
     ASSERT_NE(pixels, nullptr);

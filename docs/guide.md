@@ -810,7 +810,11 @@ prepare, and `IsWarmedUp` is true at once.
 **Hidden views** should be paused, as in [section 1](#1-plan-the-screens).
 
 **On Direct3D 11** the CPU draws, and a large animation can take longer than a
-whole frame of the game.
+whole frame of the game. What costs most there is a large picture in a new size, and
+a `blur()` over a large area. A picture is scaled once for the size it is shown in, and
+from then on only copied. So let a background slide, which is cheap, and not grow: with
+`transform: scale()` it is scaled anew in every frame, which costs more than a hundred
+times as much.
 
 **Measure** before you change anything:
 

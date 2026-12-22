@@ -7,12 +7,19 @@
 #include <include/core/SkImageInfo.h>
 #include <include/core/SkPixmap.h>
 
-#include <cstring>
+#include <algorithm>
 #include <mutex>
 #include <utility>
 
 namespace xgu::render {
 namespace {
+
+constexpr size_t kLeastForScaledImages = size_t{16} << 20;
+
+// What the page is drawn in, whatever the host wants. Skia has older code for BGRA, its
+// native format on Windows, which built with MSVC fills translucent areas four times and
+// draws text nine times slower than the code for all other formats.
+constexpr SkColorType kRaster = kRGBA_8888_SkColorType;
 
 SkColorType toSkColorType(TextureFormat format) {
     return format == TextureFormat::BGRA8 ? kBGRA_8888_SkColorType : kRGBA_8888_SkColorType;
@@ -32,8 +39,7 @@ bool CpuTextureProvider::ensureSurface(View& view) {
     }
     auto fresh = std::make_unique<CpuViewSurface>();
     const SkImageInfo info =
-        SkImageInfo::Make(static_cast<int>(width), static_cast<int>(height), toSkColorType(view.desc().format),
-                          kPremul_SkAlphaType);
+        SkImageInfo::Make(static_cast<int>(width), static_cast<int>(height), kRaster, kPremul_SkAlphaType);
     fresh->raster = SkSurfaces::Raster(info);
     if (!fresh->raster) {
         XGU_LOG_ERROR("CpuTextureProvider: SkSurfaces::Raster(%ux%u) failed", width, height);
@@ -45,6 +51,7 @@ bool CpuTextureProvider::ensureSurface(View& view) {
     const size_t bytes = static_cast<size_t>(width) * height * 4u;
     fresh->buffers[0] = std::make_shared<std::vector<uint8_t>>(bytes);
     fresh->buffers[1] = std::make_shared<std::vector<uint8_t>>(bytes);
+    fresh->scaled = std::make_unique<ScaledImages>(kRaster, std::max(kLeastForScaledImages, bytes * 2));
     std::lock_guard lock(view.pixelsMutex());
     if (current) {
         fresh->held = std::move(current->held);
@@ -63,9 +70,10 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
     SkCanvas* canvas = surface->raster->getCanvas();
     const SkAutoCanvasRestore restore(canvas, true); // whatever happens in between: the next frame starts here
     const int height = static_cast<int>(surface->height);
-    const DamageRegion painted =
-        drawFrame(*canvas, frame, SkISize::Make(static_cast<int>(surface->width), height), surface->needsFullPaint,
-                  [](HostTexture& texture) { return texture.pixels(); });
+    surface->scaled->beginFrame();
+    const DamageRegion painted = drawFrame(
+        *canvas, frame, SkISize::Make(static_cast<int>(surface->width), height), surface->needsFullPaint,
+        [](HostTexture& texture) { return texture.pixels(); }, surface->scaled.get());
     surface->needsFullPaint = false;
     surface->stale[0].add(painted);
     surface->stale[1].add(painted);
@@ -88,10 +96,11 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
     // sample a picture that otherwise is copied as it is.
     const size_t rowBytes = static_cast<size_t>(surface->width) * 4u;
     for (const SkIRect& area : surface->stale[back].rects()) {
+        const SkImageInfo row =
+            SkImageInfo::Make(area.width(), 1, toSkColorType(surface->format), kPremul_SkAlphaType);
         uint8_t* target = surface->buffers[back]->data() + static_cast<size_t>(area.left()) * 4u;
         for (int y = area.top(); y < area.bottom(); ++y) {
-            std::memcpy(target + static_cast<size_t>(height - 1 - y) * rowBytes, raster.addr32(area.left(), y),
-                        static_cast<size_t>(area.width()) * 4u);
+            raster.readPixels(row, target + static_cast<size_t>(height - 1 - y) * rowBytes, rowBytes, area.left(), y);
         }
     }
     surface->stale[back] = {};

@@ -2,6 +2,7 @@
 
 #include "core/interfaces/ITextureProvider.h"
 #include "render/DamageRegion.h"
+#include "render/skia/ScaledImages.h"
 
 #include <include/core/SkRect.h>
 #include <include/core/SkSurface.h>
@@ -18,6 +19,7 @@ struct CpuViewSurface final : ViewSurface {
     // Where each buffer is behind `raster`, in the coordinates of the page. The two
     // take turns, so either one has missed more than the latest frame.
     DamageRegion stale[2];
+    std::unique_ptr<ScaledImages> scaled;
 
     // --- both sides, under View::pixelsMutex() ---
     using Pixels = std::shared_ptr<std::vector<uint8_t>>;
