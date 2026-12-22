@@ -500,11 +500,11 @@ std::string Reader::property(PropertyId id) const {
         return nameOf(kNames, s.justifyContent);
     }
     case PropertyId::AlignItems:
-        return alignText(s.alignItems);
+        return s.alignItems == css::Align::Auto ? "normal" : alignText(s.alignItems);
     case PropertyId::AlignSelf:
         return alignText(s.alignSelf);
     case PropertyId::AlignContent:
-        return alignText(s.alignContent);
+        return s.alignContent == css::Align::Auto ? "normal" : alignText(s.alignContent);
     case PropertyId::FlexGrow:
         return number(s.flexGrow);
     case PropertyId::FlexShrink:

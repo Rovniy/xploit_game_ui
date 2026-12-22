@@ -326,6 +326,12 @@ TEST_F(DomApiTest, ComputedBackgroundsListTheirLayersAndAZeroHasItsUnit) {
         << eval("s.backgroundImage");
 }
 
+TEST_F(DomApiTest, NormalAlignmentReadsBackAsNormal) {
+    load(R"html(<div id="d" style="align-items: normal; align-content: normal; align-self: auto"></div>
+      <script>const s = getComputedStyle(document.getElementById('d'));</script>)html");
+    EXPECT_EQ(eval("[s.alignItems, s.alignContent, s.alignSelf].join()"), "normal,normal,auto");
+}
+
 // --- geometry -----------------------------------------------------------------------------------
 
 TEST_F(DomApiTest, GeometryIsMeasuredAfterPendingChanges) {
