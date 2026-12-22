@@ -352,7 +352,8 @@ in Chrome and `UnityMock.send`, `UnityMock.on`, `UnityMock.handle` and
 
 Everything the page prints goes to the Unity Console by default. To route it into
 your own console instead, subscribe to `HtmlViewManager.Log` and set
-`HtmlViewManager.SuppressConsoleOutput`.
+`HtmlViewManager.SuppressConsoleOutput`. In the editor both start anew with every Play
+Mode session, also with domain reload off, so set them when the game starts.
 
 ## Limits
 

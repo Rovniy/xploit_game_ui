@@ -158,14 +158,17 @@ namespace Xploit.GameUI
         static bool s_pointerWasPressed;
         static IWebInputSource s_source;
 
-        // Statics outlive a Play Mode session when domain reload is off.
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics()
+#if UNITY_EDITOR
+        internal static void ResetStatics() // see StaticState
         {
             s_inputs.Clear();
+            s_pressed.Clear();
+            s_childGraphics.Clear();
             s_focused = null;
             s_pressFrame = -1;
+            s_pointerWasPressed = false;
         }
+#endif
 
         /// <summary>Where key and button state comes from; the tests put their own here.</summary>
         internal static IWebInputSource Source

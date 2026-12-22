@@ -22,6 +22,14 @@ namespace Xploit.GameUI
         /// <summary>Prints native/provider diagnostics to the Unity Console.</summary>
         public static bool EnableDebug { get; set; }
 
+#if UNITY_EDITOR
+        internal static void ResetStatics() // see StaticState
+        {
+            EnableDebug = false;
+            s_warnedAboutTextures = false;
+        }
+#endif
+
         [Tooltip("Texture size in device pixels when no RectTransform drives it.")]
         [SerializeField] Vector2Int m_size = new Vector2Int(1280, 720);
 

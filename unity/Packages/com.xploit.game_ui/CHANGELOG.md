@@ -67,6 +67,9 @@ minor release may contain a breaking change; those are called out explicitly.
   It is an error now that names `RegisterFunctionAsync`, and the page's promise is rejected.
 - A page whose frame could not be painted, for want of memory for example, is painted again by
   itself, and no longer only when something on it changes.
+- With domain reload off, handlers of `HtmlViewManager.Log` and
+  `HtmlViewManager.AnyTextInputFocusedChanged` stayed subscribed from one Play Mode session
+  to the next, and so did `SuppressConsoleOutput`, `HtmlView.EnableDebug` and `RecentLogs`.
 
 ## [0.17.0] — 2026-12-21
 

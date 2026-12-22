@@ -64,7 +64,7 @@ namespace Xploit.GameUI.Editor
 
         void OnEnable()
         {
-            HtmlViewManager.Log += OnLog;
+            HtmlViewManager.EditorLog += OnLog;
             EditorApplication.update += OnUpdate;
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
             m_entries.Clear();
@@ -80,7 +80,7 @@ namespace Xploit.GameUI.Editor
 
         void OnDisable()
         {
-            HtmlViewManager.Log -= OnLog;
+            HtmlViewManager.EditorLog -= OnLog;
             EditorApplication.update -= OnUpdate;
             EditorApplication.playModeStateChanged -= OnPlayModeChanged;
         }

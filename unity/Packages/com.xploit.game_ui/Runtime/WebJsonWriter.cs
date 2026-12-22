@@ -558,6 +558,15 @@ namespace Xploit.GameUI
 
         static readonly HashSet<Type> s_emptyTypes = new HashSet<Type>();
 
+#if UNITY_EDITOR
+        internal static void ResetStatics() // see StaticState: each session warns again
+        {
+            s_cutOffReported = false;
+            s_lostDigitsReported = false;
+            s_emptyTypes.Clear();
+        }
+#endif
+
         static void WarnAboutLostData(Type type, string json)
         {
             // A [Serializable] type without any data is rightly {}.

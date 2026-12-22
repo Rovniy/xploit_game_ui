@@ -29,18 +29,29 @@ namespace Xploit.GameUI
         [NonSerialized] int m_eventBase;
         [NonSerialized] bool m_nativeReady;
 
-        // With domain reload off (Enter Play Mode Options) statics survive from
-        // one Play Mode session to the next: without this, s_quitting stayed true
-        // and the second session never got a manager.
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics()
+#if UNITY_EDITOR
+        // See StaticState. Without this s_quitting stayed true, and the second session
+        // never got a manager.
+        internal static void ResetStatics()
         {
             s_instance = null;
             s_quitting = false;
             SharedState.Clear(); // the state of the game that played last
             s_localStorageFile = null;
             s_localStorageFileSet = false;
+            Log = null;
+            AnyTextInputFocusedChanged = null;
+            SuppressConsoleOutput = false;
+            s_recentLogs.Clear();
+            s_focusScratch.Clear();
         }
+
+        /// <summary>
+        /// The same as <see cref="Log"/> for the windows of the editor, which stay open from
+        /// one Play Mode session to the next.
+        /// </summary>
+        internal static event Action<WebLogMessage> EditorLog;
+#endif
 
         // Only the current manager does anything. Any other one is a leftover and
         // removes itself.
@@ -233,7 +244,9 @@ namespace Xploit.GameUI
 
         /// <summary>
         /// Every message from the runtime, including the ones a view also raises
-        /// through <see cref="HtmlView.Log"/>. Useful for an in-game console.
+        /// through <see cref="HtmlView.Log"/>. Useful for an in-game console. In the editor
+        /// the handlers are gone when the next Play Mode session starts, also with domain
+        /// reload off, and so are those of <see cref="AnyTextInputFocusedChanged"/>.
         /// </summary>
         public static event Action<WebLogMessage> Log;
 
@@ -504,6 +517,9 @@ namespace Xploit.GameUI
         {
             try
             {
+#if UNITY_EDITOR
+                EditorLog?.Invoke(message);
+#endif
                 Log?.Invoke(message);
             }
             catch (Exception error)
@@ -622,6 +638,10 @@ namespace Xploit.GameUI
                 change != UnityEditor.PlayModeStateChange.EnteredEditMode)
             {
                 return;
+            }
+            if (change == UnityEditor.PlayModeStateChange.ExitingEditMode)
+            {
+                StaticState.Reset();
             }
             foreach (var leftover in Resources.FindObjectsOfTypeAll<HtmlViewManager>())
             {
