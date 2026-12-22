@@ -2,6 +2,7 @@
 // paths and what they paint, as a page sees them and as the frame shows them.
 
 #include "core/Runtime.h"
+#include "paint/CanvasText.h"
 #include "render/RenderSystem.h"
 
 #include <xploit_game_ui/xgu.h>
@@ -483,6 +484,30 @@ TEST_F(CanvasTest, FontIsReadAsTheCssShorthandIs) {
 }
 
 // The numbers are those of Edge on Windows, for Segoe UI.
+TEST_F(CanvasTest, OnlyAFontInRelativeUnitsAsksForTheLayout) {
+    int asked = 0;
+    const auto lengths = [&asked] {
+        ++asked;
+        return xgu::css::LengthContext{20.0f, 16.0f, 200.0f, 100.0f};
+    };
+    using namespace xgu::paint;
+    EXPECT_EQ(parseCanvasFont("bold 12px/30px Arial, serif", lengths)->size, 12.0f);
+    EXPECT_FALSE(parseCanvasFont("nonsense", lengths));
+    EXPECT_FALSE(parseCanvasFont("20px", lengths));
+    EXPECT_EQ(parseCanvasSpacing("3px", lengths)->px, 3.0f);
+    EXPECT_EQ(parseCanvasSpacing("2em", lengths)->em, 2.0f) << "of the font it is drawn with";
+    EXPECT_EQ(asked, 0);
+    EXPECT_EQ(parseCanvasFont("2em a", lengths)->size, 40.0f);
+    EXPECT_EQ(parseCanvasFont("50% a", lengths)->size, 10.0f);
+    EXPECT_EQ(parseCanvasFont("10vw a", lengths)->size, 20.0f);
+    EXPECT_EQ(parseCanvasSpacing("2rem", lengths)->px, 32.0f);
+    EXPECT_EQ(asked, 4);
+
+    load("c.style.fontSize = '30px';");
+    EXPECT_EQ(eval("(c.style.fontSize = '40px', ctx.font = '2em a', ctx.font)"), "80px a")
+        << "and then it is the layout of what the page has just changed";
+}
+
 TEST_F(CanvasTest, MeasureTextPlacesTheBaselinesAsABrowserDoes) {
     load("ctx.font = '20px \"Segoe UI\"';"
          "const round = v => Math.round(v * 100) / 100;"

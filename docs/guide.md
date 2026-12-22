@@ -622,6 +622,11 @@ only the rectangles that look different are drawn again.
 - `filter: blur()` on a large element, and `backdrop-filter`, which redraws the
   whole element;
 - a large `<canvas>` drawn again in every frame, which the CPU draws;
+- measuring between changes. A script that sets a style, reads `offsetHeight`,
+  `getBoundingClientRect()` or `getComputedStyle()`, and goes on to the next
+  element has the page laid out again for each of them. Read everything first,
+  then write. A canvas `font` in `em`, `rem`, `%` or `vw` reads the layout too;
+  one in `px` does not;
 - many small things moving at once all over the screen. Changes that lie far apart
   are drawn on their own, but past a few dozen of them the redrawn area is as large
   as one big change.

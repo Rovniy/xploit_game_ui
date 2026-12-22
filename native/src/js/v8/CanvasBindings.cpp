@@ -657,7 +657,7 @@ template <paint::CanvasSpacing Canvas2D::State::* Field> void defineSpacing(cons
             }
             // Anything else is ignored, as in a browser.
             if (std::optional<paint::CanvasSpacing> spacing =
-                    paint::parseCanvasSpacing(*text, fontLengths(canvas->element()))) {
+                    paint::parseCanvasSpacing(*text, [canvas] { return fontLengths(canvas->element()); })) {
                 canvas->state().*Field = std::move(*spacing);
             }
         });
@@ -1561,7 +1561,8 @@ void defineContextMembers(const Members& members) {
                 return;
             }
             // A value a browser does not take leaves the font as it was.
-            if (std::optional<paint::CanvasFont> font = paint::parseCanvasFont(*text, fontLengths(canvas->element()))) {
+            if (std::optional<paint::CanvasFont> font =
+                    paint::parseCanvasFont(*text, [canvas] { return fontLengths(canvas->element()); })) {
                 canvas->state().font = std::move(*font);
             }
         });

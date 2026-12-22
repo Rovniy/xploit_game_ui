@@ -7,6 +7,7 @@
 #include <include/core/SkTextBlob.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -27,10 +28,14 @@ struct CanvasFont {
     std::vector<std::string> families{"sans-serif"};
 };
 
+// What em, rem, % and vw are, asked for only when a value has such a unit: the
+// answer takes a layout when the page has changed since the last one.
+using LengthSource = std::function<css::LengthContext()>;
+
 // `value` read as the CSS `font` shorthand, as a browser does for a canvas: em
-// and % of `context.fontSize`, the line height dropped. Nullopt for what a
-// browser ignores: no size or no family, a global keyword, var().
-std::optional<CanvasFont> parseCanvasFont(std::string_view value, const css::LengthContext& context);
+// and % of the font size that `lengths` says, the line height dropped. Nullopt
+// for what a browser ignores: no size or no family, a global keyword, var().
+std::optional<CanvasFont> parseCanvasFont(std::string_view value, const LengthSource& lengths);
 
 // letterSpacing or wordSpacing: what the getter reads, and the length, in px
 // and in em of the font it is drawn with.
@@ -44,7 +49,7 @@ struct CanvasSpacing {
 
 // A CSS length, as a browser takes it for letterSpacing; nullopt for what is
 // not one, `normal` and percentages included.
-std::optional<CanvasSpacing> parseCanvasSpacing(std::string_view value, const css::LengthContext& context);
+std::optional<CanvasSpacing> parseCanvasSpacing(std::string_view value, const LengthSource& lengths);
 
 // One line, shaped. x runs from the start of the line to the right, and y down
 // from the alphabetic baseline.

@@ -17,6 +17,9 @@ minor release may contain a breaking change; those are called out explicitly.
   match no longer costs the depth of the tree to the power of the number of steps:
   1000 elements at a depth of 20 are restyled in 1 ms instead of 216 with four
   steps.
+- Setting `font`, `letterSpacing` or `wordSpacing` of a canvas context lays the page out only
+  for a value in `em`, `rem`, `%`, `vw` and the like. With a value in `px` it did so too, which
+  was slow between changes of the page.
 
 ### Fixed
 

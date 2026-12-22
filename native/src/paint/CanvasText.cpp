@@ -63,14 +63,18 @@ std::string familiesText(const css::CssValue& value, std::vector<std::string>& n
     return text;
 }
 
-float resolveSize(const css::CssValue& value, const css::LengthContext& context) {
+float resolve(const css::Length& length, const LengthSource& lengths, float fallback) {
+    return length.isPx() ? length.value : css::resolveLength(length, lengths(), fallback);
+}
+
+float resolveSize(const css::CssValue& value, const LengthSource& lengths) {
     if (!value.isLength()) {
         return -1.0f;
     }
     if (value.length.isPercent()) {
-        return context.fontSize * value.length.value / 100.0f;
+        return lengths().fontSize * value.length.value / 100.0f;
     }
-    return css::resolveLength(value.length, context, -1.0f);
+    return resolve(value.length, lengths, -1.0f);
 }
 
 int16_t readInt16(const uint8_t* bytes) {
@@ -99,7 +103,7 @@ void setEmSquare(const SkTypeface* typeface, float size, float ascent, float des
 
 } // namespace
 
-std::optional<CanvasFont> parseCanvasFont(std::string_view value, const css::LengthContext& context) {
+std::optional<CanvasFont> parseCanvasFont(std::string_view value, const LengthSource& lengths) {
     css::DeclarationBlock block;
     if (!css::parseDeclaration("font", value, block) || block.empty()) {
         return std::nullopt;
@@ -132,7 +136,7 @@ std::optional<CanvasFont> parseCanvasFont(std::string_view value, const css::Len
     if (!size || !family) {
         return std::nullopt;
     }
-    font.size = resolveSize(*size, context);
+    font.size = resolveSize(*size, lengths);
     if (!(font.size >= 0.0f)) {
         return std::nullopt;
     }
@@ -154,7 +158,7 @@ std::optional<CanvasFont> parseCanvasFont(std::string_view value, const css::Len
     return font;
 }
 
-std::optional<CanvasSpacing> parseCanvasSpacing(std::string_view value, const css::LengthContext& context) {
+std::optional<CanvasSpacing> parseCanvasSpacing(std::string_view value, const LengthSource& lengths) {
     // `normal` is a length of 0 to CSS, which the parser makes of it, and
     // nothing to a canvas.
     std::string word;
@@ -179,7 +183,7 @@ std::optional<CanvasSpacing> parseCanvasSpacing(std::string_view value, const cs
     if (item.length.unit == css::LengthUnit::Em) {
         spacing.em = item.length.value; // of the font it is drawn with
     } else {
-        spacing.px = css::resolveLength(item.length, context, 0.0f);
+        spacing.px = resolve(item.length, lengths, 0.0f);
     }
     return spacing;
 }
