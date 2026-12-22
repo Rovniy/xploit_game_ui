@@ -1783,11 +1783,35 @@ void StyleEngine::documentSheetsChanged() {
 void StyleEngine::invalidateAll() { forceFullRecalc_ = true; }
 
 void StyleEngine::restyleFrom(dom::Element* first, uint8_t count, bool below) {
-    dom::Element* element = first;
-    for (unsigned left = count; element && left > 0; element = element->nextElementSibling()) {
-        element->markDirty(below ? dom::kDirtyStyleSubtree : dom::kDirtyStyleSelf);
-        left -= count != StyleReach::kAll;
+    if (count == StyleReach::kAll) {
+        restyleSide(first, true, below);
+        return;
     }
+    dom::Element* element = first;
+    for (unsigned left = count; element && left > 0; --left) {
+        element->markDirty(below ? dom::kDirtyStyleSubtree : dom::kDirtyStyleSelf);
+        element = element->nextElementSibling();
+    }
+}
+
+void StyleEngine::restyleSide(dom::Element* from, bool after, bool below) {
+    if (!from) {
+        return;
+    }
+    MarkedSide& marked = after ? markedAfter_ : markedBefore_;
+    const dom::Element* known = marked.from.get();
+    if (known && (known->parentNode() != from->parentNode() || (below && !marked.below))) {
+        known = nullptr;
+    }
+    if (known && (after ? known->indexInParent() <= from->indexInParent()
+                        : known->indexInParent() >= from->indexInParent())) {
+        return;
+    }
+    for (dom::Element* element = from; element && element != known;
+         element = after ? element->nextElementSibling() : element->previousElementSibling()) {
+        element->markDirty(below ? dom::kDirtyStyleSubtree : dom::kDirtyStyleSelf);
+    }
+    marked = MarkedSide{RefPtr<dom::Element>(from), below};
 }
 
 void StyleEngine::restyle(dom::Element& element, const StyleReach& reach) {
@@ -1824,16 +1848,13 @@ void StyleEngine::placesChanged(const dom::Element& moved, dom::Element* previou
     // Everything on one side has another number now. Where that decides about later
     // siblings too, those are on the same side, or all of them are marked.
     if (const StyleReach reach = index_.reachOf(Placement::FromStart); reach.any()) {
-        restyleFrom(next, StyleReach::kAll, reach.below || reach.belowSiblings);
+        restyleSide(next, true, reach.below || reach.belowSiblings);
     }
     if (const StyleReach reach = index_.reachOf(Placement::FromEnd); reach.any() && previous) {
         if (reach.siblings != 0) {
-            restyleFrom(previous->parentNode()->firstElementChild(), StyleReach::kAll,
-                        reach.below || reach.belowSiblings);
+            restyleSide(previous->parentNode()->firstElementChild(), true, reach.below || reach.belowSiblings);
         } else {
-            for (dom::Element* element = previous; element; element = element->previousElementSibling()) {
-                restyle(*element, reach);
-            }
+            restyleSide(previous, false, reach.below);
         }
     }
 
@@ -1912,9 +1933,17 @@ void StyleEngine::onNodeRemoved(dom::Node& node, dom::Node& formerParent, dom::N
             return node && node->isElement() ? static_cast<dom::Element*>(node) : other;
         };
         dom::Node* formerPrevious = formerNext ? formerNext->previousSibling() : formerParent.lastChild();
-        placesChanged(static_cast<dom::Element&>(node),
-                      elementOr(formerPrevious, formerPrevious ? formerPrevious->previousElementSibling() : nullptr),
-                      elementOr(formerNext, formerNext ? formerNext->nextElementSibling() : nullptr));
+        dom::Element* previous =
+            elementOr(formerPrevious, formerPrevious ? formerPrevious->previousElementSibling() : nullptr);
+        dom::Element* next = elementOr(formerNext, formerNext ? formerNext->nextElementSibling() : nullptr);
+        // What is marked beside it stays marked without it.
+        if (markedAfter_.from.get() == &node) {
+            markedAfter_.from = next;
+        }
+        if (markedBefore_.from.get() == &node) {
+            markedBefore_.from = previous;
+        }
+        placesChanged(static_cast<dom::Element&>(node), previous, next);
     }
     contentChanged(formerParent);
     styleTextChanged(formerParent);
@@ -2894,6 +2923,8 @@ void StyleEngine::recalcSubtree(dom::Element& element, const ComputedStyle& pare
 
 void StyleEngine::recalcStyles(float viewportWidth, float viewportHeight, double timeSeconds,
                                float devicePixelRatio) {
+    markedAfter_ = {};
+    markedBefore_ = {};
     const bool clockMoved = timeSeconds != animator_.time();
     animator_.setTime(timeSeconds);
     animator_.dropEvents(); // nobody asked for the previous ones

@@ -210,6 +210,8 @@ private:
     void restyle(dom::Element& element, const StyleReach& reach);
     // `first` and those after it, `count` in all.
     void restyleFrom(dom::Element* first, uint8_t count, bool below);
+    // `from` and all its siblings after it, or before it.
+    void restyleSide(dom::Element* from, bool after, bool below);
     // Marks what `moved`, which came or went between these two, means for them and
     // the others around it.
     void placesChanged(const dom::Element& moved, dom::Element* previous, dom::Element* next);
@@ -285,6 +287,15 @@ private:
     std::unordered_set<std::string> reportedVariables_; // so that each is logged once
     std::unordered_set<std::string> loadedFonts_; // so that editing a <style> does not read the files again
     LengthContext lengthContext_;
+    // Where the last restyleSide() began: since the last recalcStyles(), all siblings
+    // on that side of it are marked. A list that is emptied from the front, or filled
+    // there, marks each of them once and not once for every change.
+    struct MarkedSide {
+        RefPtr<dom::Element> from;
+        bool below = false;
+    };
+    MarkedSide markedAfter_;
+    MarkedSide markedBefore_;
     // Scratch space of computeStyle(), kept so that a restyle does not allocate.
     std::vector<const StyleRule*> candidates_;
     std::vector<Match> matches_;

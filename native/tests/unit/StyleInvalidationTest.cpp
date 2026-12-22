@@ -625,8 +625,8 @@ TEST(StyleInvalidation, ChangesLeaveTheStylesTheSelectorsAskFor) {
         }
         for (int step = 0; step < 25; ++step) {
             std::string change = page.mutate();
-            // Two changes before one restyle meet each other's flags.
-            if (step % 3 == 0) {
+            // Several changes before one restyle meet each other's flags.
+            for (int more = step % 3 == 0 ? 1 + step % 5 : 0; more > 0; --more) {
                 change += ", then " + page.mutate();
             }
             if (!page.check(change)) {

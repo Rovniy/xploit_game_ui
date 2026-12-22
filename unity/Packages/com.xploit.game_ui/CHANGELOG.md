@@ -117,6 +117,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - Setting `innerHTML`, inserting a `DocumentFragment`, removing the first child again
   and again and inserting in front of it take a time that grows with the number of
   children, not with its square: 1.4 s became 0.03 s for 40,000 of them.
+- A page with `:nth-child()`, `:nth-last-child()` or `~` in its rules restyles a list
+  once when a script fills or empties it, instead of once for every row.
 
 ### Fixed
 
