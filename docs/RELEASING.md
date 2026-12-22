@@ -35,8 +35,8 @@ publish.
    .\tools\package.ps1 -Build
    ```
 
-   That configures, builds, runs `ctest`, copies the DLL into the package, and
-   writes:
+   That configures, builds with link-time code generation (`build.ps1 -Ltcg`), runs
+   `ctest`, copies the DLL into the package, and writes:
 
    ```
    dist\com.xploit.game_ui-<version>.tgz

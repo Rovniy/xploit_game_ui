@@ -40,7 +40,7 @@ $dist = Join-Path $root 'dist'
 $staging = Join-Path $dist 'staging'
 
 if ($Build) {
-    $buildArgs = @{} # a splatted array passes '-SkipTests' as a value, not as a switch
+    $buildArgs = @{ Ltcg = $true } # a splatted array passes '-SkipTests' as a value, not as a switch
     if ($SkipTests) { $buildArgs.SkipTests = $true }
     & (Join-Path $PSScriptRoot 'build.ps1') @buildArgs
     if ($LASTEXITCODE -ne 0) { throw "build.ps1 failed ($LASTEXITCODE)" }

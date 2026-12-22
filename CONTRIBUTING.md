@@ -27,6 +27,7 @@ tests.
 .\tools\build.ps1                 # configure, build, test, copy the DLL into the package
 .\tools\build.ps1 -Config Debug
 .\tools\build.ps1 -SkipTests -SkipCopy
+.\tools\build.ps1 -Ltcg           # as released: a frame is a few percent cheaper, linking slower
 ```
 
 The first run builds Skia from source through vcpkg and takes 30–60 minutes.

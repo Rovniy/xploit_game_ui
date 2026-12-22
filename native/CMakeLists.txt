@@ -47,6 +47,14 @@ option(XGU_BUILD_TESTS "Build unit and golden tests" ON)
 option(XGU_BUILD_TOOLS "Build xgu_cli and xgu_host" ON)
 option(XGU_BUILD_UNITY_PLUGIN "Build the Unity plugin DLL (xploit_game_ui.dll)" ON)
 
+# Inlining across files makes a frame a few percent cheaper, and linking takes 30 s and more
+# instead of 5. So it is for what is released (tools/build.ps1 -Ltcg), not for every build.
+option(XGU_LTCG "Link-time code generation in the optimized configurations" OFF)
+if(XGU_LTCG)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ON)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+endif()
+
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
 # ---------------------------------------------------------------------------

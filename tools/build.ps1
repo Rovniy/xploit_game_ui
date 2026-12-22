@@ -7,11 +7,16 @@
     .\tools\build.ps1                 # Release build + tests + copy
     .\tools\build.ps1 -Config Debug   # Debug build
     .\tools\build.ps1 -SkipTests -SkipCopy
+    .\tools\build.ps1 -Ltcg           # what a release ships: a faster DLL, slower to link
+
+.PARAMETER Ltcg
+    Release build with link-time code generation, in a build directory of its own.
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')]
     [string]$Config = 'Release',
+    [switch]$Ltcg,
     [switch]$SkipTests,
     [switch]$SkipCopy,
     [switch]$Reconfigure
@@ -39,7 +44,10 @@ $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $root 'build\vcpkg-cache'
 New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
 Write-Host "vcpkg: $env:VCPKG_ROOT (binary cache: $env:VCPKG_DEFAULT_BINARY_CACHE)"
 
-$preset = if ($Config -eq 'Debug') { 'x64-windows-debug' } else { 'x64-windows-release' }
+if ($Ltcg -and $Config -eq 'Debug') { throw "-Ltcg is for the Release configuration." }
+$preset = if ($Config -eq 'Debug') { 'x64-windows-debug' }
+          elseif ($Ltcg) { 'x64-windows-ltcg' }
+          else { 'x64-windows-release' }
 $buildDir = Join-Path $native "out\$preset"
 if ($Reconfigure -and (Test-Path $buildDir)) { Remove-Item -Recurse -Force $buildDir }
 

@@ -49,6 +49,8 @@ minor release may contain a breaking change; those are called out explicitly.
   class, a transition or an animation. Text with `text-decoration` or with a `text-shadow`
   that takes the colour of the text is the exception. A theme class on a page with a thousand
   rows went from 39 to 4 ms a frame.
+- The released DLL is built with link-time code generation: a frame that changes something
+  takes 3 to 6 % less time on the runtime thread.
 
 ### Fixed
 
