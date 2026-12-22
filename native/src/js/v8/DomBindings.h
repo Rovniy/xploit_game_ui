@@ -173,6 +173,9 @@ public:
     void queueImage(dom::Element& image);
     bool imagePending(const dom::Element& image) const;
     void deliverImageEvents(bool wait);
+    // For image.decode(): settles the promise at the start of the first frame that has the
+    // picture. False when it need not wait, for it is there, or there is none.
+    bool settleWhenDecoded(dom::Element& image, v8::Local<v8::Promise::Resolver> resolver);
 
     // What the bitmaps that scripts keep alive are charged to.
     ExternalMemory& memory() const { return *memory_; }
@@ -257,6 +260,13 @@ private:
         v8::Global<v8::Object> wrapper;
     };
     std::vector<PendingImage> pendingImages_;
+    struct PendingDecode {
+        RefPtr<dom::Element> element;
+        std::string src;
+        v8::Global<v8::Promise::Resolver> resolver;
+    };
+    std::vector<PendingDecode> pendingDecodes_;
+    void settleDecodes();
     // The size of the view the page was last told about.
     uint32_t width_ = 0;
     uint32_t height_ = 0;

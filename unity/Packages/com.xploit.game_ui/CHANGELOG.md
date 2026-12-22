@@ -159,6 +159,9 @@ minor release may contain a breaking change; those are called out explicitly.
 - On Direct3D 11, where the CPU draws the pages, only the changed places of a page are sent to
   the GPU instead of all of its texture. For a HUD of 1920×1080 that saves about 0.45 ms of the
   main thread in a frame in which something changes, for 3840×2160 more than 2 ms.
+- `img.decode()` no longer has the page, and every other view with it, wait for the picture. Its
+  promise is settled at the start of the first frame that has it, and refused when `src` has
+  changed since.
 
 ### Fixed
 

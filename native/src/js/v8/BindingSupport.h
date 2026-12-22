@@ -168,6 +168,8 @@ void constructImageData(const Args& info);                              // Canva
 // game, which shows whenever the game sets it. In FormBindings.cpp.
 paint::ImageSource pictureOf(const dom::Element& image);
 bool pictureLoads(const dom::Element& image);
+// The promise of image.decode(). In the context of the page.
+void settleDecode(v8::Isolate* isolate, v8::Local<v8::Promise::Resolver> resolver, bool shown);
 
 // What `new X()` does: builds an event or one of the few nodes, or throws.
 Callback constructorOf(Interface interface);     // EventBindings.cpp

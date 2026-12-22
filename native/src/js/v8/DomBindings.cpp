@@ -264,6 +264,7 @@ void DomBindings::dispose() {
     }
     scrolled_.clear();
     pendingImages_.clear();
+    pendingDecodes_.clear();
     selectors_.clear();
     document_ = nullptr;
     release(std::exchange(wrappers_, nullptr));
@@ -772,10 +773,43 @@ void DomBindings::deliverImageEvents(bool wait) {
     }
 }
 
+bool DomBindings::settleWhenDecoded(dom::Element& image, v8::Local<v8::Promise::Resolver> resolver) {
+    static const Atom srcAttribute("src");
+    const std::string* src = image.getAttribute(srcAttribute);
+    if (!document_ || !src || src->empty() || HostTextureNames::nameIn(*src) ||
+        !paint::findImageLater(*document_, *src).pending) {
+        return false;
+    }
+    pendingDecodes_.push_back({RefPtr<dom::Element>(&image), *src, {isolate_, resolver}});
+    return true;
+}
+
+void DomBindings::settleDecodes() {
+    if (pendingDecodes_.empty()) {
+        return;
+    }
+    static const Atom srcAttribute("src");
+    v8::Isolate::Scope isolateScope(isolate_);
+    v8::HandleScope scope(isolate_);
+    const v8::Local<v8::Context> context = runtime_.context();
+    v8::Context::Scope contextScope(context);
+    std::erase_if(pendingDecodes_, [this](const PendingDecode& pending) {
+        const std::string* src = pending.element->getAttribute(srcAttribute);
+        const bool same = src && *src == pending.src;
+        if (same && paint::findImageLater(*document_, pending.src).pending) {
+            return false;
+        }
+        settleDecode(isolate_, pending.resolver.Get(isolate_), same && pictureLoads(*pending.element));
+        return true;
+    });
+    runtime_.performMicrotaskCheckpoint(); // may have asked for the next one, or have replaced the page
+}
+
 void DomBindings::beginFrame() {
     if (!document_) {
         return;
     }
+    settleDecodes();
     deliverImageEvents(false);
     if (!document_) {
         return;

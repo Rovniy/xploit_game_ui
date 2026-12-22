@@ -363,6 +363,17 @@ paint::ImageSource pictureOf(const dom::Element& image) {
     return paint::findImage(*image.document(), *src);
 }
 
+void settleDecode(v8::Isolate* isolate, v8::Local<v8::Promise::Resolver> resolver, bool shown) {
+    const v8::Local<v8::Context> context = isolate->GetCurrentContext();
+    if (shown) {
+        (void)resolver->Resolve(context, v8::Undefined(isolate));
+        return;
+    }
+    v8::Local<v8::Value> error = v8::Exception::Error(toV8(isolate, "The source image cannot be decoded."));
+    (void)error.As<v8::Object>()->Set(context, toV8(isolate, "name"), toV8(isolate, "EncodingError"));
+    (void)resolver->Reject(context, error);
+}
+
 bool pictureLoads(const dom::Element& image) {
     static const Atom srcAttribute("src");
     const std::string* src = image.getAttribute(srcAttribute);
@@ -447,12 +458,9 @@ void defineFormMembers(Interface interface, const Members& members) {
             if (!element || !v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
                 return;
             }
-            if (pictureLoads(*element)) {
-                (void)resolver->Resolve(context, v8::Undefined(isolate));
-            } else {
-                v8::Local<v8::Value> error = v8::Exception::Error(toV8(isolate, "The source image cannot be decoded."));
-                (void)error.As<v8::Object>()->Set(context, toV8(isolate, "name"), toV8(isolate, "EncodingError"));
-                (void)resolver->Reject(context, error);
+            DomBindings* bindings = bindingsOf(isolate);
+            if (!bindings || !bindings->settleWhenDecoded(*element, resolver)) {
+                settleDecode(isolate, resolver, pictureLoads(*element));
             }
             info.GetReturnValue().Set(resolver->GetPromise());
         });

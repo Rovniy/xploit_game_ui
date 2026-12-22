@@ -672,10 +672,11 @@ A page appears when its pictures are decoded, which takes about 90 ms for a
 background of 1920 by 1080. Other views go on in the meantime. A page that is
 already on the screen stands still until a picture that is new to it is decoded. If
 a tab or a dialog of a page has large pictures, have them decoded before the player
-opens it: `new Image().src = "img/map.png"` is enough, with an `onload` if the page
-wants to know. Do not call `decode()` for this: it has the page wait for the picture,
-and every other view with it. So does an `<img>` with an `onload` in the HTML of the
-page, because the `load` of the window comes after it.
+opens it: `new Image().src = "img/map.png"` is enough, with an `onload` or an
+`await img.decode()` if the page wants to know. An `<img>` with an `onload` in the HTML
+of the page is different: the `load` of the window comes after it, so the page waits for
+the picture, and every other view with it. Reading `naturalWidth` before the picture is
+decoded has them wait as well.
 
 **Fonts.**
 

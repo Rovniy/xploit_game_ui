@@ -464,6 +464,33 @@ TEST_F(ImageThreadsTest, PicturesOverTheBudgetAreShownAllTheSame) {
     EXPECT_TRUE(tickUntil([&] { return centreOf(view) == SK_ColorRED; }));
 }
 
+TEST_F(ImageThreadsTest, DecodeDoesNotHoldThePageUp) {
+    writeImage("a/icon.png", SK_ColorRED);
+    writeImage("a/other.png", SK_ColorRED);
+    std::ofstream(directory_ / "a/text.png") << "not a picture";
+    const xgu_view_id view = show(kMoving);
+    ASSERT_TRUE(tickUntil([&] { return framesOf(view) > 0; }));
+
+    BusyThreads busy;
+    ASSERT_EQ(xgu_view_execute_js(view,
+                                  "const decode = (src, next) => { const img = new Image(); img.src = src;"
+                                  " img.decode().then(() => console.log('decoded', src, img.naturalWidth),"
+                                  " e => console.log('refused', src, e.name)); next?.(img); };"
+                                  "decode('icon.png'); decode('text.png'); decode('other.png', img => img.src = 'icon.png');"
+                                  "Promise.resolve().then(() => console.log('the script goes on'));",
+                                  nullptr),
+              XGU_OK);
+    EXPECT_TRUE(tickUntil([&] { return logged("the script goes on") == 1; }));
+    const uint64_t before = framesOf(view);
+    EXPECT_TRUE(tickUntil([&] { return framesOf(view) > before + 5; })) << "the page stands still";
+    EXPECT_EQ(logged("decoded"), 0);
+    EXPECT_EQ(logged("refused other.png EncodingError"), 1) << "the src has changed since";
+
+    busy.release();
+    EXPECT_TRUE(tickUntil([&] { return logged("decoded icon.png 64") == 1; }));
+    EXPECT_TRUE(tickUntil([&] { return logged("refused text.png EncodingError") == 1; }));
+}
+
 TEST_F(ImageThreadsTest, OnlyAListenerWaitsForAPicture) {
     writeImage("a/icon.png", SK_ColorRED);
     writeImage("a/other.png", SK_ColorRED);
