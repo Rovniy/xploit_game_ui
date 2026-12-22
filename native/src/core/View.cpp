@@ -464,7 +464,9 @@ bool View::updateAndPaint() {
     if (js_ && js_->deliverResizeObservations()) {
         refreshInput();
     }
-    hitMap_.rebuild(layoutEngine_->root());
+    if (document_->takeHitAreasChanged()) {
+        hitMap_.rebuild(layoutEngine_->root());
+    }
 
     const bool wholeFrame = invalid || !(laidOut_ == painted_);
     const auto paintStart = std::chrono::steady_clock::now();

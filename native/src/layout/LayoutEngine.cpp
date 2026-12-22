@@ -861,6 +861,7 @@ void LayoutEngine::rebuildChildren(LayoutBox& box) {
         }
         *former = {};
     }
+    document_.noteHitAreas();
     boxesChanged_ = true;
 }
 
@@ -1628,6 +1629,9 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
     box.setLayoutPosition(x, y);
 
     const bool isText = box.kind() == BoxKind::InlineContext;
+    const Rect borderBefore = box.borderBox();
+    const Rect paddingBefore = box.paddingBox();
+    const Rect overflowBefore = box.overflowRect();
     box.setBorderBox(snap(x, y, YGNodeLayoutGetWidth(node), YGNodeLayoutGetHeight(node), isText));
     box.setEdges({YGNodeLayoutGetBorder(node, YGEdgeTop), YGNodeLayoutGetBorder(node, YGEdgeRight),
                   YGNodeLayoutGetBorder(node, YGEdgeBottom), YGNodeLayoutGetBorder(node, YGEdgeLeft)},
@@ -1640,6 +1644,9 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
         const text::InlineContent::Size size = settleText(box);
         if (inlineContent->takeReshaped()) {
             box.requestRepaint(); // the box may be where it was, the glyphs are not
+            if (inlineContent->hasInlineElements()) {
+                document_.noteHitAreas(); // nor is a link among them
+            }
         }
         content = unite(content, Rect{frame.x, frame.y, inlineContent->lineExtent(), size.height});
         for (const text::InlinePlaceholder& placeholder : inlineContent->placeholders()) {
@@ -1688,6 +1695,10 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
     } else {
         box.setScrollSize(0.0f, 0.0f);
         box.setOverflowRect(unite(box.borderBox(), content));
+    }
+    if (!(borderBefore == box.borderBox()) || !(paddingBefore == box.paddingBox()) ||
+        (isText && !(overflowBefore == box.overflowRect()))) {
+        document_.noteHitAreas();
     }
 }
 
@@ -1741,6 +1752,7 @@ void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devic
         root_.reset();
         fixedBoxes_.clear();
         treeDirty_ = true;
+        document_.noteHitAreas();
         return;
     }
     const float rootFontSize = documentElement->computedStyle()->fontSize;
@@ -1770,6 +1782,7 @@ void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devic
         root_ = buildBox(*documentElement);
         treeDirty_ = false;
         rebuiltTree_ = true;
+        document_.noteHitAreas();
         removedBounds_ = {};
         if (!root_) {
             return;

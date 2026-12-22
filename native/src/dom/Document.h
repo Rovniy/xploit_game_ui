@@ -10,6 +10,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+#include <utility>
 
 namespace xgu {
 class HostTextureNames;
@@ -114,6 +115,12 @@ public:
     void noteDirty() { dirty_ = true; }
     void clearDirtyFlag() { dirty_ = false; }
 
+    // Something that decides where the page takes the pointer may have changed: the
+    // place of a box, how far it is scrolled, or a style such as pointer-events. Most
+    // frames change none of it, and then the HitMap of the view stays as it is.
+    void noteHitAreas() { hitAreasChanged_ = true; }
+    bool takeHitAreasChanged() { return std::exchange(hitAreasChanged_, false); }
+
     // Where the geometry and scroll properties read from; the layout engine
     // installs itself here.
     const BoxProvider* boxProvider() const { return boxes_; }
@@ -173,6 +180,7 @@ private:
     const BoxProvider* boxes_ = nullptr;
     std::function<void()> layoutUpdater_;
     bool dirty_ = true;
+    bool hitAreasChanged_ = true;
     ReadyState readyState_ = ReadyState::Loading;
     uint64_t treeVersion_ = 0;
     std::vector<RefPtr<Element>> insertedScripts_;

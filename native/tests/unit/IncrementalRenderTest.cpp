@@ -3,6 +3,7 @@
 // scratch would have, so a missed invalidation shows up as a difference here and
 // not as a glitch in somebody's game.
 
+#include "core/HitMap.h"
 #include "css/StyleEngine.h"
 #include "dom/Document.h"
 #include "dom/Element.h"
@@ -412,6 +413,43 @@ TEST_P(IncrementalRenderTest, TheDamageAloneBringsTheSurfaceUpToDate) {
     }
 }
 
+// A view keeps the map from frame to frame while nothing says that it is out of date.
+TEST_P(IncrementalRenderTest, TheHitMapIsRightWithoutBeingRebuiltInEveryFrame) {
+    std::mt19937 random(GetParam() + 5000);
+    Page page(parse(kStart));
+    page.style->addStyleSheet(".row, .big, .cut { pointer-events: none } .pad, .sel { pointer-events: auto }"
+                              ".narrow { overflow: auto; height: 20px }");
+    HitMap kept;
+    int rebuilt = 0;
+    std::string history;
+    for (int step = 0; step < 60; ++step) {
+        page.update();
+        if (page.document->takeHitAreasChanged()) {
+            kept.rebuild(page.layout->root());
+            ++rebuilt;
+        }
+        HitMap fresh;
+        fresh.rebuild(page.layout->root());
+        for (int y = 0; y < kHeight; y += 3) {
+            for (int x = 0; x < kWidth; x += 3) {
+                const auto px = static_cast<float>(x) + 0.5f;
+                const auto py = static_cast<float>(y) + 0.5f;
+                ASSERT_EQ(kept.contains(px, py), fresh.contains(px, py))
+                    << x << ',' << y << " after\n" << history << describe(page);
+            }
+        }
+        std::vector<dom::Element*> elements;
+        collectElements(*page.document->body(), elements);
+        layout::LayoutBox* box = elements.empty() ? nullptr : elements[random() % elements.size()]->layoutBox();
+        if (box && box->setScroll(0.0f, static_cast<float>(random() % 20))) {
+            history += std::to_string(step) + ": scroll\n";
+        } else {
+            history += std::to_string(step) + ": " + mutate(*page.document, random) + "\n";
+        }
+    }
+    EXPECT_LT(rebuilt, 60) << "some of the changes are only a colour";
+}
+
 TEST_P(IncrementalRenderTest, SelectorsMatchAPageBuiltFromScratch) {
     // Each rule sets a property of its own, so that none can hide another.
     constexpr const char* kRules[] = {
@@ -480,6 +518,24 @@ TEST_P(IncrementalRenderTest, SelectorsMatchAPageBuiltFromScratch) {
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, IncrementalRenderTest, ::testing::Range(1u, 41u));
+
+TEST(IncrementalRenderTest, ScrollingMovesWhereThePageTakesThePointer) {
+    Page page(parse("<body><div id='list'><p></p></div></body>"));
+    page.style->addStyleSheet("#list { height: 40px; overflow: auto; pointer-events: none }"
+                              "p { margin: 60px 0 0; height: 10px; pointer-events: auto }");
+    page.update();
+    EXPECT_TRUE(page.document->takeHitAreasChanged());
+    HitMap map;
+    map.rebuild(page.layout->root());
+    EXPECT_FALSE(map.contains(5.0f, 35.0f)) << "it is below the end of the list";
+    page.document->getElementById("list")->setAttribute(Atom("style"), "color: red");
+    page.update();
+    EXPECT_FALSE(page.document->takeHitAreasChanged()) << "a colour moves nothing";
+    ASSERT_TRUE(page.document->getElementById("list")->layoutBox()->setScroll(0.0f, 30.0f));
+    EXPECT_TRUE(page.document->takeHitAreasChanged());
+    map.rebuild(page.layout->root());
+    EXPECT_TRUE(map.contains(5.0f, 35.0f));
+}
 
 TEST(IncrementalRenderTest, AnUnchangedPageIsNotLaidOutAgain) {
     Page page(parse(kStart));

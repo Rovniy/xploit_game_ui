@@ -110,6 +110,8 @@ minor release may contain a breaking change; those are called out explicitly.
   of the time or less, and so does `getBoundingClientRect()` when the layout is up to date.
 - `grid-auto-flow: dense` costs as much as the sparse flow. A grid of 2000 items took ten times
   as long to lay out.
+- A frame that moves nothing, a hover or a colour for example, no longer collects anew where the page
+  takes the pointer: a third less time for such a frame of a page with 1000 rows.
 
 ### Fixed
 

@@ -9,6 +9,7 @@
 #include <include/core/SkMatrix.h>
 
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace xgu {
@@ -38,52 +39,56 @@ struct Collector {
     struct Space {
         SkMatrix toView;
         SkRect clip;
-        // A rectangle already in the list: whatever lies inside it adds nothing,
-        // which keeps the list to a handful of entries.
-        SkRect covering;
     };
 
-    void add(const layout::Rect& rect, Space& space) {
+    // `covering` is a rectangle already in the list: whatever lies inside it adds
+    // nothing, which keeps the list to a handful of entries.
+    void add(const layout::Rect& rect, const Space& space, SkRect& covering) {
         SkRect bounds = paint::mapRect(space.toView, paint::toSkRect(rect));
-        if (bounds.intersect(space.clip) && !space.covering.contains(bounds)) {
+        if (bounds.intersect(space.clip) && !covering.contains(bounds)) {
             rects.push_back(bounds);
-            space.covering = bounds;
+            covering = bounds;
         }
     }
 
-    void visit(const LayoutBox& box, Space space) {
+    void visit(const LayoutBox& box, const Space& outer, SkRect covering) {
         const ComputedStyle* style = box.style();
         if (!style || style->display == css::Display::None) {
             return;
         }
         if (box.isAnonymous()) {
-            visitText(box, space);
+            visitText(box, outer, covering);
             return;
         }
+        // Most boxes are in the space of their parent, which is not copied for them.
+        std::optional<Space> changed;
+        const auto own = [&]() -> Space& { return changed ? *changed : changed.emplace(outer); };
+        const auto space = [&]() -> const Space& { return changed ? *changed : outer; };
         if (!style->transform.identity) {
-            space.toView.preConcat(paint::transformMatrix(box));
+            own().toView.preConcat(paint::transformMatrix(box));
         }
         if (!style->clipPath.empty() &&
-            !space.clip.intersect(paint::mapRect(space.toView, paint::clipPathOutline(box).getBounds()))) {
+            !own().clip.intersect(paint::mapRect(space().toView, paint::clipPathOutline(box).getBounds()))) {
             return;
         }
         if (wantsPointer(box.owner())) {
-            add(box.borderBox(), space);
+            add(box.borderBox(), space(), covering);
         }
         if (style->clipsOverflow() &&
-            !space.clip.intersect(paint::mapRect(space.toView, paint::toSkRect(box.paddingBox())))) {
+            !own().clip.intersect(paint::mapRect(space().toView, paint::toSkRect(box.paddingBox())))) {
             return; // nothing inside can be reached
         }
-        space.toView.preTranslate(-box.scrollLeft(), -box.scrollTop());
+        if (box.scrollLeft() != 0.0f || box.scrollTop() != 0.0f) {
+            own().toView.preTranslate(-box.scrollLeft(), -box.scrollTop());
+        }
         for (const std::unique_ptr<LayoutBox>& child : box.children()) {
-            visit(*child, space);
+            visit(*child, space(), covering);
         }
     }
 
-    void visitText(const LayoutBox& box, const Space& space) {
-        Space own = space;
+    void visitText(const LayoutBox& box, const Space& space, SkRect covering) {
         if (wantsPointer(box.owner())) {
-            add(box.overflowRect(), own);
+            add(box.overflowRect(), space, covering);
         } else if (text::InlineContent* content = box.inlineContent(); content && content->hasInlineElements()) {
             // A link in a text that takes no events itself.
             content->forEachInlineElement([&](dom::Element& element) {
@@ -93,12 +98,12 @@ struct Collector {
                 for (layout::Rect rect : content->rectsForElement(element)) {
                     rect.x += box.borderBox().x;
                     rect.y += box.borderBox().y;
-                    add(rect, own);
+                    add(rect, space, covering);
                 }
             });
         }
         for (const std::unique_ptr<LayoutBox>& child : box.atomicInlines()) {
-            visit(*child, space);
+            visit(*child, space, covering);
         }
     }
 };
@@ -109,8 +114,9 @@ void HitMap::rebuild(const layout::LayoutBox* root) {
     std::vector<SkRect> rects;
     if (root) {
         constexpr float kUnbounded = 1.0e9f;
-        Collector{rects}.visit(*root, {SkMatrix::I(), SkRect::MakeLTRB(-kUnbounded, -kUnbounded, kUnbounded, kUnbounded),
-                                       SkRect::MakeEmpty()});
+        Collector{rects}.visit(*root,
+                               {SkMatrix::I(), SkRect::MakeLTRB(-kUnbounded, -kUnbounded, kUnbounded, kUnbounded)},
+                               SkRect::MakeEmpty());
     }
     std::lock_guard lock(mutex_);
     rects_ = std::move(rects);

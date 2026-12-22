@@ -89,7 +89,7 @@ public:
     const css::ComputedStyle* computedStyle() const { return computedStyle_.get(); }
     // For whoever has to keep the style after the element moves on to another one.
     const RefPtr<css::ComputedStyle>& computedStyleRef() const { return computedStyle_; }
-    void setComputedStyle(RefPtr<css::ComputedStyle> style) { computedStyle_ = std::move(style); }
+    void setComputedStyle(RefPtr<css::ComputedStyle> style);
 
     // --- ::before and ::after -------------------------------------------------
     // The style engine makes them for an element whose ::before or ::after has

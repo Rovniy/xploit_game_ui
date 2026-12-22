@@ -373,6 +373,38 @@ TextControl& Element::ensureTextControl() {
     return *textControl_;
 }
 
+namespace {
+
+// Whether a box takes the pointer in the same places with both styles, as far as the
+// style decides that; the layout knows when the box itself moves. See HitMap.
+bool sameHitArea(const css::ComputedStyle* before, const css::ComputedStyle* after, bool coversTheView) {
+    if (!before || !after) {
+        return before == after;
+    }
+    // <html> and <body> only count when they show.
+    if (coversTheView && (before->backgroundColor.isTransparent() != after->backgroundColor.isTransparent() ||
+                          before->hasBackgroundImage() != after->hasBackgroundImage())) {
+        return false;
+    }
+    return before->display == after->display && before->pointerEvents == after->pointerEvents &&
+           before->visibility == after->visibility && before->transform == after->transform &&
+           before->transformOrigin == after->transformOrigin && before->clipPath == after->clipPath &&
+           before->overflowX == after->overflowX && before->overflowY == after->overflowY;
+}
+
+} // namespace
+
+void Element::setComputedStyle(RefPtr<css::ComputedStyle> style) {
+    // A ::before or ::after has no document of its own.
+    const Element* host = pseudoHost();
+    Document* shownIn = host ? host->document() : document();
+    if (shownIn && !sameHitArea(computedStyle_.get(), style.get(),
+                                knownTag() == html::HtmlTag::Html || knownTag() == html::HtmlTag::Body)) {
+        shownIn->noteHitAreas();
+    }
+    computedStyle_ = std::move(style);
+}
+
 bool Element::setState(uint8_t bits, bool on) {
     const uint8_t updated = on ? static_cast<uint8_t>(state_ | bits) : static_cast<uint8_t>(state_ & ~bits);
     if (updated == state_) {

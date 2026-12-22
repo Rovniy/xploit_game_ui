@@ -1,5 +1,6 @@
 #include "layout/LayoutBox.h"
 
+#include "dom/Document.h"
 #include "layout/LayoutEngine.h"
 
 #include <algorithm>
@@ -145,6 +146,9 @@ bool LayoutBox::setScroll(float left, float top) {
     scrollLeft_ = clampedLeft;
     scrollTop_ = clampedTop;
     owner_->saveScroll(scrollLeft_, scrollTop_);
+    if (dom::Document* document = owner_->document()) {
+        document->noteHitAreas(); // what is inside is somewhere else now
+    }
     return true;
 }
 
