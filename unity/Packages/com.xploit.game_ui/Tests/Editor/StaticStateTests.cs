@@ -22,6 +22,7 @@ namespace Xploit.GameUI.EditorTests
             { "HtmlView.s_awaitable", "a cache: what a type is does not change" },
             { "HtmlView.s_blank", "a texture that is not saved and does not go with a scene" },
             { "HtmlViewManager.EditorLog", "for windows of the editor, which stay open" },
+            { "NativeLibrary.s_systemLibraries", "never changes" },
             { "Native.s_hasTextures", "the DLL stays loaded" },
             { "Native.s_noPendingGarbage", "the DLL stays loaded" },
             { "Native.s_noLoadStatus", "the DLL stays loaded" },
@@ -114,6 +115,10 @@ namespace Xploit.GameUI.EditorTests
                 field.SetValue(null, System.Linq.Expressions.Expression.Lambda(field.FieldType,
                     System.Linq.Expressions.Expression.Invoke(System.Linq.Expressions.Expression.Constant(nothing)),
                     parameters).Compile());
+            }
+            else if (field.FieldType == typeof(bool?))
+            {
+                field.SetValue(null, true);
             }
             else if (!typeof(UnityEngine.Object).IsAssignableFrom(field.FieldType)) // destroyed with the session
             {

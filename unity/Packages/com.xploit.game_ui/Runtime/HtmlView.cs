@@ -240,7 +240,10 @@ namespace Xploit.GameUI
             m_manager = HtmlViewManager.Instance;
             if (m_manager == null || !m_manager.IsNativeReady)
             {
-                Debug.LogError("[xploit_game_ui] native runtime is not available; HtmlView disabled");
+                if (NativeLibrary.IsAvailable) // otherwise the Console says it already, once for all views
+                {
+                    Debug.LogError("[xploit_game_ui] native runtime is not available; HtmlView disabled", this);
+                }
                 enabled = false;
                 return;
             }

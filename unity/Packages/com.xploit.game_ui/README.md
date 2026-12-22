@@ -362,6 +362,14 @@ your own console instead, subscribe to `HtmlViewManager.Log` and set
 `HtmlViewManager.SuppressConsoleOutput`. In the editor both start anew with every Play
 Mode session, also with domain reload off, so set them when the game starts.
 
+### When the native runtime does not load
+
+The Console, or `Player.log` of a build, has one error that begins with *No HTML view can
+be shown* and names the cause: missing files of the Visual C++ runtime, missing native
+libraries, or a build that is not 64-bit. `HtmlViewManager.Provider` is then
+`RenderProvider.None`, and the views disable themselves. After an update of the package
+the editor still has the old library: a warning asks for a restart.
+
 ## Limits
 
 HTML, CSS and DOM support is deliberately scoped to what game UI needs. The full

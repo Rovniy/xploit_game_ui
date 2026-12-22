@@ -24,6 +24,10 @@ minor release may contain a breaking change; those are called out explicitly.
 - `xgu_warm_up_remaining()` and the render event `XGU_EVT_WARM_UP`: a host can have the shaders
   of the usual effects compiled while it shows a loading screen. The first gradient, shadow,
   blur, mask or rounded border of the game then no longer costs its frame 10 to 100 ms.
+- One error that names the cause when the native runtime cannot be loaded: missing files of
+  the Visual C++ runtime, a missing DLL, or a build that is not 64-bit.
+- In the editor a warning when the loaded DLL is not of the version of the package, which
+  is so after an update until the editor is restarted.
 
 ### Changed
 
@@ -119,6 +123,8 @@ minor release may contain a breaking change; those are called out explicitly.
   are always kept, and a warning in the log says once when they take more than that.
 - DevTools answers when other programs hold silent connections to its port. 62 of them kept every
   new client waiting; now each is closed after ten seconds, or when its place is needed.
+- `HtmlViewManager.Provider` and `HtmlViewManager.NativeVersion` threw when the DLL could not
+  be loaded.
 
 ## [0.17.0] — 2026-12-21
 

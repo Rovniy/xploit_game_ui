@@ -83,10 +83,11 @@ namespace Xploit.GameUI
         public static HtmlViewManager Current => s_instance;
 
         /// <summary>Texture provider chosen by the native runtime for this process.</summary>
-        public static RenderProvider Provider => Native.xgu_render_provider();
+        public static RenderProvider Provider =>
+            NativeLibrary.IsAvailable ? Native.xgu_render_provider() : RenderProvider.None;
 
-        /// <summary>Native runtime version string.</summary>
-        public static string NativeVersion => Native.Version();
+        /// <summary>Native runtime version string; empty when the runtime could not be loaded.</summary>
+        public static string NativeVersion => NativeLibrary.IsAvailable ? Native.Version() : string.Empty;
 
         /// <summary>The textures pages show; null without the native runtime.</summary>
         internal PageTextures Textures => m_textures;
@@ -114,7 +115,7 @@ namespace Xploit.GameUI
 
         void InitializeNative()
         {
-            if (m_nativeReady)
+            if (m_nativeReady || !NativeLibrary.IsAvailable)
             {
                 return;
             }

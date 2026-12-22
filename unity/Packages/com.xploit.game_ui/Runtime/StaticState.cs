@@ -16,6 +16,7 @@ namespace Xploit.GameUI
     {
         public static void Reset()
         {
+            NativeLibrary.ResetStatics();
             HtmlViewManager.ResetStatics();
             HtmlView.ResetStatics();
             WebInput.ResetStatics();
