@@ -450,7 +450,7 @@ constexpr Table kTable(
         }),
     pixels<FontSize>(Id::FontSize, "font-size", kTextLayout)
         .inherits()
-        .with(&PropertyRow::nonNegative, true)
+        .notBelowZero()
         .parsedBy(normalizeFontSize)
         .appliedBy(applyFontSize)
         .blendedBy([](const S& from, const S& to, float t, S& out) {
@@ -466,7 +466,7 @@ constexpr Table kTable(
     keywords<In<&S::fontStyle>, kFontStyles>(Id::FontStyle, "font-style", kTextLayout).inherits(),
     row<All<In<&S::lineHeight>, In<&S::lineHeightFactor>>>(Id::LineHeight, "line-height", kTextLayout)
         .inherits()
-        .with(&PropertyRow::nonNegative, true)
+        .notBelowZero()
         .parsedBy(normalizeLineHeight)
         .appliedBy(applyLineHeight)
         .writtenBy([](const S& s, const LengthContext&) {

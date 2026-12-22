@@ -109,20 +109,15 @@ struct Transforms {
 // A row under construction. It remembers its place for the functions that go through
 // all rows: a call through one of the pointers would not be inlined.
 template <typename Place> struct Row : PropertyRow {
-    constexpr Row inherits() const { return with(&PropertyRow::inherited, true); }
-    constexpr Row still() const { return with(&PropertyRow::blend, nullptr); }
-    constexpr Row startsAs(decltype(initial) function) const { return with(&PropertyRow::initial, function); }
-    constexpr Row parsedBy(decltype(parse) function) const { return with(&PropertyRow::parse, function); }
-    constexpr Row parsedAsList(decltype(parseList) function) const { return with(&PropertyRow::parseList, function); }
-    constexpr Row appliedBy(decltype(apply) function) const { return with(&PropertyRow::apply, function); }
-    constexpr Row blendedBy(decltype(blend) function) const { return with(&PropertyRow::blend, function); }
-    constexpr Row writtenBy(decltype(text) function) const { return with(&PropertyRow::text, function); }
-
-    template <typename Part> constexpr Row with(Part PropertyRow::*part, std::type_identity_t<Part> value) const {
-        Row result = *this;
-        result.*part = value;
-        return result;
-    }
+    constexpr Row inherits() { return inherited = true, *this; }
+    constexpr Row still() { return blend = nullptr, *this; }
+    constexpr Row notBelowZero(bool yes = true) { return nonNegative = yes, *this; }
+    constexpr Row startsAs(decltype(initial) function) { return initial = function, *this; }
+    constexpr Row parsedBy(decltype(parse) function) { return parse = function, *this; }
+    constexpr Row parsedAsList(decltype(parseList) function) { return parseList = function, *this; }
+    constexpr Row appliedBy(decltype(apply) function) { return apply = function, *this; }
+    constexpr Row blendedBy(decltype(blend) function) { return blend = function, *this; }
+    constexpr Row writtenBy(decltype(text) function) { return text = function, *this; }
 };
 
 // Only where the value is; the rest is said with the functions above.
@@ -174,7 +169,7 @@ enum LengthKind : uint8_t { kPositive = 0, kAuto = 1 << 0, kNone = 1 << 1, kNega
 template <typename Place, int Kind = kPositive>
 constexpr Row<Place> length(Id id, std::string_view name, uint8_t changes) {
     return row<Place>(id, name, changes)
-        .with(&PropertyRow::nonNegative, (Kind & kNegative) == 0)
+        .notBelowZero((Kind & kNegative) == 0)
         .parsedBy([](const Group& components, CssValue& out) {
             if ((Kind & kNone) != 0 && components.size() == 1 && components.front().isKeyword("none")) {
                 out = CssValue::makeLength(Length::none());
@@ -214,7 +209,7 @@ template <typename Place> constexpr Row<Place> pixels(Id id, std::string_view na
 // The width of a border or an outline. `medium` counts once there is a style.
 template <typename Place> constexpr Row<Place> lineWidth(Id id, std::string_view name, uint8_t changes) {
     return pixels<Place>(id, name, changes)
-        .with(&PropertyRow::nonNegative, true)
+        .notBelowZero()
         .parsedBy(normalizeLineWidth)
         .startsAs([](S& style) { Place::edit(style) = kMediumLine; });
 }
