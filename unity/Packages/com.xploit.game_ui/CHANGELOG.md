@@ -7,6 +7,14 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+Less work for a frame, a gamepad that moves the focus through a page, `@layer` and `@supports`, and
+layout that follows browsers in many places where it did not. On the pages of `native/tests/bench`
+a frame that changes something takes between 4 and 75 % of the time it took in 0.17.0.
+
+**Some pages look or behave differently.** Read
+[What 0.18.0 changed](https://github.com/Rovniy/xploit_game_ui/blob/main/docs/guide.md#what-0180-changed)
+in the guide before you update: it says what is different and what to do about it.
+
 ### Added
 
 - `RegisterFunctionAsync` takes handlers that return `Task<T>`, `Task`, `Awaitable<T>` and
@@ -46,14 +54,25 @@ minor release may contain a breaking change; those are called out explicitly.
   left out before.
 - `HtmlViewManager.UseJit`: set it to `false` before the first view, and V8 interprets the
   scripts instead of compiling them, for games that show pages of other people.
-- `navigate('up' | 'down' | 'left' | 'right')` in the page moves the focus to the next button or field in that direction, or scrolls what is around it, after the CSS Spatial Navigation draft. `navbeforefocus` tells the page before each step, and lets it send the focus elsewhere. See *Gamepad and keyboard* in the guide.
-- `xgu_view_navigate` in the C ABI moves the focus of a view up, down, left or right, for a gamepad. When there is nothing in that direction the host gets a message of the new kind `XGU_MSG_NAVIGATE_OUT`. The first step after the view was given the keyboard again goes back to the element that had the focus.
+- `navigate('up' | 'down' | 'left' | 'right')` in the page moves the focus to the next button or
+  field in that direction, or scrolls what is around it, after the CSS Spatial Navigation draft.
+  `navbeforefocus` tells the page before each step, and lets it send the focus elsewhere. See *Gamepad
+  and keyboard* in the guide.
+- `xgu_view_navigate` in the C ABI moves the focus of a view up, down, left or right, for a
+  gamepad. When there is nothing in that direction the host gets a message of the new kind
+  `XGU_MSG_NAVIGATE_OUT`. The first step after the view was given the keyboard again goes back to
+  the element that had the focus.
 - `xgu_host page.html` opens a page in a window, drawn with D3D12 on threads like those of the
   game, and `--bench N` prints what painting it costs the render thread. No Unity is needed
   (CONTRIBUTING.md).
-- An Enter sent without a `code` is the button of a gamepad: it clicks checkboxes and radio buttons too, not only buttons and links.
-- `WebSelectable`, a component beside `WebInput`, makes a view a Selectable of the EventSystem, so that a gamepad works in the page: a move takes the focus one step, submit presses the focused element and cancel is Escape. When the page has nothing in a direction the selection goes on to the uGUI element or the view beside it. The arrow keys take the same steps.
-- `HtmlView.Navigate(WebDirection)` moves the focus of a page one step, and `HtmlView.NavigatedOut` is raised when there is nothing in that direction.
+- An Enter sent without a `code` is the button of a gamepad: it clicks checkboxes and radio
+  buttons too, not only buttons and links.
+- `WebSelectable`, a component beside `WebInput`, makes a view a Selectable of the EventSystem, so
+  that a gamepad works in the page: a move takes the focus one step, submit presses the focused
+  element and cancel is Escape. When the page has nothing in a direction the selection goes on to
+  the uGUI element or the view beside it. The arrow keys take the same steps.
+- `HtmlView.Navigate(WebDirection)` moves the focus of a page one step, and
+  `HtmlView.NavigatedOut` is raised when there is nothing in that direction.
 - `CSS.supports(property, value)` and `CSS.supports(condition)`, with the answers of `@supports`.
 - `xgu_cli bench --threads` measures a page as several threads draw it.
 - Lengths in the colour stops of `linear-gradient` and `radial-gradient`: `red 10px`, `blue 2em`,
@@ -126,8 +145,8 @@ minor release may contain a breaking change; those are called out explicitly.
   of the time or less, and so does `getBoundingClientRect()` when the layout is up to date.
 - `grid-auto-flow: dense` costs as much as the sparse flow. A grid of 2000 items took ten times
   as long to lay out.
-- A frame that moves nothing, a hover or a colour for example, no longer collects anew where the page
-  takes the pointer: a third less time for such a frame of a page with 1000 rows.
+- A frame that moves nothing, a hover or a colour for example, no longer collects anew where the
+  page takes the pointer: a third less time for such a frame of a page with 1000 rows.
 - Setting `innerHTML`, inserting a `DocumentFragment`, removing the first child again
   and again and inserting in front of it take a time that grows with the number of
   children, not with its square: 1.4 s became 0.03 s for 40,000 of them.
@@ -144,8 +163,8 @@ minor release may contain a breaking change; those are called out explicitly.
   something other than the theme changes: about 1.6 times with 500 variables.
 - New text costs less: the line breaks of plain text in Latin, Greek and Cyrillic letters
   are found without ICU. A list of 1000 rows that is written anew takes 15 % less time.
-- What is scrolled out of a list or lies outside the view costs next to nothing in a frame: a list of
-  2000 rows scrolls in half the time.
+- What is scrolled out of a list or lies outside the view costs next to nothing in a frame: a list
+  of 2000 rows scrolls in half the time.
 - Pictures are read and decoded on threads of their own. Opening a page with large pictures no
   longer holds up the other views: with a background of 1920x1080 and 60 icons the longest gap
   between two frames of another view went from about 160 to 25 ms. A page still appears with all of
@@ -155,21 +174,31 @@ minor release may contain a breaking change; those are called out explicitly.
 - A list that is written anew with `innerHTML` takes the shaped texts of the old one: about
   half the time for 1000 rows.
 - A text that fits on its lines is not broken into lines again when its box gets another width.
-- On Direct3D 11 and Vulkan, where the CPU draws the pages, a page with a large background picture is drawn about three times as fast.
+- On Direct3D 11 and Vulkan, where the CPU draws the pages, a page with a large background picture
+  is drawn about three times as fast.
 - `matches()` and `closest()` with `:nth-child()` and the like, asked for each row of a long
   list, count the rows once and not once for every row: 0.1 ms instead of 3 for 1000 rows.
-- On Direct3D 11 and Vulkan, where the CPU draws the pages, a picture is scaled once for the size it is shown in and copied from then on. A scrolling list with icons is drawn about six times as fast, and a background that slides costs next to nothing. Each view keeps up to twice its own size in memory for it, 16 MB at least.
-- On Direct3D 11 and Vulkan, where the CPU draws the pages, a quarter of the logical cores, four at most, draws a large area together. With four threads a large panel that fades takes about a third of the time.
+- On Direct3D 11 and Vulkan, where the CPU draws the pages, a picture is scaled once for the size
+  it is shown in and copied from then on. A scrolling list with icons is drawn about six times as
+  fast, and a background that slides costs next to nothing. Each view keeps up to twice its own
+  size in memory for it, 16 MB at least.
+- On Direct3D 11 and Vulkan, where the CPU draws the pages, a quarter of the logical cores, four
+  at most, draws a large area together. With four threads a large panel that fades takes about a
+  third of the time.
 - On Direct3D 11, where the CPU draws the pages, only the changed places of a page are sent to
   the GPU instead of all of its texture. For a HUD of 1920×1080 that saves about 0.45 ms of the
   main thread in a frame in which something changes, for 3840×2160 more than 2 ms.
 - `img.decode()` no longer has the page, and every other view with it, wait for the picture. Its
   promise is settled at the start of the first frame that has it, and refused when `src` has
   changed since.
-- `setTimeout` and `setInterval` with a string of code log a warning. The code is not run, as before.
+- `setTimeout` and `setInterval` with a string of code log a warning. The code is not run, as
+  before.
 - A colour stop at a number without a unit, `red 10`, leaves the declaration out, as in a browser.
-- A frame records again only what has changed in it, and what is around that. What stays as it is is drawn from pictures that are kept of it, 64 MB at most for all views. Selecting one of 800 cells of an inventory took 1.6 ms on the runtime thread to record and takes 0.14 ms.
-- `#app { height: 100% }` needs a height on `body` now, as in a browser: `html, body { height: 100% }`.
+- A frame records again only what has changed in it, and what is around that. What stays as it is
+  is drawn from pictures that are kept of it, 64 MB at most for all views. Selecting one of 800
+  cells of an inventory took 1.6 ms on the runtime thread to record and takes 0.14 ms.
+- `#app { height: 100% }` needs a height on `body` now, as in a browser: `html, body { height:
+  100% }`.
 - `flex: 1` stands for `flex: 1 1 0%`, as in browsers, and `getComputedStyle` says so. It was `0px`.
 
 ### Fixed
@@ -242,8 +271,9 @@ minor release may contain a breaking change; those are called out explicitly.
 - A script that nested elements without end overflowed the stack and ended the game. A
   tree is at most 10,000 levels deep; what would be deeper throws a
   `HierarchyRequestError`.
-- A power cut while `localStorage` is saved leaves the old file or the new one, never an empty one,
-  and the editor and a build of the game that run at the same time do not keep each other from saving.
+- A power cut while `localStorage` is saved leaves the old file or the new one, never an empty
+  one, and the editor and a build of the game that run at the same time do not keep each other
+  from saving.
 - An error inside the library, such as running out of memory or a `LocalStorageFile` with an invalid
   name, is logged and returned as an error instead of ending the game.
 - A view that is resized while a frame of it is painted no longer stays with its old texture now
@@ -251,15 +281,16 @@ minor release may contain a breaking change; those are called out explicitly.
 - The editor no longer crashes when a page is shown after the package was updated while it
   ran. An error asks for a restart, and no page is shown until then.
 - `classList.replace()` puts the new class in the place of the old one, and no longer at the end.
-- A script that asks for ids, classes or attributes that no element has, in `querySelector`, `matches` or `closest`, no longer uses a little more memory with every new name.
+- A script that asks for ids, classes or attributes that no element has, in `querySelector`,
+  `matches` or `closest`, no longer uses a little more memory with every new name.
 - Two pages may give the same `@font-face` family to different fonts. The page loaded last used to
   decide for both.
-- A font of an `@font-face` rule is only for the page that has the rule, as in a browser. A page that
-  used the font of another one needs the rule too, or the file in `StreamingAssets/fonts`.
+- A font of an `@font-face` rule is only for the page that has the rule, as in a browser. A page
+  that used the font of another one needs the rule too, or the file in `StreamingAssets/fonts`.
 - Text around a box with `vertical-align: middle`, an icon for example, was shaped and
   drawn anew every time its block was measured.
-- The scrollbar of a box that is narrower than the bar no longer sticks out of the box, where it could
-  stay on the screen after the box was gone.
+- The scrollbar of a box that is narrower than the bar no longer sticks out of the box, where it
+  could stay on the screen after the box was gone.
 - `top: auto`, `right: auto`, `bottom: auto` and `left: auto` were `0`. A class that takes an
   offset back with `auto` works.
 - `transitionend` of several properties that started together comes in the order
@@ -290,7 +321,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - A `localStorage` file that another program has open when the game starts is no longer
   replaced by an empty one. The pages start with an empty `localStorage`, and the entries come
   back as soon as the file can be read.
-- A background picture that fills its box, and does not say `no-repeat`, no longer mixes the colours of its opposite edges.
+- A background picture that fills its box, and does not say `no-repeat`, no longer mixes the
+  colours of its opposite edges.
 - A view that is created while the graphics device is reset is drawn by the GPU afterwards, and
   a shader warm-up goes on after the reset.
 - After a reset of the graphics device a view or a page texture could stay on the old, freed
@@ -311,21 +343,30 @@ minor release may contain a breaking change; those are called out explicitly.
   Now none of the fonts in `fonts` are read while there is one, and an error in the log names it.
 - A game that crashed while it saved its `localStorage` left a `.tmp` file beside it for ever. The
   next start deletes it.
-- The thumb of a scrollbar gets wide and narrow when the list moves under a pointer that rests, and is not left wide when the list is put somewhere else in the page.
+- The thumb of a scrollbar gets wide and narrow when the list moves under a pointer that rests,
+  and is not left wide when the list is put somewhere else in the page.
 - `$_` is the last answer in the JS Console, as in the console of Chrome DevTools.
 - A destroyed `HtmlView` is no longer kept in memory by its lines in
   `HtmlViewManager.RecentLogs`. The lines stay, and their `View` is null.
 - `<input type="hidden">` is not shown. It was an empty text field.
 - `event.currentTarget` is `window` in a listener that was added on `window`. It was `document`.
 - A colour stop below 0% or above 100% is where it says, and no longer at the end of the gradient.
-- The thumb of a scrollbar under the pointer gets wide when a press that began elsewhere ends over it, and not only with the next move.
-- A `calc()` of a percentage and pixels in a size, as `width: calc(100% - 20px)`, in a box that is as large as its content (a popup, an inline-block) no longer makes that box narrower with every layout.
+- The thumb of a scrollbar under the pointer gets wide when a press that began elsewhere ends over
+  it, and not only with the next move.
+- A `calc()` of a percentage and pixels in a size, as `width: calc(100% - 20px)`, in a box that is
+  as large as its content (a popup, an inline-block) no longer makes that box narrower with every
+  layout.
 - More than three such `calc()` in one another are right in the first frame.
-- The items of a grid inside another grid could lose their stretched size when something was added to the outer grid.
-- A `flex-basis` in per cent (`flex: 0 0 50%`) follows the width of its container, for example when the window changes. It stayed at the share of the first layout.
-- Items with `flex: 1` in a column that stands in a row of a grid get equal heights. They kept the difference of their contents.
-- A `unity:` texture in the background or the mask of `::before` or `::after` shows when the game sets it after the page was drawn.
-- An `<input>` or a `<textarea>` with `display: contents` inside a grid crashed the layout. These, `<img>` and `<canvas>` are not shown with `contents`, as in a browser.
+- The items of a grid inside another grid could lose their stretched size when something was added
+  to the outer grid.
+- A `flex-basis` in per cent (`flex: 0 0 50%`) follows the width of its container, for example
+  when the window changes. It stayed at the share of the first layout.
+- Items with `flex: 1` in a column that stands in a row of a grid get equal heights. They kept the
+  difference of their contents.
+- A `unity:` texture in the background or the mask of `::before` or `::after` shows when the game
+  sets it after the page was drawn.
+- An `<input>` or a `<textarea>` with `display: contents` inside a grid crashed the layout. These,
+  `<img>` and `<canvas>` are not shown with `contents`, as in a browser.
 - A `height` in per cent, also in a `calc()`, in a parent whose height follows from its content is
   `auto`, as in a browser, and such a `min-height` or `max-height` counts for nothing. The parent
   got a height that depended on the rest of the page.
@@ -335,11 +376,17 @@ minor release may contain a breaking change; those are called out explicitly.
 - In a flex container such a box follows `justify-content` and `align-items` also when it is
   positioned in a box further out.
 - A grid item that becomes `position: fixed` does not keep its alignment in the grid.
-- A box with `position: absolute` in a line, a menu after its button for example, was painted under the boxes with `position: relative` that come before it in that line, and the pointer found those. The order is that of the document now, as in a browser.
+- A box with `position: absolute` in a line, a menu after its button for example, was painted
+  under the boxes with `position: relative` that come before it in that line, and the pointer
+  found those. The order is that of the document now, as in a browser.
 - A flex item with a `calc()` that has per cent in it, in its height or a margin for example, does
   not shrink below its content.
-- What is in a box with a `mask`, a `clip-path`, or round corners and `overflow: hidden` is redrawn when only the size of the box changes. The old corner or the old shade could stay on the screen.
-- The background of a `<span>` that goes over several lines ends with the last letter of each line, as in a browser. It had the blank at which the line was broken, which could stick out of the box and stay on the screen after the text had changed. `getClientRects()` gives the same.
+- What is in a box with a `mask`, a `clip-path`, or round corners and `overflow: hidden` is
+  redrawn when only the size of the box changes. The old corner or the old shade could stay on the
+  screen.
+- The background of a `<span>` that goes over several lines ends with the last letter of each
+  line, as in a browser. It had the blank at which the line was broken, which could stick out of
+  the box and stay on the screen after the text had changed. `getClientRects()` gives the same.
 - `min-width` and `max-width` in per cent on an item of a flex row, and `min-height` and
   `max-height` in per cent in a block or a flex column, are shares of the parent, as in a browser.
   They were shares of the box around the parent: `min-width: 50%` in a row of 600px was 400px wide
