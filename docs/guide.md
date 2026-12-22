@@ -29,7 +29,8 @@ Three other documents hold the details this guide leaves out:
 ## 1. Plan the screens
 
 A view, the `HtmlView` component, is one document with a JavaScript engine,
-a texture and a frame of its own. Views share neither scripts nor state.
+a texture and a frame of its own. Views share no scripts and no variables. What they
+can share is a state of the game and `localStorage`, see [section 4](#4-talk-to-the-game).
 
 **One full-screen view for each layer of the interface is the usual shape.**
 Put the HUD, the windows and the dialogs of a layer into one page:
@@ -69,8 +70,8 @@ again loads the document from the start.
 
 1. Install the package as the [README](../README.md#quick-start) says, and put
    **Direct3D 12 first** in *Project Settings ▸ Player ▸ Other Settings ▸ Graphics
-   APIs for Windows*. On Direct3D 11 the CPU draws the pages, which is slow for
-   anything large that moves.
+   APIs for Windows*. On every other one, Direct3D 11 for example, the CPU draws the
+   pages, which is slow for anything large that moves.
 2. **`StreamingAssets` is the root of the UI.** A page reads files below it and
    nothing else. A link or a junction in it that leads somewhere else is not
    followed, so let the build of the pages write into `StreamingAssets`, as in
@@ -86,7 +87,8 @@ again loads the document from the start.
    ```
 
 3. On a `Canvas`, make an object with a `RawImage`, an `HtmlView` and a
-   `WebInput`, and set the path of the document on the `HtmlView`, such as
+   `WebInput`, and stretch it over the whole canvas: the page is as large as the
+   `RawImage`. Set the path of the document on the `HtmlView`, such as
    `UI/hud/index.html`. The scene needs an `EventSystem`. The inspector of the
    `HtmlView` warns about what is missing.
 4. Input works with the Input Manager and with the Input System package, whichever
@@ -167,7 +169,8 @@ running: Vite builds the page again each time a file of it is saved. In Play Mod
 the view loads its page again when a file in the folder of the page, or in a folder
 inside it, changes, 0.3 s after the last one, so the game shows the new build
 without leaving Play Mode. What the game gave with `SetState` is there again at
-once; anything else the page kept is gone, as after `Reload`. A file outside that
+once, and so are `localStorage` and `sessionStorage`; the variables of the page are
+gone, as after `Reload`. A file outside that
 folder, a sheet shared by several pages say, does not load the page again: press
 **Reload** in the inspector. *Window ▸ Xploit ▸ Reload Pages On Change* turns it
 off.
@@ -235,7 +238,7 @@ To have `Unity.state` and `Unity.watch` typed, declare the keys of the state:
 module.
 
 The mock lets the values travel as JSON and the messages arrive later, as the
-bridge does, so what works with it works in the game.
+bridge does, so messages that work with it work in the game.
 
 Chrome is a browser and the engine is not. Look a CSS feature up in the
 [support matrix](css-support.md) before you rely on it, and look at the page in the
@@ -251,7 +254,8 @@ game now and then.
 | the game keeps a value the page shows | `Unity.state[key]`, `Unity.watch(key, value => ...)` | `view.SetState(key, value)`, or `HtmlViewManager.SetState` for every view |
 
 Register the handlers once, in `Awake`. A view keeps them when it loads a
-document again.
+document again. `On` returns an `IDisposable` that ends the subscription, for an object
+that is gone before the view is.
 
 **Keep what the page shows in the state.** A message is for what happens: a hit,
 a finished quest. What the page shows all the time, the health, the gold, the
@@ -291,10 +295,11 @@ Unity.watch('health', (health) => {
 - `Unity.state.health` reads the value at once, also in the handler of a `Send`
   that came after the `SetState`.
 - Setting the value that is there already costs its serialisation to JSON and
-  nothing else, so `SetState` in `Update` is fine. Numbers, bools, strings, enums, and
-  lists and dictionaries of them make no garbage for the collector either, also when a
-  number changes. A `[Serializable]` type does, because `JsonUtility` makes a new
-  string of it every time: set such a value when it changes.
+  nothing else, so `SetState` in `Update` is fine. Numbers, bools, strings and enums make
+  no garbage for the collector either, also when they change, nor do lists and arrays of
+  `int` or `float`, lists of strings, and dictionaries from strings to these. Other lists
+  and dictionaries make an object of every item, and a `[Serializable]` type makes a new
+  string, because it goes through `JsonUtility`: set such a value when it changes.
 - `SetState` works before the view is created, and the view gets the value
   when it is.
 - `HtmlViewManager.SetState(key, value)` gives a value to every view, the ones
@@ -320,8 +325,8 @@ a `storage` event on `window`.
   the pages start. `null` keeps it in memory.
 - The file is written at most once a second, and when the game quits; a crash
   loses the last second. It is read and written whole, so keep it small.
-- `sessionStorage` is the view's own and lasts until the view is destroyed,
-  across its reloads. Nothing of it goes to disk.
+- `sessionStorage` is the view's own and lasts across its reloads, until the view is
+  disabled or destroyed. Nothing of it goes to disk.
 
 **An answer that takes time** comes from `RegisterFunctionAsync`, with any `Task`
 or Unity's `Awaitable`:
@@ -335,9 +340,9 @@ view.RegisterFunctionAsync("loadSave", async args =>
 ```
 
 The promise of the page settles when the handler ends, and is rejected when it
-throws. `RegisterFunction` answers at once, so it cannot take such a handler: it
-logs an error that names `RegisterFunctionAsync`, and the page's promise is
-rejected.
+throws. `RegisterFunction` answers at once, so it cannot take such a handler: an `async`
+lambda does not compile there, and a method that returns a `Task` logs an error that
+names `RegisterFunctionAsync`, and the page's promise is rejected.
 
 `Send` to a view that is not created drops the message, with a warning in the
 Console. A frame delivers up to 1024 messages of a page to C#, and the rest in
@@ -408,10 +413,10 @@ let the pointer through itself:
 .layer > * { pointer-events: auto; }
 ```
 
-**The keyboard** goes to one view at a time: the one clicked last, or the one
-given it with `WebInput.Focus()`. While no view has it, all of them hear the keys,
-so hotkeys of a page work without a click. Tab walks through the buttons and
-fields of the view that has the keyboard.
+**The keyboard** goes to one view at a time: the one clicked last, the one whose page
+focused a text field, or the one given it with `view.SetFocus(id)` or `WebInput.Focus()`.
+While no view has it, all of them hear the keys, so hotkeys of a page work without a
+click. Tab walks through the buttons and fields of the view that has the keyboard.
 
 **Input of your own**, a VR controller for example, goes in through
 `view.SendInput(...)`, `view.SetFocus(id)`, `RayToView` and `HitToView`. A gamepad
@@ -443,8 +448,8 @@ view.GetComponent<WebInput>().Focus();  // or: the page focuses its button itsel
 
 Both select the view and give it the keyboard. The key that opened the menu does not
 reach the page, so an Enter on a uGUI button does not press `play` as well. A view that is
-closed gives the selection up, and one that is paused does nothing with it; select
-something of the game in both cases.
+closed gives the selection up, and one that is paused does nothing on submit or cancel;
+select something of the game in both cases.
 
 **From the page to uGUI and back.** When the page has nothing in a direction, the
 selection goes on to the Selectable beside the view, a uGUI button or another view. A
@@ -461,8 +466,9 @@ and D, which the EventSystem takes for moves as well.
 
 **Where the focus is.** Style `:focus-visible`, not `:focus`. It matches after
 Tab, the arrow keys, `navigate` or `view.SetFocus`, and not after a click, so a
-player with a mouse sees no ring on the button they have just clicked. The engine
-draws no ring of its own.
+player with a mouse sees no ring on the button they have just clicked; a text field
+matches after a click too. The engine draws no ring of its own. It only makes the default
+border of a focused button or field blue, which a `border` of yours replaces.
 
 ```css
 button:focus-visible { outline: 2px solid #ffd24a; outline-offset: 2px; }
@@ -488,6 +494,9 @@ document.addEventListener('keydown', event => {
   }
 });
 ```
+
+No browser has `navigate`: a page that runs in Chrome too, with the mock, writes
+`window.navigate?.(direction)`.
 
 What to know when you lay out a screen for it:
 
@@ -581,6 +590,14 @@ older layout engines:
 - the white space between inline elements is kept, so buttons on separate lines of
   the HTML stand about 4px apart; use a flex container with `gap`.
 
+**Two things differ from a browser** and are met often:
+
+- a `height` in per cent needs a parent with a height of its own. Without one a browser
+  takes it for `auto`; here the box gets a height that depends on the rest of the page;
+- a box with `position: absolute` and no `top` or `bottom` stands at the top of the box it
+  is positioned in, not below the text before it. A menu that drops down below its button
+  needs `top: 100%`.
+
 **Scrolling.** `overflow: auto` and `scroll` scroll with the wheel, which goes on
 to the box around when one reaches its end. `scrollTop`, `scrollTo` and
 `scrollIntoView` work, and `scroll` is fired. The scrollbar is a thumb 4px wide
@@ -655,6 +672,12 @@ work, so number a list from the script and put a picture in an `<img>`.
 | rules inside rules, `.menu { & .item { } }` | the whole selector, `.menu .item { }` |
 | `@import` | a `<link>` for each sheet |
 | `:has()` | a class that the script sets on the parent |
+| `position: sticky` | the header outside of the box that scrolls |
+| `<table>`, `<select>`, `<input type="range">` | a grid, and elements of your own with a script |
+| the look of a checkbox or a radio button | a size, a border and a background of your own, and others for `:checked` |
+| the default style of `<form>`, `<pre>`, `<hr>`, `<dialog>`, `<u>` and [other elements](css-support.md#html-elements) | a rule of your own; `form { display: block }` for one |
+| a second animation on one element | both in one `@keyframes`, or a second element inside |
+| a transition of `box-shadow` or `background-position` | the shadow on an `::after` that fades with `opacity`; `transform` |
 
 ## 7. Pictures, fonts and textures of the game
 
@@ -675,8 +698,8 @@ a tab or a dialog of a page has large pictures, have them decoded before the pla
 opens it: `new Image().src = "img/map.png"` is enough, with an `onload` or an
 `await img.decode()` if the page wants to know. An `<img>` with an `onload` in the HTML
 of the page is different: the `load` of the window comes after it, so the page waits for
-the picture, and every other view with it. Reading `naturalWidth` before the picture is
-decoded has them wait as well.
+the picture, and every other view with it. Reading the `naturalWidth` of a picture that is
+not on the page, as one from `new Image()`, has them wait as well when it is not decoded yet.
 
 **Fonts.**
 
@@ -787,8 +810,8 @@ only the rectangles that look different are drawn again.
   then write. A canvas `font` in `em`, `rem`, `%` or `vw` reads the layout too;
   one in `px` does not;
 - many small things moving at once all over the screen. Changes that lie far apart
-  are drawn on their own, but past a few dozen of them the redrawn area is as large
-  as one big change.
+  are drawn on their own, in eight rectangles at most. With more of them the nearest are
+  joined, so a few dozen redraw about as much as one big change.
 
 **The first use of an effect.** On Direct3D 12 the shader for a gradient, a shadow or a
 blur is compiled when a page first draws one, and that frame of the game takes 10 to
@@ -805,15 +828,15 @@ while (!HtmlViewManager.IsWarmedUp)
 
 It takes one step in a frame and some 80 of them, a second or two in all. A game without
 a loading screen sets `HtmlViewManager.WarmUpWithFirstView = true` before its first view;
-the steps then run while the main menu is up. On Direct3D 11 there is nothing to
+the steps then run while the main menu is up. Where the CPU draws there is nothing to
 prepare, and `IsWarmedUp` is true at once.
 
 **Hidden views** should be paused, as in [section 1](#1-plan-the-screens).
 
-**On Direct3D 11** the CPU draws, and a large animation can take longer than a
-whole frame of the game. What costs most there is a large picture in a new size, and
-a `blur()` over a large area. A picture is scaled once for the size it is shown in, and
-from then on only copied. So let a background slide, which is cheap, and not grow: with
+**On Direct3D 11**, and on every other API but Direct3D 12, the CPU draws, and a large
+animation can take longer than a whole frame of the game. What costs most there is a
+large picture in a new size, and a `blur()` over a large area. A picture is scaled once
+for the size it is shown in, and from then on only copied. So let a background slide, which is cheap, and not grow: with
 `transform: scale()` it is scaled anew in every frame, which costs more than a hundred
 times as much.
 
@@ -821,8 +844,10 @@ times as much.
 
 - the inspector of the `HtmlView` shows, while the game runs, what the last frame
   cost in style, layout and recording, and which area it redrew;
-- `view.TryGetFrameStats(out var stats)` gives the same numbers in code;
-- `xgu_cli bench page.html` measures a page without Unity, drawn by the CPU as on
+- `view.TryGetFrameStats(out var stats)` gives the same numbers in code, and `RasterMs`,
+  the time the CPU took to draw, which is 0 on Direct3D 12;
+- `xgu_cli bench page.html` measures a page without Unity (the tool is built with the
+  engine, see [CONTRIBUTING.md](../CONTRIBUTING.md)), drawn by the CPU as on
   Direct3D 11; there a game draws with a quarter of the logical cores, four at most,
   which `--threads 4` stands for;
 - the Profiler of Chrome DevTools shows what the scripts do.
@@ -835,8 +860,8 @@ times as much.
   *Seeing a change at once* under [With Vite](#with-vite).
 - **Chrome DevTools** at `chrome://inspect` give Console, Sources with breakpoints,
   Profiler and Memory. Build with `sourcemap: 'inline'` to see your own sources.
-- `console.*` and the errors of a page go to the Unity Console, with the name of
-  the view.
+- `console.*` and the errors of a page go to the Unity Console. A click on a line there
+  shows the view it came from in the Hierarchy.
 - `xgu_cli serve page.html` runs a page without Unity, for DevTools.
 - In a build nobody reads the console. The window hears of every error nobody
   caught, as in a browser, so a page can hand them to the game, which writes them
@@ -871,26 +896,27 @@ The whole story is in [Debugging a page](devtools.md).
 - DevTools open in a player only in a Development Build, and only when asked for
   (`WebDevTools.Start()`).
 - After you update the package, restart the editor. It keeps the native runtime it has
-  loaded, and shows no page until then.
+  loaded, and shows no page until then, or warns that the versions differ.
 - With *Managed Stripping Level* Medium or High a page may miss a field in the player that
   it has in the editor: Unity removes the fields of a `[Serializable]` type that no C# code
   uses. Put `[Preserve]` on such a field.
 - Unity 6.7 takes the signed package only after *Accept all signed packages* in
   *Project Settings ▸ Package Manager*.
 - A game that runs pages of other people, as one with mods does, can start V8 without
-  its compilers: `HtmlViewManager.UseJit = false` before the first view, or
-  `XGU_INIT_NO_JIT` in the C API. Scripts are then interpreted and never become
-  machine code, which closes the part of V8 where many of its security holes are
-  found. A script that updates a list of 200 rows takes 0.27 ms instead of 0.17, and
+  its compilers: `HtmlViewManager.UseJit = false`, or `XGU_INIT_NO_JIT` in the C API. Set
+  it before anything else of the package: the first view, `WarmUp` and
+  `WebDevTools.Start` all start V8, for every view at once. Scripts are then interpreted
+  and never become machine code, which closes the part of V8 where many of its security
+  holes are found. A script that updates a list of 200 rows takes 0.27 ms instead of 0.17, and
   parsing JSON or calling the DOM hardly differs, but a long loop over numbers takes
   five times as long. `xgu_cli bench page.html --no-jit` shows what it does to a page
-  of yours. The choice is made once, for all views, before the first of them.
-  [SECURITY.md](../SECURITY.md) says what else such a game has to look after.
+  of yours. [SECURITY.md](../SECURITY.md) says what else such a game has to look after.
 
 ## 11. Pages made for an older version
 
 Code written against an older version often works round things that are fixed
-since. What to drop:
+since. What to drop is in this table; what 0.18.0 changed, so that a page may look or
+behave differently, is [below it](#what-0180-changed).
 
 | What the page or the game does | Not needed since | Instead |
 |---|---|---|
@@ -925,3 +951,36 @@ since. What to drop:
 | makes selectors longer, or adds `!important`, so that the rules of the page win over those of a library | 0.18.0 | the library in a layer: `@layer library { }` |
 | sets a class from a script while a text field is empty, for a floating label or a button that clears it | 0.18.0 | `:placeholder-shown`, with `placeholder=" "` where there is no text to show |
 | gives an animation a duration of `0.001s`, because one of `0s` never applied and never ended | 0.18.0 | `animation: hide 0s 2s forwards` |
+| takes a `top` or a `left` back with a number or `unset`, because `auto` was `0` | 0.18.0 | `top: auto` |
+| computes in a script what `min()`, `max()` or `clamp()` would give inside `transform` | 0.18.0 | the function: `transform: translateX(min(40px, 10vw))` |
+| hides an `<img>` in the page to have a large picture decoded in time | 0.18.0 | `new Image().src = "img/map.png"` |
+| wraps every listener in `try` and `catch` to hear of its errors | 0.18.0 | the `error` and `unhandledrejection` events of the window, see [section 9](#9-debugging) |
+| copies the arguments in every handler of `Unity.on`, because another handler got the same objects | 0.18.0 | nothing |
+| turns an async method into a `Task<object>` for `RegisterFunctionAsync` | 0.18.0 | the method as it is: any `Task` or `Awaitable` |
+| compares a number with the last one before `SetState`, or gathers messages to send them once a frame | 0.18.0 | nothing: neither makes garbage, and the page is painted at most twice in a frame of the game |
+| keeps a handler in a field only to pass it to `Off` | 0.18.0 | the `IDisposable` that `On` returns |
+| compares `view.Texture` with the one of the last frame | 0.18.0 | `view.TextureChanged` |
+| shows a page with all its effects behind the loading screen, so that the first blur does not stop the game | 0.18.0 | `HtmlViewManager.WarmUp()`, see [section 8](#8-speed) |
+| disables `WebInput` when it pauses a view, so that the view gives up the keyboard | 0.18.0 | `view.Paused = true` |
+
+### What 0.18.0 changed
+
+| What is different | What to do |
+|---|---|
+| a font of an `@font-face` rule is only for the page that has the rule | repeat the rule in each page, or put the file in `StreamingAssets/fonts` |
+| a link or a junction in `StreamingAssets` that leads out of it is not followed; with one in `fonts/` none of the fonts there are read | build the pages into `StreamingAssets`; the log names what was not read |
+| the rules inside `@supports` and `@layer` count | look at a page with a library that has them: they were always left out before |
+| `top: auto` and the like are `auto` and not `0` | write `top: 0` where the box should stay at the edge |
+| `:disabled` and `:enabled` match form controls only | `[disabled]` for other elements: `div[disabled]` |
+| an animation of `0s` runs, and `forwards` keeps its last keyframe | take the animation away where it was not wanted |
+| `z-index: 2.5` is left out | a whole number |
+| `onload` of a picture that a script makes, and the end of `decode()`, come in the frame that has the picture; `decode()` is rejected when `src` has changed since | draw or measure in the handler, not in the next timer |
+| `transitionend` of properties that started together comes in the order of their names | look at `event.propertyName`, not at the count |
+| content that is replaced under a resting pointer brings no second `mouseenter` | do not wait for one |
+| `window.onerror` is called, and `true` from it keeps the error out of the Unity Console | return nothing from a handler that only reports |
+| each handler of `Unity.on` gets objects of its own | share a variable, not a changed argument |
+| `RegisterFunction` with a handler that returns a `Task` is an error | `RegisterFunctionAsync` |
+| a paused view gives up the keyboard and the gamepad | `view.SetFocus(id)` when you show it again |
+| handlers of `HtmlViewManager.Log` and `AnyTextInputFocusedChanged` do not live on to the next Play Mode session without domain reload | subscribe when the game starts |
+| `HtmlViewManager.ClearLocalStorage()` does not throw when another program has the file open: the pages start empty at once, the file is emptied later | drop the `try` |
+| `WebTexture.Dispose` does nothing, the texture belongs to the view | drop the call |
