@@ -1068,3 +1068,33 @@ TEST_F(StyleEngineTest, AnElementMovedIntoSomethingHiddenLosesItsStyle) {
     EXPECT_EQ(styleOf("d"), nullptr) << "it was styled where it came from";
     EXPECT_EQ(engine_->styleOnDemand(*element("d"))->color, Color::rgba(1, 2, 3));
 }
+
+TEST_F(StyleEngineTest, ARuleAboutSiblingsReachesOnlyAsFarAsItsCombinators) {
+    // The ids of the elements a change leaves to be styled again.
+    const auto marked = [&](const char* css, auto&& change) {
+        load("<p id=a class=x></p><p id=b></p><p id=c></p><i id=d></i><p id=e></p>", css);
+        change();
+        std::string ids;
+        for (const char* id : {"a", "b", "c", "d", "e"}) {
+            const dom::Element* found = element(id);
+            ids += found && (found->dirtyBits() & (dom::kDirtyStyleSelf | dom::kDirtyStyleSubtree)) != 0 ? id : "";
+        }
+        return ids;
+    };
+    const auto toggle = [&] { element("a")->toggleClass("x"); };
+    EXPECT_EQ(marked(".x + p { color: red }", toggle), "b");
+    EXPECT_EQ(marked(".x + p + p { color: red }", toggle), "bc");
+    EXPECT_EQ(marked(".x ~ p { color: red }", toggle), "bcde");
+    EXPECT_EQ(marked(":not(.x + p) + p { color: red }", toggle), "bc");
+    EXPECT_EQ(marked(".y + p { color: red }", toggle), "");
+
+    const auto remove = [&] { element("a")->remove(); };
+    EXPECT_EQ(marked("p + p { color: red }", remove), "b");
+    EXPECT_EQ(marked(".y ~ p { color: red }", remove), "") << "what left could not have matched .y";
+    EXPECT_EQ(marked(".x ~ p { color: red }", remove), "bcde");
+    EXPECT_EQ(marked(".y + p ~ p { color: red }", remove), "bcde") << "it may have parted .y and the first p";
+    EXPECT_EQ(marked("p:first-of-type { color: red }", remove), "b");
+    EXPECT_EQ(marked("p:last-of-type { color: red }", [&] { element("e")->remove(); }), "c");
+    EXPECT_EQ(marked("i:last-child { color: red }", [&] { element("e")->remove(); }), "d");
+    EXPECT_EQ(marked("p:first-child { color: red }", [&] { element("b")->remove(); }), "");
+}

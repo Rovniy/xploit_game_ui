@@ -58,6 +58,10 @@ minor release may contain a breaking change; those are called out explicitly.
 - `WebTexture.Dispose` is obsolete and does nothing: the texture belongs to the view.
 - The warning about a value that reaches the page as `{}` tells anonymous types and
   `[Serializable]` types without a field to write from other types.
+- A rule with `+` or `~` no longer restyles all later siblings when an element
+  comes, goes or changes: `+` reaches as many as there are `+` in the selector, and
+  `~` counts only when the element could match the part before it. Inserting a row
+  before 4000 others with `.selected ~ .row` on the page takes 19 ms instead of 160.
 
 ### Fixed
 

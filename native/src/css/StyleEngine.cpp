@@ -1096,25 +1096,40 @@ std::string_view userAgentStyleSheet() { return kUserAgentCss; }
 
 // --- RuleIndex ---------------------------------------------------------------
 
-bool SelectorFeatures::reacts(const dom::Element& element, const dom::AttributeChange& change) const {
-    if (attributes.count(change.name) != 0) {
-        return true;
-    }
-    if (change.oldClasses && !classes.empty()) {
+void StyleReach::add(const StyleReach& other) {
+    self = self || other.self;
+    below = below || other.below;
+    siblings = std::max(siblings, other.siblings);
+    belowSiblings = belowSiblings || other.belowSiblings;
+}
+
+StyleReach RuleIndex::reachOf(const dom::Element& element, const dom::AttributeChange& change) const {
+    StyleReach reach;
+    const auto look = [&reach](const std::unordered_map<Atom, StyleReach>& names, const Atom& name) {
+        if (const auto it = names.find(name); it != names.end()) {
+            reach.add(it->second);
+        }
+    };
+    look(attributeReach_, change.name);
+    if (change.oldClasses && !classReach_.empty()) {
         // Only the classes that were added or removed matter.
         const std::vector<Atom>& before = *change.oldClasses;
         const std::vector<Atom>& after = element.classList();
-        const auto differs = [this](const std::vector<Atom>& from, const std::vector<Atom>& other) {
-            return std::any_of(from.begin(), from.end(), [&](const Atom& name) {
-                return classes.count(name) != 0 && std::find(other.begin(), other.end(), name) == other.end();
-            });
+        const auto lookAtNew = [&](const std::vector<Atom>& names, const std::vector<Atom>& others) {
+            for (const Atom& name : names) {
+                if (std::find(others.begin(), others.end(), name) == others.end()) {
+                    look(classReach_, name);
+                }
+            }
         };
-        return differs(before, after) || differs(after, before);
+        lookAtNew(before, after);
+        lookAtNew(after, before);
     }
     if (change.oldId) {
-        return ids.count(*change.oldId) != 0 || ids.count(element.id()) != 0;
+        look(idReach_, *change.oldId);
+        look(idReach_, element.id());
     }
-    return false;
+    return reach;
 }
 
 namespace {
@@ -1136,57 +1151,56 @@ uint8_t statesOf(PseudoClass kind) {
     }
 }
 
-// The states the compound tests on its element, those inside :is() and :not() too.
-uint8_t statesOf(const CompoundSelector& compound) {
-    uint8_t states = 0;
-    for (const PseudoSelector& pseudo : compound.pseudos) {
-        states |= statesOf(pseudo.kind);
-        for (const Selector& nested : pseudo.arguments) {
-            states |= statesOf(nested.rightmost());
-        }
-    }
-    return states;
-}
-
 } // namespace
 
-bool RuleIndex::StateCompound::concerns(const dom::Element& element, uint8_t changed) const {
-    return (states & changed) != 0 && (tagName.empty() || tagName == element.tagName()) &&
-           (id.empty() || id == element.id()) &&
+bool RuleIndex::NamedCompound::canMatch(const dom::Element& element) const {
+    return (tagName.empty() || tagName == element.tagName()) && (id.empty() || id == element.id()) &&
            std::all_of(classes.begin(), classes.end(), [&](const Atom& name) { return element.hasClass(name); });
 }
 
-bool RuleIndex::stateReachesDescendants(const dom::Element& element, uint8_t changed) const {
-    return (ancestors_.states & changed) != 0 &&
-           std::any_of(ancestorStates_.begin(), ancestorStates_.end(),
-                       [&](const StateCompound& compound) { return compound.concerns(element, changed); });
+StyleReach RuleIndex::reachOf(const dom::Element& element, uint8_t changedStates) const {
+    StyleReach reach;
+    for (const NamedCompound& compound : withStates_) {
+        if ((compound.states & changedStates) != 0 && compound.canMatch(element)) {
+            reach.add(compound.reach);
+        }
+    }
+    return reach;
 }
 
-bool RuleIndex::stateReachesSiblings(const dom::Element& element, uint8_t changed) const {
-    return (siblings_.states & changed) != 0 &&
-           std::any_of(siblingStates_.begin(), siblingStates_.end(),
-                       [&](const StateCompound& compound) { return compound.concerns(element, changed); });
+StyleReach RuleIndex::reachPast(const dom::Element& cameOrWent) const {
+    StyleReach reach = pastPlus_;
+    for (const NamedCompound& compound : beforeTilde_) {
+        if (compound.canMatch(cameOrWent)) {
+            reach.add(compound.reach);
+        }
+    }
+    return reach;
 }
 
-void RuleIndex::note(const CompoundSelector& compound, SelectorFeatures& features) {
+void RuleIndex::note(const CompoundSelector& compound, const StyleReach& reach) {
     static const Atom disabledAttribute("disabled");
     static const Atom checkedAttribute("checked");
 
-    features.classes.insert(compound.classes.begin(), compound.classes.end());
+    for (const Atom& name : compound.classes) {
+        classReach_[name].add(reach);
+    }
     if (!compound.id.empty()) {
-        features.ids.insert(compound.id);
+        idReach_[compound.id].add(reach);
     }
     for (const AttributeSelector& attribute : compound.attributes) {
-        features.attributes.insert(attribute.name);
+        attributeReach_[attribute.name].add(reach);
     }
+    const auto place = [&](Placement change) { placements_[static_cast<size_t>(change)].add(reach); };
+    uint8_t states = 0;
     for (const PseudoSelector& pseudo : compound.pseudos) {
         switch (pseudo.kind) {
         case PseudoClass::Disabled:
         case PseudoClass::Enabled:
-            features.attributes.insert(disabledAttribute);
+            attributeReach_[disabledAttribute].add(reach);
             break;
         case PseudoClass::Checked:
-            features.attributes.insert(checkedAttribute);
+            attributeReach_[checkedAttribute].add(reach);
             break;
         case PseudoClass::Root:
         case PseudoClass::Not:
@@ -1195,56 +1209,75 @@ void RuleIndex::note(const CompoundSelector& compound, SelectorFeatures& feature
         case PseudoClass::Unknown:
             break;
         case PseudoClass::FirstChild:
-            features.placement |= SelectorFeatures::kFirst;
+            place(Placement::First);
             break;
         case PseudoClass::LastChild:
-            features.placement |= SelectorFeatures::kLast;
+            place(Placement::Last);
             break;
         case PseudoClass::OnlyChild:
-            features.placement |= SelectorFeatures::kFirst | SelectorFeatures::kLast;
+            place(Placement::First);
+            place(Placement::Last);
             break;
         case PseudoClass::FirstOfType:
-        case PseudoClass::NthChild:
-        case PseudoClass::NthOfType:
-            features.placement |= SelectorFeatures::kFromStart;
+            place(Placement::FirstOfType);
             break;
         case PseudoClass::LastOfType:
+            place(Placement::LastOfType);
+            break;
+        case PseudoClass::NthChild:
+        case PseudoClass::NthOfType:
+            place(Placement::FromStart);
+            break;
         case PseudoClass::NthLastChild:
-            features.placement |= SelectorFeatures::kFromEnd;
+            place(Placement::FromEnd);
             break;
         case PseudoClass::Empty:
-            features.placement |= SelectorFeatures::kEmpty;
+            place(Placement::Empty);
             break;
         case PseudoClass::Hover:
         case PseudoClass::Active:
         case PseudoClass::Focus:
         case PseudoClass::FocusWithin:
         case PseudoClass::FocusVisible:
-            features.states |= statesOf(pseudo.kind);
+            states |= statesOf(pseudo.kind);
             break;
         }
         // The last compound of a nested selector is tested on the same element
         // as the compound that holds it.
         for (const Selector& nested : pseudo.arguments) {
-            note(nested, features);
+            note(nested, reach);
         }
+    }
+    if (states != 0) {
+        withStates_.push_back(NamedCompound{compound.tagName, compound.id, compound.classes, states, reach});
     }
 }
 
-void RuleIndex::note(const Selector& selector, SelectorFeatures& rightmost) {
-    for (size_t i = 0; i < selector.compounds.size(); ++i) {
-        if (i + 1 == selector.compounds.size()) {
-            note(selector.compounds[i], rightmost);
-            continue;
-        }
-        const Combinator combinator = selector.compounds[i + 1].combinatorToLeft;
-        const bool sibling = combinator == Combinator::NextSibling || combinator == Combinator::SubsequentSibling;
+void RuleIndex::note(const Selector& selector, StyleReach reach) {
+    for (size_t i = selector.compounds.size(); i-- > 0;) {
         const CompoundSelector& compound = selector.compounds[i];
-        note(compound, sibling ? siblings_ : ancestors_);
-        siblingRules_ = siblingRules_ || sibling;
-        if (const uint8_t states = statesOf(compound)) {
-            (sibling ? siblingStates_ : ancestorStates_)
-                .push_back(StateCompound{compound.tagName, compound.id, compound.classes, states});
+        note(compound, reach);
+        const bool subtree = reach.below || reach.belowSiblings;
+        switch (compound.combinatorToLeft) {
+        case Combinator::Descendant:
+        case Combinator::Child:
+            reach = StyleReach{false, true};
+            break;
+        case Combinator::NextSibling: {
+            const int past = std::min(reach.siblings + 1, +StyleReach::kAll);
+            reach = StyleReach{false, false, static_cast<uint8_t>(past), subtree};
+            // Whoever comes between the two parts them, whatever its names are.
+            pastPlus_.add(reach);
+            break;
+        }
+        case Combinator::SubsequentSibling: {
+            reach = StyleReach{false, false, StyleReach::kAll, subtree};
+            const CompoundSelector& before = selector.compounds[i - 1];
+            beforeTilde_.push_back(NamedCompound{before.tagName, before.id, before.classes, 0, reach});
+            break;
+        }
+        case Combinator::None:
+            break;
         }
     }
 }
@@ -1293,7 +1326,7 @@ void RuleIndex::add(const StyleRule& rule) {
         return;
     }
     ++ruleCount_;
-    note(rule.selector, subject_);
+    note(rule.selector, StyleReach{true});
     const CompoundSelector& rightmost = rule.selector.rightmost();
     if (!rightmost.id.empty()) {
         byId_[rightmost.id].push_back(entryFor(rule));
@@ -1316,12 +1349,13 @@ void RuleIndex::clear() {
     byTag_.clear();
     universal_.clear();
     ruleCount_ = 0;
-    subject_ = {};
-    ancestors_ = {};
-    siblings_ = {};
-    ancestorStates_.clear();
-    siblingStates_.clear();
-    siblingRules_ = false;
+    classReach_.clear();
+    idReach_.clear();
+    attributeReach_.clear();
+    placements_ = {};
+    withStates_.clear();
+    beforeTilde_.clear();
+    pastPlus_ = {};
 }
 
 void RuleIndex::collect(const dom::Element& element, const AncestorNames* above,
@@ -1654,67 +1688,68 @@ void StyleEngine::documentSheetsChanged() {
 
 void StyleEngine::invalidateAll() { forceFullRecalc_ = true; }
 
-void StyleEngine::placesChanged(dom::Node& parent, dom::Node* previous, dom::Node* next) {
-    using Features = SelectorFeatures;
-    const uint8_t subject = index_.onSubject().placement;
-    const uint8_t ancestors = index_.onAncestors().placement;
-    const uint8_t siblings = index_.onSiblings().placement;
-    const uint8_t any = subject | ancestors | siblings;
-
-    const auto restyle = [&](dom::Node& element, int placement) {
-        if (ancestors & placement) {
-            element.markDirty(dom::kDirtyStyleSubtree);
-        } else if (subject & placement) {
-            element.markDirty(dom::kDirtyStyleSelf);
-        }
-    };
-    if (siblings & (Features::kLast | Features::kFromEnd)) {
-        // "li:nth-last-child(3) ~ li": the end decides about an element at the
-        // start, and that one about all that follow it.
-        for (dom::Element* child = parent.firstElementChild(); child; child = child->nextElementSibling()) {
-            child->markDirty(dom::kDirtyStyleSubtree);
-        }
-        return;
-    }
-    // Before the change only the last element, or what counts from the end, has
-    // another place now. A list that grows at its end must not restyle all of it.
-    if (any & (Features::kLast | Features::kFromEnd)) {
-        int placement = Features::kLast | Features::kFromEnd;
-        for (dom::Node* node = previous; node; node = node->previousSibling()) {
-            if (node->isElement()) {
-                restyle(*node, placement);
-                placement = Features::kFromEnd;
-                if (!(any & Features::kFromEnd)) {
-                    break;
-                }
-            }
-        }
-    }
-    // After it the same the other way round, and "+" and "~" look back.
-    const bool siblingRules = index_.hasSiblingRules();
-    if (siblingRules || (any & (Features::kFirst | Features::kFromStart))) {
-        int placement = Features::kFirst | Features::kFromStart;
-        for (dom::Node* node = next; node; node = node->nextSibling()) {
-            if (node->isElement()) {
-                if (siblingRules) {
-                    node->markDirty(dom::kDirtyStyleSubtree);
-                    continue;
-                }
-                restyle(*node, placement);
-                placement = Features::kFromStart;
-                if (!(any & Features::kFromStart)) {
-                    break;
-                }
-            }
-        }
+void StyleEngine::restyleFrom(dom::Element* first, uint8_t count, bool below) {
+    dom::Element* element = first;
+    for (unsigned left = count; element && left > 0; element = element->nextElementSibling()) {
+        element->markDirty(below ? dom::kDirtyStyleSubtree : dom::kDirtyStyleSelf);
+        left -= count != StyleReach::kAll;
     }
 }
 
+void StyleEngine::restyle(dom::Element& element, const StyleReach& reach) {
+    if (reach.self || reach.below) {
+        element.markDirty(reach.below ? dom::kDirtyStyleSubtree : dom::kDirtyStyleSelf);
+    }
+    if (reach.siblings != 0) {
+        restyleFrom(element.nextElementSibling(), reach.siblings, reach.belowSiblings);
+    }
+}
+
+void StyleEngine::placesChanged(const dom::Element& moved, dom::Element* previous, dom::Element* next) {
+    if (next && !previous) {
+        restyle(*next, index_.reachOf(Placement::First));
+    }
+    if (previous && !next) {
+        restyle(*previous, index_.reachOf(Placement::Last));
+    }
+    // Of its tag, only the nearest can have become the first or the last, or have
+    // stopped being it. A list that grows at its end must not restyle all of it.
+    const auto nearestOfType = [&](dom::Element* from, Placement change, auto&& step) {
+        const StyleReach reach = index_.reachOf(change);
+        while (reach.any() && from && from->tagName() != moved.tagName()) {
+            from = step(*from);
+        }
+        if (reach.any() && from) {
+            restyle(*from, reach);
+        }
+    };
+    nearestOfType(next, Placement::FirstOfType, [](dom::Element& element) { return element.nextElementSibling(); });
+    nearestOfType(previous, Placement::LastOfType,
+                  [](dom::Element& element) { return element.previousElementSibling(); });
+
+    // Everything on one side has another number now. Where that decides about later
+    // siblings too, those are on the same side, or all of them are marked.
+    if (const StyleReach reach = index_.reachOf(Placement::FromStart); reach.any()) {
+        restyleFrom(next, StyleReach::kAll, reach.below || reach.belowSiblings);
+    }
+    if (const StyleReach reach = index_.reachOf(Placement::FromEnd); reach.any() && previous) {
+        if (reach.siblings != 0) {
+            restyleFrom(previous->parentNode()->firstElementChild(), StyleReach::kAll,
+                        reach.below || reach.belowSiblings);
+        } else {
+            for (dom::Element* element = previous; element; element = element->previousElementSibling()) {
+                restyle(*element, reach);
+            }
+        }
+    }
+
+    const StyleReach past = index_.reachPast(moved);
+    restyleFrom(next, past.siblings, past.belowSiblings);
+}
+
 void StyleEngine::contentChanged(dom::Node& parent) {
-    const uint8_t subject = index_.onSubject().placement & SelectorFeatures::kEmpty;
-    const uint8_t ancestors = index_.onAncestors().placement & SelectorFeatures::kEmpty;
-    const uint8_t siblings = index_.onSiblings().placement & SelectorFeatures::kEmpty;
-    if (!(subject | ancestors | siblings) || !parent.isElement()) {
+    const StyleReach reach = index_.reachOf(Placement::Empty);
+    if (!reach.any() || !parent.isElement()) {
         return;
     }
     // One change adds or takes at most one child, so with two left it was not
@@ -1727,13 +1762,7 @@ void StyleEngine::contentChanged(dom::Node& parent) {
             return;
         }
     }
-    if (subject | ancestors) {
-        parent.markDirty(ancestors ? dom::kDirtyStyleSubtree : dom::kDirtyStyleSelf);
-    }
-    for (dom::Element* after = siblings ? parent.nextElementSibling() : nullptr; after;
-         after = after->nextElementSibling()) {
-        after->markDirty(dom::kDirtyStyleSubtree);
-    }
+    restyle(static_cast<dom::Element&>(parent), reach);
 }
 
 namespace {
@@ -1759,7 +1788,7 @@ void StyleEngine::onNodeInserted(dom::Node& node) {
     }
     if (dom::Node* parent = node.parentNode()) {
         if (node.isElement()) {
-            placesChanged(*parent, node.previousSibling(), node.nextSibling());
+            placesChanged(static_cast<dom::Element&>(node), node.previousElementSibling(), node.nextElementSibling());
         }
         contentChanged(*parent);
         styleTextChanged(*parent);
@@ -1780,8 +1809,13 @@ void StyleEngine::onNodeRemoved(dom::Node& node, dom::Node& formerParent, dom::N
         }
     });
     if (node.isElement()) {
-        placesChanged(formerParent, formerNext ? formerNext->previousSibling() : formerParent.lastChild(),
-                      formerNext);
+        const auto elementOr = [](dom::Node* node, dom::Element* other) {
+            return node && node->isElement() ? static_cast<dom::Element*>(node) : other;
+        };
+        dom::Node* formerPrevious = formerNext ? formerNext->previousSibling() : formerParent.lastChild();
+        placesChanged(static_cast<dom::Element&>(node),
+                      elementOr(formerPrevious, formerPrevious ? formerPrevious->previousElementSibling() : nullptr),
+                      elementOr(formerNext, formerNext ? formerNext->nextElementSibling() : nullptr));
     }
     contentChanged(formerParent);
     styleTextChanged(formerParent);
@@ -1803,24 +1837,15 @@ void StyleEngine::onAttributeChanged(dom::Element& element, const dom::Attribute
     static const Atom widthAttribute("width");
     static const Atom heightAttribute("height");
 
-    // An attribute selectors can see always restyles the element itself when a
-    // rule ends in it; the other two lists decide about everybody else.
-    if (change.name == styleAttribute || index_.onSubject().reacts(element, change)) {
+    if (change.name == styleAttribute) {
         element.markDirty(dom::kDirtyStyleSelf);
     }
-    if (index_.onAncestors().reacts(element, change)) {
-        element.markDirty(dom::kDirtyStyleSubtree);
-    }
+    restyle(element, index_.reachOf(element, change));
     // A ::before or ::after that shows an attribute with attr().
     for (const PseudoElement which : {PseudoElement::Before, PseudoElement::After}) {
         if (const dom::Element* pseudo = element.shownPseudoElement(which);
             pseudo && pseudo->computedStyle()->contentUsesAttr) {
             element.markDirty(dom::kDirtyStyleSelf);
-        }
-    }
-    if (index_.onSiblings().reacts(element, change)) {
-        for (dom::Element* next = element.nextElementSibling(); next; next = next->nextElementSibling()) {
-            next->markDirty(dom::kDirtyStyleSubtree);
         }
     }
     static const Atom disabledAttribute("disabled");
@@ -1851,17 +1876,7 @@ void StyleEngine::onAttributeChanged(dom::Element& element, const dom::Attribute
 }
 
 void StyleEngine::onStateChanged(dom::Element& element, uint8_t changed) {
-    if (index_.onSubject().states & changed) {
-        element.markDirty(dom::kDirtyStyleSelf);
-    }
-    if (index_.stateReachesDescendants(element, changed)) {
-        element.markDirty(dom::kDirtyStyleSubtree);
-    }
-    if (index_.stateReachesSiblings(element, changed)) {
-        for (dom::Element* next = element.nextElementSibling(); next; next = next->nextElementSibling()) {
-            next->markDirty(dom::kDirtyStyleSubtree);
-        }
-    }
+    restyle(element, index_.reachOf(element, changed));
     // The caret and the selection follow the focus without any rule saying so.
     if ((changed & dom::Element::kStateFocus) && element.isTextControl()) {
         element.markDirty(dom::kDirtyPaintSelf);

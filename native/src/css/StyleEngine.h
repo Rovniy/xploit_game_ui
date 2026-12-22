@@ -15,25 +15,30 @@
 
 namespace xgu::css {
 
-// The names and states selectors test in one position. Answers "could anything
-// depend on this change" without matching a single selector.
-struct SelectorFeatures {
-    std::unordered_set<Atom> classes;
-    std::unordered_set<Atom> ids;
-    std::unordered_set<Atom> attributes;
-    uint8_t states = 0; // dom::Element::State bits
-    // How the place among the siblings counts, or having children at all.
-    enum Placement : uint8_t {
-        kFirst = 1 << 0,     // :first-child and :only-child
-        kLast = 1 << 1,      // :last-child and :only-child
-        kFromStart = 1 << 2, // :nth-child, :first-of-type: everything before counts
-        kFromEnd = 1 << 3,   // :nth-last-child, :last-of-type: everything after does
-        kEmpty = 1 << 4,
-    };
-    uint8_t placement = 0;
+// Whom a change of one element can restyle.
+struct StyleReach {
+    static constexpr uint8_t kAll = 255;
 
-    // True when the change touches something recorded here.
-    bool reacts(const dom::Element& element, const dom::AttributeChange& change) const;
+    bool self = false;
+    bool below = false;         // everything below it, and itself
+    uint8_t siblings = 0;       // how many of the siblings after it
+    bool belowSiblings = false; // and what is below those
+
+    bool any() const { return self || below || siblings != 0; }
+    void add(const StyleReach& other);
+};
+
+// What can change about the place of an element among its siblings, or about its
+// having children at all.
+enum class Placement : uint8_t {
+    First,       // :first-child and :only-child
+    Last,        // :last-child and :only-child
+    FirstOfType, // the first with its tag
+    LastOfType,
+    FromStart, // :nth-child(): everything before counts
+    FromEnd,   // :nth-last-child(): everything after does
+    Empty,
+    Count,
 };
 
 // The tags, ids and classes of all ancestors of an element, folded into a few
@@ -71,34 +76,35 @@ public:
 
     size_t ruleCount() const { return ruleCount_; }
 
-    // What the selectors look at on the element they style, on its ancestors
-    // (".open .item") and on its earlier siblings (".on + .label"). A change is
-    // only worth a restyle when one of these mentions it, and which one says how
-    // far the restyle has to reach.
-    const SelectorFeatures& onSubject() const { return subject_; }
-    const SelectorFeatures& onAncestors() const { return ancestors_; }
-    const SelectorFeatures& onSiblings() const { return siblings_; }
-    // Some rule has a "+" or a "~", even if it names nothing, as "* + *".
-    bool hasSiblingRules() const { return siblingRules_; }
-
-    // Whether a change of these states of the element can style something below it,
-    // or after it. Pressing a button makes everything around it :active too, so
-    // looking at the states alone would restyle the page for any such rule.
-    bool stateReachesDescendants(const dom::Element& element, uint8_t changed) const;
-    bool stateReachesSiblings(const dom::Element& element, uint8_t changed) const;
+    // What the selectors look at says whom a change can restyle: a name on the
+    // element they style (".item.on") that element alone, one on an ancestor
+    // (".open .item") all below it, one on a sibling as many of those after it as
+    // there are "+" (".on + .label"), or all of them for a "~". Answered without
+    // matching a single selector.
+    StyleReach reachOf(const dom::Element& element, const dom::AttributeChange& change) const;
+    // Pressing a button makes everything around it :active too, so this looks at
+    // what else the compound asks of the element: any rule with ":active" would
+    // restyle the page otherwise.
+    StyleReach reachOf(const dom::Element& element, uint8_t changedStates) const;
+    StyleReach reachOf(Placement change) const { return placements_[static_cast<size_t>(change)]; }
+    // For an element that came or went: only `siblings` is set, and counts from the
+    // one after its place.
+    StyleReach reachPast(const dom::Element& cameOrWent) const;
 
 private:
-    // A compound that looks at states, and what else it asks of the element.
-    struct StateCompound {
+    // A compound as far as names go, and whom it decides about.
+    struct NamedCompound {
         Atom tagName;
         Atom id;
         std::vector<Atom> classes;
         uint8_t states = 0;
+        StyleReach reach;
 
-        bool concerns(const dom::Element& element, uint8_t changed) const;
+        bool canMatch(const dom::Element& element) const;
     };
-    void note(const Selector& selector, SelectorFeatures& rightmost);
-    void note(const CompoundSelector& compound, SelectorFeatures& features);
+    // `reach` is that of the compound, or of the last one of the selector.
+    void note(const Selector& selector, StyleReach reach);
+    void note(const CompoundSelector& compound, const StyleReach& reach);
 
     struct Entry {
         const StyleRule* rule = nullptr;
@@ -113,12 +119,13 @@ private:
     std::unordered_map<Atom, Bucket> byTag_;
     Bucket universal_;
     size_t ruleCount_ = 0;
-    SelectorFeatures subject_;
-    SelectorFeatures ancestors_;
-    SelectorFeatures siblings_;
-    std::vector<StateCompound> ancestorStates_;
-    std::vector<StateCompound> siblingStates_;
-    bool siblingRules_ = false;
+    std::unordered_map<Atom, StyleReach> classReach_;
+    std::unordered_map<Atom, StyleReach> idReach_;
+    std::unordered_map<Atom, StyleReach> attributeReach_;
+    std::array<StyleReach, static_cast<size_t>(Placement::Count)> placements_{};
+    std::vector<NamedCompound> withStates_;
+    std::vector<NamedCompound> beforeTilde_;
+    StyleReach pastPlus_;
 };
 
 // Owns the stylesheets of one document and resolves computed styles.
@@ -194,9 +201,12 @@ private:
         Subtree, // a selector or a unit everything below may depend on changed
     };
     void recalcSubtree(dom::Element& element, const ComputedStyle& parentStyle, Recalc recalc);
-    // Marks what an element that came or went between these two means for them
-    // and the others around it.
-    void placesChanged(dom::Node& parent, dom::Node* previous, dom::Node* next);
+    void restyle(dom::Element& element, const StyleReach& reach);
+    // `first` and those after it, `count` in all.
+    void restyleFrom(dom::Element* first, uint8_t count, bool below);
+    // Marks what `moved`, which came or went between these two, means for them and
+    // the others around it.
+    void placesChanged(const dom::Element& moved, dom::Element* previous, dom::Element* next);
     // Marks what depends on whether `parent` is :empty.
     void contentChanged(dom::Node& parent);
     // Drops the styles and the running animations below an element that stopped
