@@ -59,12 +59,10 @@ View::~View() {
 }
 
 std::unique_ptr<ViewSurface> View::setSurface(std::unique_ptr<ViewSurface> surface) {
-    {
-        std::lock_guard lock(hostTextureMutex_);
-        hostTexture_ = surface ? surface->hostTexture() : nullptr;
-        hostTextureWidth_ = hostTexture_ ? surface->width : 0;
-        hostTextureHeight_ = hostTexture_ ? surface->height : 0;
-    }
+    std::lock_guard lock(hostTextureMutex_);
+    hostTexture_ = surface ? surface->hostTexture() : nullptr;
+    hostTextureWidth_ = hostTexture_ ? surface->width : 0;
+    hostTextureHeight_ = hostTexture_ ? surface->height : 0;
     return std::exchange(surface_, std::move(surface));
 }
 

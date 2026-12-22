@@ -186,6 +186,8 @@ XGU_API xgu_render_event_fn xgu_get_render_event_func(void);
 
 XGU_API xgu_view_id xgu_view_create(const xgu_view_desc* desc);
 XGU_API xgu_status xgu_view_destroy(xgu_view_id view);
+/* The view keeps its texture, or its pixels, until the next frame is painted in the
+   new size. */
 XGU_API xgu_status xgu_view_resize(xgu_view_id view, uint32_t width, uint32_t height, float device_pixel_ratio);
 
 /* D3D12 providers: ID3D12Resource* for Texture2D.CreateExternalTexture. NULL for the CPU provider. */

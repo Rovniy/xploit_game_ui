@@ -33,9 +33,15 @@ struct D3D12Handles {
 // Chooses the texture provider, owns the Skia D3D12 context and dispatches
 // render events. One instance per process (owned by Runtime).
 //
-// Lock order: the render mutex first, the view registry's second. Painting holds
-// only the render mutex, so the host's other calls do not wait for the GPU; a
-// view cannot go away meanwhile, because destroyView needs that mutex too.
+// Whoever paints holds the render mutex, for as long as it takes. The host's main
+// thread and, apart from the CPU provider's frames, the runtime thread do without it,
+// so neither waits for the GPU or for a shader:
+// - The device mutex is held for a moment, to give a view or a host texture its first
+//   surface and while the device is changed. Only the painting thread, with the render
+//   mutex, replaces a surface that is there or takes it away.
+// - A view that is being painted is pinned in the registry, and destroyView waits for
+//   that one view.
+// Lock order: render, device, view registry.
 class RenderSystem {
 public:
     explicit RenderSystem(ViewRegistry& views);
@@ -55,11 +61,12 @@ public:
     int eventBase() const { return eventBase_; }
 
     // --- main thread ---
-    // Resolves Auto to the active provider; may return nullptr when no device.
+    // Resolves Auto to the active provider. Never null. Any thread.
     ITextureProvider* providerFor(View& view);
-    // Creates whatever can be created without the submission thread.
+    // Gives a new view its surface, before it is registered.
     void prepareView(View& view);
-    // Takes ownership of a removed view; its surface is retired on the submission thread.
+    // Takes ownership of a view that is out of the registry; its surface is retired on
+    // the submission thread.
     void destroyView(std::unique_ptr<View> view);
     void* nativeTexture(View& view, uint32_t* outWidth, uint32_t* outHeight);
     bool acquirePixels(View& view, const void** outData, uint32_t* outSize, uint32_t* outWidth, uint32_t* outHeight,
@@ -114,6 +121,8 @@ private:
     using Clock = std::chrono::steady_clock;
     static constexpr Clock::rep kNever = std::numeric_limits<Clock::rep>::max();
 
+    // For a D3D12 view that has none, if there is a device. Any thread.
+    void createFirstSurface(View& view);
     void warmUpNext();
     void drewWithSkia(); // mutex_ held by the caller
     void flushPendingRetires();

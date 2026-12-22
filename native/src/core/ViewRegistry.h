@@ -2,10 +2,12 @@
 
 #include "core/View.h"
 
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace xgu {
@@ -25,6 +27,32 @@ public:
     // Returns nullptr for stale/unknown ids. The pointer stays valid only while
     // the caller holds the registry mutex (see withView) or owns the view.
     View* resolve(ViewId id) const;
+
+    // Keeps a view alive for a thread other than the runtime thread, without holding
+    // the registry's lock for as long as the work takes. Empty for stale ids.
+    class Pin {
+    public:
+        Pin() = default;
+        Pin(ViewRegistry& registry, View& view) : registry_(&registry), view_(&view) {}
+        Pin(Pin&& other) noexcept : registry_(other.registry_), view_(std::exchange(other.view_, nullptr)) {}
+        Pin& operator=(Pin&&) = delete;
+        ~Pin() {
+            if (view_) {
+                registry_->unpin(*view_);
+            }
+        }
+
+        explicit operator bool() const { return view_ != nullptr; }
+        View& operator*() const { return *view_; }
+
+    private:
+        ViewRegistry* registry_ = nullptr;
+        View* view_ = nullptr;
+    };
+    Pin pin(ViewId id);
+    // For a view that has been removed, before it is deleted: returns when the last
+    // pin is gone. There can be no new one.
+    void waitUntilUnpinned(const View& view);
 
     // Runs `fn(view)` under the registry lock; returns false for stale ids.
     bool withView(ViewId id, const std::function<void(View&)>& fn);
@@ -47,8 +75,11 @@ private:
     };
 
     View* resolveLocked(ViewId id) const;
+    void unpin(const View& view);
 
     mutable std::recursive_mutex mutex_;
+    std::vector<const View*> pinned_; // one entry for each pin
+    std::condition_variable_any unpinned_;
     std::vector<Slot> slots_;
     std::vector<uint32_t> freeList_;
 };

@@ -112,12 +112,6 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
     return true;
 }
 
-void* CpuTextureProvider::nativeTexture(const View&, uint32_t* outWidth, uint32_t* outHeight) const {
-    if (outWidth) *outWidth = 0;
-    if (outHeight) *outHeight = 0;
-    return nullptr;
-}
-
 bool CpuTextureProvider::acquirePixels(View& view, const void** outData, uint32_t* outSize, uint32_t* outWidth,
                                        uint32_t* outHeight, uint64_t* outFrameId) {
     std::lock_guard lock(view.pixelsMutex());

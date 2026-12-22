@@ -6,6 +6,8 @@
 #include <d3d12.h>
 #include <wrl/client.h>
 
+#include <mutex>
+
 namespace xgu::render {
 
 // Owns the Skia Ganesh D3D12 context created on top of a device/queue pair the
@@ -20,6 +22,9 @@ public:
 
     D3D12GrContext(const D3D12GrContext&) = delete;
     D3D12GrContext& operator=(const D3D12GrContext&) = delete;
+
+    // Held to change the device, and by whoever uses it without the render mutex.
+    std::mutex& deviceMutex() { return deviceMutex_; }
 
     // Stores the device/queue (AddRef). Any thread; call before ensureContext().
     void setDevice(ID3D12Device* device, ID3D12CommandQueue* queue);
@@ -41,6 +46,7 @@ public:
     ID3D12CommandQueue* queue() const { return queue_.Get(); }
 
 private:
+    std::mutex deviceMutex_;
     Microsoft::WRL::ComPtr<ID3D12Device> device_;
     Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue_;
     sk_sp<GrDirectContext> context_;

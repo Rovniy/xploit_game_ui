@@ -121,6 +121,9 @@ minor release may contain a breaking change; those are called out explicitly.
   once when a script fills or empties it, instead of once for every row.
 - The HUD sample gives the page its health, ammunition and heading with `SetState`, and
   sends a message only for a hit.
+- The game no longer waits for a frame of the UI that is being painted when it creates, resizes or
+  closes a view or asks for a texture, and the other pages do not either. A first blur or gradient
+  used to stop them for as long as its shader compiled.
 
 ### Fixed
 

@@ -22,9 +22,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <iterator>
 #include <string>
 #include <thread>
@@ -78,15 +80,7 @@ protected:
         ASSERT_EQ(xgu_initialize(&init), XGU_OK);
         setDevice();
 
-        xgu_view_desc desc{};
-        desc.struct_size = sizeof(desc);
-        desc.width = kWidth;
-        desc.height = kHeight;
-        desc.device_pixel_ratio = 1.0f;
-        desc.format = XGU_FORMAT_BGRA8;
-        desc.provider = GetParam();
-        desc.name = "d3d12-test";
-        view_ = xgu_view_create(&desc);
+        view_ = createView();
         ASSERT_NE(view_, XGU_INVALID_VIEW);
 
         std::string html = "<style>html,body{margin:0} div{position:absolute;width:20px;height:20px;"
@@ -118,14 +112,28 @@ protected:
         EXPECT_EQ(debugErrors(), "");
     }
 
-    void setDevice() {
+    static xgu_view_id createView() {
+        xgu_view_desc desc{};
+        desc.struct_size = sizeof(desc);
+        desc.width = kWidth;
+        desc.height = kHeight;
+        desc.device_pixel_ratio = 1.0f;
+        desc.format = XGU_FORMAT_BGRA8;
+        desc.provider = GetParam();
+        desc.name = "d3d12-test";
+        return xgu_view_create(&desc);
+    }
+
+    xgu::render::D3D12Handles handles() {
         xgu::render::D3D12Handles handles;
         handles.device = device_.Get();
         handles.queue = queue_.Get();
         handles.frameFence = fence_.Get();
         handles.nextFenceValue = [this] { return fenceValue_ + 1; };
-        render().setD3D12Device(handles);
+        return handles;
     }
+
+    void setDevice() { render().setD3D12Device(handles()); }
 
     static xgu::render::RenderSystem& render() { return xgu::Runtime::instance().render(); }
 
@@ -471,6 +479,144 @@ TEST_P(D3D12ProviderTest, FiltersMasksAndBackdrops) {
         worst = std::max(worst, std::abs(int{part[i]} - int{whole[i]}));
     }
     EXPECT_LE(worst, 3);
+}
+
+// The render thread is in the middle of a frame, for as long as the test likes: it
+// asks the host for the value of the fence when it replaces a texture.
+class HeldFrame {
+public:
+    HeldFrame(xgu::render::D3D12Handles handles, xgu_view_id view) {
+        handles.nextFenceValue = [this, next = handles.nextFenceValue] {
+            if (!held_.exchange(true)) {
+                started_.set_value();
+                gate_.get_future().wait();
+            }
+            return next();
+        };
+        xgu::Runtime::instance().render().setD3D12Device(handles);
+        painting_ = std::thread([view] {
+            xgu_get_render_event_func()(xgu_render_event_base() + XGU_EVT_PAINT,
+                                        reinterpret_cast<void*>(static_cast<uintptr_t>(view)));
+        });
+        started_.get_future().wait();
+    }
+
+    void finish() {
+        gate_.set_value();
+        painting_.join();
+    }
+
+private:
+    std::atomic<bool> held_{false};
+    std::promise<void> started_;
+    std::promise<void> gate_;
+    std::thread painting_;
+};
+
+TEST_P(D3D12ProviderTest, TheHostDoesNotWaitForAFrame) {
+    ASSERT_EQ(xgu_view_resize(view_, kWidth + 20, kHeight, 1.0f), XGU_OK);
+    xgu_tick(time_ += 1.0 / 60.0);
+    HeldFrame frameOfTheFirst(handles(), view_);
+
+    void* texture = nullptr;
+    void* hostTexture = nullptr;
+    std::future<void> host = std::async(std::launch::async, [&] {
+        xgu_render_provider();
+        const xgu_view_id other = createView();
+        texture = xgu_view_get_native_texture(other, nullptr, nullptr);
+        xgu_view_resize(other, 30, 30, 1.0f);
+        xgu_view_resize(view_, kWidth, kHeight, 1.0f);
+        const xgu_texture_id picture = xgu_texture_create(8, 8);
+        hostTexture = xgu_texture_get_native(picture);
+        xgu_texture_destroy(picture);
+        xgu_view_destroy(other);
+        xgu_has_pending_garbage();
+    });
+    EXPECT_EQ(host.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    frameOfTheFirst.finish();
+    host.get();
+    EXPECT_NE(texture, nullptr);
+    EXPECT_NE(hostTexture, nullptr);
+
+    setDevice(); // the test's own fence function again
+    frame();
+    EXPECT_EQ(wrongPixels(), 0);
+}
+
+TEST_P(D3D12ProviderTest, AViewIsNotFreedInTheMiddleOfItsFrame) {
+    const xgu_view_id other = createView();
+    ASSERT_EQ(xgu_view_draw_test_frame(other), XGU_OK);
+    event(XGU_EVT_PAINT, other);
+    ASSERT_EQ(xgu_view_resize(other, 30, 30, 1.0f), XGU_OK);
+    ASSERT_EQ(xgu_view_draw_test_frame(other), XGU_OK);
+    HeldFrame itsFrame(handles(), other);
+
+    std::future<xgu_status> closed = std::async(std::launch::async, [other] { return xgu_view_destroy(other); });
+    EXPECT_EQ(closed.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
+    itsFrame.finish();
+    EXPECT_EQ(closed.get(), XGU_OK);
+    setDevice();
+}
+
+// All three threads of a game at once. Nothing here is about a picture: no call may
+// hang or crash, and the debug layer must have nothing to say about what the GPU got.
+TEST_P(D3D12ProviderTest, TheThreadsOfAGameAtOnce) {
+    xgu_shutdown(); // the runtime of the fixture has no thread of its own
+    xgu_init_desc init{};
+    init.struct_size = sizeof(init);
+    ASSERT_EQ(xgu_initialize(&init), XGU_OK);
+    std::atomic<uint64_t> fence{fenceValue_};
+    xgu::render::D3D12Handles counted = handles();
+    counted.nextFenceValue = [&fence] { return fence + 1; };
+    render().setD3D12Device(counted);
+
+    std::array<std::atomic<xgu_view_id>, 4> views{};
+    const xgu_texture_id picture = xgu_texture_create(16, 16);
+    std::atomic<bool> done{false};
+    std::thread submission([&] {
+        while (!done) {
+            for (const std::atomic<xgu_view_id>& view : views) {
+                event(XGU_EVT_PAINT, view); // may be closed by now, as in a real host
+            }
+            event(XGU_EVT_TEXTURE, picture);
+            event(XGU_EVT_GC, XGU_INVALID_VIEW);
+            queue_->Signal(fence_.Get(), ++fence);
+        }
+    });
+
+    const char* const page = "<style>div{width:20px;height:20px;background:#f00}</style><div></div>"
+                             "<img src='unity:picture'><script>const box = document.querySelector('div');"
+                             "(function move(t) { box.style.marginLeft = t % 30 + 'px';"
+                             "requestAnimationFrame(move); })(0);</script>";
+    for (uint32_t i = 0; i < 16; ++i) {
+        std::atomic<xgu_view_id>& view = views[i % views.size()];
+        if (view != XGU_INVALID_VIEW) {
+            xgu_view_destroy(view);
+        }
+        const xgu_view_id fresh = createView();
+        xgu_view_set_texture(fresh, "picture", picture);
+        xgu_view_load_html(fresh, page, nullptr);
+        view = fresh;
+        for (uint32_t step = 0; step < 8; ++step) {
+            const xgu_view_id other = views[(i + step) % views.size()];
+            xgu_view_resize(other, kWidth + step % 3, kHeight, 1.0f);
+            xgu_view_get_native_texture(other, nullptr, nullptr);
+            xgu_texture_get_native(picture);
+            xgu_tick(time_ += 1.0 / 60.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (i % 5 == 2) { // Unity resets the device when the window goes full screen
+            render().shutdownDevice(true);
+            render().setD3D12Device(counted);
+        }
+    }
+    done = true;
+    submission.join();
+    fenceValue_ = fence;
+    xgu_shutdown();
+    init.flags = XGU_INIT_SINGLE_THREADED;
+    ASSERT_EQ(xgu_initialize(&init), XGU_OK);
+    setDevice();
 }
 
 TEST_P(D3D12ProviderTest, AnIdleHostIsAskedToFreeWhatSkiaKeeps) {

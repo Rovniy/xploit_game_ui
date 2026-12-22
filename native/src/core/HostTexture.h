@@ -51,7 +51,8 @@ public:
     void setPixels(sk_sp<SkImage> image);
     sk_sp<SkImage> pixels() const;
 
-    // Contents on the GPU, created by the provider. The caller holds the render mutex.
+    // Contents on the GPU, created by the provider. The caller holds the device mutex
+    // of the render system.
     ViewSurface* surface() const { return surface_.get(); }
     // Returns the surface it replaces.
     std::unique_ptr<ViewSurface> setSurface(std::unique_ptr<ViewSurface> surface);

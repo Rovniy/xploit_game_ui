@@ -184,7 +184,6 @@ XGU_API xgu_status xgu_view_resize(xgu_view_id view, uint32_t width, uint32_t he
     }
     const bool ok = withView(view, [&](View& v) {
         v.requestResize(width, height, dpr > 0.0f ? dpr : v.devicePixelRatio());
-        Runtime::instance().render().prepareView(v);
     });
     return ok ? XGU_OK : XGU_ERR_INVALID_VIEW;
 }

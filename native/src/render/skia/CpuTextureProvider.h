@@ -44,7 +44,6 @@ public:
     bool paint(View& view, const DisplayList& frame) override;
     void retire(std::unique_ptr<ViewSurface> surface) override { surface.reset(); }
     void collectGarbage() override {}
-    void* nativeTexture(const View&, uint32_t* outWidth, uint32_t* outHeight) const override;
     bool acquirePixels(View& view, const void** outData, uint32_t* outSize, uint32_t* outWidth,
                        uint32_t* outHeight, uint64_t* outFrameId) override;
     void releasePixels(View& view) override;

@@ -62,31 +62,28 @@ public:
 
     ProviderKind kind() const override { return ProviderKind::D3D12External; }
 
-    // Main thread (initial creation) or submission thread (resize).
-    bool ensureSurface(View& view) override;
     // Submission thread.
+    bool ensureSurface(View& view) override;
     bool paint(View& view, const DisplayList& frame) override;
-    // Submission thread. Paints a frame as paint() does, into a texture of its own
+    // Paints a frame as paint() does, into a texture of its own
     // that nobody is shown, and which dropUnseen() gives back.
     void paintUnseen(const DisplayList& frame);
     void dropUnseen();
     void retire(std::unique_ptr<ViewSurface> surface) override;
     void collectGarbage() override;
     bool hasRetired() const { return !retired_.empty(); }
-    void* nativeTexture(const View& view, uint32_t* outWidth, uint32_t* outHeight) const override;
     bool acquirePixels(View&, const void**, uint32_t*, uint32_t*, uint32_t*, uint64_t*) override { return false; }
     void releasePixels(View&) override {}
     void releaseAll(bool waitIdle) override;
 
-    // Creates only the D3D12 resources (device methods are free-threaded), no Skia objects.
+    // --- any thread, under the device mutex or the render mutex; no Skia objects ---
+    // Gives a view that has no surface its first one, before there is a frame to paint.
+    void createFirstSurface(View& view);
     std::unique_ptr<D3D12ViewSurface> createSurface(uint32_t width, uint32_t height, TextureFormat format,
                                                     bool copied);
 
-    // Null without a device. Like createSurface, no Skia objects.
+    // Null without a device.
     std::unique_ptr<ViewSurface> createHostSurface(uint32_t width, uint32_t height);
-
-    // True when the surface can be (re)created right now without a fence (no old surface).
-    bool canCreateOnMainThread(const View& view) const;
 
 private:
     struct Retired {
@@ -100,6 +97,7 @@ private:
         uint64_t fenceValue = 0;
     };
 
+    std::unique_ptr<ViewSurface> createViewSurface(const View& view, uint32_t width, uint32_t height);
     bool wrapSurface(D3D12ViewSurface& surface);
     // What a page shows of the host's texture; null when there is nothing yet.
     sk_sp<SkImage> hostImage(HostTexture& texture);

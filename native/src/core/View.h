@@ -99,8 +99,12 @@ public:
     View& operator=(const View&) = delete;
 
     const ViewDesc& desc() const { return desc_; }
-    ProviderKind provider() const { return provider_; }
-    void setProvider(ProviderKind provider) { provider_ = provider; }
+    ProviderKind provider() const { return provider_.load(std::memory_order_acquire); }
+    // Settles Auto; the first one to ask decides. Any thread.
+    void resolveProvider(ProviderKind provider) {
+        ProviderKind expected = ProviderKind::Auto;
+        provider_.compare_exchange_strong(expected, provider, std::memory_order_acq_rel);
+    }
 
     // Requested size (main thread writes, submission thread reads).
     void requestResize(uint32_t width, uint32_t height, float dpr);
@@ -112,8 +116,12 @@ public:
     // Textures of the host this view's page can name. They outlive the document.
     HostTextureNames& hostTextures() { return hostTextures_; }
 
-    // Surface is owned by the view but created/destroyed by the active provider.
-    ViewSurface* surface() const { return surface_.get(); }
+    // Surface is owned by the view but created/destroyed by the active provider. Who
+    // may do that, and when, is written at RenderSystem.
+    ViewSurface* surface() const {
+        std::lock_guard lock(hostTextureMutex_);
+        return surface_.get();
+    }
     std::unique_ptr<ViewSurface> takeSurface() { return setSurface(nullptr); }
     // Returns the surface it replaces.
     std::unique_ptr<ViewSurface> setSurface(std::unique_ptr<ViewSurface> surface);
@@ -285,7 +293,7 @@ private:
     void settleLoad(LoadStatus status);
 
     ViewDesc desc_;
-    ProviderKind provider_;
+    std::atomic<ProviderKind> provider_;
     std::atomic<uint32_t> width_;
     std::atomic<uint32_t> height_;
     std::atomic<float> dpr_;
@@ -294,8 +302,8 @@ private:
     std::atomic<bool> paused_{false};
     uint64_t frameCounter_ = 0;
     render::FrameMailbox mailbox_;
+    mutable std::mutex hostTextureMutex_; // guards the four below, and only for a moment
     std::unique_ptr<ViewSurface> surface_;
-    mutable std::mutex hostTextureMutex_; // guards the three below, and only for a moment
     void* hostTexture_ = nullptr;
     uint32_t hostTextureWidth_ = 0;
     uint32_t hostTextureHeight_ = 0;

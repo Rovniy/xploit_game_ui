@@ -135,7 +135,13 @@ std::unique_ptr<ViewSurface> D3D12TextureProvider::createHostSurface(uint32_t wi
 }
 
 sk_sp<SkImage> D3D12TextureProvider::hostImage(HostTexture& texture) {
-    auto* surface = static_cast<D3D12HostSurface*>(texture.surface());
+    D3D12HostSurface* surface = nullptr;
+    {
+        // The host may be creating it. Once there, it stays for as long as this thread
+        // has the render mutex.
+        std::lock_guard lock(context_.deviceMutex());
+        surface = static_cast<D3D12HostSurface*>(texture.surface());
+    }
     if (!surface) {
         return texture.pixels(); // a host that has its picture in main memory only
     }
@@ -163,27 +169,38 @@ sk_sp<SkImage> D3D12TextureProvider::hostImage(HostTexture& texture) {
     return surface->image;
 }
 
-bool D3D12TextureProvider::canCreateOnMainThread(const View& view) const {
-    return view.surface() == nullptr && context_.hasDevice();
+std::unique_ptr<ViewSurface> D3D12TextureProvider::createViewSurface(const View& view, uint32_t width,
+                                                                     uint32_t height) {
+    return createSurface(width, height, view.desc().format, view.provider() == ProviderKind::D3D12Copy);
+}
+
+void D3D12TextureProvider::createFirstSurface(View& view) {
+    if (view.surface()) {
+        return;
+    }
+    if (std::unique_ptr<ViewSurface> surface = createViewSurface(view, view.width(), view.height())) {
+        view.setSurface(std::move(surface));
+    }
 }
 
 bool D3D12TextureProvider::ensureSurface(View& view) {
     const uint32_t width = view.width();
     const uint32_t height = view.height();
-    auto* current = static_cast<D3D12ViewSurface*>(view.surface());
-    if (current && current->width == width && current->height == height) {
-        return true;
+    std::unique_ptr<ViewSurface> old;
+    {
+        std::lock_guard lock(context_.deviceMutex());
+        const ViewSurface* current = view.surface();
+        if (current && current->width == width && current->height == height) {
+            return true;
+        }
+        std::unique_ptr<ViewSurface> fresh = createViewSurface(view, width, height);
+        if (!fresh) {
+            return false;
+        }
+        // Replaced in one step, so the host never finds the view without a texture.
+        old = view.setSurface(std::move(fresh));
     }
-    if (!context_.hasDevice()) {
-        return false;
-    }
-    const bool copied = view.provider() == ProviderKind::D3D12Copy;
-    std::unique_ptr<D3D12ViewSurface> fresh = createSurface(width, height, view.desc().format, copied);
-    if (!fresh) {
-        return false;
-    }
-    // Replaced in one step, so the host never finds the view without a texture.
-    if (std::unique_ptr<ViewSurface> old = view.setSurface(std::move(fresh))) {
+    if (old) {
         retire(std::move(old));
         view.setStatus(kStatusTextureRecreated);
         view.clearStatus(kStatusTextureReady);
@@ -373,10 +390,6 @@ void D3D12TextureProvider::collectGarbage() {
     }
     const uint64_t completed = fence_->GetCompletedValue();
     std::erase_if(retired_, [completed](const Retired& r) { return r.fenceValue <= completed; });
-}
-
-void* D3D12TextureProvider::nativeTexture(const View& view, uint32_t* outWidth, uint32_t* outHeight) const {
-    return view.hostTexture(outWidth, outHeight);
 }
 
 void D3D12TextureProvider::releaseAll(bool waitIdle) {

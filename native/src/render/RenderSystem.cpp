@@ -21,6 +21,7 @@ RenderSystem::~RenderSystem() { shutdownDevice(false); }
 
 void RenderSystem::setD3D12Device(const D3D12Handles& handles) {
     std::lock_guard lock(mutex_);
+    std::lock_guard deviceLock(context_->deviceMutex());
     context_->setDevice(handles.device, handles.queue);
     d3d12_->setFrameFence(handles.frameFence, handles.nextFenceValue);
     warmUpDone_ = 0; // the shaders went with the context
@@ -37,6 +38,7 @@ void RenderSystem::setNoDevice() {
 
 void RenderSystem::onDeviceLost() {
     std::lock_guard lock(mutex_);
+    std::lock_guard deviceLock(context_->deviceMutex());
     deviceLost_ = true;
     context_->abandonContext();
     cleanUpAt_ = kNever;
@@ -54,6 +56,7 @@ void RenderSystem::onDeviceLost() {
 
 void RenderSystem::shutdownDevice(bool waitIdle) {
     std::lock_guard lock(mutex_);
+    std::lock_guard deviceLock(context_->deviceMutex());
     d3d12_->releaseAll(waitIdle); // first: it waits for the copies into the textures freed below
     views_.forEach([](ViewId, View& view) {
         if (view.provider() == ProviderKind::D3D12External || view.provider() == ProviderKind::D3D12Copy) {
@@ -75,43 +78,36 @@ ProviderKind RenderSystem::activeProvider() const { return active_; }
 ITextureProvider* RenderSystem::providerFor(View& view) {
     ProviderKind kind = view.provider();
     if (kind == ProviderKind::Auto) {
-        kind = active_ == ProviderKind::None ? ProviderKind::Cpu : active_.load();
-        view.setProvider(kind);
+        const ProviderKind active = active_;
+        view.resolveProvider(active == ProviderKind::None ? ProviderKind::Cpu : active);
+        kind = view.provider();
     }
-    switch (kind) {
-    case ProviderKind::D3D12External:
-    case ProviderKind::D3D12Copy:
-        return context_->hasDevice() ? d3d12_.get() : nullptr;
-    case ProviderKind::Cpu:
+    if (kind == ProviderKind::Cpu) {
         return cpu_.get();
-    case ProviderKind::Auto:
-    case ProviderKind::None:
-        break;
     }
-    return nullptr;
+    return d3d12_.get();
+}
+
+void RenderSystem::createFirstSurface(View& view) {
+    std::lock_guard lock(context_->deviceMutex());
+    if (!deviceLost_ && context_->hasDevice()) {
+        d3d12_->createFirstSurface(view);
+    }
 }
 
 void RenderSystem::prepareView(View& view) {
-    std::lock_guard lock(mutex_);
-    ITextureProvider* provider = providerFor(view);
-    if (!provider) {
+    if (providerFor(view) == cpu_.get()) {
+        cpu_->ensureSurface(view);
         return;
     }
-    if (provider == d3d12_.get()) {
-        // Resource creation is free-threaded; Skia wrapping happens on first paint.
-        if (d3d12_->canCreateOnMainThread(view)) {
-            d3d12_->ensureSurface(view);
-        }
-        return;
-    }
-    provider->ensureSurface(view);
+    createFirstSurface(view); // Skia hears of it when the view is first painted
 }
 
 void RenderSystem::destroyView(std::unique_ptr<View> view) {
     if (!view) {
         return;
     }
-    std::lock_guard lock(mutex_);
+    views_.waitUntilUnpinned(*view);
     std::unique_ptr<ViewSurface> surface = view->takeSurface();
     view->mailbox().clear();
     if (!surface) {
@@ -144,7 +140,7 @@ void* RenderSystem::nativeTexture(HostTexture& texture) {
     if (void* native = texture.nativeTexture()) {
         return native;
     }
-    std::lock_guard lock(mutex_);
+    std::lock_guard lock(context_->deviceMutex());
     if (!deviceLost_ && context_->hasDevice()) {
         texture.setSurface(d3d12_->createHostSurface(texture.width(), texture.height()));
     }
@@ -160,22 +156,14 @@ void RenderSystem::dropTextures() {
 }
 
 void* RenderSystem::nativeTexture(View& view, uint32_t* outWidth, uint32_t* outHeight) {
-    // Without the render mutex, like acquirePixels() below. Only a view that has no
-    // texture yet has to get in line.
     if (void* texture = view.hostTexture(outWidth, outHeight)) {
         return texture;
     }
-    std::lock_guard lock(mutex_);
-    ITextureProvider* provider = providerFor(view);
-    if (!provider) {
-        if (outWidth) *outWidth = 0;
-        if (outHeight) *outHeight = 0;
-        return nullptr;
+    // The device was not there yet when the view was created, or has been reset.
+    if (providerFor(view) == d3d12_.get()) {
+        createFirstSurface(view);
     }
-    if (provider == d3d12_.get() && d3d12_->canCreateOnMainThread(view)) {
-        d3d12_->ensureSurface(view);
-    }
-    return provider->nativeTexture(view, outWidth, outHeight);
+    return view.hostTexture(outWidth, outHeight);
 }
 
 bool RenderSystem::acquirePixels(View& view, const void** outData, uint32_t* outSize, uint32_t* outWidth,
@@ -193,11 +181,10 @@ void RenderSystem::releasePixels(View& view) {
 }
 
 bool RenderSystem::paintIfCpu(View& view) {
-    std::lock_guard lock(mutex_);
-    ITextureProvider* provider = providerFor(view);
-    if (provider != cpu_.get()) {
-        return false;
+    if (providerFor(view) != cpu_.get()) {
+        return false; // before the lock, or the page would wait for the GPU
     }
+    std::lock_guard lock(mutex_);
     std::optional<DisplayList> frame = view.mailbox().take();
     if (!frame || !frame->valid()) {
         return false;
@@ -252,7 +239,7 @@ void RenderSystem::handleRenderEvent(int eventId, void* data) {
     case XGU_EVT_PAINT: {
         const ViewId id = static_cast<ViewId>(reinterpret_cast<uintptr_t>(data));
         std::lock_guard lock(mutex_);
-        if (View* view = views_.resolve(id)) {
+        if (const ViewRegistry::Pin view = views_.pin(id)) {
             paintView(*view);
         }
         flushPendingRetires();
@@ -290,7 +277,7 @@ bool RenderSystem::paintView(View& view) {
         return false;
     }
     ITextureProvider* provider = providerFor(view);
-    if (!provider) {
+    if (provider == d3d12_.get() && !context_->hasDevice()) {
         return false;
     }
     std::optional<DisplayList> frame = view.mailbox().take();

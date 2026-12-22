@@ -33,9 +33,6 @@ public:
     // Processes deferred releases whose GPU work has completed.
     virtual void collectGarbage() = 0;
 
-    // ID3D12Resource* (or nullptr) plus its size.
-    virtual void* nativeTexture(const View& view, uint32_t* outWidth, uint32_t* outHeight) const = 0;
-
     // CPU provider only; others return false.
     virtual bool acquirePixels(View& view, const void** outData, uint32_t* outSize, uint32_t* outWidth,
                                uint32_t* outHeight, uint64_t* outFrameId) = 0;

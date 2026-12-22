@@ -1,5 +1,7 @@
 #include "core/ViewRegistry.h"
 
+#include <algorithm>
+
 namespace xgu {
 
 ViewId ViewRegistry::add(std::unique_ptr<View> view) {
@@ -37,6 +39,29 @@ View* ViewRegistry::resolveLocked(ViewId id) const {
 View* ViewRegistry::resolve(ViewId id) const {
     std::lock_guard lock(mutex_);
     return resolveLocked(id);
+}
+
+ViewRegistry::Pin ViewRegistry::pin(ViewId id) {
+    std::lock_guard lock(mutex_);
+    View* view = resolveLocked(id);
+    if (!view) {
+        return {};
+    }
+    pinned_.push_back(view);
+    return Pin(*this, *view);
+}
+
+void ViewRegistry::unpin(const View& view) {
+    {
+        std::lock_guard lock(mutex_);
+        pinned_.erase(std::find(pinned_.begin(), pinned_.end(), &view));
+    }
+    unpinned_.notify_all();
+}
+
+void ViewRegistry::waitUntilUnpinned(const View& view) {
+    std::unique_lock lock(mutex_);
+    unpinned_.wait(lock, [&] { return std::find(pinned_.begin(), pinned_.end(), &view) == pinned_.end(); });
 }
 
 bool ViewRegistry::withView(ViewId id, const std::function<void(View&)>& fn) {
