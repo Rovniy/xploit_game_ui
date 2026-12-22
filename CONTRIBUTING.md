@@ -110,6 +110,20 @@ Every change needs a test, and the project has four kinds:
   `TestFrames.UntilLogged(seconds, regex)`, or `TestFrames.Settle(frames)`, which
   lets some real time pass as well, when the test checks that nothing happens.
 
+**What a frame costs** is checked too. `tools\bench.ps1` runs the pages of
+`native/tests/bench` and fails when one is over its budget, and CI runs it after
+the tests. The budgets are relative, so they hold on a slow machine; the
+[README there](native/tests/bench/README.md) says how. When a change is about speed,
+compare it with a build without it and put the numbers into the commit message:
+
+```powershell
+.\tools\bench.ps1 -Baseline C:\before\bin\xgu_cli.exe
+```
+
+The two builds take turns, so other programs slow both down alike: trust the ratio,
+not the milliseconds. When a page got cheaper, lower its budget in
+`native/tests/bench/budgets.json`.
+
 When you find yourself fixing a bug, write the failing test first. Several of
 the trickiest bugs in this engine's history were cases where the *test* was
 wrong and the engine was right; a test that fails for the stated reason is the

@@ -47,6 +47,12 @@ jobs:
           $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
           .\tools\build.ps1 -SkipCopy
 
+      # The budgets are relative to the speed of the runner, see
+      # native/tests/bench/README.md.
+      - name: Check what a frame costs
+        shell: pwsh
+        run: .\tools\bench.ps1
+
       # Golden tests write <name>.actual.png and <name>.diff.png into the directory
       # ctest runs them in, which is the only way to see a rendering regression
       # from here.

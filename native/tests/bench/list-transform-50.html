@@ -1,0 +1,9 @@
+<!doctype html>
+<link rel="stylesheet" href="list.css">
+<body>
+<script src="bench.js"></script>
+<script>
+const rows = list(50);
+const icon = rows.querySelectorAll('.icon')[5];
+everyFrame(frame => { icon.style.transform = 'translateX(' + frame % 20 + 'px)'; });
+</script>

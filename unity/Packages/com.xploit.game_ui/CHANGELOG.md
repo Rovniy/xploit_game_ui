@@ -32,6 +32,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - `XGU_INIT_NO_JIT` in `xgu_initialize`, and `--no-jit` in `xgu_cli`: V8 interprets scripts and
   never compiles them to machine code, for games that run pages of other people. See
   `SECURITY.md` for when to use it, and the guide for what it costs.
+- `xgu_cli bench --mouse X` moves the pointer down the page while it measures.
 
 ### Changed
 
@@ -131,6 +132,8 @@ minor release may contain a breaking change; those are called out explicitly.
   be loaded.
 - An animation with a duration of `0s` was ignored. It waits for its delay, applies
   `forwards` and `backwards`, and fires `animationstart` and `animationend`.
+- `xgu_cli bench` ends with an exit code of 1 when the page could not be read or logged an
+  error, instead of reporting a frame of 0.000 ms.
 
 ## [0.17.0] — 2026-12-21
 

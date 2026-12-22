@@ -1,0 +1,9 @@
+<!doctype html>
+<link rel="stylesheet" href="list.css">
+<body>
+<script src="bench.js"></script>
+<script>
+const rows = list(1000);
+const html = rows.innerHTML;
+everyFrame(() => { rows.innerHTML = html; });
+</script>

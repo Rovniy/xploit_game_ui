@@ -1,0 +1,20 @@
+<!doctype html>
+<body>
+<script src="bench.js"></script>
+<script>
+// How fast this machine is: the unit of budgets.json. A frame follows a chain through a table
+// out of order, as the engine goes from element to element, and changes nothing in the page.
+const count = 65536;
+const next = new Int32Array(count);
+for (let i = 0; i < count; ++i) next[i] = (i * 7919 + 1) % count;
+let sum = 0;
+function walk() {
+  let at = 0;
+  for (let i = 0; i < 200000; ++i) {
+    at = next[at];
+    sum = (sum + (at ^ i)) | 0;
+  }
+}
+for (let i = 0; i < 100; ++i) walk(); // until V8 has optimized it
+everyFrame(walk);
+</script>

@@ -1,0 +1,8 @@
+<!doctype html>
+<link rel="stylesheet" href="list.css">
+<body>
+<script src="bench.js"></script>
+<script>
+const rows = list(50);
+everyFrame(frame => { document.body.classList.toggle('night', frame % 2 === 0); });
+</script>

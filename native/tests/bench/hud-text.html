@@ -1,0 +1,9 @@
+<!doctype html>
+<link rel="stylesheet" href="hud.css">
+<body>
+<script src="bench.js"></script>
+<script>
+hud();
+const gold = document.getElementById('gold');
+everyFrame(frame => { gold.textContent = 1250 + frame; });
+</script>

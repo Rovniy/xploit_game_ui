@@ -1,0 +1,9 @@
+<!doctype html>
+<link rel="stylesheet" href="hud.css">
+<body>
+<script src="bench.js"></script>
+<script>
+hud();
+const health = document.getElementById('health');
+everyFrame(frame => { health.style.width = 30 + frame % 60 + '%'; });
+</script>

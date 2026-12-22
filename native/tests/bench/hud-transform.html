@@ -1,0 +1,9 @@
+<!doctype html>
+<link rel="stylesheet" href="hud.css">
+<body>
+<script src="bench.js"></script>
+<script>
+hud();
+const arrow = document.getElementById('arrow');
+everyFrame(frame => { arrow.style.transform = 'rotate(' + frame * 3 + 'deg)'; });
+</script>

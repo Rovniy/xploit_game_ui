@@ -1,0 +1,9 @@
+body { margin: 0; font: 14px sans-serif; color: #eee; background: #101418 }
+.list { display: flex; flex-direction: column; width: 900px }
+.row { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-bottom: 1px solid #223 }
+.icon { width: 16px; height: 16px; border-radius: 4px; background: #48f }
+.name { flex: 1 }
+.value { width: 80px; text-align: right }
+.row:hover { background: #234 }
+.selected { color: #fd4; background: #234 }
+.night .row { color: #abc }

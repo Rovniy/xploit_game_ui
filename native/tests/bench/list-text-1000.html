@@ -1,0 +1,9 @@
+<!doctype html>
+<link rel="stylesheet" href="list.css">
+<body>
+<script src="bench.js"></script>
+<script>
+const rows = list(1000);
+const value = rows.querySelectorAll('.value')[5];
+everyFrame(frame => { value.textContent = frame; });
+</script>

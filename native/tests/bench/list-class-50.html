@@ -1,0 +1,9 @@
+<!doctype html>
+<link rel="stylesheet" href="list.css">
+<body>
+<script src="bench.js"></script>
+<script>
+const rows = list(50);
+const row = rows.children[5];
+everyFrame(frame => { row.classList.toggle('selected', frame % 2 === 0); });
+</script>

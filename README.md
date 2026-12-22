@@ -81,17 +81,24 @@ produces a frame only when something actually changed, and redraws only the
 places that changed — computed from where each box landed last frame. Two small
 changes in opposite corners cost two small redraws, not the whole screen.
 
-Measured with `xgu_cli bench` on a 1280×720 view and the software rasteriser, so
-the numbers are a floor rather than a best case. Style, layout, painting and
-rasterising together, the median of 300 frames:
+The cost depends on what changes and on the size of the page: style and layout look
+at every element, painting only at what is in the changed places. Below is the
+median frame of the pages in [native/tests/bench](native/tests/bench) on a desktop
+processor, at 1280×720 and with the software rasteriser: script, style, layout,
+painting and rasterising together. The small page is a HUD of about 90 elements or a
+list of 50 rows, the large one a list of 1000 rows, which is 4000 elements:
 
-| What changes in every frame | Cost of a frame |
-|---|---|
-| Nothing: an idle menu, or a script that sets what is already there | **0.002 ms**, and no frame is published |
-| `opacity` or `transform` of one element | **0.4 ms** |
-| The width of a health bar | **0.4 ms** |
-| The text of a counter | **0.5 ms** |
-| Hover moving through a list | **0.7 ms** |
+| What changes in every frame | Small page | 1000 rows |
+|---|---|---|
+| Nothing: an idle menu, or a script that sets what is already there | **0.001 ms**, and no frame is published | the same |
+| `transform` of one element | **0.1 ms** | **1.6 ms** |
+| The width of a health bar | **0.2 ms** | |
+| The text of a counter | **0.2 ms** | **2.7 ms** |
+| Hover moving through a list | **0.2 ms** | **2.1 ms** |
+| A class on `<body>` that gives every row another colour | **1.9 ms** | **46 ms** |
+| The whole list, made again with `innerHTML` | **2.5 ms** | **65 ms** |
+
+`tools/bench.ps1` measures them and checks them against budgets, as CI does.
 
 ---
 
@@ -281,7 +288,7 @@ native/   the C++20 runtime (CMake + vcpkg): core, Skia/D3D12 rendering, the C A
 unity/    Packages/com.xploit.game_ui — the UPM package (C# API + DLL)
           Sandbox — a Unity 6000.5 project used for the PlayMode tests
 docs/     architecture, threading, the support matrix, licences
-tools/    build.ps1, package.ps1, fetch-unity-headers.ps1
+tools/    build.ps1, bench.ps1, package.ps1, fetch-unity-headers.ps1
 ```
 
 ## Documentation

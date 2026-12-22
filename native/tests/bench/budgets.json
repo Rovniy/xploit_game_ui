@@ -1,0 +1,31 @@
+{
+  "width": 1280,
+  "height": 720,
+  "frames": 150,
+  "pages": [
+    { "page": "hud-idle.html", "cost": 0.02, "published": 1 },
+    { "page": "hud-transform.html", "cost": 0.2, "damage": 600 },
+    { "page": "hud-width.html", "cost": 0.45, "damage": 3500 },
+    { "page": "hud-text.html", "cost": 0.4, "damage": 2500 },
+    { "page": "list-hover-50.html", "mouse": 150, "cost": 0.45, "damage": 60000 },
+    { "page": "list-hover-1000.html", "mouse": 150, "cost": 4.7, "damage": 60000 },
+    { "page": "list-transform-50.html", "cost": 0.32, "damage": 1000 },
+    { "page": "list-transform-1000.html", "cost": 3.8, "damage": 1000 },
+    { "page": "list-class-50.html", "cost": 0.55, "damage": 36000 },
+    { "page": "list-class-1000.html", "cost": 7.5, "damage": 36000 },
+    { "page": "list-text-50.html", "cost": 0.5, "damage": 4500 },
+    { "page": "list-text-1000.html", "cost": 7.5, "damage": 4500 },
+    { "page": "list-theme-50.html", "cost": 4.6 },
+    { "page": "list-theme-1000.html", "frames": 15, "cost": 140 },
+    { "page": "list-rebuild-50.html", "cost": 6 },
+    { "page": "list-rebuild-1000.html", "frames": 15, "cost": 190 }
+  ],
+  "growth": [
+    { "from": "list-hover-50.html", "to": "list-hover-1000.html", "ratio": 15.5 },
+    { "from": "list-transform-50.html", "to": "list-transform-1000.html", "ratio": 17.5 },
+    { "from": "list-class-50.html", "to": "list-class-1000.html", "ratio": 18.5 },
+    { "from": "list-text-50.html", "to": "list-text-1000.html", "ratio": 19 },
+    { "from": "list-theme-50.html", "to": "list-theme-1000.html", "ratio": 40 },
+    { "from": "list-rebuild-50.html", "to": "list-rebuild-1000.html", "ratio": 45 }
+  ]
+}

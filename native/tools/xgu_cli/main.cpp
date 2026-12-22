@@ -12,9 +12,10 @@
 //       Loads, lays out and paints the page, then writes the result as PNG
 //       (used by the golden image tests). With --frames the page first runs for
 //       N frames at 60 Hz, so animations and requestAnimationFrame get somewhere.
-//   xgu_cli bench <page.html> [--frames N] [--width W] [--height H]
+//   xgu_cli bench <page.html> [--frames N] [--width W] [--height H] [--mouse X]
 //       Ticks the page N times and reports what a frame costs, split into
-//       style, layout, recording and rasterising.
+//       style, layout, recording and rasterising. With --mouse the pointer goes
+//       down the page at X, 32 pixels a frame.
 //   xgu_cli serve <page.html> [--port P] [--seconds S] [--width W] [--height H]
 //       Runs the page on the runtime thread with Chrome DevTools on
 //       127.0.0.1:P (9222) until Ctrl+C, or for S seconds: a way to debug a
@@ -72,7 +73,7 @@ void usage() {
                  "  xgu_cli js <script.js> [--origin NAME]\n"
                  "  xgu_cli layout <page.html> [--width W] [--height H] [--dpr F]\n"
                  "  xgu_cli render <page.html> <out.png> [--width W] [--height H] [--dpr F] [--frames N]\n"
-                 "  xgu_cli bench <page.html> [--frames N] [--width W] [--height H]\n"
+                 "  xgu_cli bench <page.html> [--frames N] [--width W] [--height H] [--mouse X]\n"
                  "  xgu_cli serve <page.html> [--port P] [--seconds S] [--width W] [--height H]\n"
                  "with any of them:\n"
                  "  --no-jit   scripts are interpreted and never compiled to machine code\n",
@@ -370,6 +371,7 @@ int commandBench(int argc, char** argv) {
     uint32_t width = 800;
     uint32_t height = 600;
     int frames = 240;
+    int mouseX = -1;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--width" && i + 1 < argc) {
@@ -378,6 +380,8 @@ int commandBench(int argc, char** argv) {
             height = static_cast<uint32_t>(std::atoi(argv[++i]));
         } else if (arg == "--frames" && i + 1 < argc) {
             frames = std::atoi(argv[++i]);
+        } else if (arg == "--mouse" && i + 1 < argc) {
+            mouseX = std::atoi(argv[++i]);
         } else if (path.empty()) {
             path = arg;
         } else {
@@ -423,6 +427,15 @@ int commandBench(int argc, char** argv) {
     // game rather than as fast as the loop runs.
     for (int i = 0; i < frames; ++i) {
         const auto start = std::chrono::steady_clock::now();
+        if (mouseX >= 0) {
+            xgu_input_event event{};
+            event.struct_size = sizeof(event);
+            event.type = XGU_INPUT_MOUSE_MOVE;
+            event.button = -1;
+            event.x = static_cast<float>(mouseX);
+            event.y = static_cast<float>(static_cast<uint32_t>(i) * 32u % std::max(height, 1u));
+            xgu_view_send_input(view, &event);
+        }
         xgu_tick(static_cast<double>(i) / 60.0);
         const double elapsed =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -460,7 +473,7 @@ int commandBench(int argc, char** argv) {
 
     xgu_view_destroy(view);
     xgu_shutdown();
-    return 0;
+    return g_errorCount > 0 ? 1 : 0; // a page that failed has numbers too
 }
 
 int commandRender(int argc, char** argv) {
