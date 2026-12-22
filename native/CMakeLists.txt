@@ -318,6 +318,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/ViewRegistryTest.cpp
         tests/unit/TestFrameTest.cpp
         tests/unit/V8RuntimeTest.cpp
+        tests/unit/NoJitTest.cpp
         tests/unit/AtomTest.cpp
         tests/unit/AssetLoaderTest.cpp
         tests/unit/DomTest.cpp

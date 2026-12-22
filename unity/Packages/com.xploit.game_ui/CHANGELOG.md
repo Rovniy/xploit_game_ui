@@ -29,6 +29,9 @@ minor release may contain a breaking change; those are called out explicitly.
 - In the editor a warning when the loaded DLL is not of the version of the package, which
   is so after an update until the editor is restarted.
 - `animationstart`, with `onanimationstart`, when the delay of an animation is over.
+- `XGU_INIT_NO_JIT` in `xgu_initialize`, and `--no-jit` in `xgu_cli`: V8 interprets scripts and
+  never compiles them to machine code, for games that run pages of other people. See
+  `SECURITY.md` for when to use it, and the guide for what it costs.
 
 ### Changed
 

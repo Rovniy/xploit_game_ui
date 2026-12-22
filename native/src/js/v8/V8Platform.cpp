@@ -124,9 +124,15 @@ bool V8Platform::preloadDlls(const std::string& directory) {
     return allLoaded;
 }
 
-bool V8Platform::ensureInitialized(const std::string& dataDirHint) {
+bool V8Platform::ensureInitialized(const std::string& dataDirHint, std::optional<bool> jit) {
     std::lock_guard lock(mutex_);
     if (initialized_) {
+        if (jit && *jit != jit_) {
+            Log::write(*jit ? LogLevel::Warning : LogLevel::Error,
+                       *jit ? "V8 runs without its compilers since this process started, and keeps to it"
+                            : "V8 already runs with its compilers in this process: scripts are compiled to machine "
+                              "code although the host asked for none. Restart the process");
+        }
         return true;
     }
     if (failed_) {
@@ -172,6 +178,13 @@ bool V8Platform::ensureInitialized(const std::string& dataDirHint) {
     // nor running out of memory could stop them.
     v8::V8::SetFlagsFromString("--no-turboshaft-loop-unrolling");
 
+    jit_ = jit.value_or(true);
+    if (!jit_) {
+        // V8 then never asks for memory that it writes and that may run, and none of its
+        // compilers, where many of the holes in it are found, sees a script.
+        v8::V8::SetFlagsFromString("--jitless");
+    }
+
     bool icuReady = false;
     {
         const Utf8Paths utf8; // V8 opens the file with fopen
@@ -191,7 +204,8 @@ bool V8Platform::ensureInitialized(const std::string& dataDirHint) {
     }
     version_ = v8::V8::GetVersion();
     initialized_ = true;
-    XGU_LOG_INFO("V8 %s initialized (ICU data: %s)", version_.c_str(), icuData.c_str());
+    XGU_LOG_INFO("V8 %s initialized%s (ICU data: %s)", version_.c_str(), jit_ ? "" : " without its compilers",
+                 icuData.c_str());
     return true;
 }
 

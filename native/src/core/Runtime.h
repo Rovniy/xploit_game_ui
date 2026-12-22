@@ -22,6 +22,7 @@ struct RuntimeInitDesc {
     void* logUser = nullptr;
     std::string dataDir;
     bool singleThreaded = false; // run the runtime inline on the calling thread (tests, CLI)
+    bool jit = true;             // V8 may compile scripts to machine code
 };
 
 // Process-wide singleton. Exists from first use so the Unity plugin can

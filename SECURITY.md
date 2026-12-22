@@ -69,5 +69,12 @@ These are **not** vulnerabilities in this project:
   every page in that view.
 - Treat `RegisterFunction` handlers as an untrusted boundary. Validate arguments
   there; the bridge guarantees their JSON shape, never their meaning.
+- If the pages may come from other people, as mods do, start V8 without its compilers
+  (`XGU_INIT_NO_JIT` in `xgu_initialize`). Many of the holes found in V8 are in them,
+  the V8 of a release stays as it is until the next one, and it runs inside the
+  process of the game. Scripts are interpreted then: V8 asks for no memory that it
+  writes and that may be executed. Long computations get several times slower; what
+  a user interface usually does, hardly. The flag counts for the whole process and
+  only before V8 has started, so in the Unity editor it takes a restart.
 - `ExecuteJS` executes whatever you hand it. Do not build a string out of player
   input and run it.

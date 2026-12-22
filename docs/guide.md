@@ -717,6 +717,14 @@ The whole story is in [Debugging a page](devtools.md).
   native runtime.
 - Unity 6.7 takes the signed package only after *Accept all signed packages* in
   *Project Settings ▸ Package Manager*.
+- A game that runs pages of other people, as one with mods does, can start V8 without
+  its compilers, with `XGU_INIT_NO_JIT`. Scripts are then interpreted and never become
+  machine code, which closes the part of V8 where many of its security holes are
+  found. A script that updates a list of 200 rows takes 0.27 ms instead of 0.17, and
+  parsing JSON or calling the DOM hardly differs, but a long loop over numbers takes
+  five times as long. `xgu_cli bench page.html --no-jit` shows what it does to a page
+  of yours. The choice is made once, for all views, before the first of them.
+  [SECURITY.md](../SECURITY.md) says what else such a game has to look after.
 
 ## 11. Pages made for an older version
 

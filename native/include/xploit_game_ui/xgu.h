@@ -82,7 +82,11 @@ enum xgu_view_status_flags {
 };
 
 typedef enum xgu_init_flags {
-    XGU_INIT_SINGLE_THREADED = 1 << 0 /* run the runtime inline on the calling thread (tests, tools) */
+    XGU_INIT_SINGLE_THREADED = 1 << 0, /* run the runtime inline on the calling thread (tests, tools) */
+    /* V8 interprets scripts and never makes machine code of them, for pages the game
+       did not write itself (see SECURITY.md). V8 is set up once in a process: with
+       another value later, xgu_initialize goes on with the first and logs it. */
+    XGU_INIT_NO_JIT = 1 << 1
 } xgu_init_flags;
 
 typedef struct xgu_init_desc {

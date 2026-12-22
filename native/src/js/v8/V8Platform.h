@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace v8 {
@@ -19,8 +20,10 @@ public:
 
     // Pre-loads the V8 DLLs from this module's directory, locates icudtl.dat and
     // initialises V8. `dataDirHint` is searched first for icudtl.dat. Returns false
-    // (and logs why) when V8 cannot be used; safe to call repeatedly.
-    bool ensureInitialized(const std::string& dataDirHint = {});
+    // (and logs why) when V8 cannot be used; safe to call repeatedly. Without `jit`
+    // scripts are only interpreted; the first call decides, and a later one that
+    // asks for something else is told so in the log.
+    bool ensureInitialized(const std::string& dataDirHint = {}, std::optional<bool> jit = std::nullopt);
 
     bool initialized() const { return initialized_; }
     v8::Platform* platform() const { return platform_.get(); }
@@ -44,6 +47,7 @@ private:
     std::unique_ptr<v8::Platform> platform_;
     std::string version_;
     bool initialized_ = false;
+    bool jit_ = true;
     bool failed_ = false;
 };
 

@@ -53,7 +53,12 @@ bool Runtime::initialize(const RuntimeInitDesc& desc) {
     if (desc.logCallback) {
         Log::setCallback(desc.logCallback, desc.logUser);
     }
+    // V8 keeps what it was started with, and says so when this asks for something else.
+    const auto startV8 = [dataDir = desc.dataDir, jit = desc.jit] {
+        js::V8Platform::instance().ensureInitialized(dataDir, jit);
+    };
     if (initialized_) {
+        thread_.post(startV8);
         return true;
     }
     desc_ = desc;
@@ -69,8 +74,7 @@ bool Runtime::initialize(const RuntimeInitDesc& desc) {
         devtools::DevToolsHub::instance().configure([this](std::function<void()> task) { thread_.post(std::move(task)); });
     }
     // Initialise V8 eagerly on the runtime thread so failures show up at start-up.
-    const std::string dataDir = desc.dataDir;
-    thread_.post([dataDir] { js::V8Platform::instance().ensureInitialized(dataDir); });
+    thread_.post(startV8);
     initialized_ = true;
     XGU_LOG_INFO("xploit_game_ui %s initialized (%s)", XGU_VERSION_STRING,
                  desc.singleThreaded ? "single-threaded" : "runtime thread");

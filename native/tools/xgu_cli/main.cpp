@@ -20,6 +20,8 @@
 //       127.0.0.1:P (9222) until Ctrl+C, or for S seconds: a way to debug a
 //       page without Unity.
 //
+// --no-jit with any of them runs V8 without its compilers, as XGU_INIT_NO_JIT does.
+//
 // A later stage adds `run <html>` for scripted input.
 
 #include "core/Runtime.h"
@@ -60,6 +62,7 @@
 namespace {
 
 int g_errorCount = 0;
+bool g_noJit = false;
 
 void usage() {
     std::fprintf(stderr,
@@ -70,7 +73,9 @@ void usage() {
                  "  xgu_cli layout <page.html> [--width W] [--height H] [--dpr F]\n"
                  "  xgu_cli render <page.html> <out.png> [--width W] [--height H] [--dpr F] [--frames N]\n"
                  "  xgu_cli bench <page.html> [--frames N] [--width W] [--height H]\n"
-                 "  xgu_cli serve <page.html> [--port P] [--seconds S] [--width W] [--height H]\n",
+                 "  xgu_cli serve <page.html> [--port P] [--seconds S] [--width W] [--height H]\n"
+                 "with any of them:\n"
+                 "  --no-jit   scripts are interpreted and never compiled to machine code\n",
                  xgu_version());
 }
 
@@ -89,7 +94,7 @@ bool initialize(bool singleThreaded = true) {
     xgu_init_desc init{};
     init.struct_size = sizeof(init);
     init.log_fn = &logToConsole;
-    init.flags = singleThreaded ? XGU_INIT_SINGLE_THREADED : 0u;
+    init.flags = (singleThreaded ? XGU_INIT_SINGLE_THREADED : 0u) | (g_noJit ? XGU_INIT_NO_JIT : 0u);
     if (xgu_initialize(&init) != XGU_OK) {
         std::fprintf(stderr, "xgu_initialize failed\n");
         return false;
@@ -626,6 +631,11 @@ int commandServe(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
+    // For every command, so that none has to know it.
+    const auto isNoJit = [](const char* argument) { return std::strcmp(argument, "--no-jit") == 0; };
+    char** const end = std::remove_if(argv + std::min(argc, 1), argv + argc, isNoJit);
+    g_noJit = end != argv + argc;
+    argc = static_cast<int>(end - argv);
     if (argc >= 2 && std::strcmp(argv[1], "serve") == 0) {
         return commandServe(argc, argv);
     }

@@ -75,6 +75,7 @@ XGU_API xgu_status xgu_initialize(const xgu_init_desc* desc) {
         }
         if (hasField(desc, &xgu_init_desc::flags)) {
             init.singleThreaded = (desc->flags & XGU_INIT_SINGLE_THREADED) != 0;
+            init.jit = (desc->flags & XGU_INIT_NO_JIT) == 0;
         }
     }
     return Runtime::instance().initialize(init) ? XGU_OK : XGU_ERR_INTERNAL;
