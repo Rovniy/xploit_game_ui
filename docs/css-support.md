@@ -3,9 +3,10 @@
 Status values: **done** — implemented and covered by tests; **partial** — implemented
 with the caveats named beside it; **later** — outside the current scope.
 
-This is the honest list. Everything the engine does not do is written down, either
-in a table row or in [Documented deviations](#documented-deviations-from-browsers)
-at the bottom.
+What works in another way than in a browser is in
+[Documented deviations](#documented-deviations-from-browsers) at the bottom. A property
+or a value that this page does not name is not supported: the declaration is skipped, and the log
+names it. `CSS.supports()` tells a script.
 
 ## HTML elements
 
@@ -15,30 +16,31 @@ lays out and paints.
 | Element | Status | Notes |
 |---|---|---|
 | `html`, `head`, `body` | done | |
-| `div`, `p`, `ul`, `li` | done | list markers are not drawn |
-| `span`, `label` | done | inline elements get events, `:hover` and a geometry of their own; a `label` passes the click and the focus on to its control, named by `for` or nested |
+| `div`, `p`, `h1` to `h6`, `ul`, `ol`, `li`, `header`, `footer`, `main`, `section`, `nav`, `article`, `aside` | done | blocks, with the font sizes of a browser and its margins, but for `h5` and `h6`, which have none; list markers are not drawn |
+| `span`, `label`, `a`, `strong`, `b`, `em`, `i`, `small`, `code`, `br` | done | inline elements get events, `:hover` and a geometry of their own; a `label` passes the click and the focus on to its control, named by `for` or nested; an `a` with `href` takes the focus and is clicked by Enter, but opens nothing: change the page in a `click` listener or from the game |
 | `img` | done | PNG/JPEG/WebP, from a file or a `data:` URL, and textures of the game with `unity:name`; the size of the picture, or `width` and `height` as attributes or rules; `load` and `error` events, `complete`, `decode()`, `naturalWidth`, `naturalHeight`, and `new Image(width, height)` (see 51) |
 | `button` | done | inline-block, user-agent styles, focusable; its content is halfway between top and bottom; Enter and Space click it; a `disabled` one gets no clicks |
-| `input` | done | `type=text`, `password` and the other text types; `type=checkbox` and `radio` are switched by a click, Space or their label, and draw nothing of their own: style them with `:checked`; `placeholder`, `value`, `disabled`, `readonly`, `maxlength`; `input` and `change` events |
+| `input` | done | `type=text`, `password` and the other text types; `type=checkbox` and `radio` are switched by a click, Space or their label, but look like an empty text field, 150px wide: give them a size and a look of your own, and one for `:checked`; `range`, `number`, `submit` and the rest are plain text fields, and `type=hidden` is shown too, so give it `hidden` as well; `placeholder`, `value`, `disabled`, `readonly`, `maxlength`; `input` and `change` events |
 | `textarea` | done | multi-line, `pre-wrap`; scrolls along with the caret |
 | `script` | done | inline and `src`, also a `data:` URL, in document order; one that a script inserts runs too, see [deviation 9](#documented-deviations-from-browsers); `load` and `error` events; `type="module"` is not supported |
 | `link rel=stylesheet`, `style` | done | the `url()` in a sheet from a file are relative to that file, as in a browser; `href` may be a `data:` URL; a sheet may be added, changed and removed at run time; `disabled` switches a sheet off; `media` takes a [media query](#media-queries), as `@media` does |
 | `template` | done | its content is in `content`, apart from the document; `innerHTML` reads and replaces it |
 | `canvas` | done | the `2d` context, see [DOM and JavaScript API](#dom-and-javascript-api); the bitmap is `width` by `height` pixels, 300 by 150 without them, and its box is that size unless CSS sizes it; a box sized by CSS in one direction keeps the ratio of the bitmap, and the bitmap is stretched to the box as a picture is; setting `width` or `height`, even to the same value, clears the bitmap and the state of the context (see 50) |
-| `table`, `select`, `video`, `iframe` | later / not planned | |
+| `table`, `select`, `video`, `iframe` | later / not planned | `table` and `select` show their text as inline elements do |
+| every other element: `form`, `fieldset`, `pre`, `hr`, `dl`, `figure`, `blockquote`, `dialog`, `details`, `u`, `s`, `mark`, `kbd`, `sup` and so on | no style of its own | an inline element without a look, so `form` needs `display: block`, `pre` needs `white-space: pre`, `hr` is empty, `u` draws no line, and a closed `<dialog>` or `<details>` shows its content |
 
 ## CSS properties
 
 | Property | Status | Notes |
 |---|---|---|
-| `width`, `height`, `min-*`, `max-*` | done | px, %, em, rem, vw, vh, auto |
+| `width`, `height`, `min-*`, `max-*` | done | a length, a percentage (see 6) or `auto`; no `min-content`, `max-content` or `fit-content`, which only grid tracks take |
 | `aspect-ratio` | done | a number, `16 / 9` or `auto` |
 | `object-fit` | done | fill, contain, cover, none, scale-down |
 | `margin`, `padding` (and the per-side longhands) | done | no margin collapsing; `margin: auto` centres, positioned boxes between two insets included |
-| `border` (and per-side), `border-radius` | done | sides may differ in width and colour, with round corners too; `solid`, and `dashed`, `dotted`, `double` when all sides are alike |
-| `position`, `top/right/bottom/left`, `inset` | done | static, relative, absolute, fixed |
+| `border` (and per-side), `border-radius` | done | sides may differ in width and colour, with round corners too; `solid`, and `dashed`, `dotted`, `double` when all sides are alike; no `groove`, `ridge`, `inset` or `outset` |
+| `position`, `top/right/bottom/left`, `inset` | done | static, relative, absolute, fixed; no `sticky` |
 | `z-index` | done | stacking contexts per CSS 2.1 Appendix E, for drawing and for the pointer |
-| `display` | done | block, inline, inline-block, flex, grid, inline-grid, none, contents |
+| `display` | done | block, inline, inline-block, flex, inline-flex, grid, inline-grid, none, contents; no `table`, `list-item` or `flow-root` |
 | `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-self`, `align-content` | done | |
 | `flex`, `flex-grow`, `flex-shrink`, `flex-basis` | done | |
 | `gap`, `row-gap`, `column-gap` | done | in a flex container and in a grid; also by the old names `grid-gap`, `grid-row-gap` and `grid-column-gap` |
@@ -49,7 +51,7 @@ lays out and paints.
 | `justify-items`, `justify-self`, `place-items`, `place-self`, `place-content` | done | in a grid: `start`, `end`, `center`, `stretch`, `normal`, `left`, `right`, `self-start`, `self-end`; `justify-content` and `align-content` place the tracks, `align-items` and `align-self` the items in their areas, and `margin: auto` centres an item in its area |
 | `grid` | not supported | write `grid-template` and `grid-auto-flow` |
 | `order` | later | items go in the order of the document, in a flex container and in a grid |
-| `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` | done | several layers separated by commas, the first on top, and the colour under all of them; the lists of size, position and repeat start again to cover the images, as in a browser; PNG/JPEG/WebP, from a file or a `data:` URL, and textures of the game with `url(unity:name)`; `cover`, `contain` or an explicit size; repeats through a shader; a gradient fills the box, see [deviation 33](#documented-deviations-from-browsers) |
+| `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` | done | several layers separated by commas, the first on top, and the colour under all of them; the lists of size, position and repeat start again to cover the images, as in a browser; PNG/JPEG/WebP, from a file or a `data:` URL, and textures of the game with `url(unity:name)`; `cover`, `contain` or an explicit size; `repeat-x`, `repeat-y`, `no-repeat` and `repeat`, and `space` and `round` do what `repeat` does; a gradient fills the box, see [deviation 33](#documented-deviations-from-browsers) |
 | `linear-gradient`, `radial-gradient`, `conic-gradient` in `background-image`, `background`, `mask-image` and `mask` | done | an angle or `to <side>`; `at <position>` for radial and conic ones, `from <angle>` for conic ones; colour stops positioned in per cent, in a conic gradient also by angle, with one position or two; `currentColor`; see [deviation 33](#documented-deviations-from-browsers) |
 | `filter` | done | `blur`, `brightness`, `contrast`, `drop-shadow`, `grayscale`, `hue-rotate`, `invert`, `opacity`, `saturate`, `sepia`, in any order and number; no `url()` |
 | `backdrop-filter` | partial | the same functions, applied to what the page has painted behind the element; the game behind the page is not filtered, see [deviation 39](#documented-deviations-from-browsers) |
@@ -58,21 +60,22 @@ lays out and paints.
 | `color`, `opacity` | done | |
 | `box-shadow` | done | outer and `inset` shadows (offset, blur, spread), several separated by commas, the first on top; outer ones are clipped out of the border box |
 | `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` | done | around the border box, following its round corners, inside it with a negative offset; takes no room; drawn last in its stacking context, so over what comes after the element; `solid`, `dashed`, `dotted`, `double`, and `auto` drawn solid |
-| `font-family`, `font-size`, `font-weight`, `font-style` | done | system fonts through DirectWrite, plus `fonts/` under the UI root and `@font-face` with TrueType or OpenType, in a file or a `data:` URL; a generic family is the default font (see 52) |
+| `font-family`, `font-size`, `font-weight`, `font-style` | done | `bolder` is 600 and `lighter` 300, whatever the parent has; no `larger` or `smaller`; system fonts through DirectWrite, plus `fonts/` under the UI root and `@font-face` with TrueType or OpenType, in a file or a `data:` URL; a generic family is the default font (see 52) |
 | `line-height` | done | a number, a length, a percentage or `normal`; a number is inherited as a factor; half of the room it leaves is above the text and half below; a line is at least as high as that of its block, also when the text on it is smaller |
-| `vertical-align` | done | `baseline`, `top`, `middle`, `bottom`, for inline-blocks, images and other boxes in a line |
-| `text-align`, `text-decoration`, `text-transform`, `letter-spacing` | done | |
+| `vertical-align` | done | `baseline`, `top`, `middle`, `bottom`, for inline-blocks, images and other boxes in a line; no lengths, `sub` or `super` |
+| `text-align`, `text-decoration`, `text-transform`, `letter-spacing` | done | the lines of `text-decoration` are solid, whatever style it names |
 | `text-shadow` | done | several shadows separated by commas, the first on top; offsets, blur and colour (`currentColor` when omitted, taken from the text it is under); inherited |
-| `white-space` | done | normal, nowrap, pre, pre-wrap, pre-line |
+| `white-space` | done | normal, nowrap, pre, pre-wrap, pre-line; no `break-spaces` |
 | `text-overflow: ellipsis` | done | with `nowrap` and `overflow: hidden` |
-| `transform`, `transform-origin` | done | translate/scale/rotate/skew/matrix; a percentage in `translate` is of the element's own border box; visual only, layout is unaffected |
-| `overflow` | done | visible, hidden, scroll, auto; clipped to the rounded padding box, wheel scrolling chains to the ancestor |
-| `box-sizing`, `visibility`, `pointer-events`, `cursor` | done | |
+| `transform`, `transform-origin` | done | 2D only: `translate`, `scale`, `rotate`, `skew`, `matrix`; a percentage in `translate` is of the element's own border box; visual only, layout is unaffected |
+| `overflow` | done | visible, hidden, scroll, auto; `clip` is `hidden`; clipped to the rounded padding box, wheel scrolling chains to the ancestor |
+| `box-sizing`, `visibility`, `pointer-events`, `cursor` | done | a cursor from a `url()` is not used, the keyword after it is |
 | `scrollbar-width`, `scrollbar-color` | done | `auto` is a thumb 4px wide, 8px under the pointer, `thin` 2px and 6px, `none` draws none; the colours of the thumb and the track, inherited. The thumb drags with the mouse or a finger; see [deviation 25](#documented-deviations-from-browsers) |
 | `content` | done | for `::before` and `::after`: strings and `attr()`, one after another, `normal` and `none`; `counter()`, `url()` and the quotes are not supported |
 | `transition`, `@keyframes` and `animation`, with their longhands | done | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier()`; direction, iteration count, `forwards`/`backwards`/`both` |
 | custom properties (`--name`) and `var(--name, fallback)` | done | inherited; in any property, in shorthands and in keyframes; a value that turns out invalid leaves the property unset and logs a warning |
 | `float`, `clear` | later | |
+| `object-position`, `mix-blend-mode`, `isolation`, `background-clip`, `background-origin`, `background-attachment`, `all`, `user-select`, `will-change`, `text-indent`, `word-spacing`, `text-wrap`, `tab-size`, `font-stretch`, `font-variant` and `font-feature-settings`, `image-rendering`, `columns`, `line-clamp`, `rotate`, `translate`, `scale`, `margin-inline` and the other logical properties, `writing-mode`, `direction`, `scroll-behavior`, `scroll-snap-type`, `overscroll-behavior`, `touch-action`, `appearance`, `accent-color`, `caret-color`, `resize` | not supported | the names that are looked for most, not all of them |
 
 ## Selectors
 
@@ -98,14 +101,14 @@ lays out and paints.
 
 | Category | Support |
 |---|---|
-| Lengths | `px`, `%`, `em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, `auto`, `none`, a unitless `0`; `pt/pc/in/cm/mm` convert to px |
+| Lengths | `px`, `%`, `em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, `auto`, `none`, a unitless `0`; `pt/pc/in/cm/mm` convert to px; no `ch`, `ex`, `Q`, `svh`, `dvh`, `cqw` and the like |
 | `calc()` | `+`, `-`, `*`, `/`, parentheses and nesting, over lengths, numbers and percentages, mixed too: `calc(100% - 20px)`; see [deviation 11](#documented-deviations-from-browsers) |
 | `min()`, `max()`, `clamp()` | over lengths or numbers, `calc()` and one another, without percentages: `clamp(12px, 2vw, 20px)`; see [deviation 11](#documented-deviations-from-browsers) |
 | Strings | `"..."` and `'...'`, with escapes: `"\2022"` is a bullet, `"\f101"` a glyph of an icon font |
-| Colours | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `currentcolor`, `transparent`, and the 148 named colours |
+| Colours | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `currentcolor`, `transparent`, and the 148 named colours; no `hwb()`, `lab()`, `oklch()`, `color-mix()` or system colours |
 | Numbers | `line-height`, `flex-grow`, `flex-shrink`, `opacity` (and `%`), `z-index`, `font-weight` |
 | Angles | `deg`, `rad`, `grad`, `turn`, in `transform` functions, gradients and `hue-rotate()` |
-| `transform` functions | `translate/translateX/translateY`, `scale/scaleX/scaleY`, `rotate`, `skew/skewX/skewY`, `matrix`; no 3D and no `perspective` |
+| `transform` functions | `translate/translateX/translateY`, `scale/scaleX/scaleY`, `rotate`, `skew/skewX/skewY`, `matrix`; `translate3d`, `scale3d` and `rotateZ` are taken without their third dimension, `translateZ` does nothing; no `rotateX`, `rotateY`, `rotate3d`, `matrix3d` or `perspective` |
 | Global keywords | `inherit`, `initial`, `unset`, for every property and shorthand; `revert` does what `unset` does |
 
 ## Media queries
@@ -149,7 +152,7 @@ their names with `-webkit-`.
 |---|---|
 | `document.getElementById`, `querySelector`, `querySelectorAll`, `createElement`, `createTextNode`, `createComment`, `new Text()`, `new Comment()`, `new DocumentFragment()` | done |
 | `document.documentElement`, `head`, `body`, `title`, `URL`, `documentURI`, `baseURI`, `currentScript`, `readyState`, `defaultView`, `hasFocus`, `getElementsByClassName`, `getElementsByTagName`, `createDocumentFragment`, `elementFromPoint` | done |
-| `Element`: `id`, `className`, `classList` (add/remove/toggle/replace/contains/item/forEach/length/value), `dataset`, `getAttribute`/`setAttribute`/`removeAttribute`/`hasAttribute`/`toggleAttribute`/`getAttributeNames`, `textContent`, `innerText` (the same as `textContent`), `innerHTML`, `outerHTML`, `children`, `childNodes`, `childElementCount`, `parentNode`, `parentElement`, `firstChild`/`lastChild`/`nextSibling`/`previousSibling` and their `Element` variants, `appendChild`, `insertBefore`, `removeChild`, `replaceChild`, `append`, `prepend`, `before`, `after`, `replaceWith`, `replaceChildren`, `insertAdjacentHTML`/`insertAdjacentElement`/`insertAdjacentText`, `cloneNode`, `remove`, `contains`, `closest`, `matches`, `attributes`, `tagName`, `nodeType`, `nodeName`, `isConnected` | done |
+| `Element`: `id`, `className`, `classList` (add/remove/toggle/replace/contains/item/forEach/length/value), `dataset`, `getAttribute`/`setAttribute`/`removeAttribute`/`hasAttribute`/`toggleAttribute`/`getAttributeNames`, `textContent`, `innerText` (the same as `textContent`), `innerHTML`, `outerHTML`, `children`, `childNodes`, `childElementCount`, `parentNode`, `parentElement`, `firstChild`/`lastChild`/`nextSibling`/`previousSibling` and their `Element` variants, `appendChild`, `insertBefore`, `removeChild`, `replaceChild`, `append`, `prepend`, `before`, `after`, `replaceWith`, `replaceChildren`, `insertAdjacentHTML`/`insertAdjacentElement`/`insertAdjacentText`, `cloneNode`, `remove`, `contains`, `closest`, `matches`, `attributes`, `tagName`, `localName`, `nodeType`, `nodeName`, `isConnected`, `ownerDocument`, `hasChildNodes`, `getRootNode` | done |
 | Properties that mirror an attribute: `title`, `hidden`, `tabIndex`, `lang`, `dir`, and on their elements `type`, `name`, `placeholder`, `disabled`, `readOnly`, `required`, `maxLength`, `src`, `alt`, `href`, `htmlFor` | done; `src` and `href` read as absolute URLs, as in a browser (see 44) |
 | `Element.style` (camelCase properties, shorthands, custom properties, `setProperty` with a priority, `getPropertyValue`, `removeProperty`, `cssText`) | done; an invalid value is ignored and logged once |
 | `getComputedStyle` | done for the properties in the table above; lengths in px, percentages as they were written except for `width` and `height` |
@@ -178,7 +181,9 @@ their names with `-webkit-`.
 | Canvas: `filter`, `fontKerning`, `fontStretch`, `fontVariantCaps`, `textRendering`, `toBlob` | later |
 | `ResizeObserver` (`observe` with the `box` option, `unobserve`, `disconnect`) and `ResizeObserverEntry` (`target`, `contentRect`, `contentBoxSize`, `borderBoxSize`, `devicePixelContentBoxSize`) | done; the sizes are compared after layout and before paint, and what a callback changes is laid out again and painted in the same frame |
 | `MutationObserver`, `IntersectionObserver`, custom elements | later |
-| `fetch`, `XMLHttpRequest`, `WebSocket`, `history`, `location`, ES modules | not planned; the globals are `undefined`, and the first use logs a warning |
+| `fetch`, `XMLHttpRequest`, `WebSocket`, `history`, `location`, `alert`, ES modules | not planned; the globals are `undefined`, and the first use logs a warning |
+| `AbortController`, `DOMException`, `DOMParser`, `TextEncoder`, `atob`, `btoa`, `crypto`, `Blob`, `FormData`, `Worker`, `requestIdleCallback`, `postMessage`, `getSelection`, `screen`, `Audio`, `PointerEvent`, and `scrollTo`, `scrollY` and `open` of the window | not there: `undefined`, without a warning |
+| `document.fonts`, `styleSheets`, `cookie`, `forms`, `images`, `importNode`, `createRange`, `visibilityState`; `animate`, `attachShadow`, `contentEditable`, `inert`, `draggable`, `isEqualNode`, `normalize`, `setPointerCapture` of an element; `form`, `validity`, `min`, `max`, `step`, `files` of an input | not there: `undefined`, without a warning |
 
 ## Events and input
 
@@ -229,16 +234,16 @@ works as long as it is one file and not an ES module.
 3. A block inside an inline element (`<span><div>`) is laid out as an inline-block in its line.
 4. An inline element (`span`) paints its background, border and `border-radius` line by line; horizontal padding, borders and margins take room in the line, vertical ones do not. `background-image: url()`, `box-shadow`, `outline`, `opacity`, `transform` and `position: relative` need a box: use `display: inline-block`.
 5. `overflow: hidden` also clips absolutely positioned descendants.
-6. `display: block` is implemented as a Yoga column flex container, so percentage heights behave as they do inside a flex container.
+6. `display: block` is implemented as a Yoga column flex container. A height in per cent needs a parent with a height of its own: in a browser it is `auto` where the parent has none, here the child and the parent get a height that depends on what else is on the page. Give the parent a height, or make the parent a flex column and the child `flex: 1`.
 7. List markers (`list-style`) are not drawn.
 8. `childNodes`, `children` and `querySelectorAll` return JavaScript arrays (with `item()`) rather than live `NodeList`/`HTMLCollection` objects. Those of `childNodes` and `children` are frozen; a list does not follow later changes of the tree, so read the property again. `attributes` is a copy in the same way.
 9. `<script type="module">` is not supported and logs a warning; `document.write` does not exist. A script that another script puts into the document runs before `load` while the page is loading, and at the start of the next frame later on; in a browser an inline one runs at once. One that comes with `innerHTML` does not run, as in a browser.
 10. `<html>` is laid out at the viewport size, so the root element covers the whole surface. In a browser the height of `html` is the height of its content. For UI the former is more convenient: hit testing works across the whole area. The background of `<html>`, or of `<body>` when `<html>` has none, fills the view as it does in a browser; gradients and images in it are sized to the view.
 11. `pt/pc/in/cm/mm` convert to pixels at 96 dpi. `min()`, `max()` and `clamp()` take no percentage, and a declaration with one is skipped with a warning: write `width: 100%; max-width: 600px` for `min(100%, 600px)`. Inside `calc()` they are not supported. A `calc()` that adds a percentage to a length, in a size, a margin, a padding or an inset, is resolved against the containing block of the last layout, and the layout runs again in the same frame when that has another size; `getComputedStyle` gives a margin or an inset of that kind as `calc(10% - 5px)`, where a browser gives pixels. Between px and a percentage a transition goes through `calc()`, as in a browser.
 12. `border-radius` with the `/` form (elliptical corners) is not supported; the first set of radii is used.
-13. A shorthand can be written through `element.style` (`style.background = '#0b1220'`), but reading it back returns an empty string, because shorthands are not reassembled from longhands. Read the longhand instead (`style.backgroundColor`).
+13. A shorthand can be written through `element.style` (`style.background = '#0b1220'`), but reading it back returns an empty string, because shorthands are not reassembled from longhands. Read the longhand instead (`style.backgroundColor`). `getComputedStyle` gives a text for `margin`, `padding`, `inset`, `overflow`, `gap`, `border-width`, `border-style`, `border-color`, `border-radius`, `grid-row`, `grid-column`, `grid-area` and `transition`, and an empty string for the other shorthands, such as `border`, `background`, `font` and `flex`.
 14. `border-image` is not supported. `dashed`, `dotted` and `double` borders are drawn `solid` when the sides differ.
-15. `window` and `document` are the same event target: a listener added on `window` runs at the document, in the order of registration, with `this` set to `window`. There is no separate `Window` object above `document`, and `load` and `resize` reach listeners on `document` too.
+15. `window` and `document` are the same event target: a listener added on `window` runs at the document, in the order of registration, with `this` set to `window` and `event.currentTarget` to `document`. There is no separate `Window` object above `document`, and `load` and `resize` reach listeners on `document` too.
 16. The caret does not blink. Blinking would mean repainting twice a second for every focused field; for game UI that is wasted work, so the caret is simply visible while the field has focus.
 17. Tab goes round and round within the page: after the last focusable element comes the first one again, because there is no browser around the page to hand the focus to.
 18. `AbortSignal` in the options of `addEventListener` is not supported: the `signal` is ignored with a warning. `passive` is accepted and changes nothing.
@@ -246,7 +251,7 @@ works as long as it is one file and not an ES module.
 20. Bridge arguments travel as JSON, so `JSON.stringify` rules apply: functions and `undefined` inside an array become `null`, as do `NaN` and `Infinity`, and a cyclic structure rejects the call. C# objects go through `JsonUtility`, which writes the fields of `[Serializable]` types and no properties; a type that loses all its data that way arrives as `{}`, with a warning in the Console.
 21. A C# enum reaches the page as the name of the value, not as a number, because comparing by name reads better in JavaScript. On the way back a name counts in any case, and so does the number.
 22. Timers run at most once per frame, from `xgu_tick`. The page clock advances with the host clock (`Time.unscaledTimeAsDouble` in Unity) and stops while the view is paused. After a slow frame, an interval skips missed deadlines and resumes on its original schedule. `setTimeout(fn, 0)` waits for the next tick, even in a newly inserted script or a resize listener. Use `clearTimeout` or `clearInterval` for timers and `cancelAnimationFrame` for frame callbacks.
-23. `setTimeout`/`setInterval` accept a function only. The string-of-code form is not supported, because the runtime does not expose `eval` to outside code.
+23. `setTimeout` and `setInterval` take a function only. A string of code does nothing, with no error, and the call returns 0; `eval` and `new Function` are there.
 24. `performance.now()` counts from the view's first frame, not from process start, and gives the time of the frame: it does not move while a script runs. The timestamps of `requestAnimationFrame`, `event.timeStamp`, the timers and the CSS animations are on the same clock, which stops with a paused view, and a page run at a fixed rate, as `xgu_cli render --frames` does, draws the same picture every time. To measure a script use `console.time()` or `Date.now()`, which run on; a loop that waits for `performance.now()` to pass a moment never ends.
 25. The scrollbar is a thumb over the content, as overlay scrollbars are: it takes no room in the layout and has no buttons. The pointer takes the thumb in a strip 12px wide along the edge, as long as the thumb; a press there drags it and fires no `mousedown`, `mousemove`, `mouseup` or `click`, where Chrome sends `mousedown` to the scrolling element. A press on the track away from the thumb goes to the page and does not scroll by a page, as it does in a browser. `scrollbar-width` and `scrollbar-color` style it; `::-webkit-scrollbar` and the other pseudo-elements of WebKit are not supported, and Chrome ignores them too where `scrollbar-width` or `scrollbar-color` is set.
 26. Scrolling is instant: `behavior: 'smooth'` in `scrollTo`/`scrollBy`/`scrollIntoView` is ignored, and smoothness is left to your own animation.
@@ -256,13 +261,13 @@ works as long as it is one file and not an ES module.
 30. One animation per element: of a comma-separated list in `animation` the first is used. A list in `transition` is supported.
 31. `transform` is interpolated function by function when both ends list the same functions, or one of them is `none`, as in a browser. Otherwise the two matrices are blended element-wise rather than decomposed into translation, rotation and scale, which shows when the ends also rotate by different angles.
 32. `filter` is interpolated function by function, and `clip-path` between two shapes of one kind, with the same number of points in a `polygon`; anything else switches at the midpoint. `steps()` easing is not supported.
-33. A gradient always fills the whole box: `background-size`, `background-position` and `background-repeat`, and the same of `mask`, count for images only. `radial-gradient` takes an optional `circle`/`ellipse` and a centre; its size (`closest-side`, `40px`) is ignored, and it reaches to the farthest corner. Colour stops are positioned in per cent, or by angle in a `conic-gradient`, and not in lengths. The edge between two sectors of a `conic-gradient` is not smoothed. Repeating gradients are not supported.
-34. `text-shadow` and `box-shadow` are not animatable: a transition or keyframes on them leave the value as the cascade has it.
+33. A gradient always fills the whole box: `background-size`, `background-position` and `background-repeat`, and the same of `mask`, count for images only. `radial-gradient` takes an optional `circle`/`ellipse` and a centre; its size (`closest-side`, `40px`) is ignored, and it reaches to the farthest corner. Colour stops are positioned in per cent, or by angle in a `conic-gradient`: a length (`red 10px`) is ignored, without a warning, and the stop stands where it would without a position. The edge between two sectors of a `conic-gradient` is not smoothed. Repeating gradients are not supported.
+34. `text-shadow`, `box-shadow`, `background-position`, `background-size`, `line-height`, `z-index` and `transform-origin` are not animatable: a transition changes them at once, and keyframes leave them as the cascade has them, with a warning. Fade a `::after` that has the shadow instead.
 35. An element with `position: fixed` inside a box with `overflow` other than `visible` scrolls with that box and is clipped by it. Put it directly into `<body>` to keep it in place.
 36. A flex item does not shrink below its content, as in a browser, but there are three differences. One with a `flex-basis` (`flex: 1`) or a width in per cent does, as if it had `min-width: 0`, so `flex: 1` always means equal shares. A box with `overflow` other than `visible` counts as empty wherever it is inside the item, so text with an ellipsis can shrink without `min-width: 0` on every box around it. And in a column an item with a `height` of its own can get lower than its content.
 37. A word that is wider than its box is broken, as with `overflow-wrap: anywhere`, when the box has a width; a box that takes its width from its content is at least as wide as its longest word. `overflow-wrap` and `word-break` are not supported.
 38. Elements are nested 512 levels deep at most: what is deeper in the HTML becomes a sibling at that level. What scripts nest more than 1024 levels deep is not displayed. Either logs a warning. A tree, on the page or not, has at most 10,000 levels: `appendChild` and its relatives throw a `HierarchyRequestError` for a node that would be deeper, and `innerHTML` leaves it out, with a warning. A browser has no limit for scripts.
-39. `backdrop-filter` works on what the page itself has painted behind the element. The game is drawn by Unity, under the finished page, so `blur()` does not frost it: over an empty part of the page the filter has nothing to work on. Whatever changes behind such an element repaints all of it, so keep a large `blur()` away from things that move all the time, above all with the CPU renderer (Direct3D 11): there `blur(8px)` on 300×200 px took about 16 ms a frame.
+39. `backdrop-filter` works on what the page itself has painted behind the element. The game is drawn by Unity, under the finished page, so `blur()` does not frost it: over an empty part of the page the filter has nothing to work on. Whatever changes behind such an element repaints all of it, so keep a large `blur()` away from things that move all the time, above all where the CPU draws (every graphics API but Direct3D 12): there `blur(8px)` on 300×200 px took about 16 ms a frame.
 40. `mask` takes one layer, and of a list the first. Its alpha counts, never its luminance, and `mask-mode`, `mask-clip`, `mask-origin` and `mask-composite` are not supported: the mask is laid out in the border box and cuts off what is outside of it, shadows included. SVG is not supported, so there is no `url(#id)` in `mask`, `filter` or `clip-path`. A mask whose image is missing hides the element, as in a browser.
 41. `clip-path` is measured by the border box only. Elliptical corners in `inset(… round a / b)` use the first radii, with a warning.
 42. The background of `<html>` or `<body>` that fills the view (see 10) stays as it is when these elements have a `filter`, a `mask` or a `clip-path`. An inline element without a box of its own, such as a `<span>`, takes none of the effects, as with `opacity`: give it `display: inline-block`.
