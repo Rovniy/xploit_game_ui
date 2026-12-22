@@ -31,6 +31,8 @@ namespace Xploit.GameUI.EditorTests
             { "Native.s_noTextInputFocused", "the DLL stays loaded" },
             { "Native.s_noHitTest", "the DLL stays loaded" },
             { "Native.s_noNavigate", "the DLL stays loaded" },
+            { "Native.s_noPixelsDamage", "the DLL stays loaded" },
+            { "PartialUpload.s_sizes", "never changes" },
             { "PageTextures.s_stagingId", "the id of a shader property" },
             { "PageTextures.s_mainTexId", "the id of a shader property" },
             { "PageTextures.s_alphaId", "the id of a shader property" },
@@ -100,7 +102,7 @@ namespace Xploit.GameUI.EditorTests
                 case HashSet<Type> types:
                     types.Add(typeof(StaticStateTests));
                     return;
-                case IList list:
+                case IList list when !(value is Array):
                     var element = list.GetType().GetGenericArguments()[0];
                     list.Add(element.IsValueType ? Activator.CreateInstance(element) : null);
                     return;
