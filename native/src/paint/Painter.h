@@ -114,36 +114,48 @@ private:
     // The same for everything inside as well, in the box's own coordinates.
     SkRect subtreeBounds(const layout::LayoutBox& box) const;
     // The device pixels that something drawn in `area` can change.
-    SkIRect deviceBounds(const SkCanvas& canvas, const SkRect& area) const;
+    SkIRect deviceBounds(const SkRect& area) const;
     // The same for an area that is in device pixels already.
     SkIRect visibleDeviceBounds(const SkRect& mapped) const;
     // Notes where a box that draws in `painted` landed this frame and adds it to the
     // damage when that differs from where it was, or when a repaint was asked for.
     // False when the box draws nothing on the surface.
-    bool trackDamage(SkCanvas& canvas, layout::LayoutBox& box, const SkRect& painted, bool repaint);
+    bool trackDamage(layout::LayoutBox& box, const SkRect& painted, bool repaint);
     // True when a box and all that is painted with it is outside the clip and has not
     // changed since it was painted, so there is nothing to do for it.
-    bool isOffSurface(const SkCanvas& canvas, layout::LayoutBox& box, bool isContext);
+    bool isOffSurface(layout::LayoutBox& box, bool isContext);
     // Damages where a box that is off the surface now was in the last frame.
     void leaveSurface(layout::LayoutBox& box, bool isContext);
-    // Puts the clip of the canvas back to what it was, as SkAutoCanvasRestore does for
-    // the canvas.
-    class ClipScope {
+    // Into what a box that clips has in it: its padding box, scrolled.
+    void enterContent(SkCanvas& canvas, const layout::LayoutBox& box);
+    // The same for every box that clips from below `context` down to `box`.
+    void enterContent(SkCanvas& canvas, const layout::LayoutBox& context, const layout::LayoutBox* box);
+    // From the coordinates in which something is painted to device pixels, and the clip
+    // around it there. Every box needs both, and a canvas takes longer to work them out
+    // than to record a small box.
+    struct Space {
+        SkMatrix matrix;
+        SkIRect clip = SkIRect::MakeEmpty();
+        // Clips to `bounds` as well, which are in the coordinates of now.
+        void narrow(const SkRect& bounds);
+    };
+    // Puts the space back to what it was, as SkAutoCanvasRestore does for the canvas.
+    class SpaceScope {
     public:
-        explicit ClipScope(Painter& painter) : painter_(painter), before_(painter.clip_) {}
-        ~ClipScope() { painter_.clip_ = before_; }
-        ClipScope(const ClipScope&) = delete;
-        ClipScope& operator=(const ClipScope&) = delete;
+        explicit SpaceScope(Painter& painter) : painter_(painter), before_(painter.space_) {}
+        ~SpaceScope() { painter_.space_ = before_; }
+        SpaceScope(const SpaceScope&) = delete;
+        SpaceScope& operator=(const SpaceScope&) = delete;
 
     private:
         Painter& painter_;
-        const SkIRect before_;
+        const Space before_;
     };
 
     // Notes a picture that is drawn in `area`: one from a file, to hold it, and where a
     // texture of the host is, so that new contents can be shown without recording the
     // page again.
-    void noteImage(const SkCanvas& canvas, const ImageSource& source, const SkRect& area);
+    void noteImage(const ImageSource& source, const SkRect& area);
     // Once the frame is recorded: holds its pictures until the next one is, and warns
     // when they are more than the cache is meant for.
     void keepPictures();
@@ -151,10 +163,7 @@ private:
     dom::Document& document_;
     layout::LayoutEngine& layout_;
     render::DamageRegion damage_; // what changed this frame
-    // The clip around the box that is being painted, in device pixels. Every box needs
-    // it, and the canvas takes longer to work it out than to record a small box, so it
-    // is asked only where the clip changes.
-    SkIRect clip_ = SkIRect::MakeEmpty();
+    Space space_; // of the box that is being painted
     // What has been painted so far of the box that is being painted, without the box
     // itself: around it, in the coordinates of the content of that box, and whether any
     // of it is on the surface.
