@@ -87,6 +87,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - Content that is replaced under a resting pointer no longer ends the `:hover` of the elements
   around it: a panel gets no second `mouseenter`, and its transition does not start over. A
   button that changes its label on `mousedown` keeps `:active` until the release.
+- A second finger on a view moved and released what the first one was dragging. The page now
+  follows the finger that came down first until it lifts.
 
 ## [0.17.0] — 2026-12-21
 

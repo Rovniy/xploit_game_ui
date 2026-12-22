@@ -69,6 +69,7 @@ namespace Xploit.GameUI
         double m_nextRepeat;
         bool m_wasEditing;
         WebMouseButtons m_pressedButtons;
+        readonly PressedPointer m_pointer = new PressedPointer();
         Vector2 m_lastMove;
         int m_lastMoveFrame = -1;
 
@@ -135,7 +136,7 @@ namespace Xploit.GameUI
         void OnDisable()
         {
             s_inputs.Remove(this);
-            m_pressedButtons = WebMouseButtons.None;
+            ForgetPointer();
             Blur();
         }
 
@@ -144,9 +145,16 @@ namespace Xploit.GameUI
             if (!focused)
             {
                 ReleaseKeys();
-                m_pressedButtons = WebMouseButtons.None;
+                ForgetPointer();
                 SendSimple(WebInputType.WindowBlur);
             }
+        }
+
+        // The next move then has no button, which ends a drag of the page.
+        void ForgetPointer()
+        {
+            m_pressedButtons = WebMouseButtons.None;
+            m_pointer.Clear();
         }
 
         // ---- keyboard focus ------------------------------------------------
@@ -227,6 +235,13 @@ namespace Xploit.GameUI
             {
                 return;
             }
+            for (int i = 0; i < s_inputs.Count; i++)
+            {
+                if (s_inputs[i].m_pointer.IsLost)
+                {
+                    s_inputs[i].ForgetPointer();
+                }
+            }
             var source = Source;
             UpdateFocus(source);
             // Read even when nobody can listen: it must not arrive later instead.
@@ -283,10 +298,18 @@ namespace Xploit.GameUI
 
         public void OnPointerDown(PointerEventData eventData)
         {
+            var follows = m_pointer.Press(eventData);
             if (m_captureKeyboard)
             {
-                s_pressFrame = Time.frameCount;
-                Focus();
+                s_pressFrame = Time.frameCount; // also a second finger is not a press elsewhere
+                if (follows)
+                {
+                    Focus();
+                }
+            }
+            if (!follows)
+            {
+                return;
             }
             m_pressedButtons |= ToButtons(eventData.button);
             SendPointer(WebInputType.MouseDown, eventData);
@@ -294,11 +317,22 @@ namespace Xploit.GameUI
 
         public void OnPointerUp(PointerEventData eventData)
         {
-            m_pressedButtons &= ~ToButtons(eventData.button);
+            var stillPressed = m_pressedButtons & ~ToButtons(eventData.button);
+            if (!m_pointer.Release(eventData, stillPressed == WebMouseButtons.None))
+            {
+                return;
+            }
+            m_pressedButtons = stillPressed;
             SendPointer(WebInputType.MouseUp, eventData);
         }
 
-        public void OnPointerExit(PointerEventData eventData) => SendSimple(WebInputType.PointerLeave);
+        public void OnPointerExit(PointerEventData eventData)
+        {
+            if (m_pointer.Follows(eventData))
+            {
+                SendSimple(WebInputType.PointerLeave);
+            }
+        }
 
         public void OnScroll(PointerEventData eventData)
         {
@@ -333,6 +367,10 @@ namespace Xploit.GameUI
         // A drag over the view arrives as OnPointerMove and as OnDrag.
         void SendMove(PointerEventData eventData)
         {
+            if (!m_pointer.Follows(eventData))
+            {
+                return;
+            }
             if (m_lastMoveFrame == Time.frameCount && m_lastMove == eventData.position)
             {
                 return;

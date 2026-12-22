@@ -146,7 +146,9 @@ texture is a few frames behind.
 
 ## Input
 
-`WebInput` hands the pointer, the wheel and the keyboard to the page.
+`WebInput` hands the pointer, the wheel and the keyboard to the page. On a touch screen
+the finger that came down first is the mouse of the page until it lifts; a second one
+does nothing, so a page has no gestures with two fingers.
 
 **One view has the keyboard at a time**: the one clicked last, or whose page
 focused a text field itself. A click anywhere else takes it away, and the field

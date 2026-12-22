@@ -476,6 +476,91 @@ namespace Xploit.GameUI.Tests
             Assert.AreEqual(0, client.Buttons);
         }
 
+        static PointerEventData Finger(Client client, int id, float x, float y)
+        {
+            var pointer = At(client, x, y);
+            pointer.pointerId = id;
+            return pointer;
+        }
+
+        [UnityTest]
+        public IEnumerator ASecondFingerNeitherMovesNorReleasesTheFirst()
+        {
+            var client = Create("view");
+            yield return Settle();
+            client.Input.OnPointerDown(Finger(client, 0, 10f, 50f));
+            client.Input.OnPointerDown(Finger(client, 1, 20f, 90f));
+            client.Input.OnDrag(Finger(client, 1, 30f, 90f));
+            client.Input.OnPointerExit(Finger(client, 1, 30f, 90f));
+            client.Input.OnPointerUp(Finger(client, 1, 30f, 90f));
+            yield return Settle();
+            CollectionAssert.AreEqual(new[] { "mousedown" }, client.Events);
+
+            client.Input.OnDrag(Finger(client, 0, 15f, 50f));
+            yield return Settle();
+            Assert.AreEqual(1, client.Count("mousemove"));
+            Assert.AreEqual(1, client.Buttons, "the first finger still holds the button");
+            client.Input.OnPointerUp(Finger(client, 0, 15f, 50f));
+            yield return Settle();
+            Assert.AreEqual(1, client.Count("mouseup"));
+            Assert.AreEqual(1, client.Count("click"));
+        }
+
+        [UnityTest]
+        public IEnumerator AFingerThatCameSecondStaysWithoutEffectUntilItIsUp()
+        {
+            var client = Create("view");
+            yield return Settle();
+            client.Input.OnPointerDown(Finger(client, 0, 10f, 50f));
+            client.Input.OnPointerDown(Finger(client, 1, 20f, 50f));
+            client.Input.OnPointerUp(Finger(client, 0, 10f, 50f));
+            client.Input.OnDrag(Finger(client, 1, 30f, 50f));
+            client.Input.OnPointerUp(Finger(client, 1, 30f, 50f));
+            yield return Settle();
+            CollectionAssert.AreEqual(new[] { "mousedown", "mouseup", "click" }, client.Events);
+
+            client.Input.OnPointerDown(Finger(client, 1, 30f, 50f));
+            client.Input.OnPointerUp(Finger(client, 1, 30f, 50f));
+            yield return Settle();
+            Assert.AreEqual(2, client.Count("click"), "its next touch is a new one");
+        }
+
+        [UnityTest]
+        public IEnumerator TheButtonsOfAMouseAreOnePointer()
+        {
+            var client = Create("view");
+            yield return Settle();
+            var left = Finger(client, PointerInputModule.kMouseLeftId, 10f, 50f);
+            var right = Finger(client, PointerInputModule.kMouseRightId, 10f, 50f);
+            right.button = PointerEventData.InputButton.Right;
+            client.Input.OnPointerDown(left);
+            client.Input.OnPointerDown(right);
+            client.Input.OnPointerUp(left);
+            client.Input.OnPointerUp(right);
+            yield return Settle();
+            Assert.AreEqual(2, client.Count("mousedown"));
+            Assert.AreEqual(2, client.Count("mouseup"));
+            Assert.AreEqual(0, client.Buttons);
+        }
+
+        [UnityTest]
+        public IEnumerator AFingerIsForgottenWhenItsEventSystemIsSwitchedOff()
+        {
+            var events = new GameObject("EventSystem", typeof(EventSystem));
+            m_objects.Add(events);
+            var client = Create("view");
+            yield return Settle();
+            client.Input.OnPointerDown(Finger(client, 7, 10f, 50f));
+            events.SetActive(false); // nobody reports the release now
+            yield return Settle();
+            events.SetActive(true);
+            client.Input.OnPointerDown(Finger(client, 8, 10f, 50f));
+            client.Input.OnPointerUp(Finger(client, 8, 10f, 50f));
+            yield return Settle();
+            Assert.AreEqual(2, client.Count("mousedown"), "the page would be dead to every later touch");
+            Assert.AreEqual(1, client.Count("mouseup"));
+        }
+
         [UnityTest]
         public IEnumerator OneNotchScrollsTheSameWithEveryInputModule()
         {
