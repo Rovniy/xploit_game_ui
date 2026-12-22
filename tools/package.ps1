@@ -126,7 +126,7 @@ $madeOf = [ordered]@{
     'third_party_zlib.dll'             = 'v8-zlib'
 }
 # Ports that a build installs and that end up in no shipped file.
-$notShipped = 'abseil', 'dlfcn-win32', 'egl-registry', 'gtest', 'nlohmann-json', 'opengl', 'opengl-registry'
+$notShipped = 'abseil', 'dlfcn-win32', 'egl-registry', 'gtest', 'opengl', 'opengl-registry'
 
 $missing = $madeOf.Keys | Where-Object { -not (Test-Path (Join-Path $plugins $_)) }
 if ($missing) {

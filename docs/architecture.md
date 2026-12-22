@@ -38,18 +38,27 @@ A texture of the host, `unity:name` in a page, is a placeholder of the same size
 
 Invalidation runs on per-node dirty bits: `StyleSelf`, `StyleSubtree`, `StyleClock`, `StyleChildren`, `LayoutTree`, `Layout`, `PaintSelf`, `PaintChildren`. `StyleClock` marks an element of which only a transition or an animation moved on: the result of its cascade and the keyframes resolved on top of it are kept, so such a frame matches no selector. A frame is only produced when something is dirty, an animation is running or a timer fired; the painter records where every box landed in device pixels and publishes the places of the boxes that moved or asked for a repaint as a `DamageRegion`, so the provider rasterises those instead of the whole surface. The region is at most eight rectangles: the picture is replayed for each, so two of them become one where that paints little more. An R-tree in the picture lets a replay skip what is outside of its rectangle. Where a box is inside a `filter`, its bounds are what the filter makes of them, so a blur or a shadow belongs to the damage. A `backdrop-filter` reads the surface around what it paints, so `DisplayList::withBackdrops` grows the damage until no such element is cut through; `FrameMailbox` applies it after joining frames.
 
-## Replaceable components
+## Interfaces, and where the libraries are
 
-| Interface | Default implementation | Possible replacement |
-|---|---|---|
-| `IHtmlParser` | `html::LexborHtmlParser` | a hand-written HTML5 tokenizer, Gumbo |
-| `ICssEngine` (+ `ICssParser`) | `css::StyleEngine` + `css::Parser` | Stylo |
-| `ILayoutEngine` | `layout::LayoutEngine` (Yoga, and `layout::layoutGrid` for grid) | Taffy, a hand-written block/inline/flex engine |
-| `IRenderer` | `paint::Painter` (display list) | a hand-written 2D renderer |
-| `ITextureProvider` | `render::D3D12TextureProvider` | `CpuTextureProvider`, `VulkanInteropProvider` |
-| `IJavaScriptRuntime` | `js::V8Runtime` | QuickJS-NG, Hermes |
-| `IInputProvider` | `input::QueuedInputProvider` | scripted input in tests |
-| `IBridge` | `bridge::QueueBridge` | lock-free queues |
+Four parts are behind a virtual interface:
+
+| Interface | Implementations |
+|---|---|
+| `ITextureProvider` | `render::D3D12TextureProvider`, `render::CpuTextureProvider` |
+| `IAssetLoader` | `FileAssetLoader`, and one in memory in the tests of the style engine |
+| `IJavaScriptRuntime` | `js::V8Runtime`. A view works without one, as a page without scripts |
+| `IBridge` | `bridge::QueueBridge` |
+
+They are in `core/interfaces`, except for `IAssetLoader`, which is in `core/AssetLoader.h`. `IJavaScriptRuntime` is not enough to put another engine in: `View` hands the document over through `js::V8Runtime::installDom`.
+
+The HTML parser, the CSS engine, the layout engine and the painter are ordinary classes that know each other. Each library is included by few files, which is what a change of one would have to touch:
+
+| Library | Included by |
+|---|---|
+| lexbor | `html/LexborHtmlParser.cpp`, which turns its tree into our own DOM |
+| Yoga | `layout/LayoutBox` and `layout/LayoutEngine` |
+| V8 | `js/v8` |
+| Skia | `paint`, `text` and `render`; its geometry and pictures also in `core`, `input` and `dom/Canvas.h`, its encoders in the canvas bindings |
 
 DOM listeners do not depend on the JavaScript engine: `dom::EventListener` is virtual, and `js::JsEventListener` is the one implementation that knows a JavaScript function.
 

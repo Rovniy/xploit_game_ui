@@ -64,8 +64,8 @@ each do one job well:
 | **[Yoga](https://github.com/facebook/yoga)** | flexbox layout |
 | **[Skia](https://github.com/google/skia)** | text shaping and GPU painting, the same engine as Chrome |
 
-The DOM, the CSS cascade, grid layout and the paint order are ours, about 30k lines of C++20,
-so that every piece stays replaceable and every millisecond stays accountable.
+The DOM, the CSS cascade, grid layout and the paint order are ours, nearly 50,000 lines
+of C++20 with everything around them, so that every millisecond stays accountable.
 It runs in-process, on Unity's own D3D12 device, with no copy between Skia and
 the texture your `RawImage` samples (in a project with the Linear colour space,
 one GPU copy of what changed).
@@ -297,7 +297,7 @@ tools/    build.ps1, bench.ps1, package.ps1, fetch-unity-headers.ps1
 |---|---|
 | [Building a game UI](docs/guide.md) | the guide: screens and views, building pages with Vite, the bridge, input, layout, speed, shipping |
 | [HTML / CSS / DOM support matrix](docs/css-support.md) | what works, and every documented deviation from a browser |
-| [Architecture](docs/architecture.md) | layers, the frame pipeline, the replaceable interfaces |
+| [Architecture](docs/architecture.md) | layers, the frame pipeline, the interfaces, where each library is used |
 | [Threading model](docs/threading.md) | which thread does what, and what crosses between them |
 | [Debugging a page](docs/devtools.md) | the JS Console window and Chrome DevTools: how to open them and what they can do |
 | [ADR-0001](docs/ADR-0001-stack.md) | why this stack, what was rejected, and the spike results |

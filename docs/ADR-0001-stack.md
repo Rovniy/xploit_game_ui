@@ -12,7 +12,9 @@ commercial WebView SDK. The guiding principle is **not to build a second browser
 but to assemble a fast, embeddable and controllable game UI runtime out of
 open-source parts. Every part has to stay replaceable behind `IJavaScriptRuntime`,
 `IHtmlParser`, `ICssEngine`, `ILayoutEngine`, `IRenderer`, `IInputProvider`,
-`IBridge` and `ITextureProvider`.
+`IBridge` and `ITextureProvider`. (Of these, `IJavaScriptRuntime`, `IBridge` and
+`ITextureProvider` were built. The rest became ordinary classes, each library in few
+files: see [architecture.md](architecture.md#interfaces-and-where-the-libraries-are).)
 
 The MVP targets Unity 6 (6000.2–6000.5), Windows x64 and Direct3D 12 — Unity 6.1
 and newer create Windows projects with D3D12 by default.
@@ -35,7 +37,7 @@ and newer create Windows projects with D3D12 by default.
 
 The DOM is our own; lexbor is used purely as a parser. No JSON library is needed
 at runtime: script serialises through `v8::JSON` and C# through the bundled
-`WebJson`. nlohmann/json is linked only into the tests and `xgu_cli`.
+`WebJson`.
 
 ## Alternatives considered
 
@@ -68,8 +70,8 @@ at runtime: script serialises through `v8::JSON` and C# through the bundled
 3. **One V8 isolate per view; one V8 platform per process**, never disposed, because
    Unity keeps native plugins loaded across domain reloads.
 4. **Our own DOM and CSS cascade**, with lexbor only at the input. That keeps
-   `IHtmlParser` and `ICssEngine` replaceable and lets style, layout and paint data
-   live directly on the nodes. lexbor's `selectors` module is unused: it models
+   lexbor in one file and lets style, layout and paint data live directly on the
+   nodes. lexbor's `selectors` module is unused: it models
    `:hover`, `:active` and `:focus` as literal DOM attributes.
 5. **Secure by default:** no network, no `fetch`/`XHR`/`WebSocket`/dynamic `import()`,
    no WebAssembly, file access confined to the UI root through `IAssetLoader`, and the

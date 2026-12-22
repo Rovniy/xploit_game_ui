@@ -35,7 +35,6 @@ xploit_game_ui itself is licensed under [Apache-2.0](../LICENSE).
 | Wuffs (inside Skia) | https://github.com/google/wuffs | Apache-2.0 | yes | yes | yes | no |
 | Abseil (inside the V8 package) | https://github.com/abseil/abseil-cpp | Apache-2.0 | yes | yes | yes | no |
 | GoogleTest (tests only) | https://github.com/google/googletest | BSD-3-Clause | yes | yes | yes | no |
-| nlohmann/json (tests and CLI only) | https://github.com/nlohmann/json | MIT | yes | yes | yes | no |
 
 No copyleft licence (GPL, LGPL, MPL) is present in the shipped runtime.
 
