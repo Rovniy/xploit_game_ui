@@ -12,10 +12,10 @@ Full documentation: <https://github.com/Rovniy/xploit_game_ui>. Start with the g
 
 - Unity 6000.2 or newer, Windows x64.
 - **Direct3D 12**, first in *Project Settings ▸ Player ▸ Other Settings ▸ Graphics
-  APIs for Windows*. There the GPU draws the pages. On Direct3D 11 the package runs
-  in a compatibility mode: everything works, but the CPU draws the pages and uploads
-  them, so large animations are slow. The Console says so once when a game starts in
-  this mode. Keep Direct3D 11 second if the game should also start on old and on many
+  APIs for Windows*. There the GPU draws the pages. On any other graphics API,
+  Direct3D 11 for example, the package runs in a compatibility mode: everything works,
+  but the CPU draws the pages and uploads them, so large animations are slow. The Console
+  says so once when a game starts in this mode. Keep Direct3D 11 second if the game should also start on old and on many
   integrated GPUs, where Unity does not use Direct3D 12.
 - A game built with Unity before 6.7 has to bring the **Microsoft Visual C++ runtime**,
   14.38 or newer, for players who do not have it: let the installer run
@@ -36,8 +36,8 @@ Full documentation: <https://github.com/Rovniy/xploit_game_ui>. Start with the g
 1. Put your page at `Assets/StreamingAssets/UI/MainMenu/index.html`. Everything
    it loads has to live inside `StreamingAssets`; the runtime rejects any path
    that leaves it, through a link or a junction as well.
-2. On a `Canvas`, create an object with a `RawImage` and add `HtmlView` and
-   `WebInput` to it.
+2. On a `Canvas`, create an object with a `RawImage`, stretch it over the whole canvas,
+   and add `HtmlView` and `WebInput` to it. The page is as large as the `RawImage`.
 3. In the `HtmlView` inspector set the path to `UI/MainMenu/index.html`.
 4. Press Play.
 
@@ -121,7 +121,7 @@ It is an image like any other: `object-fit`, `border-radius`, `opacity` and
 
 **A RenderTexture is live.** The page shows what is in it now, at the price of one copy
 on the GPU and a redraw of that place; style, layout and scripts do not run for it.
-Nothing is copied while no page shows the texture or the view is paused. For one that
+Nothing is copied by itself while no page shows the texture or the view is paused. For one that
 is drawn once or now and then, pass `PageTextureUpdate.Manual` and call
 `RefreshTexture(name)` after drawing. A Texture2D is copied again after `Apply`; after
 a change on the GPU alone (`Graphics.CopyTexture`, a native plugin) call
@@ -156,9 +156,9 @@ texture is a few frames behind.
 the finger that came down first is the mouse of the page until it lifts; a second one
 does nothing, so a page has no gestures with two fingers.
 
-**One view has the keyboard at a time**: the one clicked last, or whose page
-focused a text field itself. A click anywhere else takes it away, and the field
-loses its caret. While no view has it, all of them hear the keys, so a page can
+**One view has the keyboard at a time**: the one clicked last, the one whose page
+focused a text field, or the one given it with `view.SetFocus(id)` or `Focus()` of its
+`WebInput`. A click anywhere else takes it away, and the field loses its caret. While no view has it, all of them hear the keys, so a page can
 have hotkeys that work without a click. Only Tab, which walks through the page's
 buttons and fields, needs a view that has the keyboard: call `Focus()` on its
 `WebInput` when you open a menu that is to work without a mouse, and `Blur()` when
@@ -232,14 +232,14 @@ value comes back formatted, a promise is awaited, and `let` can be declared agai
 Up and Down walk the history; Shift+Enter starts a new line. From code, the same
 thing is `await view.EvaluateAsync("document.title")`.
 
-**Chrome DevTools.** With the *DevTools* toggle in that window on (the default),
-Play Mode starts an endpoint on `127.0.0.1:9222`. Open `chrome://inspect` and the
+**Chrome DevTools.** With the *DevTools* toggle in that window on (the default), the
+first view in Play Mode starts an endpoint on `127.0.0.1:9222`. Open `chrome://inspect` and the
 views are listed under *Remote Target*, or press **DevTools** in the `HtmlView`
 inspector. You get Console, Sources with breakpoints and stepping, Profiler and
 Memory. A few things worth knowing:
 
-- While a script is stopped at a breakpoint its view does not update, but the
-  game keeps running: JavaScript has a thread of its own.
+- While a script is stopped at a breakpoint no view updates, because all pages share one
+  JavaScript thread. The game keeps running.
 - Breakpoints survive `Reload`, so to stop in code that runs while the page
   loads, set the breakpoint and press **Reload** in the inspector.
 - DevTools can only fetch source maps that are inline
@@ -252,7 +252,7 @@ Memory. A few things worth knowing:
   before the first view.
 
 `xgu_cli serve page.html` runs a page outside Unity, with the same endpoint, for
-working on the page alone. The whole guide, with the prompt's keys and what each
+working on the page alone. It is built from the source in the repository. The whole guide, with the prompt's keys and what each
 DevTools panel can do, is [docs/devtools.md](https://github.com/Rovniy/xploit_game_ui/blob/main/docs/devtools.md).
 
 ## The API
@@ -268,6 +268,7 @@ DevTools panel can do, is [docs/devtools.md](https://github.com/Rovniy/xploit_ga
 | `WebLogMessage` | a line from the runtime, with its level and the view that produced it |
 | `WebTexture` | the view's texture and its recreation on resize; the view owns it |
 | `WebFrameStats` | what the last frame of a view cost: `view.TryGetFrameStats(out var stats)` |
+| `WebDevTools` | Chrome DevTools: `Start`, `Stop`, `AutoStart` |
 
 ### HtmlView
 
@@ -282,6 +283,7 @@ view.On("play", e => Play(e.Args.GetString(0)));      // ← Unity.emit
 IDisposable s = view.On("play", OnPlay);               // s.Dispose() ends it, and so does view.Off("play", OnPlay)
 view.RegisterFunction("getAmmo", _ => ammo);          // ← await Unity.call
 view.RegisterFunctionAsync("loadSave", async _ => await LoadAsync());
+view.UnregisterFunction("getAmmo");
 view.SetState("gold", 120);                            // → Unity.state.gold, Unity.watch("gold", ...)
 view.RemoveState("gold");
 HtmlViewManager.SetState("gold", 120);                 // for every view, also the ones made later
@@ -294,12 +296,13 @@ view.SendInput(WebInputEvent.Mouse(WebInputType.MouseDown, point));
 view.SetFocus("search");                // also gives the view the keyboard; matches :focus-visible
 view.Navigate(WebDirection.Down);       // the focus goes to the next element below, as `navigate('down')` in the page
 view.NavigatedOut += (v, direction) => { };   // ...and there was nothing in that direction
-view.Resize(1280, 720);
+view.Resize(1280, 720);                 // turns Size From Rect Transform off
+view.Paused = true;                     // no frames, timers and input; gives up the keyboard
 view.IsTextInputFocused                 // a text field has the caret
 view.TextInputFocusChanged += (v, focused) => { };   // ...and when that changes
 view.IsPointerOverContent               // the pointer is over something the page shows
 
-view.DomReady    += v => { };   // the DOM is built, no script has run yet
+view.DomReady    += v => { };   // the DOM is built; its scripts have mostly run by the time this comes
 view.JsReady     += v => { };   // scripts have run
 view.Interactive += v => { };   // the first frame has been painted
 view.LoadFailed  += (v, why) => { };   // not loaded; the document before is still there
@@ -311,17 +314,20 @@ view.Log         += m => { };   // console.* and errors from this page
 A value of the state stays in the view: every document it loads reads it from its
 first script on, and a view that is not created yet keeps it for when it is. The
 watchers of the page run once a frame at most, however often the value changes, so
-`SetState` in `Update` is fine: a number, a bool, a string or an enum costs no garbage,
-nor does a list or a dictionary of them that has not changed. A view's own value wins
+`SetState` in `Update` is fine: a number, a bool, a string or an enum costs no garbage, nor
+do lists and arrays of `int` or `float`, lists of strings, and dictionaries from strings to
+these. Any other list or dictionary makes an object of every item. A view's own value wins
 over the manager's.
 
 `RegisterFunctionAsync` takes a handler that returns a `Task`, a `Task<T>` or Unity's
 `Awaitable` or `Awaitable<T>`; without a result the page gets `null`. `RegisterFunction`
-refuses one: the Console names the function, and the page's promise is rejected.
+refuses one: an `async` lambda does not compile there, and for a method that returns a
+`Task` the Console names the function, and the page's promise is rejected.
 
 A frame delivers up to 1024 messages of a page, and the rest in the next ones. Up to
 10,000 wait in each direction, and up to 64 MB of names and values; beyond that the
-oldest events are dropped, with a warning, but never a call or its answer.
+oldest events are dropped, with a warning, but never a call or its answer. When these alone
+fill it, the next `Unity.call` is rejected.
 
 The events come for every load. A view remembers its document, also one loaded
 from code: disabling the component closes the page, and enabling it loads the
@@ -346,7 +352,7 @@ e.Args.Get<int>(0);                 // 2.7 becomes 2
 e.Args.Get<Difficulty>(1);          // "hard" or 2
 e.Args.Get<List<Item>>(2);          // Item is [Serializable]
 e.Args.Get<Dictionary<string, int>>(3);
-e.Args.TryGet<int>(0, out var n);   // false when the page sent something else
+e.Args.TryGet<int>(0, out var n);   // false when it is no number; "12" is one
 ```
 
 With the *Managed Stripping Level* **Medium** or **High**, Unity removes from the player the
@@ -374,7 +380,7 @@ Every page of the game shares one `localStorage`, kept by default in
 `localStorage.bin` in an `XploitGameUI` folder of `Application.persistentDataPath`.
 Set `LocalStorageFile` before the pages use it: the entries of the new file replace
 those in memory, and what the pages set before goes to the old file. The file is
-written at most once a second after a change and when the views are destroyed. A
+written at most once a second after a change, and when the game quits. A
 damaged file is renamed to `.broken`, with a warning. A file that another program has
 open is never written over: until it can be read the pages have an empty
 `localStorage` that is not saved, with an error in the console. It is tried again
@@ -382,23 +388,25 @@ every second, and then its entries come back, also in place of what the pages ha
 under the same keys, with a `storage` event for each. `ClearLocalStorage` gives up what
 is in such a file and never throws because of it: the pages start from nothing at once,
 and the file is emptied when it can be written. Before the first view it can only leave
-the file as it is, with a warning. `sessionStorage` is
-each view's own, lasts across its reloads and never goes to disk. *Window ▸ Xploit ▸
-Clear Local Storage* empties it from the editor.
+the file as it is, with a warning. *Window ▸ Xploit ▸ Clear Local Storage* does the same
+from the editor. A page may keep 5,000,000 characters, keys included; a `setItem` beyond
+that throws a `QuotaExceededError`. `sessionStorage` is each view's own, lasts across its
+reloads and never goes to disk.
 
 ### Before the first page
 
 ```csharp
+HtmlViewManager.UseJit = false;               // V8 interprets the scripts, for a game that shows pages of others
 HtmlViewManager.WarmUp();                     // compiles the shaders of the usual effects, a step in each frame
 HtmlViewManager.IsWarmedUp                    // nothing is left to do
 HtmlViewManager.WarmUpProgress                // 0 to 1, for a loading bar
 HtmlViewManager.WarmUpWithFirstView = true;   // or: together with the first view
-HtmlViewManager.UseJit = false;               // V8 interprets the scripts, for a game that shows pages of others
 ```
 
 Without the warm-up the first gradient, shadow or blur of the game costs its frame 10 to
-100 ms on Direct3D 12. `UseJit` has to be set before the first view, and in the editor a
-change counts after a restart of the editor.
+100 ms on Direct3D 12. `UseJit` has to be set before everything that starts V8: the first
+view, `WarmUp` and `WebDevTools.Start`. In the editor a change counts after a restart of
+the editor.
 
 ### Pages in TypeScript and in a browser
 

@@ -10,7 +10,7 @@ request that waits on the game. The page decides how it looks; `Hud.cs` and
    `Assets/StreamingAssets/UI/HUD`. The runtime only reads documents from
    `StreamingAssets`, so the page cannot reach the rest of the disk.
 2. Create a `Canvas` (Screen Space — Overlay) and, inside it, an object with a
-   `RawImage`, an `HtmlView` and a `WebInput`.
+   `RawImage`, an `HtmlView` and a `WebInput`, stretched over the whole canvas.
 3. On the `HtmlView`, set **Path (in StreamingAssets)** to `UI/HUD/index.html`.
 4. Add `Hud.cs` to the same object, and `Minimap.cs` if you want the minimap.
 5. Make sure the scene has an `EventSystem` — Unity adds one along with the
