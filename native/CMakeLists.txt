@@ -159,7 +159,11 @@ add_library(xgu_dom STATIC
     src/css/Tokenizer.cpp
     src/css/MediaQuery.cpp
     src/css/SupportsCondition.cpp
+    src/css/ValueParser.cpp
+    src/css/PropertyValues.cpp
+    src/css/Shorthands.cpp
     src/css/Parser.cpp
+    src/css/Serialize.cpp
     src/css/Animation.cpp
     src/css/Animator.cpp
     src/css/ComputedStyle.cpp
