@@ -100,9 +100,10 @@ private:
     // Carries the requests out, from the root down.
     void refresh(LayoutBox& box, bool restyleAll);
     void update(LayoutBox& box, bool restyleAll);
-    // Gives the items of a flex container the limits CSS has and Yoga has not:
+    // Gives an item of a flex container the limits CSS has and Yoga has not:
     // "min-width: auto" and "min-height: auto" mean the size of the content.
-    void limitShrinking(LayoutBox& container);
+    // applyStyle() takes them away again.
+    void limitShrinking(LayoutBox& item);
     // The least width a box fits into without its content sticking out: the
     // longest word, the widest image. With `outer` as its parent sees it, with its
     // own width and margins. A box that clips its content asks for no room.

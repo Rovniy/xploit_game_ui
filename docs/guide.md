@@ -985,6 +985,7 @@ behave differently, is [below it](#what-0180-changed).
 | the length of a colour stop counts, `linear-gradient(red 10px, blue)`, and so does a position below 0% or above 100%; a number without a unit (`red 10`) leaves the declaration out | look at gradients that have such stops: they were ignored before, or moved to the nearest end |
 | content that is replaced under a resting pointer brings no second `mouseenter` | do not wait for one |
 | a `height`, `min-height` or `max-height` in per cent is `auto` in a parent whose height follows from its content | give the parent a height: `html, body { height: 100% }` for a page that fills the view, where `#app { height: 100% }` alone was enough before |
+| a flex item with a `calc()` that has per cent in it does not get narrower or lower than its content, like any other item | `min-width: 0` or `min-height: 0` where it should |
 | a box with `position: absolute` or `fixed` and without `top` and `bottom`, or without `left` and `right`, stands where it would be in the flow | `top: 0; left: 0` for a box that belongs in the corner |
 | a box with `position: absolute` that stands in a line, after a button for example, is painted over the boxes with `position: relative` before it in that line, and takes the pointer there | nothing for a menu; a `z-index` where such a box was meant to be behind |
 | `event.currentTarget` of a listener on `window` is `window`, and no longer `document` | compare it with `window` |

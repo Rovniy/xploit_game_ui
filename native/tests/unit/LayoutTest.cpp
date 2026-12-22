@@ -793,6 +793,27 @@ TEST_F(LayoutTest, APercentageOfAGivenHeightCounts) {
     EXPECT_FLOAT_EQ(frame("c").height, 20.0f) << "body is as high as its content";
 }
 
+TEST_F(LayoutTest, AFlexItemWithACalcDoesNotShrinkBelowItsContent) {
+    const std::string css = "#f { display: flex; width: 100px; height: 60px } p { margin: 0; width: 80px; height: 20px }"
+                            "#rest { width: 300px }";
+    const std::string html = "<div id='f'><div id='c'><p></p></div><div id='rest'></div></div>";
+    for (const char* style : {"height: 40%", "height: calc(50% - 6px)", "margin-top: calc(10% - 5px)"}) {
+        load(html, css);
+        document_->getElementById("c")->setAttribute(Atom("style"), style);
+        relayout();
+        EXPECT_FLOAT_EQ(frame("c").width, 80.0f) << style;
+        document_->getElementById("f")->setAttribute(Atom("style"), "height: 160px");
+        relayout();
+        EXPECT_FLOAT_EQ(frame("c").width, 80.0f) << style << ", with another height around it";
+    }
+    // In a column that is too low, the height.
+    load("<div id='f'><div id='c'><p></p></div><div id='rest'></div></div>",
+         "#f { display: flex; flex-direction: column; width: 100px; height: 60px } p { margin: 0; height: 40px }"
+         "#rest { height: 300px } #c { width: calc(100% - 10px) }");
+    EXPECT_FLOAT_EQ(frame("c").width, 90.0f);
+    EXPECT_FLOAT_EQ(frame("c").height, 40.0f);
+}
+
 TEST_F(LayoutTest, APercentageFollowsTheHeightOfTheBoxesAroundIt) {
     load("<div id='f'><div id='o'><div id='m'><div id='c'></div></div></div></div>",
          "#m { height: 100% } #c { height: 50%; min-height: 10px }");

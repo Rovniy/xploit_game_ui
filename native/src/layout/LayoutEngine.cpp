@@ -1050,8 +1050,10 @@ void LayoutEngine::refresh(LayoutBox& box, bool restyleAll) {
     // What is inside has been through this already, so its sizes are up to date.
     box.setMinContentWidth(std::nullopt);
     box.gridItemSizes() = {};
-    if (box.kind() == BoxKind::Flex) {
-        limitShrinking(box);
+    if (box.kind() == BoxKind::Flex && box.style()) {
+        for (const std::unique_ptr<LayoutBox>& item : box.children()) {
+            limitShrinking(*item);
+        }
     }
 }
 
@@ -1167,47 +1169,41 @@ float LayoutEngine::outerMinWidth(LayoutBox& box) {
            fixedLength(style.margin[css::kRight], context).value_or(0.0f);
 }
 
-void LayoutEngine::limitShrinking(LayoutBox& container) {
-    if (!container.style()) {
+void LayoutEngine::limitShrinking(LayoutBox& item) {
+    if (!isInFlow(item)) {
         return;
     }
-    const bool row = isRow(*container.style());
-    for (const std::unique_ptr<LayoutBox>& child : container.children()) {
-        if (!isInFlow(*child)) {
-            continue;
-        }
-        const ComputedStyle& style = *child->style();
-        YGNodeRef node = child->yogaNode();
-        const bool isText = child->isAnonymous();
-        float shrink = isText ? 1.0f : style.flexShrink;
-        float least = YGUndefined;
-        if (row) {
-            if (isText) {
-                least = minContentWidth(*child);
-            } else if (!style.clipsOverflow() && !style.width.isRelative() &&
-                       style.flexShrink > 0.0f && style.flexBasis.isAuto()) {
-                // Not with a flex-basis: Yoga would start from the limit instead of
-                // the basis, and "flex: 1" would no longer mean equal shares.
-                const css::LengthContext context = child->lengthContext();
-                least = minContentWidth(*child);
-                least = std::min(least, borderBoxWidth(style.width, style, context).value_or(least));
-                least = std::min(least, borderBoxWidth(style.maxWidth, style, context).value_or(least));
-                if (style.boxSizing == css::BoxSizing::ContentBox) {
-                    least = std::max(0.0f, least - horizontalEdges(style, context));
-                }
-            }
-        } else if (isText || child->kind() == BoxKind::Replaced ||
-                   (!style.clipsOverflow() && child->usedHeight(style.height).isAuto() && style.flexBasis.isAuto())) {
-            // The height follows from the width, which is not known yet. The size
-            // the item starts from is the one its content has.
-            if (isText || child->usedHeight(style.minHeight).isAuto()) {
-                shrink = 0.0f;
+    const ComputedStyle& style = *item.style();
+    YGNodeRef node = item.yogaNode();
+    const bool isText = item.isAnonymous();
+    float shrink = isText ? 1.0f : style.flexShrink;
+    float least = YGUndefined;
+    if (isRow(*item.parent()->style())) {
+        if (isText) {
+            least = minContentWidth(item);
+        } else if (!style.clipsOverflow() && !style.width.isRelative() &&
+                   style.flexShrink > 0.0f && style.flexBasis.isAuto()) {
+            // Not with a flex-basis: Yoga would start from the limit instead of
+            // the basis, and "flex: 1" would no longer mean equal shares.
+            const css::LengthContext context = item.lengthContext();
+            least = minContentWidth(item);
+            least = std::min(least, borderBoxWidth(style.width, style, context).value_or(least));
+            least = std::min(least, borderBoxWidth(style.maxWidth, style, context).value_or(least));
+            if (style.boxSizing == css::BoxSizing::ContentBox) {
+                least = std::max(0.0f, least - horizontalEdges(style, context));
             }
         }
-        YGNodeStyleSetFlexShrink(node, shrink);
-        if (isText || style.minWidth.isAuto()) {
-            YGNodeStyleSetMinWidth(node, least);
+    } else if (isText || item.kind() == BoxKind::Replaced ||
+               (!style.clipsOverflow() && item.usedHeight(style.height).isAuto() && style.flexBasis.isAuto())) {
+        // The height follows from the width, which is not known yet. The size
+        // the item starts from is the one its content has.
+        if (isText || item.usedHeight(style.minHeight).isAuto()) {
+            shrink = 0.0f;
         }
+    }
+    YGNodeStyleSetFlexShrink(node, shrink);
+    if (isText || style.minWidth.isAuto()) {
+        YGNodeStyleSetMinWidth(node, least);
     }
 }
 
@@ -1473,6 +1469,9 @@ bool LayoutEngine::reapplyMixed() {
         const Rect own = box->contentBox();
         if (!used->isNear({basis.width, basis.height, own.width, own.height})) {
             applyStyle(*box);
+            if (box->parent() && box->parent()->kind() == BoxKind::Flex) {
+                limitShrinking(*box); // the style alone lets it get lower and narrower than its content
+            }
             changed = true;
             // A box laid out on its own, or inside one, is not part of the tree Yoga
             // lays out: what holds it has to be measured again.
