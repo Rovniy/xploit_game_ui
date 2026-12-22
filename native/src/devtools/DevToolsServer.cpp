@@ -23,6 +23,8 @@ namespace xgu::devtools {
 namespace {
 
 constexpr size_t kMaxHttpHeaderBytes = 16 * 1024;
+// What one select() can watch beside the listener and the wake-up socket.
+constexpr size_t kMaxClients = FD_SETSIZE - 2;
 // A client this far behind is not reading any more. Generous, because one heap
 // snapshot or the source of a large bundle is many megabytes.
 constexpr size_t kMaxQueuedBytes = 256u * 1024u * 1024u;
@@ -118,6 +120,7 @@ struct DevToolsServer::Client {
     // --- server thread ---
     ConnectionId id = 0;
     SOCKET socket = INVALID_SOCKET;
+    std::chrono::steady_clock::time_point connected = std::chrono::steady_clock::now();
     std::string http;
     FrameDecoder frames;
     std::atomic<bool> webSocket{false};
@@ -130,8 +133,8 @@ struct DevToolsServer::Client {
     bool overflowed = false; // too far behind: the client goes now
 };
 
-DevToolsServer::DevToolsServer(DevToolsHub& hub)
-    : hub_(hub), listenSocket_(INVALID_SOCKET), wakeSocket_(INVALID_SOCKET) {}
+DevToolsServer::DevToolsServer(DevToolsHub& hub, std::chrono::milliseconds requestTimeout)
+    : hub_(hub), requestTimeout_(requestTimeout), listenSocket_(INVALID_SOCKET), wakeSocket_(INVALID_SOCKET) {}
 
 DevToolsServer::~DevToolsServer() { stop(); }
 
@@ -280,6 +283,41 @@ void DevToolsServer::drop(const std::shared_ptr<Client>& client) {
     }
 }
 
+void DevToolsServer::acceptClient() {
+    const SOCKET accepted = accept(static_cast<SOCKET>(listenSocket_), nullptr, nullptr);
+    if (accepted == INVALID_SOCKET) {
+        return;
+    }
+    std::shared_ptr<Client> oldestWithoutSession;
+    bool full = false;
+    {
+        std::lock_guard lock(clientsMutex_);
+        full = clients_.size() >= kMaxClients;
+        for (const auto& [id, client] : clients_) {
+            if (full && !client->webSocket) {
+                oldestWithoutSession = client;
+                break;
+            }
+        }
+    }
+    if (oldestWithoutSession) {
+        drop(oldestWithoutSession);
+    } else if (full) {
+        XGU_LOG_WARNING("DevTools: %zu sessions are open; another client was refused", kMaxClients);
+        closesocket(accepted);
+        return;
+    }
+    BOOL noDelay = TRUE;
+    setsockopt(accepted, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
+    u_long nonBlocking = 1;
+    ioctlsocket(accepted, FIONBIO, &nonBlocking);
+    auto client = std::make_shared<Client>();
+    client->socket = accepted;
+    std::lock_guard lock(clientsMutex_);
+    client->id = nextConnection_++;
+    clients_[client->id] = client;
+}
+
 void DevToolsServer::loop() {
     const auto listener = static_cast<SOCKET>(listenSocket_);
     const auto wakeUp = static_cast<SOCKET>(wakeSocket_);
@@ -290,18 +328,13 @@ void DevToolsServer::loop() {
         FD_ZERO(&readable);
         FD_ZERO(&writable);
         FD_SET(listener, &readable);
-        size_t watched = 1;
         if (wakeUp != INVALID_SOCKET) {
             FD_SET(wakeUp, &readable);
-            ++watched;
         }
         std::vector<std::shared_ptr<Client>> snapshot;
         {
             std::lock_guard lock(clientsMutex_);
             for (const auto& [id, client] : clients_) {
-                if (snapshot.size() + watched >= FD_SETSIZE) {
-                    break;
-                }
                 snapshot.push_back(client);
                 FD_SET(client->socket, &readable);
                 std::lock_guard sendLock(client->sendMutex);
@@ -310,7 +343,8 @@ void DevToolsServer::loop() {
                 }
             }
         }
-        // The timeout only matters when there is no wake-up socket.
+        // The timeout matters for the clients that say nothing, and when there is
+        // no wake-up socket.
         timeval timeout{0, 100 * 1000};
         const int ready = select(0, &readable, &writable, nullptr, &timeout);
         if (ready == SOCKET_ERROR) {
@@ -320,20 +354,7 @@ void DevToolsServer::loop() {
             while (recv(wakeUp, buffer.data(), static_cast<int>(buffer.size()), 0) > 0) {
             }
         }
-        if (FD_ISSET(listener, &readable)) {
-            SOCKET accepted = accept(listener, nullptr, nullptr);
-            if (accepted != INVALID_SOCKET) {
-                BOOL noDelay = TRUE;
-                setsockopt(accepted, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
-                u_long nonBlocking = 1;
-                ioctlsocket(accepted, FIONBIO, &nonBlocking);
-                auto client = std::make_shared<Client>();
-                client->socket = accepted;
-                std::lock_guard lock(clientsMutex_);
-                client->id = nextConnection_++;
-                clients_[client->id] = client;
-            }
-        }
+        const auto now = std::chrono::steady_clock::now();
         for (const std::shared_ptr<Client>& client : snapshot) {
             bool keep = true;
             if (FD_ISSET(client->socket, &readable)) {
@@ -349,10 +370,17 @@ void DevToolsServer::loop() {
                     keep = received == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK;
                 }
             }
+            if (!client->webSocket && now - client->connected > requestTimeout_) {
+                keep = false; // it asked nothing, or does not take the answer
+            }
             // Also what this very message was answered with, without another round.
             if (!keep || !flush(*client)) {
                 drop(client);
             }
+        }
+        // After the others, because it may close one of them.
+        if (FD_ISSET(listener, &readable)) {
+            acceptClient();
         }
     }
 

@@ -3,6 +3,7 @@
 #include "devtools/DevToolsHub.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -22,10 +23,15 @@ namespace xgu::devtools {
 // 127.0.0.1, but they name the page in the Origin header.
 //
 // One thread does all the socket work. send() only queues, so a client that
-// stopped reading can hold up neither the runtime thread nor stop().
+// stopped reading can hold up neither the runtime thread nor stop(). select()
+// watches a limited number of sockets, so one that opens a connection and never
+// becomes a session has to give its place up: after `requestTimeout`, or at once
+// when another client needs it.
 class DevToolsServer {
 public:
-    explicit DevToolsServer(DevToolsHub& hub);
+    static constexpr std::chrono::milliseconds kRequestTimeout{10000};
+
+    explicit DevToolsServer(DevToolsHub& hub, std::chrono::milliseconds requestTimeout = kRequestTimeout);
     ~DevToolsServer();
 
     // `port` 0 picks a free one. False when the socket cannot be bound.
@@ -42,6 +48,7 @@ private:
     struct Client;
 
     void loop();
+    void acceptClient();
     // False when the client has to be dropped.
     bool onReadable(Client& client);
     bool handleHttp(Client& client);
@@ -56,6 +63,7 @@ private:
     std::shared_ptr<Client> find(ConnectionId connection);
 
     DevToolsHub& hub_;
+    const std::chrono::milliseconds requestTimeout_;
     std::atomic<bool> running_{false};
     std::atomic<bool> stopRequested_{false};
     uint16_t port_ = 0;

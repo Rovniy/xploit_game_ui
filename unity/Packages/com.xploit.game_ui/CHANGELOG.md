@@ -117,6 +117,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - A page that shows more than 256 MB of decoded pictures, some 46 of 1024 by 1024 pixels, no
   longer decodes all of them in every frame, which took seconds. The pictures on the screen
   are always kept, and a warning in the log says once when they take more than that.
+- DevTools answers when other programs hold silent connections to its port. 62 of them kept every
+  new client waiting; now each is closed after ten seconds, or when its place is needed.
 
 ## [0.17.0] — 2026-12-21
 

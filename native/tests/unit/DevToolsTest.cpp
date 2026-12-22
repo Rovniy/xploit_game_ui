@@ -2,6 +2,8 @@
 // the local endpoint, including a script stopped at a breakpoint and resumed.
 
 #include "core/Runtime.h"
+#include "devtools/DevToolsHub.h"
+#include "devtools/DevToolsServer.h"
 #include "devtools/WebSocket.h"
 #include "render/RenderSystem.h"
 
@@ -420,6 +422,42 @@ TEST_F(DevToolsTest, AClientThatDoesNotReadHoldsNobodyUp) {
     const auto before = std::chrono::steady_clock::now();
     xgu_devtools_stop();
     EXPECT_LT(std::chrono::steady_clock::now() - before, std::chrono::seconds(2));
+}
+
+TEST_F(DevToolsTest, SilentConnectionsDoNotKeepARealClientOut) {
+    ASSERT_EQ(xgu_devtools_start(0), XGU_OK);
+    const uint16_t port = xgu_devtools_port();
+    Client session;
+    ASSERT_TRUE(session.handshake(port, path()));
+    std::vector<Client> silent(100); // select() watches 64 sockets
+    for (Client& client : silent) {
+        ASSERT_TRUE(client.connect(port, ""));
+    }
+    Client real;
+    ASSERT_TRUE(real.connect(port, "GET /json/list HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"));
+    EXPECT_NE(real.readAll().find("devtools-test"), std::string::npos);
+    // The session is older than all of them and stays.
+    ASSERT_TRUE(session.sendText(R"({"id":1,"method":"Runtime.evaluate","params":{"expression":"answer"}})"));
+    pump();
+    EXPECT_NE(session.waitFor("\"id\":1").find("42"), std::string::npos);
+}
+
+TEST_F(DevToolsTest, AConnectionThatAsksNothingIsClosed) {
+    DevToolsServer server(DevToolsHub::instance(), std::chrono::milliseconds(300));
+    ASSERT_TRUE(server.start(0));
+    Client session;
+    ASSERT_TRUE(session.handshake(server.port(), path()));
+    Client silent;
+    ASSERT_TRUE(silent.connect(server.port(), "GET /json/list HTTP/1.1\r\n"));
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_EQ(silent.readAll(), ""); // until the server closes
+    const auto waited = std::chrono::steady_clock::now() - start;
+    EXPECT_GE(waited, std::chrono::milliseconds(200));
+    EXPECT_LT(waited, std::chrono::seconds(4)) << "it was not closed: the test gave up";
+    server.send(1, "still there"); // to the session, which may be as silent as it likes
+    EXPECT_EQ(session.readMessage(), "still there");
+    session.close();
+    server.stop();
 }
 
 TEST_F(DevToolsTest, ChromeDevToolsCanEvaluateAndStopAtABreakpoint) {

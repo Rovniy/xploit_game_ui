@@ -161,7 +161,9 @@ through DNS rebinding either. A page that connects directly is refused by its
 `Origin` header, which browsers always send; DevTools itself, pages served from
 this machine and programs that send no `Origin` are let in. Anyone on the same machine who can open a socket
 can still run JavaScript in the page while it is on, which is why players only
-get it in Development Builds and only when asked.
+get it in Development Builds and only when asked. A connection that has not asked
+for anything after ten seconds is closed, and sooner when another client needs its
+place; a DevTools window that is open keeps its own.
 
 ## Without Unity
 
