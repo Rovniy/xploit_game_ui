@@ -5,6 +5,7 @@
 #include "dom/Document.h"
 #include "dom/Element.h"
 #include "html/LexborHtmlParser.h"
+#include "input/HitTester.h"
 #include "layout/LayoutEngine.h"
 
 #include <gtest/gtest.h>
@@ -212,9 +213,8 @@ TEST_F(GridTest, NamedAreasPlaceTheirItems) {
     EXPECT_EQ(frame("side"), (Rect{0.0f, 40.0f, 80.0f, 230.0f}));
     EXPECT_EQ(frame("main"), (Rect{80.0f, 40.0f, 320.0f, 230.0f}));
     EXPECT_EQ(frame("foot"), (Rect{0.0f, 270.0f, 400.0f, 30.0f})) << "the order of the tree does not matter";
-    EXPECT_EQ(layoutEngine_->hitTest(200.0f, 100.0f), layoutEngine_->boxFor(*element("main")))
-        << "the pointer finds it";
-    EXPECT_EQ(layoutEngine_->hitTest(10.0f, 290.0f), layoutEngine_->boxFor(*element("foot")));
+    EXPECT_EQ(input::hitTest(*layoutEngine_->root(), 200.0f, 100.0f).element, element("main")) << "the pointer finds it";
+    EXPECT_EQ(input::hitTest(*layoutEngine_->root(), 10.0f, 290.0f).element, element("foot"));
 }
 
 TEST_F(GridTest, AChangeInOneItemLeavesTheOthersAsTheyWere) {

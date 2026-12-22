@@ -26,6 +26,8 @@ class LayoutBox;
 
 namespace xgu::text {
 
+class DocumentFonts;
+
 // What a child element contributes to the inline formatting context it is in.
 enum class InlineRole : uint8_t {
     Hidden,    // nothing at all
@@ -57,9 +59,9 @@ struct InlinePlaceholder {
 // skparagraph does not (see placeLines).
 class InlineContent {
 public:
-    // `pixelRatio` is the number of device pixels in a CSS px: fonts are measured
-    // in whole device pixels.
-    explicit InlineContent(float pixelRatio = 1.0f);
+    // `fonts` are those of the document. `pixelRatio` is the number of device pixels in
+    // a CSS px: fonts are measured in whole device pixels.
+    InlineContent(DocumentFonts& fonts, float pixelRatio);
     ~InlineContent();
 
     // What the collected children need from the layout engine.
@@ -261,6 +263,7 @@ private:
     float baselineWidth_ = -1.0f;
     Baselines baselines_;
     float lineExtent_ = 0.0f;
+    DocumentFonts& fonts_;
     const float pixelRatio_;
     float paragraphHeight_ = 0.0f;
     bool literal_ = false;

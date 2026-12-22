@@ -2,6 +2,7 @@
 #include "dom/Document.h"
 #include "dom/Element.h"
 #include "html/LexborHtmlParser.h"
+#include "input/HitTester.h"
 #include "layout/LayoutEngine.h"
 
 #include <gtest/gtest.h>
@@ -51,6 +52,9 @@ protected:
         LayoutBox* found = box(id);
         return found ? found->borderBox() : Rect{};
     }
+
+    // The element under the pointer.
+    dom::Element* hit(float x, float y) { return input::hitTest(*layoutEngine_->root(), x, y).element; }
 
     // Where the text of an inline element is; as high as its font.
     Rect textFrame(std::string_view id) {
@@ -282,29 +286,19 @@ TEST_F(LayoutTest, AddingAnElementExtendsTheLayout) {
 TEST_F(LayoutTest, HitTestFindsTheTopmostBox) {
     load("<div id=\"outer\"><div id=\"inner\"></div></div>",
          "#outer { width: 200px; height: 100px } #inner { margin: 10px; height: 20px }");
-    LayoutBox* hit = layoutEngine_->hitTest(50.0f, 20.0f);
-    ASSERT_NE(hit, nullptr);
-    ASSERT_NE(hit->element(), nullptr);
-    EXPECT_EQ(hit->element()->id().string(), "inner");
-
-    LayoutBox* outerHit = layoutEngine_->hitTest(50.0f, 80.0f);
-    ASSERT_NE(outerHit, nullptr);
-    EXPECT_EQ(outerHit->element()->id().string(), "outer");
+    EXPECT_EQ(hit(50.0f, 20.0f), document_->getElementById("inner"));
+    EXPECT_EQ(hit(50.0f, 80.0f), document_->getElementById("outer"));
 
     // <html> is laid out against the viewport, so it covers the whole surface and
     // an empty spot still hits it (documented in docs/css-support.md).
-    LayoutBox* rootHit = layoutEngine_->hitTest(500.0f, 500.0f);
-    ASSERT_NE(rootHit, nullptr);
-    EXPECT_EQ(rootHit->element()->tagName().string(), "html");
-    EXPECT_EQ(layoutEngine_->hitTest(-5.0f, 10.0f), nullptr) << "outside the viewport";
+    EXPECT_EQ(hit(500.0f, 500.0f), document_->documentElement());
+    EXPECT_EQ(hit(-5.0f, 10.0f), nullptr) << "outside the viewport";
 }
 
 TEST_F(LayoutTest, PointerEventsNoneIsSkippedByHitTesting) {
     load("<div id=\"outer\"><div id=\"ghost\"></div></div>",
          "#outer { width: 200px; height: 100px } #ghost { height: 50px; pointer-events: none }");
-    LayoutBox* hit = layoutEngine_->hitTest(50.0f, 20.0f);
-    ASSERT_NE(hit, nullptr);
-    EXPECT_EQ(hit->element()->id().string(), "outer");
+    EXPECT_EQ(hit(50.0f, 20.0f), document_->getElementById("outer"));
 }
 
 TEST_F(LayoutTest, ImageUsesItsAttributeSize) {

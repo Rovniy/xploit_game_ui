@@ -1,6 +1,7 @@
 #include "paint/Canvas2D.h"
 
 #include "core/Log.h"
+#include "dom/Document.h"
 #include "dom/Element.h"
 
 #include <include/core/SkBlendMode.h>
@@ -409,7 +410,7 @@ std::shared_ptr<const ShapedLine> Canvas2D::shapeText(std::string_view text) {
     const State& now = state();
     const TextSpacing spacing{now.letterSpacing.resolve(now.font.size), now.wordSpacing.resolve(now.font.size)};
     // The engine has no direction of CSS, so inherit is ltr.
-    return shaper_.shape(line, now.font, now.direction == Direction::Rtl, spacing);
+    return shaper_.shape(element_.document()->fonts(), line, now.font, now.direction == Direction::Rtl, spacing);
 }
 
 float Canvas2D::textStart(float width) const {

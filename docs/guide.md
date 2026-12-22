@@ -627,7 +627,9 @@ says so once for each page. The size of the file does not matter here: a picture
 - The system fonts of Windows work by their names.
 - `.ttf` and `.otf` files in `StreamingAssets/fonts` are found by their family
   name, by every page.
-- `@font-face` with a `url()` relative to the style sheet works as well.
+- `@font-face` with a `url()` relative to the style sheet works as well. Such a font
+  is for the page that has the rule, as in a browser: another page needs the rule
+  too, or the file in `StreamingAssets/fonts`.
 
 Turn web formats such as WOFF2 into `.ttf`.
 

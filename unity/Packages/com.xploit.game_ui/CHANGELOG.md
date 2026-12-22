@@ -218,6 +218,10 @@ minor release may contain a breaking change; those are called out explicitly.
   ran. An error asks for a restart, and no page is shown until then.
 - `classList.replace()` puts the new class in the place of the old one, and no longer at the end.
 - A script that asks for ids, classes or attributes that no element has, in `querySelector`, `matches` or `closest`, no longer uses a little more memory with every new name.
+- Two pages may give the same `@font-face` family to different fonts. The page loaded last used to
+  decide for both.
+- A font of an `@font-face` rule is only for the page that has the rule, as in a browser. A page that
+  used the font of another one needs the rule too, or the file in `StreamingAssets/fonts`.
 
 ## [0.17.0] — 2026-12-21
 

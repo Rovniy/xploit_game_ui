@@ -236,7 +236,7 @@ std::string processWhiteSpace(std::string_view text, css::WhiteSpace mode, bool 
     return result;
 }
 
-InlineContent::InlineContent(float pixelRatio) : pixelRatio_(pixelRatio) {}
+InlineContent::InlineContent(DocumentFonts& fonts, float pixelRatio) : fonts_(fonts), pixelRatio_(pixelRatio) {}
 InlineContent::~InlineContent() = default;
 
 bool InlineContent::wraps() const {
@@ -492,7 +492,7 @@ void InlineContent::ensureParagraph() {
     if ((paragraph_ && !dirty_) || !containerStyle_) {
         return;
     }
-    sk_sp<FontCollection> fonts = FontManager::instance().fontCollection();
+    sk_sp<FontCollection> fonts = fonts_.fontCollection();
     sk_sp<SkUnicode> unicode = FontManager::instance().unicode();
     if (!fonts || !unicode) {
         return;
@@ -581,7 +581,7 @@ const InlineContent::FontBox& InlineContent::fontBox(const RefPtr<css::ComputedS
         }
     }
     const std::vector<sk_sp<SkTypeface>> faces =
-        FontManager::instance().fontCollection()->findTypefaces(toFontFamilies(*style), toSkFontStyle(*style));
+        fonts_.fontCollection()->findTypefaces(toFontFamilies(*style), toSkFontStyle(*style));
     fontBoxes_.emplace_back(style, measureFont(SkFont(faces.empty() ? nullptr : faces.front(), style->fontSize)));
     return fontBoxes_.back().second;
 }

@@ -1,5 +1,7 @@
 #include "dom/Document.h"
 
+#include "text/FontManager.h"
+
 #include <algorithm>
 
 namespace xgu::dom {
@@ -14,6 +16,13 @@ Document::~Document() {
     head_ = nullptr;
     body_ = nullptr;
     idMap_.clear();
+}
+
+text::DocumentFonts& Document::fonts() {
+    if (!fonts_) {
+        fonts_ = std::make_unique<text::DocumentFonts>();
+    }
+    return *fonts_;
 }
 
 RefPtr<Element> Document::createElement(std::string_view tagName) {

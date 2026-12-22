@@ -18,6 +18,12 @@
 #include <utility>
 
 namespace xgu::text {
+
+struct FontFile {
+    sk_sp<SkData> bytes;
+    sk_sp<SkTypeface> typeface;
+};
+
 namespace {
 
 // The faces of one family, matched by the style they were declared with.
@@ -26,7 +32,7 @@ public:
     struct Face {
         SkFontStyle style;
         sk_sp<SkTypeface> typeface;
-        sk_sp<SkData> source; // of an @font-face font
+        std::shared_ptr<const FontFile> file; // of an @font-face font
     };
 
     explicit FamilyFaces(std::string name) : name_(std::move(name)) {}
@@ -130,19 +136,30 @@ FontManager& FontManager::instance() {
     return *manager;
 }
 
-void FontManager::createCollection() {
-    generation_.fetch_add(1, std::memory_order_relaxed);
-    collection_ = sk_make_sp<skia::textlayout::FontCollection>();
+sk_sp<skia::textlayout::FontCollection> FontManager::makeCollection(sk_sp<SkFontMgr> webFonts) {
+    auto collection = sk_make_sp<skia::textlayout::FontCollection>();
+    collection->setDynamicFontManager(std::move(webFonts));
+    collection->setAssetFontManager(directoryFonts_);
     if (testMode_) {
-        collection_->disableFontFallback();
-        return;
+        collection->disableFontFallback();
+        collection->setDefaultFontManager(directoryFonts_, defaultFamily_.c_str());
+        collection->setTestFontManager(directoryFonts_);
+        return collection;
     }
-    sk_sp<SkFontMgr> systemFonts = SkFontMgr_New_DirectWrite();
-    if (!systemFonts) {
-        XGU_LOG_WARNING("text: DirectWrite font manager unavailable; only asset fonts will be used");
+    if (!systemFonts_) {
+        systemFonts_ = SkFontMgr_New_DirectWrite();
+        if (!systemFonts_) {
+            XGU_LOG_WARNING("text: DirectWrite font manager unavailable; only asset fonts will be used");
+        }
     }
-    collection_->setDefaultFontManager(systemFonts, defaultFamily_.c_str());
-    collection_->enableFontFallback();
+    collection->setDefaultFontManager(systemFonts_, defaultFamily_.c_str());
+    collection->enableFontFallback();
+    return collection;
+}
+
+sk_sp<skia::textlayout::FontCollection> FontManager::collectionWith(sk_sp<SkFontMgr> webFonts) {
+    std::lock_guard lock(mutex_);
+    return makeCollection(std::move(webFonts));
 }
 
 void FontManager::readDirectories() {
@@ -182,37 +199,22 @@ void FontManager::addFontDirectory(const std::string& directory) {
     }
 }
 
-void FontManager::registerFontFace(const std::string& family, int weight, bool italic, std::string bytes) {
+std::shared_ptr<const FontFile> FontManager::openFont(std::string_view bytes) {
     std::lock_guard lock(mutex_);
-    const SkFontStyle style(weight, SkFontStyle::kNormal_Width,
-                            italic ? SkFontStyle::kItalic_Slant : SkFontStyle::kUpright_Slant);
-    if (!webFonts_) {
-        webFonts_ = sk_make_sp<FaceList>(false);
-    }
-    FamilyFaces& faces = webFonts_->family(family);
-    FamilyFaces::Face* known = faces.find(style);
-    if (known && known->source->size() == bytes.size() &&
-        std::memcmp(known->source->data(), bytes.data(), bytes.size()) == 0) {
-        return; // a reload brings the same fonts again
+    for (const std::shared_ptr<const FontFile>& open : openFonts_) {
+        if (open->bytes->size() == bytes.size() && std::memcmp(open->bytes->data(), bytes.data(), bytes.size()) == 0) {
+            return open;
+        }
     }
     sk_sp<SkData> data = SkData::MakeWithCopy(bytes.data(), bytes.size());
     sk_sp<SkTypeface> typeface = SkFontMgr_New_Custom_Empty()->makeFromData(data);
     if (!typeface) {
-        XGU_LOG_ERROR("text: the font for \"%s\" (weight %d%s) is damaged or not in a supported format", family.c_str(),
-                      weight, italic ? ", italic" : "");
-        return;
+        return nullptr;
     }
-    if (known) {
-        known->typeface = std::move(typeface);
-        known->source = std::move(data);
-    } else {
-        faces.add({style, std::move(typeface), std::move(data)});
-    }
-    if (collection_) {
-        collection_->setDynamicFontManager(webFonts_);
-        collection_->clearCaches(); // they remember which font a family stood for
-        generation_.fetch_add(1, std::memory_order_relaxed);
-    }
+    // Only now, not when a page goes: a reload brings the same fonts again.
+    std::erase_if(openFonts_, [](const std::shared_ptr<const FontFile>& open) { return open.use_count() == 1; });
+    openFonts_.push_back(std::make_shared<const FontFile>(FontFile{std::move(data), std::move(typeface)}));
+    return openFonts_.back();
 }
 
 void FontManager::useTestFontsOnly(const std::string& directory) {
@@ -226,19 +228,9 @@ void FontManager::useTestFontsOnly(const std::string& directory) {
 
 sk_sp<skia::textlayout::FontCollection> FontManager::fontCollection() {
     std::lock_guard lock(mutex_);
-    const bool created = !collection_;
-    if (created) {
-        createCollection();
-        collection_->setDynamicFontManager(webFonts_);
-    }
-    if (created || directoriesRead_ < directories_.size()) {
+    if (!collection_ || directoriesRead_ < directories_.size()) {
         readDirectories();
-        collection_->setAssetFontManager(directoryFonts_);
-        if (testMode_) {
-            collection_->setDefaultFontManager(directoryFonts_, defaultFamily_.c_str());
-            collection_->setTestFontManager(directoryFonts_);
-        }
-        collection_->clearCaches();
+        collection_ = makeCollection(nullptr); // a new one: it remembers which font a family stood for
         generation_.fetch_add(1, std::memory_order_relaxed);
     }
     return collection_;
@@ -254,6 +246,48 @@ sk_sp<SkUnicode> FontManager::unicode() {
         unicode_ = withPlainTextFastPath(std::move(unicode_));
     }
     return unicode_;
+}
+
+DocumentFonts::DocumentFonts(FontManager& manager) : manager_(manager) {}
+DocumentFonts::~DocumentFonts() = default;
+
+void DocumentFonts::registerFontFace(const std::string& family, int weight, bool italic, std::string_view bytes) {
+    std::shared_ptr<const FontFile> file = manager_.openFont(bytes);
+    if (!file) {
+        XGU_LOG_ERROR("text: the font for \"%s\" (weight %d%s) is damaged or not in a supported format", family.c_str(),
+                      weight, italic ? ", italic" : "");
+        return;
+    }
+    const SkFontStyle style(weight, SkFontStyle::kNormal_Width,
+                            italic ? SkFontStyle::kItalic_Slant : SkFontStyle::kUpright_Slant);
+    if (!faces_) {
+        faces_ = sk_make_sp<FaceList>(false);
+    }
+    FamilyFaces& faces = faces_->family(family);
+    if (FamilyFaces::Face* known = faces.find(style)) {
+        if (known->file == file) {
+            return; // the sheets were loaded again
+        }
+        known->typeface = file->typeface;
+        known->file = std::move(file);
+    } else {
+        sk_sp<SkTypeface> typeface = file->typeface;
+        faces.add({style, std::move(typeface), std::move(file)});
+    }
+    collection_.reset();
+    ++registered_;
+}
+
+sk_sp<skia::textlayout::FontCollection> DocumentFonts::fontCollection() {
+    sk_sp<skia::textlayout::FontCollection> shared = manager_.fontCollection(); // reads new directories
+    if (!faces_) {
+        return shared;
+    }
+    if (!collection_ || collectionGeneration_ != manager_.generation()) {
+        collection_ = manager_.collectionWith(faces_);
+        collectionGeneration_ = manager_.generation();
+    }
+    return collection_;
 }
 
 } // namespace xgu::text

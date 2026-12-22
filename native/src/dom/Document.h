@@ -6,6 +6,7 @@
 #include "dom/Node.h"
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -19,6 +20,10 @@ class IAssetLoader;
 
 namespace xgu::css {
 struct ElementStateProvider;
+}
+
+namespace xgu::text {
+class DocumentFonts;
 }
 
 namespace xgu::dom {
@@ -90,6 +95,10 @@ public:
 
     IAssetLoader* assetLoader() const { return assetLoader_; }
     void setAssetLoader(IAssetLoader* loader) { assetLoader_ = loader; }
+
+    // What the text of this document is written with: its @font-face fonts and those
+    // that every page can use.
+    text::DocumentFonts& fonts();
 
     // What "unity:" references mean, or null where there is no host.
     HostTextureNames* hostTextures() const { return hostTextures_; }
@@ -173,6 +182,7 @@ private:
     std::string url_;
     RefPtr<Element> currentScript_;
     IAssetLoader* assetLoader_ = nullptr;
+    std::unique_ptr<text::DocumentFonts> fonts_;
     HostTextureNames* hostTextures_ = nullptr;
     MutationSink* sink_ = nullptr;
     const css::ElementStateProvider* elementState_ = nullptr;

@@ -45,9 +45,6 @@ public:
     // The anonymous boxes that may hold the text of an inline element.
     std::vector<LayoutBox*> inlineBoxesFor(const dom::Element& element) const;
 
-    // Topmost box containing the point, in document coordinates.
-    LayoutBox* hitTest(float x, float y) const;
-
     float viewportWidth() const { return viewportWidth_; }
     float viewportHeight() const { return viewportHeight_; }
 

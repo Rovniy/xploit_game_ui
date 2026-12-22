@@ -774,7 +774,7 @@ void LayoutEngine::buildInlineRun(dom::Element& container, size_t begin, size_t 
         return &inlineBox->addAtomicInline(std::move(box));
     };
     delegate.outOfFlow = [&](dom::Element& element) { addChildBox(element, parent); };
-    inlineBox->ensureInlineContent(devicePixelRatio_)
+    inlineBox->ensureInlineContent(document_.fonts(), devicePixelRatio_)
         .build(container, begin, end, inlineBox->lengthContext(), delegate);
 
     // White space between blocks is not worth a box.
@@ -953,7 +953,7 @@ void LayoutEngine::collectDirty(dom::Node& node) {
 void LayoutEngine::rebuildText(LayoutBox& box) {
     YGNodeMarkDirty(box.yogaNode());
     dom::Element& owner = box.owner();
-    text::InlineContent& content = box.ensureInlineContent(devicePixelRatio_);
+    text::InlineContent& content = box.ensureInlineContent(document_.fonts(), devicePixelRatio_);
     if (owner.isTextControl()) {
         content.buildLiteral(owner, dom::utf16ToUtf8(owner.ensureTextControl().displayText()));
         return;
@@ -1860,32 +1860,6 @@ std::vector<Rect> LayoutEngine::inlineRectsFor(const dom::Element& element) cons
         return rects;
     }
     return {};
-}
-
-LayoutBox* LayoutEngine::hitTest(float x, float y) const {
-    if (!root_) {
-        return nullptr;
-    }
-    LayoutBox* found = nullptr;
-    // Depth-first, last match wins: children paint over their parents.
-    std::vector<LayoutBox*> stack{root_.get()};
-    while (!stack.empty()) {
-        LayoutBox* box = stack.back();
-        stack.pop_back();
-        if (!box->borderBox().contains(x, y)) {
-            continue;
-        }
-        if (box->element() && box->style() && box->style()->pointerEvents != css::PointerEvents::None) {
-            found = box;
-        }
-        for (const std::unique_ptr<LayoutBox>& child : box->children()) {
-            stack.push_back(child.get());
-        }
-        for (const std::unique_ptr<LayoutBox>& child : box->atomicInlines()) {
-            stack.push_back(child.get());
-        }
-    }
-    return found;
 }
 
 } // namespace xgu::layout

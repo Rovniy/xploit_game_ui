@@ -15,6 +15,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace xgu::text {
+class DocumentFonts;
+}
+
 // The text of a 2d context: its font, and lines shaped for fillText,
 // strokeText and measureText.
 namespace xgu::paint {
@@ -77,13 +81,14 @@ struct TextSpacing {
 // frame are not shaped again.
 class TextShaper {
 public:
-    // `text` is one line: the caller has made every ASCII space a space.
-    std::shared_ptr<const ShapedLine> shape(const std::string& text, const CanvasFont& font, bool rightToLeft,
-                                            TextSpacing spacing);
+    // `fonts` are those of the document of the canvas. `text` is one line: the caller
+    // has made every ASCII space a space.
+    std::shared_ptr<const ShapedLine> shape(text::DocumentFonts& fonts, const std::string& text, const CanvasFont& font,
+                                            bool rightToLeft, TextSpacing spacing);
 
 private:
-    std::shared_ptr<const ShapedLine> shapeNow(const std::string& text, const CanvasFont& font, bool rightToLeft,
-                                               TextSpacing spacing) const;
+    std::shared_ptr<const ShapedLine> shapeNow(text::DocumentFonts& fonts, const std::string& text,
+                                               const CanvasFont& font, bool rightToLeft, TextSpacing spacing) const;
 
     std::unordered_map<std::string, std::shared_ptr<const ShapedLine>> lines_;
     uint32_t generation_ = 0; // of the fonts the lines were shaped with

@@ -360,7 +360,7 @@ void StyleEngine::loadFontFaces(const StyleSheet& sheet) {
             if (!bytes) {
                 continue;
             }
-            text::FontManager::instance().registerFontFace(face.family, face.weight, face.italic, std::move(*bytes));
+            document_.fonts().registerFontFace(face.family, face.weight, face.italic, *bytes);
             loadedFonts_.insert(key);
             loaded = added = true;
             break;

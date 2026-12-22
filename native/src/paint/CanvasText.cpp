@@ -188,9 +188,9 @@ std::optional<CanvasSpacing> parseCanvasSpacing(std::string_view value, const Le
     return spacing;
 }
 
-std::shared_ptr<const ShapedLine> TextShaper::shape(const std::string& text, const CanvasFont& font, bool rightToLeft,
-                                                    TextSpacing spacing) {
-    const uint32_t generation = text::FontManager::instance().generation();
+std::shared_ptr<const ShapedLine> TextShaper::shape(text::DocumentFonts& fonts, const std::string& text,
+                                                    const CanvasFont& font, bool rightToLeft, TextSpacing spacing) {
+    const uint32_t generation = fonts.generation();
     if (generation != generation_) {
         lines_.clear();
         generation_ = generation;
@@ -207,21 +207,22 @@ std::shared_ptr<const ShapedLine> TextShaper::shape(const std::string& text, con
     if (lines_.size() >= kKeptLines) {
         lines_.clear();
     }
-    std::shared_ptr<const ShapedLine> line = shapeNow(text, font, rightToLeft, spacing);
+    std::shared_ptr<const ShapedLine> line = shapeNow(fonts, text, font, rightToLeft, spacing);
     lines_.emplace(std::move(key), line);
     return line;
 }
 
-std::shared_ptr<const ShapedLine> TextShaper::shapeNow(const std::string& text, const CanvasFont& font,
-                                                       bool rightToLeft, TextSpacing spacing) const {
+std::shared_ptr<const ShapedLine> TextShaper::shapeNow(text::DocumentFonts& fonts, const std::string& text,
+                                                       const CanvasFont& font, bool rightToLeft,
+                                                       TextSpacing spacing) const {
     auto line = std::make_shared<ShapedLine>();
-    text::FontManager& fonts = text::FontManager::instance();
+    text::FontManager& manager = text::FontManager::instance();
     const sk_sp<FontCollection> collection = fonts.fontCollection();
     std::vector<SkString> families;
     for (const std::string& family : font.families) {
         families.emplace_back(family.c_str());
     }
-    families.emplace_back(fonts.defaultFamily().c_str());
+    families.emplace_back(manager.defaultFamily().c_str());
     const SkFontStyle style(font.weight, SkFontStyle::kNormal_Width,
                             font.italic ? SkFontStyle::kItalic_Slant : SkFontStyle::kUpright_Slant);
 
@@ -253,7 +254,7 @@ std::shared_ptr<const ShapedLine> TextShaper::shapeNow(const std::string& text, 
     paragraphStyle.setTextDirection(rightToLeft ? TextDirection::kRtl : TextDirection::kLtr);
     paragraphStyle.setTextAlign(TextAlign::kLeft);
     paragraphStyle.setApplyRoundingHack(false);
-    std::unique_ptr<ParagraphBuilder> builder = ParagraphBuilder::make(paragraphStyle, collection, fonts.unicode());
+    std::unique_ptr<ParagraphBuilder> builder = ParagraphBuilder::make(paragraphStyle, collection, manager.unicode());
     if (!builder) {
         return line;
     }
