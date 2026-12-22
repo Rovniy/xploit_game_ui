@@ -806,8 +806,8 @@ The whole story is in [Debugging a page](devtools.md).
   already.
 - DevTools open in a player only in a Development Build, and only when asked for
   (`WebDevTools.Start()`).
-- After you update the package, restart the editor, so that it loads the new
-  native runtime.
+- After you update the package, restart the editor. It keeps the native runtime it has
+  loaded, and shows no page until then.
 - With *Managed Stripping Level* Medium or High a page may miss a field in the player that
   it has in the editor: Unity removes the fields of a `[Serializable]` type that no C# code
   uses. Put `[Preserve]` on such a field.

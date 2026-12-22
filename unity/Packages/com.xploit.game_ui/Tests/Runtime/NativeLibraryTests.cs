@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -45,6 +46,46 @@ namespace Xploit.GameUI.Tests
             StringAssert.Contains("version 0.17.0, and the package is 0.18.0", NativeLibrary.DescribeMismatch("0.17.0", "0.18.0"));
             StringAssert.Contains("restart the editor", NativeLibrary.DescribeMismatch("0.17.0", "0.18.0"));
         }
+
+#if UNITY_EDITOR_WIN
+        [System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Unicode,
+            ExactSpelling = true)]
+        static extern IntPtr LoadLibraryW(string path);
+
+        [System.Runtime.InteropServices.DllImport("kernel32", ExactSpelling = true)]
+        static extern bool FreeLibrary(IntPtr module);
+
+        [Test]
+        public void ASecondLibraryAfterAnUpdateIsFound()
+        {
+            Assert.IsTrue(NativeLibrary.IsAvailable);
+            var loaded = NativeLibrary.LoadedCopies();
+            Assert.AreEqual(1, loaded.Count, string.Join(", ", loaded));
+            Assert.IsNull(NativeLibrary.DescribeCopies(loaded));
+
+            // Any library will do, because it is the name that counts.
+            var directory = Path.Combine(Path.GetTempPath(), "xploit_game_ui " + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, "xploit_game_ui.dll");
+            File.Copy(Path.Combine(Path.GetDirectoryName(loaded[0]), "third_party_zlib.dll"), path);
+            var module = LoadLibraryW(path);
+            try
+            {
+                Assert.AreNotEqual(IntPtr.Zero, module);
+                var both = NativeLibrary.LoadedCopies();
+                Assert.AreEqual(2, both.Count);
+                var text = NativeLibrary.DescribeCopies(both);
+                StringAssert.Contains("until the editor is restarted", text);
+                StringAssert.Contains(loaded[0], text);
+                StringAssert.Contains(path, text);
+            }
+            finally
+            {
+                FreeLibrary(module);
+                Directory.Delete(directory, true);
+            }
+        }
+#endif
 
         [Test]
         public void ThisLibraryIsTheOneOfThePackage()

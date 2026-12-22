@@ -401,8 +401,11 @@ be shown* and names the cause: missing files of the Visual C++ runtime, missing 
 libraries, or a build that is not 64-bit. `HtmlViewManager.Provider` is then
 `RenderProvider.None`, and the views disable themselves. A Visual C++ runtime that is
 older than 14.38 has an error of its own, with its version and its path, and no view is
-shown either. After an update of the package
-the editor still has the old library: a warning asks for a restart.
+shown either.
+
+An editor that was open while the package was updated still has the old library. An error
+says that no page is shown until you restart the editor, or, when the files were replaced
+in place, a warning names both versions.
 
 ## Limits
 

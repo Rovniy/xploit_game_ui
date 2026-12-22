@@ -211,6 +211,8 @@ minor release may contain a breaking change; those are called out explicitly.
   name, is logged and returned as an error instead of ending the game.
 - A view that is resized while a frame of it is painted no longer stays with its old texture now
   and then.
+- The editor no longer crashes when a page is shown after the package was updated while it
+  ran. An error asks for a restart, and no page is shown until then.
 
 ## [0.17.0] — 2026-12-21
 

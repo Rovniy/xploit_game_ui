@@ -38,6 +38,12 @@ namespace Xploit.GameUI
                 return false;
             }
 #if UNITY_EDITOR
+            // After the call above, which has loaded the library of this package.
+            if (DescribeCopies(LoadedCopies()) is string copies)
+            {
+                Debug.LogError("[xploit_game_ui] " + copies);
+                return false;
+            }
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(NativeLibrary).Assembly);
             if (package != null && DescribeMismatch(version, package.version) is string mismatch)
             {
@@ -81,6 +87,62 @@ namespace Xploit.GameUI
                 ? null
                 : $"the loaded xploit_game_ui.dll is version {library}, and the package is {package}. The editor keeps a " +
                   "library until it closes: restart the editor.";
+
+#if UNITY_EDITOR
+        /// <summary>What to do when the library is loaded more than once; null when it is not.</summary>
+        internal static string DescribeCopies(IReadOnlyList<string> paths) =>
+            paths.Count < 2
+                ? null
+                : "No HTML view can be shown until the editor is restarted: the package was updated while it ran. The " +
+                  "library of the package before is still loaded, and V8 ends the process when a second one sets it up. " +
+                  "Loaded: " + string.Join(", ", paths);
+
+        // An installed package has the hash of its version in its path, so an update brings a
+        // library that Windows takes for another one and loads next to the first.
+        internal static List<string> LoadedCopies()
+        {
+            var paths = new List<string>();
+#if UNITY_EDITOR_WIN
+            var process = GetCurrentProcess();
+            var modules = new IntPtr[1024];
+            var size = (uint)(modules.Length * IntPtr.Size);
+            if (!K32EnumProcessModules(process, modules, size, out var needed))
+            {
+                return paths;
+            }
+            if (needed > size)
+            {
+                modules = new IntPtr[needed / IntPtr.Size];
+                size = needed;
+                if (!K32EnumProcessModules(process, modules, size, out needed))
+                {
+                    return paths;
+                }
+            }
+            var name = new char[32768]; // the longest path Windows has
+            for (int i = 0; i < Math.Min(needed, size) / IntPtr.Size; i++)
+            {
+                var path = new string(name, 0, (int)GetModuleFileNameW(modules[i], name, (uint)name.Length));
+                if (path.EndsWith("\\" + Native.Lib + ".dll", StringComparison.OrdinalIgnoreCase))
+                {
+                    paths.Add(path);
+                }
+            }
+#endif
+            return paths;
+        }
+
+#if UNITY_EDITOR_WIN
+        [DllImport("kernel32", ExactSpelling = true)]
+        static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32", ExactSpelling = true)]
+        static extern bool K32EnumProcessModules(IntPtr process, [Out] IntPtr[] modules, uint size, out uint needed);
+
+        [DllImport("kernel32", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern uint GetModuleFileNameW(IntPtr module, [Out] char[] name, uint size);
+#endif
+#endif
 
         // The part of the Visual C++ runtime that the DLLs of the package import.
         static readonly string[] s_systemLibraries =
