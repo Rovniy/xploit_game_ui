@@ -335,6 +335,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - A box with `position: absolute` in a line, a menu after its button for example, was painted under the boxes with `position: relative` that come before it in that line, and the pointer found those. The order is that of the document now, as in a browser.
 - A flex item with a `calc()` that has per cent in it, in its height or a margin for example, does
   not shrink below its content.
+- What is in a box with a `mask`, a `clip-path`, or round corners and `overflow: hidden` is redrawn when only the size of the box changes. The old corner or the old shade could stay on the screen.
 
 ## [0.17.0] — 2026-12-21
 

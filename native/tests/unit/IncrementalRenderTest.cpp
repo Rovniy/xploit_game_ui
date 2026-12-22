@@ -1299,6 +1299,35 @@ TEST(IncrementalRenderTest, AnotherRootFontSizeRepaintsWhatIsSizedInRem) {
     EXPECT_TRUE(list.damage.contains(8, 8)) << "the corner is rounder now, and the box is where it was";
 }
 
+TEST(IncrementalRenderTest, WhatShapesTheInsideOfABoxRepaintsItWhenTheBoxGrows) {
+    // The <p> stays where it is, and the box has nothing of its own to paint. Its width is
+    // what <i> leaves it.
+    const std::pair<const char*, const char*> boxes[] = {
+        {"mask: linear-gradient(to right, black, transparent)", "width: 40px"},
+        {"clip-path: polygon(0 0, 100% 0, 0 100%)", "width: 40px"},
+        {"overflow: hidden; border-radius: 20px", "width: 150px"},
+    };
+    for (const auto& [shape, size] : boxes) {
+        Page page(parse("<body><div id='row'><div id='box'><p></p></div><i id='rest'></i></div></body>"));
+        page.style->addStyleSheet("div { border: 0 !important; padding: 0 !important; background: none !important }"
+                                  "#row { display: flex; width: 200px } i { width: 120px } p { width: 40px; height: 20px; margin: 0; "
+                                  "background: blue } #box { flex: 1; height: 40px; " + std::string(shape) + " }");
+        paint::Painter painter(*page.document, *page.layout);
+        SkBitmap before = makeBitmap();
+        for (uint64_t frame = 1; frame <= 4; ++frame) {
+            page.update();
+            const render::DisplayList list = painter.paint(kWidth, kHeight, 1.0f, frame, frame == 1);
+            SkBitmap after = makeBitmap();
+            SkCanvas(after).drawPicture(list.picture);
+            EXPECT_EQ(firstMissed(before, after, list.damage), "") << shape << ", frame " << frame;
+            before = after;
+            if (frame == 3) { // the box has a kept picture by now
+                page.document->getElementById("rest")->setAttribute(Atom("style"), size);
+            }
+        }
+    }
+}
+
 TEST(IncrementalRenderTest, AnUnchangedPageIsNotLaidOutAgain) {
     Page page(parse(kStart));
     page.update();

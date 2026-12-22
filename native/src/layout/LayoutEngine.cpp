@@ -1083,6 +1083,14 @@ std::optional<float> borderBoxWidth(const Length& length, const ComputedStyle& s
     return width;
 }
 
+// Whether what is inside looks different when the box gets another size, even where it
+// stays: under a mask, or cut along a line that goes with the box.
+bool shapesItsInside(const ComputedStyle& style) {
+    const auto isRound = [](const Length& radius) { return radius.value != 0.0f || radius.isMixed(); };
+    return !style.mask.empty() || !style.clipPath.empty() ||
+           (style.clipsOverflow() && std::any_of(style.borderRadius.begin(), style.borderRadius.end(), isRound));
+}
+
 // A child that has a place among its siblings.
 bool isInFlow(const LayoutBox& box) {
     const ComputedStyle* style = box.style();
@@ -1771,6 +1779,9 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
                   YGNodeLayoutGetBorder(node, YGEdgeBottom), YGNodeLayoutGetBorder(node, YGEdgeLeft)},
                  {YGNodeLayoutGetPadding(node, YGEdgeTop), YGNodeLayoutGetPadding(node, YGEdgeRight),
                   YGNodeLayoutGetPadding(node, YGEdgeBottom), YGNodeLayoutGetPadding(node, YGEdgeLeft)});
+    if (dom::Element* element = box.element(); element && !(borderBefore == box.borderBox()) && shapesItsInside(*box.style())) {
+        element->markDirty(dom::kDirtyPaintChildren); // what is inside may stay where it is
+    }
 
     // Yoga says "new layout" of all the children of a box that it went through, the ones
     // that stay as they were included. What was painted of those is still known.
