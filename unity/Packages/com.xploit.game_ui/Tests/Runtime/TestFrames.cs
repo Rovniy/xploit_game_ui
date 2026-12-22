@@ -13,14 +13,42 @@ namespace Xploit.GameUI.Tests
     static class TestFrames
     {
         const float MinimumSeconds = 0.2f;
+        const float LoadSeconds = 10f;
 
         public static IEnumerator Settle(int frames)
         {
             var until = Time.realtimeSinceStartup + MinimumSeconds;
+            var limit = Time.realtimeSinceStartup + LoadSeconds;
             for (int i = 0; i < frames || Time.realtimeSinceStartup < until; i++)
             {
                 yield return null;
+                if (Time.realtimeSinceStartup < limit && IsAnyViewLoading())
+                {
+                    // On a busy machine the load alone takes longer than that, and what
+                    // the test waits for comes after it.
+                    i = 0;
+                    until = Time.realtimeSinceStartup + MinimumSeconds;
+                }
             }
+        }
+
+        static bool IsAnyViewLoading()
+        {
+            foreach (var view in HtmlViewManager.Views)
+            {
+                if (view == null || !view.IsCreated || view.Paused)
+                {
+                    continue;
+                }
+                var status = Native.GetLoadStatus(view.Handle);
+                if (status == Native.LoadStatus.Queued ||
+                    (status == Native.LoadStatus.Current && view.State < ViewState.Interactive &&
+                     Native.IsJavaScriptAvailable(view.Handle)))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>
