@@ -15,12 +15,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -524,4 +526,26 @@ TEST_F(ImageThreadsTest, APageGoesOnUntilThePictureItListensForIsThere) {
     EXPECT_EQ(logged("came"), 0);
     busy.release();
     EXPECT_TRUE(tickUntil([&] { return logged("came true true") == 1; }));
+}
+
+TEST_F(ImageCacheTest, AnExceptionOnAThreadCostsNoOtherPicture) {
+    const auto files = std::make_shared<xgu::FileAssetLoader>(rootOf("a"));
+    std::atomic<int> decoded{0};
+    cache().startThreads([&decoded] {
+        ++decoded;
+        throw std::bad_alloc();
+    });
+    std::vector<std::shared_ptr<xgu::paint::PendingImage>> pending;
+    for (int i = 0; i < 8; ++i) { // more than there are threads
+        const std::string name = std::to_string(i) + ".png";
+        writeImage("a/" + name, SK_ColorRED);
+        pending.push_back(cache().getLater(*files, "", name).pending);
+    }
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (decoded < 8 && std::chrono::steady_clock::now() < end) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    cache().stopThreads();
+    EXPECT_EQ(decoded, 8);
+    EXPECT_EQ(colourOf(cache().getLater(*files, "", "7.png").image), SK_ColorRED);
 }

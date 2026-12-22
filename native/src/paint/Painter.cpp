@@ -516,7 +516,8 @@ void Painter::paintBackdrop(SkCanvas& canvas, const LayoutBox& box) {
         sk_sp<SkShader> mask;
         if (style.mask.gradient.valid()) {
             mask = gradientShader(style.mask.gradient, box.borderBox());
-        } else if (const auto placed = placeImage(find(style.mask.image), style.mask, box.lengthContext(), box.borderBox())) {
+        } else if (const auto placed =
+                       placeImage(find(style.mask.image), style.mask, box.lengthContext(), box.borderBox())) {
             mask = placed->shader();
             noteImage(placed->source, border);
             if (const SkRect covered = placed->covered(border); !covered.isEmpty()) {
@@ -902,7 +903,8 @@ ImageSource Painter::find(const std::string& reference) {
     return source;
 }
 
-void Painter::noteImage(const ImageSource& source, const SkRect& area) {    if (!source.texture) {
+void Painter::noteImage(const ImageSource& source, const SkRect& area) {
+    if (!source.texture) {
         pictures_.push_back(source.image);
         return;
     }

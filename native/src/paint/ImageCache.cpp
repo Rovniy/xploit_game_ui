@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <system_error>
 #include <utility>
 
 namespace xgu::paint {
@@ -263,8 +264,16 @@ bool ImageCache::leaveToThreads(const IAssetLoader& loader, const std::shared_pt
         if (threads_.empty()) {
             // The game needs its processors too.
             const unsigned count = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
-            for (unsigned i = 0; i < count; ++i) {
-                threads_.emplace_back([this] { work(); });
+            try {
+                for (unsigned i = 0; i < count; ++i) {
+                    threads_.emplace_back([this] { work(); });
+                }
+            } catch (const std::system_error&) { // no thread to be had, or fewer
+                if (threads_.empty()) {
+                    queue_.pop_back();
+                    pending->queued_ = false;
+                    return false;
+                }
             }
         }
     }
@@ -286,9 +295,13 @@ void ImageCache::work() {
             queue_.pop_front();
             onDecoded = onDecoded_;
         }
-        finish(*next);
-        next.reset(); // or a picture nobody shows would not go when the budget is spent
-        onDecoded();
+        try {
+            finish(*next);
+            next.reset(); // or a picture nobody shows would not go when the budget is spent
+            onDecoded();
+        } catch (...) {
+            logException("decoding an image"); // out of memory; the game goes on
+        }
     }
 }
 
