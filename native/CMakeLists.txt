@@ -305,6 +305,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/DocumentLoadTest.cpp
         tests/unit/CssParserTest.cpp
         tests/unit/StyleEngineTest.cpp
+        tests/unit/StyleInvalidationTest.cpp
         tests/unit/LayoutTest.cpp
         tests/unit/GridTest.cpp
     tests/unit/StorageTest.cpp
