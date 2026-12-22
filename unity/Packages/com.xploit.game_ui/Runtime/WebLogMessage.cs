@@ -31,7 +31,8 @@ namespace Xploit.GameUI
 
         /// <summary>
         /// The view whose document produced it, or null for messages from the
-        /// runtime itself (startup, graphics device, bridge limits).
+        /// runtime itself (startup, graphics device, bridge limits). In
+        /// <see cref="HtmlViewManager.RecentLogs"/> also null once the view is destroyed.
         /// </summary>
         public HtmlView View { get; }
 

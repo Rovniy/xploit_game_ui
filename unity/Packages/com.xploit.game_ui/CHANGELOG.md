@@ -304,6 +304,8 @@ minor release may contain a breaking change; those are called out explicitly.
   next start deletes it.
 - The thumb of a scrollbar gets wide and narrow when the list moves under a pointer that rests, and is not left wide when the list is put somewhere else in the page.
 - `$_` is the last answer in the JS Console, as in the console of Chrome DevTools.
+- A destroyed `HtmlView` is no longer kept in memory by its lines in
+  `HtmlViewManager.RecentLogs`. The lines stay, and their `View` is null.
 
 ## [0.17.0] — 2026-12-21
 

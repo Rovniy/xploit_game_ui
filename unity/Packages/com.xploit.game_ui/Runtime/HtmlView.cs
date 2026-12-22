@@ -273,6 +273,7 @@ namespace Xploit.GameUI
 
         void OnDestroy()
         {
+            HtmlViewManager.ForgetInRecentLogs(this);
             if (m_material != null)
             {
                 if (Application.isPlaying) Destroy(m_material); else DestroyImmediate(m_material);

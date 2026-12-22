@@ -298,6 +298,19 @@ namespace Xploit.GameUI
         /// <summary>Forgets <see cref="RecentLogs"/>.</summary>
         public static void ClearRecentLogs() => s_recentLogs.Clear();
 
+        // A line would keep the destroyed view, and with it its handlers and the textures
+        // it showed, until 2000 more lines have come.
+        internal static void ForgetInRecentLogs(HtmlView view)
+        {
+            for (int i = 0; i < s_recentLogs.Count; i++)
+            {
+                if (ReferenceEquals(s_recentLogs[i].View, view))
+                {
+                    s_recentLogs[i] = new WebLogMessage(s_recentLogs[i].Level, s_recentLogs[i].Text, null);
+                }
+            }
+        }
+
         /// <summary>The views currently alive, in registration order.</summary>
         public static IReadOnlyList<HtmlView> Views =>
             s_instance != null ? s_instance.m_views : System.Array.Empty<HtmlView>();

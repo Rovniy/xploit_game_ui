@@ -68,6 +68,23 @@ namespace Xploit.GameUI.Tests
         }
 
         [UnityTest]
+        public IEnumerator ADestroyedViewIsNotKeptByTheRecentLogs()
+        {
+            var view = Create("short-lived");
+            view.SetTexture("icon", Texture2D.whiteTexture);
+            yield return TestFrames.Settle(12);
+            var lines = HtmlViewManager.RecentLogs.Count(m => ReferenceEquals(m.View, view));
+            Assert.Greater(lines, 0, "a page that opens says so");
+            var all = HtmlViewManager.RecentLogs.Count;
+
+            Object.Destroy(view.gameObject);
+            yield return TestFrames.Settle(12);
+            Assert.AreEqual(0, HtmlViewManager.RecentLogs.Count(m => ReferenceEquals(m.View, view)),
+                "its handlers and its page textures would stay in memory");
+            Assert.GreaterOrEqual(HtmlViewManager.RecentLogs.Count, all, "the lines stay");
+        }
+
+        [UnityTest]
         public IEnumerator AViewThatDestroysAnotherTakesNothingFromTheRest()
         {
             var views = new[] { Create("a"), Create("b"), Create("c"), Create("d"), Create("e") };
