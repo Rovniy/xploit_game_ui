@@ -216,6 +216,7 @@ minor release may contain a breaking change; those are called out explicitly.
   and then.
 - The editor no longer crashes when a page is shown after the package was updated while it
   ran. An error asks for a restart, and no page is shown until then.
+- `classList.replace()` puts the new class in the place of the old one, and no longer at the end.
 
 ## [0.17.0] — 2026-12-21
 

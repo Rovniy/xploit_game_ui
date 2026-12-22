@@ -54,6 +54,15 @@ bool readToken(const Args& info, int index, std::string& token) {
     return true;
 }
 
+void setClasses(dom::Element& element, const std::vector<Atom>& classes) {
+    std::string value;
+    for (const Atom& name : classes) {
+        value += value.empty() ? "" : " ";
+        value += name.view();
+    }
+    element.setClassName(value);
+}
+
 // Writes the class attribute once for any number of names, and not at all when
 // they change nothing.
 void changeClasses(const Args& info, bool add) {
@@ -85,12 +94,7 @@ void changeClasses(const Args& info, bool add) {
     if (classes.size() == before) {
         return;
     }
-    std::string value;
-    for (const Atom& name : classes) {
-        value += value.empty() ? "" : " ";
-        value += name.view();
-    }
-    element->setClassName(value);
+    setClasses(*element, classes);
 }
 
 bool hasClass(const dom::Element& element, std::string_view name) {
@@ -122,9 +126,16 @@ void replaceClassCallback(const Args& info) {
         return;
     }
     const bool found = hasClass(*element, from);
-    if (found && from != to) {
-        element->removeClass(from);
-        element->addClass(to);
+    if (found) {
+        // The new name comes where the first of the two was.
+        std::vector<Atom> classes = element->classList();
+        const Atom oldName(from);
+        const Atom newName(to);
+        const auto isEither = [&](const Atom& name) { return name == oldName || name == newName; };
+        const auto place = std::find_if(classes.begin(), classes.end(), isEither);
+        *place = newName;
+        classes.erase(std::remove_if(place + 1, classes.end(), isEither), classes.end());
+        setClasses(*element, classes);
     }
     info.GetReturnValue().Set(found);
 }

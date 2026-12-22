@@ -244,7 +244,22 @@ TEST_F(DomApiTest, ClassListHasItsWholeInterface) {
     EXPECT_EQ(eval("d.className + '|' + d.classList.length + '|' + d.classList[1] + '|' + [...d.classList].join()"),
               "b c d|3|c|b,c,d");
     EXPECT_EQ(eval("d.classList.replace('c', 'C') + ' ' + d.classList.toggle('b', true) + ' ' + d.className"),
-              "true true b d C");
+              "true true b C d");
+}
+
+TEST_F(DomApiTest, ReplacingAClassKeepsItsPlace) {
+    load(R"html(<div id="d"></div><script>
+      const d = document.getElementById('d');
+      function replaced(list, from, to) {
+        d.className = list;
+        return d.classList.replace(from, to) + ':' + d.className;
+      }
+    </script>)html");
+    EXPECT_EQ(eval("replaced('a b c', 'b', 'x')"), "true:a x c");
+    EXPECT_EQ(eval("replaced('a b c', 'a', 'c')"), "true:c b") << "at the first of the two";
+    EXPECT_EQ(eval("replaced('a b c', 'c', 'a')"), "true:a b");
+    EXPECT_EQ(eval("replaced(' a  b ', 'b', 'b')"), "true:a b");
+    EXPECT_EQ(eval("replaced(' a  b ', 'x', 'y')"), "false: a  b ");
 }
 
 TEST_F(DomApiTest, SettingWhatIsAlreadyThereDoesNotRedraw) {
