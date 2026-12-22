@@ -132,6 +132,7 @@ void JsEventListener::handleEvent(dom::Event& event) {
     if (!onWindow_) {
         thisValue = bindings_->wrap(context, event.currentTarget());
     }
+    event.currentTargetIsWindow = onWindow_;
     v8::Local<v8::Value> argv[2] = {bindings_->wrapEvent(context, &event), v8::Undefined(isolate)};
 
     if (!handlerName_.empty()) {
@@ -441,6 +442,15 @@ void eventCallback(const Args& info) {
     }
 }
 
+void currentTargetCallback(const Args& info) {
+    const dom::Event* event = receiverEvent(info);
+    if (event && event->currentTarget() && event->currentTargetIsWindow) {
+        info.GetReturnValue().Set(info.GetIsolate()->GetCurrentContext()->Global());
+    } else if (event) {
+        info.GetReturnValue().Set(wrapNode(info.GetIsolate(), event->currentTarget()));
+    }
+}
+
 // The pointer relative to the padding edge of the target.
 template <bool Horizontal>
 void offsetCallback(const Args& info) {
@@ -492,7 +502,7 @@ void defineEvent(const Members& members) {
     members.property("isTrusted", guarded<eventCallback<[](E e) { return e.trusted; }>>);
     members.property("target", guarded<eventCallback<[](E e) { return e.target(); }>>);
     members.property("srcElement", guarded<eventCallback<[](E e) { return e.target(); }>>);
-    members.property("currentTarget", guarded<eventCallback<[](E e) { return e.currentTarget(); }>>);
+    members.property("currentTarget", guarded<currentTargetCallback>);
     members.method("composedPath", guarded<composedPathCallback>);
     members.method("preventDefault", [](const Args& info) {
         if (dom::Event* event = receiverEvent(info)) {

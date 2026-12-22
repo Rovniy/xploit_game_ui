@@ -326,6 +326,26 @@ TEST_F(DomApiTest, ComputedBackgroundsListTheirLayersAndAZeroHasItsUnit) {
         << eval("s.backgroundImage");
 }
 
+TEST_F(DomApiTest, TheCurrentTargetOfAListenerOfTheWindowIsTheWindow) {
+    load(R"html(<body><p id="p"></p><script>
+        const p = document.getElementById('p'), seen = [];
+        const name = o => o === window ? 'window' : o === document ? 'document' : o === null ? 'null' : o.localName;
+        const note = function (e) { seen.push(name(this) + '=' + name(e.currentTarget)); };
+        window.addEventListener('ping', note, true);
+        document.addEventListener('ping', note);
+        window.addEventListener('ping', note);
+        p.addEventListener('ping', note);
+        window.addEventListener('ping', { handleEvent(e) { seen.push('object=' + name(e.currentTarget)); } });
+        const event = new Event('ping', { bubbles: true });
+        p.dispatchEvent(event);
+        window.addEventListener('resize', note);
+        window.onresize = note;
+        window.dispatchEvent(new Event('resize'));</script>)html");
+    EXPECT_EQ(eval("seen.join(' ')"),
+              "window=window p=p document=document window=window object=window window=window window=window");
+    EXPECT_EQ(eval("event.currentTarget"), "null") << "nobody runs any more";
+}
+
 // Nothing is drawn either way, but a script reads it.
 TEST_F(DomApiTest, AnInheritedBackgroundKeepsTheColourOfFullTransparency) {
     load(R"html(<div style="background: rgba(9, 8, 7, 0)"><p id="d" style="background: inherit"></p></div>)html");

@@ -77,6 +77,9 @@ public:
     Node* relatedTarget() const { return relatedTarget_.get(); }
     void setRelatedTarget(Node* node);
     Node* currentTarget() const { return currentTarget_; }
+    // The window has no node: its listeners are at the document. Whoever runs a
+    // listener says here which of the two a script gets for the document.
+    bool currentTargetIsWindow = false;
 
     EventPhase phase() const { return phase_; }
     // Seconds since the runtime started, as performance.now()/1000 would report.

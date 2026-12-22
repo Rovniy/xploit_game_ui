@@ -308,6 +308,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - A destroyed `HtmlView` is no longer kept in memory by its lines in
   `HtmlViewManager.RecentLogs`. The lines stay, and their `View` is null.
 - `<input type="hidden">` is not shown. It was an empty text field.
+- `event.currentTarget` is `window` in a listener that was added on `window`. It was `document`.
 
 ## [0.17.0] — 2026-12-21
 
