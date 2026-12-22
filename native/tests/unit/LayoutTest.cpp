@@ -1005,6 +1005,22 @@ TEST_F(LayoutTest, AlignSelfCountsInAFlexContainerOnly) {
     EXPECT_FLOAT_EQ(frame("c").y, 40.0f);
 }
 
+TEST_F(LayoutTest, AGridRowIsAsHighAsAnItemWithACalcNeeds) {
+    // The first size of the item is made of the view, before the grid has its columns.
+    const std::string css = "p { margin: 0; height: 20px } #g { display: grid; grid-template-columns: 200px 100px }";
+    load("<div id='g'><div id='c' style='padding-top: calc(10% + 1px)'><p></p></div><div id='d'></div></div>", css);
+    EXPECT_FLOAT_EQ(frame("g").height, 41.0f);
+    EXPECT_FLOAT_EQ(frame("d").height, 41.0f);
+
+    // The same column, and another box inside the item with a calc() of the item.
+    load("<div id='g'><div id='c'><div style='padding-top: calc(10% + 1px)'><p></p></div></div><div id='d'></div></div>",
+         css);
+    EXPECT_FLOAT_EQ(frame("g").height, 41.0f);
+    document_->getElementById("c")->setAttribute(Atom("style"), "width: 100px");
+    relayout();
+    EXPECT_FLOAT_EQ(frame("g").height, 31.0f);
+}
+
 TEST_F(LayoutTest, FlexOneMeansEqualShares) {
     load("<div id=\"line\"><div id=\"a\"><div style=\"width: 80px\"></div></div><div id=\"b\"></div></div>",
          "#line { display: flex; width: 200px } #a, #b { flex: 1; height: 10px }");

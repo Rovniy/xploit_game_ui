@@ -1809,6 +1809,10 @@ bool LayoutEngine::reapplyMixed() {
                 limitShrinking(*box); // the style alone lets it get lower and narrower than its content
             }
             changed = true;
+            // Nor are the heights right that a grid has seen its items at.
+            for (LayoutBox* current = box; current; current = current->parent()) {
+                current->gridItemSizes().heights.clear();
+            }
             // A box laid out on its own, or inside one, is not part of the tree Yoga
             // lays out: what holds it has to be measured again.
             for (LayoutBox* current = box; current->parent(); current = current->parent()) {

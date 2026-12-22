@@ -348,6 +348,9 @@ minor release may contain a breaking change; those are called out explicitly.
   wide. `flex: 1; overflow: auto` works for the list in a window that has a `max-height` only.
 - `align-self` has no effect on the child of a block or on a box with `position: fixed`, as in a
   browser. It moved such a box across and made it as wide as its content.
+- A row of a grid is as high as an item needs that has a `calc()` with per cent in it, or in a box
+  inside it. It kept a height that was measured before the width of the column was known, or for an
+  earlier width.
 
 ## [0.17.0] — 2026-12-21
 
