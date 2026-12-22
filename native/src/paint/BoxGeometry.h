@@ -8,6 +8,7 @@
 #include <include/core/SkRRect.h>
 #include <include/core/SkRect.h>
 
+#include <utility>
 #include <vector>
 
 // Geometry shared by painting and hit testing. Both have to agree on where a box
@@ -16,6 +17,27 @@
 namespace xgu::paint {
 
 SkRect toSkRect(const layout::Rect& rect);
+
+// SkMatrix::mapRect, to the bit. Every box is mapped on every frame, nearly always
+// by a scale and a translation, and Skia's own way is many times slower in our build:
+// its vector types are plain loops under MSVC.
+inline SkRect mapRect(const SkMatrix& matrix, const SkRect& rect) {
+    if (!matrix.isScaleTranslate()) {
+        return matrix.mapRect(rect);
+    }
+    float left = rect.fLeft * matrix.getScaleX() + matrix.getTranslateX();
+    float right = rect.fRight * matrix.getScaleX() + matrix.getTranslateX();
+    float top = rect.fTop * matrix.getScaleY() + matrix.getTranslateY();
+    float bottom = rect.fBottom * matrix.getScaleY() + matrix.getTranslateY();
+    // Not left > right: a NaN ends up on the side where Skia has it.
+    if (!(left < right)) {
+        std::swap(left, right);
+    }
+    if (!(top < bottom)) {
+        std::swap(top, bottom);
+    }
+    return SkRect::MakeLTRB(left, top, right, bottom);
+}
 
 // Rounded rectangle of `box`, shrunk by `inset` on every side when given (the
 // inner edge of a border). `context` resolves the radii.

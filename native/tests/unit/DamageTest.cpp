@@ -195,6 +195,29 @@ TEST_F(DamageTest, AHostThatDoesNotKnowTheNewestNumbersStillGetsItsOwn) {
     EXPECT_FALSE(xgu_view_get_stats(view_, &old));
 }
 
+TEST_F(DamageTest, AClipEndsWithItsBox) {
+    // The damage of each box is cut to the clip around it, and only to that one.
+    load(R"html(
+      <style>.clip { position: absolute; overflow: hidden; width: 30px; height: 30px }
+             .clip div { width: 90px; height: 90px; background: #ff0000 }
+             #after { background: #ff0000 } .on div, #after.on { background: #0000ff }</style>
+      <div id="first" class="clip" style="left:10px;top:10px"><div></div></div>
+      <div id="cut" class="clip" style="left:60px;top:10px;overflow:visible;clip-path:inset(5px)"><div></div></div>
+      <div id="layer" class="clip" style="left:110px;top:10px;opacity:0.5"><div style="position:relative"></div></div>
+      <div id="after" style="position:absolute;left:20px;top:100px;width:150px;height:80px"></div>)html");
+    xgu_tick(0.0);
+    const auto change = [this](const char* id) {
+        run(std::string("document.getElementById('") + id + "').classList.add('on')");
+        xgu_tick(clock_ += 1.0);
+        const xgu_frame_stats after = stats();
+        return std::array<int, 4>{after.damage_x, after.damage_y, after.damage_width, after.damage_height};
+    };
+    EXPECT_EQ(change("first"), (std::array<int, 4>{9, 9, 32, 32}));
+    EXPECT_EQ(change("cut"), (std::array<int, 4>{64, 14, 22, 22}));
+    EXPECT_EQ(change("layer"), (std::array<int, 4>{109, 9, 32, 32}));
+    EXPECT_EQ(change("after"), (std::array<int, 4>{19, 99, 152, 82}));
+}
+
 TEST_F(DamageTest, AMovedBoxDamagesBothPlaces) {
     load(R"html(
       <div id="box" style="position:absolute;left:10px;top:10px;width:20px;height:20px;background:#ff0000"></div>)html");

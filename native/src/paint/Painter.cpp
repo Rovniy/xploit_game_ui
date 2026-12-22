@@ -384,6 +384,7 @@ void Painter::paintInto(SkCanvas& canvas) {
     if (std::exchange(canvasBackgroundOwner_, lender) != lender) {
         damageEverything_ = true;
     }
+    clip_ = canvas.getDeviceClipBounds();
     paintCanvasBackground(canvas);
     paintStackingContext(canvas, *root);
     canvasBackground_ = nullptr;
@@ -401,11 +402,13 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
     const bool hasMask = !style->mask.empty();
     const bool wasInvisible = invisible_;
     SkAutoCanvasRestore restore(&canvas, hasTransform || hasOpacity || hasClip || hasMask || !style->filter.empty());
+    const ClipScope clipScope(*this);
     if (hasTransform) {
         canvas.concat(transformMatrix(box));
     }
     if (hasClip) {
         canvas.clipPath(clipPathOutline(box), true);
+        clip_ = canvas.getDeviceClipBounds();
     }
     if (style->opacity <= 0.0f) {
         invisible_ = true;
@@ -426,6 +429,7 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
     if (hasMask) {
         const SkRRect area = borderBoxRRect(box);
         canvas.clipRRect(area, true);
+        clip_ = canvas.getDeviceClipBounds();
         SkPaint group;
         group.setAlphaf(style->opacity);
         canvas.saveLayer(&area.rect(), &group);
@@ -436,17 +440,19 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
         if (hasOpacity && !hasMask) {
             filter = makeFilter({{css::FilterKind::Opacity, style->opacity}}, std::move(filter));
         }
-        const SkIRect clip = canvas.getDeviceClipBounds();
+        const SkIRect clip = clip_;
         const SkRect bounds = subtreeBounds(box);
         SkPaint paint;
         paint.setImageFilter(filter);
         canvas.saveLayer(&bounds, &paint);
         filters_.push_back({filter, canvas.getTotalMatrix(), clip});
+        clip_ = canvas.getDeviceClipBounds();
     } else if (hasOpacity && !hasMask) {
         // The layer has to hold everything inside: descendants overflow, and
         // shadows reach past the box.
         const SkRect bounds = subtreeBounds(box);
         canvas.saveLayerAlphaf(&bounds, style->opacity);
+        clip_ = canvas.getDeviceClipBounds();
     }
     const size_t firstOutline = outlines_.size();
     paintBoxAndDescendants(canvas, box, false, true);
@@ -473,7 +479,7 @@ void Painter::paintBackdrop(SkCanvas& canvas, const LayoutBox& box) {
     }
     const SkIRect device = deviceBounds(canvas, border);
     // What an ancestor clips away, or is outside of the view, has no pixels to read.
-    SkRect area = toLocal.mapRect(SkRect::Make(canvas.getDeviceClipBounds()));
+    SkRect area = toLocal.mapRect(SkRect::Make(clip_));
     if (device.isEmpty() || !area.intersect(border)) {
         return;
     }
@@ -552,6 +558,8 @@ void Painter::paintOutlines(SkCanvas& canvas, const LayoutBox& context, size_t f
 void Painter::paintStacked(SkCanvas& canvas, const LayoutBox& context, const StackedBox& stacked) {
     SkAutoCanvasRestore restore(&canvas, true);
     enterContent(canvas, context, stacked.box->parent());
+    const ClipScope clipScope(*this);
+    clip_ = canvas.getDeviceClipBounds();
     const bool wasDamagingSubtree = damageSubtree_;
     damageSubtree_ = damageSubtree_ || stacked.damaged;
     if (createsStackingContext(*stacked.box)) {
@@ -608,8 +616,10 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
     const bool clips = !box.isAnonymous() && style->clipsOverflow();
     {
         SkAutoCanvasRestore restore(&canvas, clips);
+        const ClipScope clipScope(*this);
         if (clips) {
             canvas.clipRRect(paddingBoxRRect(box), true);
+            clip_ = canvas.getDeviceClipBounds();
             // Scrolling is a translation of the content inside the clip, so
             // nothing below has to know the box scrolls.
             canvas.translate(-box.scrollLeft(), -box.scrollTop());
@@ -717,7 +727,7 @@ SkRect Painter::subtreeBounds(const LayoutBox& box) const {
             }
         }
         inside.join(child.isAnonymous() || style->transform.identity ? bounds
-                                                                     : transformMatrix(child).mapRect(bounds));
+                                                                     : mapRect(transformMatrix(child), bounds));
     };
     for (const std::unique_ptr<LayoutBox>& child : box.children()) {
         add(*child);
@@ -734,10 +744,14 @@ SkRect Painter::subtreeBounds(const LayoutBox& box) const {
 }
 
 SkIRect Painter::deviceBounds(const SkCanvas& canvas, const SkRect& area) const {
-    // The canvas already carries the device scale, every ancestor transform and
-    // every clip, so mapping through it gives exactly where this lands.
-    SkIRect device = canvas.getTotalMatrix().mapRect(area).roundOut();
-    if (!device.intersect(canvas.getDeviceClipBounds())) {
+    // The canvas already carries the device scale and every ancestor transform, so
+    // mapping through it gives exactly where this lands.
+    return visibleDeviceBounds(mapRect(canvas.getTotalMatrix(), area));
+}
+
+SkIRect Painter::visibleDeviceBounds(const SkRect& mapped) const {
+    SkIRect device = mapped.roundOut();
+    if (!device.intersect(clip_)) {
         return SkIRect::MakeEmpty();
     }
     // A blur or a shadow takes it further, up to the clip around the filter.
@@ -758,8 +772,8 @@ bool Painter::trackDamage(SkCanvas& canvas, LayoutBox& box, bool repaint) {
     SkRect mapped = SkRect::MakeEmpty();
     const SkRect local = invisible_ ? SkRect::MakeEmpty() : paintedBounds(box);
     if (!local.isEmpty()) {
-        mapped = canvas.getTotalMatrix().mapRect(local);
-        device = deviceBounds(canvas, local);
+        mapped = mapRect(canvas.getTotalMatrix(), local);
+        device = visibleDeviceBounds(mapped);
     }
 
     // Compared before clipping: a box can move inside a clip it fills.

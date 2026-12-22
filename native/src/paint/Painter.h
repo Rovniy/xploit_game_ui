@@ -111,10 +111,26 @@ private:
     SkRect subtreeBounds(const layout::LayoutBox& box) const;
     // The device pixels that something drawn in `area` can change.
     SkIRect deviceBounds(const SkCanvas& canvas, const SkRect& area) const;
+    // The same for an area that is in device pixels already.
+    SkIRect visibleDeviceBounds(const SkRect& mapped) const;
     // Notes where a box landed this frame and adds it to the damage when that
     // differs from where it was, or when a repaint was asked for. False when the
     // box draws nothing on the surface.
     bool trackDamage(SkCanvas& canvas, layout::LayoutBox& box, bool repaint);
+    // Puts the clip of the canvas back to what it was, as SkAutoCanvasRestore does for
+    // the canvas.
+    class ClipScope {
+    public:
+        explicit ClipScope(Painter& painter) : painter_(painter), before_(painter.clip_) {}
+        ~ClipScope() { painter_.clip_ = before_; }
+        ClipScope(const ClipScope&) = delete;
+        ClipScope& operator=(const ClipScope&) = delete;
+
+    private:
+        Painter& painter_;
+        const SkIRect before_;
+    };
+
     // Notes where a texture of the host is drawn, so that new contents can be shown
     // without recording the page again. Nothing to do for any other image.
     void noteHostImage(const SkCanvas& canvas, const ImageSource& source, const SkRect& area);
@@ -122,6 +138,10 @@ private:
     dom::Document& document_;
     layout::LayoutEngine& layout_;
     render::DamageRegion damage_; // what changed this frame
+    // The clip around the box that is being painted, in device pixels. Every box needs
+    // it, and the canvas takes longer to work it out than to record a small box, so it
+    // is asked only where the clip changes.
+    SkIRect clip_ = SkIRect::MakeEmpty();
     std::vector<render::HostImage> hostImages_; // of this frame
     std::vector<SkIRect> backdrops_;            // of this frame, see DisplayList
     // The filters around what is being painted, the outermost first.

@@ -11,6 +11,8 @@ minor release may contain a breaking change; those are called out explicitly.
 
 - The guide and the README say that a game built with Unity before 6.7 has to install the
   Visual C++ runtime, 14.38 or newer, with the game.
+- Recording a frame takes about half as long: in a page with a thousand rows, a frame
+  in which one row changes went from 1.7 to 0.9 ms.
 
 ### Fixed
 

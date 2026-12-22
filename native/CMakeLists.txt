@@ -312,6 +312,7 @@ if(XGU_BUILD_TESTS)
     tests/unit/CanvasTest.cpp
     tests/unit/ImageEventsTest.cpp
         tests/unit/StyleLayoutPipelineTest.cpp
+        tests/unit/BoxGeometryTest.cpp
         tests/unit/PaintTest.cpp
         tests/unit/GoldenImageTest.cpp
         tests/unit/InputTest.cpp

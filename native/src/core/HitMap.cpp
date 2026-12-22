@@ -44,7 +44,7 @@ struct Collector {
     };
 
     void add(const layout::Rect& rect, Space& space) {
-        SkRect bounds = space.toView.mapRect(paint::toSkRect(rect));
+        SkRect bounds = paint::mapRect(space.toView, paint::toSkRect(rect));
         if (bounds.intersect(space.clip) && !space.covering.contains(bounds)) {
             rects.push_back(bounds);
             space.covering = bounds;
@@ -64,14 +64,14 @@ struct Collector {
             space.toView.preConcat(paint::transformMatrix(box));
         }
         if (!style->clipPath.empty() &&
-            !space.clip.intersect(space.toView.mapRect(paint::clipPathOutline(box).getBounds()))) {
+            !space.clip.intersect(paint::mapRect(space.toView, paint::clipPathOutline(box).getBounds()))) {
             return;
         }
         if (wantsPointer(box.owner())) {
             add(box.borderBox(), space);
         }
         if (style->clipsOverflow() &&
-            !space.clip.intersect(space.toView.mapRect(paint::toSkRect(box.paddingBox())))) {
+            !space.clip.intersect(paint::mapRect(space.toView, paint::toSkRect(box.paddingBox())))) {
             return; // nothing inside can be reached
         }
         space.toView.preTranslate(-box.scrollLeft(), -box.scrollTop());
