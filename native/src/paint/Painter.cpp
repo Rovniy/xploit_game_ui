@@ -580,12 +580,16 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
     const std::vector<StackedBox> stacked = isContext ? stackedBoxes(box) : std::vector<StackedBox>();
 
     const bool wasDamagingSubtree = damageSubtree_;
+    SkRect drawnByScript = SkRect::MakeEmpty();
     if (dom::Element* element = box.element()) {
         const uint16_t dirty = element->dirtyBits();
+        if (dirty & dom::kDirtyPaintCanvas) {
+            drawnByScript = takeDrawnByScript(box);
+        }
         repaint = repaint || (dirty & (dom::kDirtyPaintSelf | dom::kDirtyPaintChildren)) != 0;
         damageSubtree_ = damageSubtree_ || (dirty & dom::kDirtyPaintChildren) != 0;
         // Painting is what these bits were asking for, so they are answered now.
-        element->clearDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
+        element->clearDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren | dom::kDirtyPaintCanvas);
     } else if (text::InlineContent* content = box.inlineContent()) {
         // Inline elements have no box to look at their bits for them.
         content->forEachInlineElement([&repaint](dom::Element& inlineElement) {
@@ -601,6 +605,9 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
     }
 
     if (trackDamage(canvas, box, repaint || damageSubtree_)) {
+        if (!damageEverything_ && !drawnByScript.isEmpty()) {
+            damage_.add(deviceBounds(canvas, drawnByScript));
+        }
         if (box.isAnonymous()) {
             paintInlineContent(canvas, box);
         } else {
@@ -1195,6 +1202,51 @@ void Painter::paintRing(SkCanvas& canvas, const std::array<float, 4>& widths,
     }
 }
 
+namespace {
+
+// Where object-fit puts a picture of this size in the content box.
+SkRect fittedRect(const LayoutBox& box, float imageWidth, float imageHeight) {
+    const Rect content = box.contentBox();
+    const css::ObjectFit fit = box.style()->objectFit;
+    float width = content.width;
+    float height = content.height;
+    if (fit != css::ObjectFit::Fill) {
+        const float scaleX = content.width / imageWidth;
+        const float scaleY = content.height / imageHeight;
+        float scale = 1.0f;
+        if (fit == css::ObjectFit::Cover) {
+            scale = std::max(scaleX, scaleY);
+        } else if (fit == css::ObjectFit::Contain) {
+            scale = std::min(scaleX, scaleY);
+        } else if (fit == css::ObjectFit::ScaleDown) {
+            scale = std::min({1.0f, scaleX, scaleY});
+        }
+        width = imageWidth * scale;
+        height = imageHeight * scale;
+    }
+    return SkRect::MakeXYWH(content.x + (content.width - width) * 0.5f, content.y + (content.height - height) * 0.5f,
+                            width, height);
+}
+
+} // namespace
+
+SkRect Painter::takeDrawnByScript(const LayoutBox& box) const {
+    dom::CanvasContext* context = box.owner().canvasContext();
+    if (!context) {
+        return SkRect::MakeEmpty();
+    }
+    // The bitmap is stretched to its box, which mixes each pixel with its neighbours.
+    const SkIRect drawn = context->takeDrawn().makeOutset(1, 1);
+    const dom::CanvasSize size = dom::canvasSize(box.owner());
+    if (size.width <= 0 || size.height <= 0) {
+        return SkRect::MakeEmpty();
+    }
+    const SkRect bitmap = SkRect::MakeIWH(size.width, size.height);
+    SkRect shown = SkMatrix::RectToRectOrIdentity(bitmap, fittedRect(box, bitmap.width(), bitmap.height()))
+                       .mapRect(SkRect::Make(drawn));
+    return shown.intersect(toSkRect(box.contentBox())) ? shown : SkRect::MakeEmpty();
+}
+
 void Painter::paintReplaced(SkCanvas& canvas, const LayoutBox& box) {
     static const Atom srcAttribute("src");
     const Rect content = box.contentBox();
@@ -1218,24 +1270,8 @@ void Painter::paintReplaced(SkCanvas& canvas, const LayoutBox& box) {
     if (!image) {
         return;
     }
-    const css::ObjectFit fit = box.style()->objectFit;
-    float width = content.width;
-    float height = content.height;
-    if (fit != css::ObjectFit::Fill) {
-        const float scaleX = content.width / static_cast<float>(image->width());
-        const float scaleY = content.height / static_cast<float>(image->height());
-        float scale = 1.0f;
-        if (fit == css::ObjectFit::Cover) {
-            scale = std::max(scaleX, scaleY);
-        } else if (fit == css::ObjectFit::Contain) {
-            scale = std::min(scaleX, scaleY);
-        } else if (fit == css::ObjectFit::ScaleDown) {
-            scale = std::min({1.0f, scaleX, scaleY});
-        }
-        width = static_cast<float>(image->width()) * scale;
-        height = static_cast<float>(image->height()) * scale;
-    }
-    const bool overflows = width > content.width || height > content.height;
+    const SkRect target = fittedRect(box, static_cast<float>(image->width()), static_cast<float>(image->height()));
+    const bool overflows = target.width() > content.width || target.height() > content.height;
     const bool rounded = box.style()->hasBorderRadius();
     SkAutoCanvasRestore restore(&canvas, rounded || overflows);
     if (rounded) {
@@ -1244,10 +1280,7 @@ void Painter::paintReplaced(SkCanvas& canvas, const LayoutBox& box) {
     if (overflows) {
         canvas.clipRect(toSkRect(content), true);
     }
-    canvas.drawImageRect(image,
-                         SkRect::MakeXYWH(content.x + (content.width - width) * 0.5f,
-                                          content.y + (content.height - height) * 0.5f, width, height),
-                         sampling);
+    canvas.drawImageRect(image, target, sampling);
 }
 
 void Painter::paintChildren(SkCanvas& canvas, LayoutBox& box, bool repaintText) {

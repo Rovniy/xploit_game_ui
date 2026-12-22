@@ -143,6 +143,66 @@ TEST_F(DamageTest, OnlyTheChangedBoxIsRedrawn) {
     EXPECT_LE(after.damage_height, 40);
 }
 
+TEST_F(DamageTest, OnlyWhatWasDrawnOnACanvasIsRedrawn) {
+    load(R"html(<style>canvas { position: absolute; left: 20px; top: 20px }</style>
+      <canvas id="c" width="160" height="160"></canvas>
+      <script>const ctx = document.getElementById('c').getContext('2d'); ctx.fillRect(0, 0, 160, 160);</script>)html");
+    xgu_tick(1.0);
+
+    run("ctx.fillStyle = '#f00'; ctx.fillRect(100, 100, 10, 10)");
+    EXPECT_EQ(stalePixels(), 0u);
+    run("ctx.fillStyle = '#0f0'; ctx.fillRect(100, 100, 10, 10)");
+    xgu_tick(clock_ += 1.0);
+    xgu_frame_stats after = stats();
+    EXPECT_GE(after.damage_x, 115);
+    EXPECT_GE(after.damage_y, 115);
+    EXPECT_LE(after.damage_width, 20);
+    EXPECT_LE(after.damage_height, 20);
+
+    // What is drawn outside the bitmap or outside the clip is no frame at all.
+    const uint64_t published = after.frames_published;
+    run("ctx.fillRect(300, 0, 10, 10); ctx.save(); ctx.beginPath(); ctx.rect(0, 0, 5, 5); ctx.clip();"
+        "ctx.fillRect(50, 50, 10, 10); ctx.restore()");
+    xgu_tick(clock_ += 1.0);
+    EXPECT_EQ(stats().frames_published, published);
+
+    // The bitmap is cleared with its size, and all of it has to go.
+    run("ctx.canvas.width = 160");
+    EXPECT_EQ(stalePixels(), 0u);
+}
+
+TEST_F(DamageTest, WhatIsDrawnOnACanvasShowsWhereverCssPutsIt) {
+    // No slanted or round edges: Skia smooths those a step differently under another clip.
+    const char* const styles[] = {
+        "",
+        "width: 180px; height: 90px",
+        "width: 150px; height: 150px; object-fit: contain; padding: 7px; border: 3px solid #00f",
+        "width: 120px; height: 40px; object-fit: cover",
+        "transform: rotate(90deg) scale(1.4, 0.8)",
+        "filter: drop-shadow(12px 9px 3px #000)",
+        "opacity: 0.6; background: #0c0",
+    };
+    for (const char* style : styles) {
+        load(std::string("<div style=\"padding: 30px; overflow: hidden\"><canvas id=c width=100 height=80 style=\"") + style +
+             "\"></canvas></div><script>const ctx = document.getElementById('c').getContext('2d');"
+             "ctx.fillStyle = '#fc0'; ctx.fillRect(0, 0, 100, 80)</script>");
+        for (const char* drawing : {
+                 "ctx.fillStyle = '#06f'; ctx.fillRect(40, 30, 9, 7)",
+                 "ctx.shadowColor = '#000'; ctx.shadowBlur = 8; ctx.shadowOffsetX = 25; ctx.fillRect(10, 50, 9, 7)",
+                 "ctx.shadowColor = 'transparent'; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(60, 20);"
+                 "ctx.lineTo(80, 25); ctx.lineTo(60, 30); ctx.stroke()",
+                 "ctx.font = 'italic 30px Arial'; ctx.fillText('fjQ', 30, 60)",
+                 "ctx.clearRect(20, 20, 10, 30)",
+                 "ctx.putImageData(ctx.getImageData(0, 0, 30, 30), 65, 45)",
+                 "ctx.globalCompositeOperation = 'destination-in'; ctx.fillRect(10, 10, 70, 60)",
+             }) {
+            run(drawing);
+            EXPECT_EQ(stalePixels(), 0u) << style << ": " << drawing;
+        }
+        xgu_view_destroy(view_);
+    }
+}
+
 TEST_F(DamageTest, WhatLiesBetweenTwoChangesIsLeftAlone) {
     load(R"html(
       <div id="a" style="position:absolute;left:0;top:0;width:10px;height:10px;background:#ff0000"></div>

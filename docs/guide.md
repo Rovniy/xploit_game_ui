@@ -572,8 +572,12 @@ with the `2d` context, as in a browser. The CPU draws it into a bitmap of `width
 by `height` pixels, and the frame shows that bitmap in the box of the canvas.
 
 - Draw when the data changes, not in every `requestAnimationFrame`. A canvas
-  nobody draws into costs nothing; one drawn again in every frame costs all its
-  pixels on the CPU, and on Direct3D 12 an upload to the GPU as well.
+  nobody draws into costs nothing. The frame redraws only the part of the canvas
+  that was drawn on, so clear and draw again just what moved: a `clearRect` of the
+  whole bitmap redraws the whole canvas. On Direct3D 12 the bitmap is uploaded to
+  the GPU again after any change, so keep a canvas that changes often small.
+- A shadow costs as much as the shape and its blur are large. One path with a
+  hundred bars casts its shadow once, a hundred `fillRect` a hundred times.
 - Make the bitmap as large as the box is on the screen, or it is stretched and
   blurred, as in a browser:
 
@@ -648,7 +652,7 @@ only the rectangles that look different are drawn again.
   full-screen fade;
 - `filter: blur()` on a large element, and `backdrop-filter`, which redraws the
   whole element;
-- a large `<canvas>` drawn again in every frame, which the CPU draws;
+- a large `<canvas>` cleared and drawn again in every frame, which the CPU draws;
 - measuring between changes. A script that sets a style, reads `offsetHeight`,
   `getBoundingClientRect()` or `getComputedStyle()`, and goes on to the next
   element has the page laid out again for each of them. Read everything first,

@@ -25,6 +25,7 @@
 #include <optional>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace xgu::dom {
@@ -133,6 +134,7 @@ public:
 
     // dom::CanvasContext
     sk_sp<SkImage> snapshot() override;
+    SkIRect takeDrawn() override { return std::exchange(drawnArea_, SkIRect::MakeEmpty()); }
     void reset(dom::CanvasSize size) override;
 
     dom::Element& element() const { return element_; }
@@ -208,12 +210,17 @@ public:
 private:
     void allocate(dom::CanvasSize size);
     void charge();
-    void changed();
+    // Something in `area` of the bitmap, which may reach out of it, has changed.
+    void changed(SkIRect area);
+    // The pixels that a shape with these bounds, in the units of the page, can touch,
+    // whether they are on the bitmap or not.
+    SkIRect pixelsOf(const SkRect& bounds, const SkPaint& paint) const;
     SkPaint paintFor(const Style& style) const;
     SkPaint strokePaint() const;
     // Draws through the layer that shadows and the composite operations that
-    // touch the whole bitmap need, with the transformation set.
-    template <typename Shape> void draw(SkPaint paint, Shape&& shape);
+    // touch the whole bitmap need, with the transformation set. `bounds` is around the
+    // shape, without the width of a line.
+    template <typename Shape> void draw(SkPaint paint, const SkRect& bounds, Shape&& shape);
     // A path in the coordinates of the page, which the transformation moves.
     void fillUserPath(SkPath path, FillRule rule);
     void strokeUserPath(const SkPath& path);
@@ -238,6 +245,7 @@ private:
     size_t mipmappedBytes_ = 0;
     MemoryCharge charge_;
     bool drawn_ = false;
+    SkIRect drawnArea_ = SkIRect::MakeEmpty(); // since the frame that showed it last
     bool warnedTooLarge_ = false;
 };
 

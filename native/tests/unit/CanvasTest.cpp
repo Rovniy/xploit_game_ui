@@ -269,6 +269,62 @@ TEST_F(CanvasTest, CompositeOperationsAndShadows) {
     EXPECT_PRED5(looksLike, pixel(65, 70), 255, 255, 255, 255) << pixel(65, 70);
 }
 
+// Shapes of every kind, for the tests of what a shape can touch. Each leaves its ink
+// inside 100 by 100.
+const char* const kShapes =
+    "const small = document.createElement('canvas'); small.width = small.height = 8;"
+    "small.getContext('2d').fillRect(1, 1, 6, 6);"
+    "const line = () => { const p = new Path2D(); p.moveTo(40, 60); p.lineTo(50, 30); p.lineTo(53, 60); return p; };"
+    "const shapes = {"
+    " fillRect: x => x.fillRect(30.5, 40, 20, 9), negative: x => x.fillRect(50, 50, -20, -10),"
+    " strokeRect: x => { x.lineWidth = 7; x.strokeRect(40, 40, 20, 20); },"
+    " hairline: x => { x.lineWidth = 0.1; x.strokeRect(40, 40, 20, 20); },"
+    " fill: x => x.fill(line()), miter: x => { x.lineWidth = 5; x.stroke(line()); },"
+    " square: x => { x.lineWidth = 9; x.lineCap = 'square'; x.lineJoin = 'round'; x.stroke(line()); },"
+    " dashed: x => { x.setLineDash([5, 3]); x.lineWidth = 4; x.stroke(line()); },"
+    " turned: x => { x.translate(50, 50); x.rotate(0.7); x.scale(-1.5, 0.6); x.lineWidth = 6; x.strokeRect(-9, -9, 18, 18); },"
+    " skewed: x => { x.transform(1, 0.3, -0.4, 1, 30, 10); x.fillRect(20, 20, 20, 20); },"
+    " text: x => { x.font = 'italic 30px \"Segoe UI\"'; x.fillText('fjQ', 20, 60); },"
+    " centred: x => { x.font = '24px Arial'; x.textAlign = 'center'; x.textBaseline = 'top'; x.fillText('Wgj', 50, 30); },"
+    " squeezed: x => { x.font = '24px Arial'; x.lineWidth = 5; x.textAlign = 'right';"
+    "   x.strokeText('squeezed', 80, 60, 40); },"
+    " image: x => x.drawImage(small, 30, 30, 40, 20), part: x => x.drawImage(small, 0, 0, 4, 4, 30, 30, 40, 20),"
+    " gradient: x => { const g = x.createLinearGradient(30, 0, 60, 0); g.addColorStop(0, '#000');"
+    "   g.addColorStop(1, '#000'); x.fillStyle = g; x.fillRect(30, 30, 30, 30); }};"
+    "const make = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h;"
+    " return c.getContext('2d'); };"
+    // The largest difference of the alpha of two pictures of 100 by 100.
+    "const worst = (a, b) => { let most = 0; for (let i = 3; i < a.data.length; i += 4)"
+    " most = Math.max(most, Math.abs(a.data[i] - b.data[i])); return most; };";
+
+TEST_F(CanvasTest, AShadowWithoutBlurIsTheWholeShape) {
+    load(kShapes);
+    // The layer of a shadow is as large as the shape needs, so ink outside what the
+    // engine takes for its bounds would be missing here.
+    EXPECT_EQ(eval("Object.keys(shapes).filter(name => {"
+                   " const plain = make(100, 100), cast = make(100, 200);"
+                   " plain.save(); shapes[name](plain); plain.restore();"
+                   " cast.shadowColor = '#000'; cast.shadowOffsetY = 100; shapes[name](cast);"
+                   " const ink = plain.getImageData(0, 0, 100, 100);"
+                   " return !ink.data.some(v => v > 0) || worst(ink, cast.getImageData(0, 0, 100, 100)) > 4"
+                   "   || worst(ink, cast.getImageData(0, 100, 100, 100)) > 4; }).join()"),
+              "");
+}
+
+TEST_F(CanvasTest, ABlurredShadowReachesAsFarAsItsBlur) {
+    load(kShapes);
+    // Both paths have two specks more: inside the shape, where they change nothing, and
+    // far outside the bitmap, which makes the layer as large as the bitmap.
+    EXPECT_EQ(eval("[0, 1, 6, 20, 60].filter(blur => {"
+                   " const near = line(), far = line(); near.rect(48, 50, 1, 1); near.rect(49, 45, 1, 1);"
+                   " far.rect(-900, -900, 1, 1); far.rect(900, 900, 1, 1);"
+                   " const [a, b] = [near, far].map(p => { const x = make(100, 100); x.shadowColor = '#000';"
+                   "   x.shadowBlur = blur; x.shadowOffsetX = -20; x.shadowOffsetY = 12; x.fill(p);"
+                   "   return x.getImageData(0, 0, 100, 100); });"
+                   " return worst(a, b) > 3; }).join()"),
+              "");
+}
+
 TEST_F(CanvasTest, StrokesFollowTheLineStyle) {
     load("ctx.strokeStyle = '#000'; ctx.lineWidth = 10; ctx.lineCap = 'butt';"
          "ctx.beginPath(); ctx.moveTo(20, 20); ctx.lineTo(80, 20); ctx.stroke();"

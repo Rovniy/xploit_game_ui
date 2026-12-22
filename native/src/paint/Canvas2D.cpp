@@ -106,6 +106,7 @@ void Canvas2D::allocate(dom::CanvasSize size) {
     size_ = size;
     surface_ = nullptr;
     drawn_ = false;
+    drawnArea_ = SkIRect::MakeEmpty();
     if (size.width <= 0 || size.height <= 0) {
         return;
     }
@@ -129,9 +130,13 @@ void Canvas2D::charge() {
     charge_.set(static_cast<int64_t>(bitmap + mipmappedBytes_));
 }
 
-void Canvas2D::changed() {
+void Canvas2D::changed(SkIRect area) {
+    if (!area.intersect(SkIRect::MakeWH(size_.width, size_.height))) {
+        return;
+    }
     drawn_ = true;
-    element_.markDirty(dom::kDirtyPaintSelf);
+    drawnArea_.join(area);
+    element_.markDirty(dom::kDirtyPaintCanvas);
 }
 
 sk_sp<SkImage> Canvas2D::snapshot() {
@@ -240,7 +245,24 @@ SkPaint Canvas2D::strokePaint() const {
     return paint;
 }
 
-template <typename Shape> void Canvas2D::draw(SkPaint paint, Shape&& shape) {
+SkIRect Canvas2D::pixelsOf(const SkRect& bounds, const SkPaint& paint) const {
+    // Further away than any bitmap is large, but nothing that overflows when it is moved.
+    constexpr int kFar = 1 << 24;
+    const SkIRect everywhere = SkIRect::MakeLTRB(-kFar, -kFar, kFar, kFar);
+    if (!paint.canComputeFastBounds()) {
+        return everywhere;
+    }
+    SkRect outset; // by the width of a line and its corners
+    const SkRect mapped = state().transform.mapRect(paint.computeFastBounds(bounds, &outset));
+    if (!mapped.isFinite()) {
+        return everywhere;
+    }
+    // A line thinner than a pixel is drawn as wide as one.
+    SkIRect pixels = mapped.makeOutset(1.0f, 1.0f).roundOut();
+    return pixels.intersect(everywhere) ? pixels : SkIRect::MakeEmpty();
+}
+
+template <typename Shape> void Canvas2D::draw(SkPaint paint, const SkRect& bounds, Shape&& shape) {
     if (!surface_) {
         return;
     }
@@ -252,6 +274,9 @@ template <typename Shape> void Canvas2D::draw(SkPaint paint, Shape&& shape) {
     // The layer is made without the transformation: the offsets of a shadow are
     // in the pixels of the bitmap, whatever the transformation.
     canvas.resetMatrix();
+    const SkIRect clip = canvas.getDeviceClipBounds();
+    const SkIRect covered = pixelsOf(bounds, paint);
+    SkIRect touched = covered;
     if (!shadow && !everything) {
         paint.setBlendMode(blendOf(current.composite));
         canvas.setMatrix(current.transform);
@@ -262,15 +287,25 @@ template <typename Shape> void Canvas2D::draw(SkPaint paint, Shape&& shape) {
         if (shadow) {
             const css::Color color = current.shadowColor;
             const float sigma = current.shadowBlur * 0.5f;
-            layer.setImageFilter(SkImageFilters::DropShadow(current.shadowOffsetX, current.shadowOffsetY, sigma, sigma,
-                                                            color.toArgb(), nullptr));
+            sk_sp<SkImageFilter> filter = SkImageFilters::DropShadow(current.shadowOffsetX, current.shadowOffsetY, sigma,
+                                                                     sigma, color.toArgb(), nullptr);
+            touched = filter->filterBounds(covered, SkMatrix::I(), SkImageFilter::kForward_MapDirection);
+            layer.setImageFilter(std::move(filter));
         }
-        canvas.saveLayer(nullptr, &layer);
+        // No larger than the shape: a blur costs as much as the layer has pixels, and a
+        // small shape is often drawn on a large bitmap.
+        const SkRect needed = SkRect::Make(covered);
+        canvas.saveLayer(everything ? nullptr : &needed, &layer);
         canvas.setMatrix(current.transform);
         shape(canvas, paint);
         canvas.restore();
     }
-    changed();
+    if (everything) {
+        touched = clip;
+    }
+    if (touched.intersect(clip)) {
+        changed(touched);
+    }
 }
 
 void Canvas2D::clearRect(float x, float y, float width, float height) {
@@ -284,8 +319,12 @@ void Canvas2D::clearRect(float x, float y, float width, float height) {
     SkPaint paint;
     paint.setAntiAlias(true);
     paint.setBlendMode(SkBlendMode::kClear);
-    canvas.drawRect(SkRect::MakeXYWH(x, y, width, height).makeSorted(), paint);
-    changed();
+    const SkRect rect = SkRect::MakeXYWH(x, y, width, height).makeSorted();
+    canvas.drawRect(rect, paint);
+    SkIRect touched = pixelsOf(rect, paint);
+    if (touched.intersect(canvas.getDeviceClipBounds())) {
+        changed(touched);
+    }
 }
 
 void Canvas2D::fillRect(float x, float y, float width, float height) {
@@ -293,7 +332,7 @@ void Canvas2D::fillRect(float x, float y, float width, float height) {
         return;
     }
     const SkRect rect = SkRect::MakeXYWH(x, y, width, height).makeSorted();
-    draw(paintFor(state().fill), [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawRect(rect, paint); });
+    draw(paintFor(state().fill), rect, [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawRect(rect, paint); });
 }
 
 void Canvas2D::strokeRect(float x, float y, float width, float height) {
@@ -307,8 +346,7 @@ void Canvas2D::strokeRect(float x, float y, float width, float height) {
     } else {
         outline.addRect(SkRect::MakeXYWH(x, y, width, height).makeSorted());
     }
-    const SkPath path = outline.detach();
-    draw(strokePaint(), [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawPath(path, paint); });
+    strokeUserPath(outline.detach());
 }
 
 // --- pixels -------------------------------------------------------------------
@@ -355,7 +393,7 @@ void Canvas2D::writePixels(const uint8_t* rgba, size_t rowBytes, uint32_t width,
         rgba + static_cast<size_t>(part.top() - y) * rowBytes + static_cast<size_t>(part.left() - x) * 4;
     surface_->writePixels(SkPixmap(unpremultipliedRgba(part.width(), part.height()), first, rowBytes), part.left(),
                           part.top());
-    changed();
+    changed(part);
 }
 
 // --- text ---------------------------------------------------------------------
@@ -420,7 +458,12 @@ void Canvas2D::drawText(std::string_view text, float x, float y, std::optional<f
     const float squeeze = maxWidth && line->width > *maxWidth ? *maxWidth / line->width : 1.0f;
     const float start = textStart(line->width);
     const float lift = baselineHeight(*line);
-    draw(stroke ? strokePaint() : paintFor(state().fill), [&](SkCanvas& canvas, const SkPaint& paint) {
+    // The width of a stroke is squeezed with the letters, so these bounds are never too small.
+    const SkRect letters = line->blob->bounds().makeOffset(start, 0.0f);
+    const SkRect bounds = SkRect::MakeLTRB(letters.left() * squeeze, letters.top(), letters.right() * squeeze,
+                                           letters.bottom())
+                              .makeOffset(x, y + lift);
+    draw(stroke ? strokePaint() : paintFor(state().fill), bounds, [&](SkCanvas& canvas, const SkPaint& paint) {
         canvas.save();
         canvas.translate(x, y + lift);
         canvas.scale(squeeze, 1.0f);
@@ -506,7 +549,7 @@ void Canvas2D::drawImage(const sk_sp<SkImage>& image, SkRect source, SkRect dest
     const bool whole = inside == SkRect::MakeIWH(image->width(), image->height());
     const SkCanvas::SrcRectConstraint constraint =
         whole ? SkCanvas::kFast_SrcRectConstraint : SkCanvas::kStrict_SrcRectConstraint;
-    draw(paint, [&](SkCanvas& canvas, const SkPaint& with) {
+    draw(paint, destination, [&](SkCanvas& canvas, const SkPaint& with) {
         canvas.drawImageRect(shown, inside, destination, options, &with, constraint);
     });
 }
@@ -540,12 +583,14 @@ sk_sp<SkImage> Canvas2D::withMipmaps(const sk_sp<SkImage>& image) {
 
 void Canvas2D::fillUserPath(SkPath path, FillRule rule) {
     path.setFillType(fillTypeOf(rule));
-    draw(paintFor(state().fill), [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawPath(path, paint); });
+    draw(paintFor(state().fill), path.getBounds(),
+         [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawPath(path, paint); });
 }
 
 void Canvas2D::strokeUserPath(const SkPath& path) {
     // The width of the line and the dashes are in the units of the page.
-    draw(strokePaint(), [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawPath(path, paint); });
+    draw(strokePaint(), path.getBounds(),
+         [&](SkCanvas& canvas, const SkPaint& paint) { canvas.drawPath(path, paint); });
 }
 
 void Canvas2D::fill(FillRule rule) {

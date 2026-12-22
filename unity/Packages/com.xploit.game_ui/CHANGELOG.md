@@ -79,6 +79,9 @@ minor release may contain a breaking change; those are called out explicitly.
 - A frame in which an animation or a transition only moves on no longer matches
   selectors or resolves keyframes: 1000 elements with animated `opacity` take
   0.6 ms of style instead of 3 to 3.5, with a transition 0.5 to 0.6 instead of 1.3 to 1.7.
+- A shadow on a `<canvas>` costs as much as its shape and blur are large, not as the whole
+  bitmap: ten small shadows on 1024 by 1024 pixels took 2 s and take 13 ms on top of the clear.
+- A frame redraws only the part of a `<canvas>` that a script drew on.
 
 ### Fixed
 

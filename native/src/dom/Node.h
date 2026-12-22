@@ -52,6 +52,8 @@ enum DirtyBits : uint16_t {
     kDirtyPaintSelf = 1 << 7,
     // The box and everything it contains: opacity, stacking, scrolling.
     kDirtyPaintChildren = 1 << 8,
+    // A script drew into this <canvas>, which knows where; see CanvasContext::takeDrawn.
+    kDirtyPaintCanvas = 1 << 10,
 
     // Time passed for a transition or an animation of this element. What the
     // cascade said about it still holds.

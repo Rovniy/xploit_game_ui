@@ -94,6 +94,9 @@ private:
     void paintOuterShadows(SkCanvas& canvas, const layout::LayoutBox& box);
     void paintInsetShadows(SkCanvas& canvas, const layout::LayoutBox& box);
     void paintReplaced(SkCanvas& canvas, const layout::LayoutBox& box);
+    // The part of a <canvas> that looks different since the last frame because a script
+    // drew there, in the coordinates of the box.
+    SkRect takeDrawnByScript(const layout::LayoutBox& box) const;
     void paintChildren(SkCanvas& canvas, layout::LayoutBox& box, bool repaintText);
     void paintInlineContent(SkCanvas& canvas, layout::LayoutBox& box);
     // Backgrounds and borders of <span>s and the like, one piece per line.

@@ -4,6 +4,7 @@
 // draws into it. The context itself is made by the bindings (paint::Canvas2D).
 
 #include <include/core/SkImage.h>
+#include <include/core/SkRect.h>
 #include <include/core/SkRefCnt.h>
 
 namespace xgu::dom {
@@ -30,6 +31,9 @@ public:
     // The bitmap as it is now, or null while nothing has been drawn. What is
     // drawn after it goes to a copy, so painting may keep it.
     virtual sk_sp<SkImage> snapshot() = 0;
+    // The part of the bitmap that may look different since the last call; empty when
+    // none does.
+    virtual SkIRect takeDrawn() = 0;
     // The width or height attribute was set: a transparent bitmap of the size,
     // and the state a context starts with.
     virtual void reset(CanvasSize size) = 0;
