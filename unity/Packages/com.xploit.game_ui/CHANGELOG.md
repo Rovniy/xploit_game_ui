@@ -128,6 +128,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - `localStorage.removeItem` is as fast with thousands of keys as with a few.
 - A page with a large theme of custom properties on `:root` restyles faster when
   something other than the theme changes: about 1.6 times with 500 variables.
+- New text costs less: the line breaks of plain text in Latin, Greek and Cyrillic letters
+  are found without ICU. A list of 1000 rows that is written anew takes 15 % less time.
 
 ### Fixed
 

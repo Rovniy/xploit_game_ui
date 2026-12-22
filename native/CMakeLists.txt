@@ -159,6 +159,7 @@ target_link_libraries(xgu_dom PUBLIC xgu_core PRIVATE lexbor::lexbor_static)
 # Paint lives here too: layout needs intrinsic image sizes and paint needs the
 # box tree, so splitting them would only create a dependency cycle.
 add_library(xgu_layout STATIC
+    src/text/PlainUnicode.cpp
     src/text/FontManager.cpp
     src/text/InlineContent.cpp
     src/layout/LayoutBox.cpp
@@ -362,6 +363,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/HostTextureTest.cpp
         tests/unit/ImageCacheTest.cpp
         tests/unit/FontManagerTest.cpp
+        tests/unit/PlainUnicodeTest.cpp
         tests/unit/DevToolsTest.cpp
         tests/unit/DomApiTest.cpp
         tests/unit/ErrorEventsTest.cpp

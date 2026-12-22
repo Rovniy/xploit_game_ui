@@ -1,6 +1,7 @@
 #include "text/FontManager.h"
 
 #include "core/Log.h"
+#include "text/PlainUnicode.h"
 
 #include <include/core/SkData.h>
 #include <include/core/SkFontMgr.h>
@@ -250,6 +251,7 @@ sk_sp<SkUnicode> FontManager::unicode() {
         if (!unicode_) {
             XGU_LOG_ERROR("text: SkUnicodes::ICU::Make failed; text layout will not work");
         }
+        unicode_ = withPlainTextFastPath(std::move(unicode_));
     }
     return unicode_;
 }
