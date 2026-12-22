@@ -1,6 +1,7 @@
 // The runtime thread itself, and the runtime on a thread of its own the way Unity
 // uses it: batches, coalesced input, the stack, and scripts that never end.
 
+#include "core/Log.h"
 #include "core/Runtime.h"
 #include "core/RuntimeThread.h"
 #include "render/RenderSystem.h"
@@ -15,6 +16,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -71,6 +73,18 @@ TEST(RuntimeThreadTest, RunsTheBatchHandlerOnceAfterTheWaitingTasks) {
     ASSERT_EQ(done.get_future().wait_for(5s), std::future_status::ready);
     thread.stop();
     EXPECT_EQ(order, (std::vector<std::string>{"gate", "batch", "a", "b", "batch"}));
+}
+
+TEST(RuntimeThreadTest, AnErrorThatCannotBeLoggedDoesNotEndTheThread) {
+    xgu::Log::setCallback([](void*, int, const char*) { throw std::bad_alloc(); }, nullptr);
+    xgu::RuntimeThread thread;
+    EXPECT_TRUE(thread.start(false));
+    thread.post([] { throw std::runtime_error("no luck"); });
+    std::promise<void> done;
+    thread.post([&] { done.set_value(); });
+    EXPECT_EQ(done.get_future().wait_for(5s), std::future_status::ready);
+    thread.stop();
+    xgu::Log::setCallback(nullptr, nullptr);
 }
 
 TEST(RuntimeThreadTest, InlineTheBatchHandlerFollowsTheOutermostTask) {

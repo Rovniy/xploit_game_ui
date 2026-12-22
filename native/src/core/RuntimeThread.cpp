@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <exception>
 #include <utility>
 
 #include <process.h>
@@ -110,10 +109,8 @@ void RuntimeThread::guarded(const std::function<void()>& work) {
     // function (out of memory, say) would take the whole game down.
     try {
         work();
-    } catch (const std::exception& error) {
-        XGU_LOG_ERROR("runtime thread: a task failed: %s", error.what());
     } catch (...) {
-        XGU_LOG_ERROR("runtime thread: a task failed");
+        logException("runtime thread: a task failed");
     }
     busySince_.store(0, std::memory_order_release);
 }

@@ -256,6 +256,8 @@ minor release may contain a breaking change; those are called out explicitly.
   shows the page again. It stayed wrong until its size changed.
 - A warm-up of the shaders ends also when one of its frames cannot be drawn.
 - A view that is created while the graphics device is reset gets a texture of the new device.
+- A task of the runtime thread that fails for want of memory does not end the process when
+  there is no memory for the message about it either.
 
 ## [0.17.0] — 2026-12-21
 
