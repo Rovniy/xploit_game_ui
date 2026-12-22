@@ -531,6 +531,24 @@ TEST_F(DomApiTest, AnArgumentMayMoveTheNodesItIsMeantFor) {
     }
 }
 
+// The scripts of the engine use the built-in prototypes, which a page may change.
+TEST_F(DomApiTest, ReadingAUrlMayTakeItsAttributeAway) {
+    load(R"html(<a id="a" href="somewhere-quite-far-away.html" title="another-attribute-of-the-same-size"></a>
+      <script>const a = document.getElementById('a');</script>)html");
+    run("const replace = String.prototype.replace;"
+        "String.prototype.replace = function () { a.removeAttribute('href'); throw new Error('no'); };"
+        "const href = a.href; String.prototype.replace = replace;");
+    EXPECT_EQ(eval("href + ' ' + a.hasAttribute('href')"), "somewhere-quite-far-away.html false") << transcript();
+}
+
+TEST_F(DomApiTest, ClassNamesAreReadBeforeTheListIsChanged) {
+    load(R"html(<div id="a" class="old"></div><script>const a = document.getElementById('a');</script>)html");
+    run("a.classList.add('x', { toString() { a.className = 'new'; return 'y'; } });");
+    EXPECT_EQ(eval("a.className"), "new x y");
+    run("a.classList.remove('x', { toString() { a.className += ' z'; return 'y'; } });");
+    EXPECT_EQ(eval("a.className"), "new z");
+}
+
 TEST_F(DomApiTest, AnErrorInAnArgumentReachesTheCaller) {
     load("<p id=\"p\"></p>");
     run("const p = document.getElementById('p'), bad = { toString() { throw new Error('boom'); } };"

@@ -706,6 +706,21 @@ TEST_F(CanvasTest, ToDataUrlGivesAPictureOfTheBitmap) {
         << "a canvas without pixels, and one nobody drew on";
 }
 
+// A conversion runs script, which may save() and restore(): what the value is
+// written to has to be looked up after it.
+TEST_F(CanvasTest, AStyleGoesToTheStateItsConversionLeaves) {
+    load("const saving = (n, text) => ({ toString() { for (let i = 0; i < n; ++i) ctx.save(); return text; } });"
+         "const restoring = text => ({ toString() { ctx.restore(); return text; } });");
+    EXPECT_EQ(eval("(ctx.fillStyle = saving(1, '#ff0000'), ctx.fillStyle)"), "#ff0000");
+    EXPECT_EQ(eval("(ctx.fillStyle = saving(500, '#00ff00'), ctx.fillStyle)"), "#00ff00");
+    EXPECT_EQ(eval("(ctx.strokeStyle = saving(500, '#0000ff'), ctx.strokeStyle)"), "#0000ff");
+    EXPECT_EQ(eval("(ctx.strokeStyle = restoring('#123456'), ctx.strokeStyle)"), "#123456");
+    EXPECT_EQ(eval("(() => { ctx.beginPath(); ctx.rect({ valueOf() { ctx.translate(50, 0); return 0; } }, 0, 10, 10);"
+                   " ctx.resetTransform(); return [ctx.isPointInPath(5, 5), ctx.isPointInPath(55, 5)].join(); })()"),
+              "false,true")
+        << "a path is made with the transformation after its arguments were read";
+}
+
 TEST_F(CanvasTest, ACanvasTooLargeStaysEmpty) {
     load("ctx.fillRect(0, 0, 10, 10);", "<canvas id=c width=20000 height=10></canvas>");
     EXPECT_EQ(count("larger than the engine draws"), 1u);

@@ -217,22 +217,26 @@ template <bool Fill> void styleSetter(const Args& info) {
     if (!canvas) {
         return;
     }
-    Canvas2D::Style& style = Fill ? canvas->state().fill : canvas->state().stroke;
+    // Looked up last: toString() of the value may save() and restore(), which moves
+    // the states.
+    const auto style = [canvas]() -> Canvas2D::Style& {
+        return Fill ? canvas->state().fill : canvas->state().stroke;
+    };
     if (paint::CanvasGradient* gradient = gradientOf(info[0])) {
-        style.gradient = gradient;
-        style.pattern = nullptr;
+        style().gradient = gradient;
+        style().pattern = nullptr;
         return;
     }
     if (paint::CanvasPattern* pattern = patternOf(info[0])) {
-        style.pattern = pattern;
-        style.gradient = nullptr;
+        style().pattern = pattern;
+        style().gradient = nullptr;
         return;
     }
     const std::optional<std::string> text = textArgument(info, 0);
     if (const std::optional<css::Color> color = text ? parseColor(*text, &canvas->element()) : std::nullopt) {
-        style.color = *color;
-        style.gradient = nullptr;
-        style.pattern = nullptr;
+        style().color = *color;
+        style().gradient = nullptr;
+        style().pattern = nullptr;
     }
 }
 
@@ -365,16 +369,19 @@ paint::Path2D* pathArgument(const Args& info, int index) {
 // current path of a context and its transformation, or a Path2D and nothing.
 struct PathTarget {
     paint::CanvasPath* path = nullptr;
-    SkMatrix matrix;
+    const Canvas2D* canvas = nullptr;
+
+    // Asked for after the arguments were read, which may run script that changes it.
+    SkMatrix matrix() const { return canvas ? canvas->state().transform : SkMatrix::I(); }
 };
 
 std::optional<PathTarget> pathTarget(const Args& info) {
     v8::Local<v8::Value> self = info.This();
     if (typeTagOf(self) == kTagPath2D) {
-        return PathTarget{&static_cast<paint::Path2D*>(nativeOf(self))->path, SkMatrix::I()};
+        return PathTarget{&static_cast<paint::Path2D*>(nativeOf(self))->path};
     }
     if (Canvas2D* canvas = receiverContext(info)) {
-        return PathTarget{&canvas->currentPath(), canvas->state().transform};
+        return PathTarget{&canvas->currentPath(), canvas};
     }
     return std::nullopt;
 }
@@ -385,7 +392,7 @@ template <int Count, typename Fn> void withPath(const Args& info, const char* me
     const std::optional<PathTarget> target = pathTarget(info);
     double values[Count];
     if (target && numberArguments(info, method, Count, values) && allFinite(values, Count)) {
-        fn(*target->path, target->matrix, values);
+        fn(*target->path, target->matrix(), values);
     }
 }
 
@@ -514,7 +521,7 @@ void definePathMembers(const Members& members) {
         std::array<SkVector, 4> corners;
         if (target && numberArguments(info, "roundRect", 4, v) && allFinite(v, 4) &&
             readRadii(info, 4, corners) == Radii::Read) {
-            target->path->roundRect(target->matrix, f(v[0]), f(v[1]), f(v[2]), f(v[3]), corners);
+            target->path->roundRect(target->matrix(), f(v[0]), f(v[1]), f(v[2]), f(v[3]), corners);
         }
     });
     members.method("arc", [](const Args& info) {

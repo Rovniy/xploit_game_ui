@@ -12,6 +12,11 @@ minor release may contain a breaking change; those are called out explicitly.
 - An element moved into an element that is not displayed, deeper than its direct
   children, kept the style of the place it came from, and `getComputedStyle()`
   answered with it.
+- A `fillStyle` or `strokeStyle` whose `toString()` calls `save()` or `restore()` no longer
+  writes to freed memory, which could end the game; the colour goes to the state the call leaves.
+  A path is made with the transformation after its arguments were read, `href` and `src` no
+  longer read an attribute that is gone, and `classList.add()` and `remove()` keep a change
+  that reading their arguments made to the class.
 
 ## [0.17.0] — 2026-12-21
 

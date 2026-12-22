@@ -62,13 +62,16 @@ void changeClasses(const Args& info, bool add) {
     if (!element) {
         return;
     }
-    std::vector<Atom> classes = element->classList();
-    const size_t before = classes.size();
+    // All of them first: reading one may run script that changes the list.
+    std::vector<Atom> names(static_cast<size_t>(info.Length()));
     for (int i = 0; i < info.Length(); ++i) {
-        Atom name;
-        if (!readToken(info, i, name)) {
+        if (!readToken(info, i, names[static_cast<size_t>(i)])) {
             return;
         }
+    }
+    std::vector<Atom> classes = element->classList();
+    const size_t before = classes.size();
+    for (const Atom& name : names) {
         const auto existing = std::find(classes.begin(), classes.end(), name);
         if (add && existing == classes.end()) {
             classes.push_back(name);

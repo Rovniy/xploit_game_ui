@@ -106,10 +106,13 @@ void getReflected(const Args& info) {
             info.GetReturnValue().Set(toV8(info.GetIsolate(), ""));
             break;
         }
+        // A copy: the URL is resolved by a script, and a page that has changed a
+        // built-in prototype gets to run in it.
+        const std::string reference = *value;
         V8Runtime* runtime = V8Runtime::fromIsolate(info.GetIsolate());
         const std::optional<std::string> url =
-            runtime ? runtime->resolveUrl(info.GetIsolate()->GetCurrentContext(), *value) : std::nullopt;
-        info.GetReturnValue().Set(toV8(info.GetIsolate(), url ? std::string_view(*url) : std::string_view(*value)));
+            runtime ? runtime->resolveUrl(info.GetIsolate()->GetCurrentContext(), reference) : std::nullopt;
+        info.GetReturnValue().Set(toV8(info.GetIsolate(), url ? *url : reference));
         break;
     }
     }
