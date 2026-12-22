@@ -84,7 +84,7 @@ protected:
         // Only where the Graphics Tools of Windows are installed; it reports wrong
         // resource states and formats, which the software adapter forgives.
         ComPtr<ID3D12Debug> debug;
-        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) {
+        if (debugLayer_ && SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) {
             debug->EnableDebugLayer();
         }
         if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))) ||
@@ -375,6 +375,14 @@ protected:
     xgu_view_id view_ = XGU_INVALID_VIEW;
     double time_ = 0;
     std::array<size_t, kBoxes> boxes_{};
+    bool debugLayer_ = true;
+};
+
+// The debug layer of Windows Server 2022 crashes by itself when a device that is gone is
+// asked for a command allocator, which is what Skia does in the middle of a frame.
+class D3D12WithoutDebugLayerTest : public D3D12ProviderTest {
+protected:
+    D3D12WithoutDebugLayerTest() { debugLayer_ = false; }
 };
 
 TEST_P(D3D12ProviderTest, EveryFrameLeavesTheWholePageInTheTexture) {
@@ -943,7 +951,7 @@ TEST_P(D3D12ProviderTest, ADeviceLostWhileNobodyPaints) {
 
 // In a process of its own: Skia cannot be cleaned up after this and keeps the lost device,
 // and as long as anybody does Windows makes no other one, for the tests after this say.
-TEST_P(D3D12ProviderTest, ADeviceLostInTheMiddleOfAFrame) {
+TEST_P(D3D12WithoutDebugLayerTest, ADeviceLostInTheMiddleOfAFrame) {
     const auto loseIt = [this] {
         signalAndWait();
         xgu::render::D3D12Handles going = handles();
@@ -1052,10 +1060,11 @@ TEST_P(D3D12ProviderTest, ATextureOfTheHostIsEmptyAfterAReset) {
     EXPECT_EQ(pixel(4, 4), swapped(kBlue));
 }
 
-INSTANTIATE_TEST_SUITE_P(Providers, D3D12ProviderTest,
-                         ::testing::Values(XGU_PROVIDER_D3D12_EXTERNAL, XGU_PROVIDER_D3D12_COPY),
-                         [](const ::testing::TestParamInfo<xgu_provider>& info) {
-                             return info.param == XGU_PROVIDER_D3D12_COPY ? "Copy" : "External";
-                         });
+const auto kProviders = ::testing::Values(XGU_PROVIDER_D3D12_EXTERNAL, XGU_PROVIDER_D3D12_COPY);
+const auto providerName = [](const ::testing::TestParamInfo<xgu_provider>& info) {
+    return info.param == XGU_PROVIDER_D3D12_COPY ? "Copy" : "External";
+};
+INSTANTIATE_TEST_SUITE_P(Providers, D3D12ProviderTest, kProviders, providerName);
+INSTANTIATE_TEST_SUITE_P(Providers, D3D12WithoutDebugLayerTest, kProviders, providerName);
 
 } // namespace

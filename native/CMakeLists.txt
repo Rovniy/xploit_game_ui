@@ -420,5 +420,6 @@ if(XGU_BUILD_TESTS)
     add_dependencies(xgu_tests xgu_v8_runtime)
     xgu_set_page_stack(xgu_tests)
     include(GoogleTest)
-    gtest_discover_tests(xgu_tests)
+    # The longest takes some seconds. One that hangs would keep CI for the 25 minutes of ctest.
+    gtest_discover_tests(xgu_tests PROPERTIES TIMEOUT 300)
 endif()
