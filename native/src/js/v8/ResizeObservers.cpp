@@ -47,16 +47,16 @@ void ResizeObservers::install(v8::Local<v8::Context> context) {
                                        static_cast<v8::PropertyAttribute>(v8::ReadOnly | v8::DontEnum));
     };
 
-    v8::Local<v8::FunctionTemplate> observer = v8::FunctionTemplate::New(isolate_, constructCallback);
+    v8::Local<v8::FunctionTemplate> observer = v8::FunctionTemplate::New(isolate_, guarded<constructCallback>);
     tagged(observer, "ResizeObserver");
     observer->InstanceTemplate()->SetInternalFieldCount(kObserverFieldCount);
     const Members observerMembers(isolate_, observer->PrototypeTemplate());
-    observerMembers.method("observe", observeCallback);
-    observerMembers.method("unobserve", unobserveCallback);
-    observerMembers.method("disconnect", disconnectCallback);
+    observerMembers.method("observe", guarded<observeCallback>);
+    observerMembers.method("unobserve", guarded<unobserveCallback>);
+    observerMembers.method("disconnect", guarded<disconnectCallback>);
     observerTemplate_.Reset(isolate_, observer);
 
-    v8::Local<v8::FunctionTemplate> entry = v8::FunctionTemplate::New(isolate_, illegalConstructor);
+    v8::Local<v8::FunctionTemplate> entry = v8::FunctionTemplate::New(isolate_, guarded<illegalConstructor>);
     tagged(entry, "ResizeObserverEntry");
     entry->InstanceTemplate()->SetInternalFieldCount(kEntryFieldCount);
     const Members entryMembers(isolate_, entry->PrototypeTemplate());
@@ -68,7 +68,7 @@ void ResizeObservers::install(v8::Local<v8::Context> context) {
         {"devicePixelContentBoxSize", kEntryDevicePixelContentBoxSizeField},
     };
     for (const auto& [name, field] : fields) {
-        entryMembers.property(name, entryFieldCallback, nullptr, v8::Int32::New(isolate_, field));
+        entryMembers.property(name, guarded<entryFieldCallback>, nullptr, v8::Int32::New(isolate_, field));
     }
     entryTemplate_.Reset(isolate_, entry);
 

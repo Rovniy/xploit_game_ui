@@ -6,6 +6,7 @@
 #include "dom/Document.h"
 #include "js/v8/DomBindings.h"
 #include "js/v8/ErrorReports.h"
+#include "js/v8/Guarded.h"
 #include "js/v8/Inspector.h"
 #include "js/v8/ResizeObservers.h"
 #include "js/v8/Timers.h"
@@ -152,9 +153,13 @@ size_t V8Runtime::nearHeapLimitCallback(void* data, size_t currentLimit, size_t)
     auto* self = static_cast<V8Runtime*>(data);
     // Without this V8 aborts the process, and the game with it.
     if (!self->terminated_.exchange(true, std::memory_order_acq_rel)) {
-        XGU_LOG_ERROR("the page has used up its %zu MB of JavaScript memory; its scripts are stopped until it is "
-                      "loaded again",
-                      kMaxHeapBytes / (1024u * 1024u));
+        try {
+            XGU_LOG_ERROR("the page has used up its %zu MB of JavaScript memory; its scripts are stopped until it is "
+                          "loaded again",
+                          kMaxHeapBytes / (1024u * 1024u));
+        } catch (...) { // see Guarded.h
+            logException("a page is out of memory");
+        }
     }
     // Takes effect at the next loop iteration or call.
     self->isolate_->TerminateExecution();
@@ -199,7 +204,7 @@ void V8Runtime::installGlobals(v8::Local<v8::Context> context) {
         data->Set(context, 0, v8::Int32::New(isolate_, method.level)).Check();
         data->Set(context, 1, original).Check();
         v8::Local<v8::Function> wrapper;
-        if (!v8::Function::New(context, &V8Runtime::consoleCallback, data).ToLocal(&wrapper)) {
+        if (!v8::Function::New(context, guarded<&V8Runtime::consoleCallback>, data).ToLocal(&wrapper)) {
             XGU_LOG_ERROR("V8: failed to create console.%s", method.name);
             continue;
         }
@@ -628,7 +633,11 @@ void V8Runtime::promiseRejectCallback(v8::PromiseRejectMessage message) {
     v8::Isolate* isolate = message.GetPromise()->GetIsolate();
     v8::HandleScope handleScope(isolate);
     if (const V8Runtime* self = fromIsolate(isolate); self && self->errors_) {
-        self->errors_->promiseChanged(message);
+        try {
+            self->errors_->promiseChanged(message);
+        } catch (...) { // see Guarded.h
+            logException("a rejected promise is not reported");
+        }
     }
 }
 

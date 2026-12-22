@@ -8,7 +8,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <mutex>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -20,6 +22,14 @@ std::vector<std::string> g_logs;
 void captureLog(void*, int, const char* message) {
     std::lock_guard lock(g_logMutex);
     g_logs.emplace_back(message ? message : "");
+}
+
+// Stands for the lack of memory, which any function of the engine may meet.
+void failingLog(void* user, int level, const char* message) {
+    if (std::strstr(message, "fail now")) {
+        throw std::bad_alloc();
+    }
+    captureLog(user, level, message);
 }
 
 class ErrorEventsTest : public ::testing::Test {
@@ -307,4 +317,33 @@ TEST_F(ErrorEventsTest, TheConstructorsAndReportErrorCheckTheirArguments) {
     EXPECT_EQ(count("saw: true 1 [object PromiseRejectionEvent]"), 1) << transcript();
     EXPECT_EQ(count("saw: TypeError TypeError TypeError TypeError"), 1) << transcript();
     EXPECT_EQ(count("saw: false false"), 1) << transcript();
+}
+
+TEST_F(ErrorEventsTest, AnExceptionOfTheEngineIsAnErrorOfTheScript) {
+    xgu_set_log_callback(&failingLog, nullptr);
+    // From deep inside a script, from a listener that a native function calls, and from
+    // the console of V8 itself, which the script does not hear of.
+    load(R"html(<body><script>
+      const deep = n => n > 0 ? deep(n - 1) + 1 : console.log('fail now');
+      try { deep(20); } catch (e) { log(e instanceof Error, e.message); }
+      document.body.addEventListener('ping', () => console.log('fail now'));
+      [1, 2].forEach(() => document.body.dispatchEvent(new Event('ping')));
+      console.table('fail now');
+      log('went on');
+      let frame = 0;
+      requestAnimationFrame(function next() {
+        for (let i = 0, sum = 0; i < 20000; ++i) {
+          sum += document.body.childNodes.length;
+        }
+        if (++frame < 5) requestAnimationFrame(next); else console.log('fail now');
+      });
+      </script>)html");
+    frames(10);
+    run("log('still here', frame, document.body.tagName)");
+    EXPECT_EQ(count("saw: true the engine failed in this call, see the log"), 1) << transcript();
+    EXPECT_EQ(count("Uncaught Error: the engine failed in this call, see the log"), 3) << transcript();
+    EXPECT_EQ(count("a function that a script has called: bad allocation"), 4) << transcript();
+    EXPECT_EQ(count("a line of the console: bad allocation"), 1) << transcript();
+    EXPECT_EQ(count("saw: went on"), 1) << transcript();
+    EXPECT_EQ(count("saw: still here 5 BODY"), 1) << transcript();
 }

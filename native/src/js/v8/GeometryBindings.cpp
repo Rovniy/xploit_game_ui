@@ -260,40 +260,44 @@ void elementFromPointCallback(const Args& info) {
 
 void defineGeometryMembers(Interface interface, const Members& members) {
     if (interface == Interface::Document) {
-        members.method("elementFromPoint", elementFromPointCallback);
+        members.method("elementFromPoint", guarded<elementFromPointCallback>);
         return;
     }
     if (interface != Interface::Element) {
         return;
     }
     using Box = layout::LayoutBox;
-    members.property("scrollLeft", boxCallback<[](const Box& box) { return box.scrollLeft(); }>,
-                     setScrollCallback<true>);
-    members.property("scrollTop", boxCallback<[](const Box& box) { return box.scrollTop(); }>,
-                     setScrollCallback<false>);
-    members.property("scrollWidth", boxCallback<[](const Box& box) { return std::round(box.scrollWidth()); }>);
-    members.property("scrollHeight", boxCallback<[](const Box& box) { return std::round(box.scrollHeight()); }>);
-    members.property("clientWidth", boxCallback<[](const Box& box) { return std::round(box.paddingBox().width); }>);
+    members.property("scrollLeft", guarded<boxCallback<[](const Box& box) { return box.scrollLeft(); }>>,
+                     guarded<setScrollCallback<true>>);
+    members.property("scrollTop", guarded<boxCallback<[](const Box& box) { return box.scrollTop(); }>>,
+                     guarded<setScrollCallback<false>>);
+    members.property("scrollWidth", guarded<boxCallback<[](const Box& box) { return std::round(box.scrollWidth()); }>>);
+    members.property("scrollHeight",
+                     guarded<boxCallback<[](const Box& box) { return std::round(box.scrollHeight()); }>>);
+    members.property("clientWidth",
+                     guarded<boxCallback<[](const Box& box) { return std::round(box.paddingBox().width); }>>);
     members.property("clientHeight",
-                     boxCallback<[](const Box& box) { return std::round(box.paddingBox().height); }>);
-    members.property("clientLeft", boxCallback<[](const Box& box) { return std::round(box.borderEdge(css::kLeft)); }>);
-    members.property("clientTop", boxCallback<[](const Box& box) { return std::round(box.borderEdge(css::kTop)); }>);
-    members.property("offsetWidth", offsetSizeCallback<true>);
-    members.property("offsetHeight", offsetSizeCallback<false>);
-    members.property("offsetLeft", offsetCallback<true>);
-    members.property("offsetTop", offsetCallback<false>);
+                     guarded<boxCallback<[](const Box& box) { return std::round(box.paddingBox().height); }>>);
+    members.property("clientLeft",
+                     guarded<boxCallback<[](const Box& box) { return std::round(box.borderEdge(css::kLeft)); }>>);
+    members.property("clientTop",
+                     guarded<boxCallback<[](const Box& box) { return std::round(box.borderEdge(css::kTop)); }>>);
+    members.property("offsetWidth", guarded<offsetSizeCallback<true>>);
+    members.property("offsetHeight", guarded<offsetSizeCallback<false>>);
+    members.property("offsetLeft", guarded<offsetCallback<true>>);
+    members.property("offsetTop", guarded<offsetCallback<false>>);
     members.property("offsetParent", [](const Args& info) {
         if (dom::Element* element = receiverElement(info)) {
             updateLayout(*element);
             info.GetReturnValue().Set(wrapNode(info.GetIsolate(), offsetParentOf(*element)));
         }
     });
-    members.method("getBoundingClientRect", getBoundingClientRectCallback);
-    members.method("getClientRects", getClientRectsCallback);
-    members.method("scrollTo", scrollToCallback);
-    members.method("scroll", scrollToCallback);
-    members.method("scrollBy", scrollByCallback);
-    members.method("scrollIntoView", scrollIntoViewCallback);
+    members.method("getBoundingClientRect", guarded<getBoundingClientRectCallback>);
+    members.method("getClientRects", guarded<getClientRectsCallback>);
+    members.method("scrollTo", guarded<scrollToCallback>);
+    members.method("scroll", guarded<scrollToCallback>);
+    members.method("scrollBy", guarded<scrollByCallback>);
+    members.method("scrollIntoView", guarded<scrollIntoViewCallback>);
 }
 
 } // namespace xgu::js

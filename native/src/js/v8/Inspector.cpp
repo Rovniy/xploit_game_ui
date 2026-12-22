@@ -116,15 +116,19 @@ class Inspector::Channel final : public v8_inspector::V8Inspector::Channel {
 public:
     explicit Channel(devtools::SendFn send) : send_(std::move(send)) {}
 
-    void sendResponse(int, std::unique_ptr<v8_inspector::StringBuffer> message) override {
-        send_(toUtf8(message->string()));
-    }
-    void sendNotification(std::unique_ptr<v8_inspector::StringBuffer> message) override {
-        send_(toUtf8(message->string()));
-    }
+    void sendResponse(int, std::unique_ptr<v8_inspector::StringBuffer> message) override { send(*message); }
+    void sendNotification(std::unique_ptr<v8_inspector::StringBuffer> message) override { send(*message); }
     void flushProtocolNotifications() override {}
 
 private:
+    void send(const v8_inspector::StringBuffer& message) {
+        try {
+            send_(toUtf8(message.string()));
+        } catch (...) { // V8 has called this, see Guarded.h
+            logException("a message to DevTools");
+        }
+    }
+
     devtools::SendFn send_;
 };
 
@@ -261,10 +265,14 @@ void Inspector::runMessageLoopOnPause(int) {
     auto& hub = devtools::DevToolsHub::instance();
     // Only this view's messages are handled here; the runtime thread's own
     // tasks (frames, timers, other views) wait until the script resumes.
-    while (!quitPause_) {
-        if (!hub.waitAndDrain(viewId_, [this] { return quitPause_; })) {
-            break; // shutting down
+    try {
+        while (!quitPause_) {
+            if (!hub.waitAndDrain(viewId_, [this] { return quitPause_; })) {
+                break; // shutting down
+            }
         }
+    } catch (...) { // V8 has called this, see Guarded.h
+        logException("a script that is paused goes on");
     }
     paused_ = false;
     quitPause_ = false;
@@ -281,7 +289,11 @@ void Inspector::consoleAPIMessage(int, v8::Isolate::MessageErrorLevel level, con
     }
     // console.table, console.assert, console.count and the rest, which the
     // wrappers do not cover, reach the log through here.
-    Log::write(toLogLevel(level), toUtf8(message));
+    try {
+        Log::write(toLogLevel(level), toUtf8(message));
+    } catch (...) { // V8 has called this, see Guarded.h
+        logException("a line of the console");
+    }
 }
 
 double Inspector::currentTimeMS() {

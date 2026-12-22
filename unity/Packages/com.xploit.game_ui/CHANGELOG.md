@@ -286,6 +286,8 @@ minor release may contain a breaking change; those are called out explicitly.
   gives all of that up until it goes on.
 - A page load that runs out of memory is reported as failed. Before, the view counted as loading
   for ever.
+- A call from a script that runs out of memory inside the engine is an `Error` in the script and
+  a line in the log. Before, it could end the game.
 
 ## [0.17.0] — 2026-12-21
 

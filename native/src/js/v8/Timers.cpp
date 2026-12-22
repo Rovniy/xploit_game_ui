@@ -1,5 +1,6 @@
 #include "js/v8/Timers.h"
 
+#include "js/v8/Guarded.h"
 #include "js/v8/V8Runtime.h"
 
 #include <algorithm>
@@ -43,23 +44,23 @@ void Timers::install(v8::Local<v8::Context> context) {
     v8::HandleScope scope(isolate_);
     v8::Local<v8::Object> global = context->Global();
 
-    const auto method = [&](v8::Local<v8::Object> target, const char* name, v8::FunctionCallback callback) {
+    const auto method = [&](v8::Local<v8::Object> target, const char* name, Callback callback) {
         v8::Local<v8::Function> function;
         if (v8::FunctionTemplate::New(isolate_, callback)->GetFunction(context).ToLocal(&function)) {
             target->Set(context, toV8(isolate_, name), function).Check();
         }
     };
 
-    method(global, "setTimeout", setTimeoutCallback);
-    method(global, "setInterval", setIntervalCallback);
+    method(global, "setTimeout", guarded<setTimeoutCallback>);
+    method(global, "setInterval", guarded<setIntervalCallback>);
     // clearTimeout and clearInterval are the same operation on the same ids.
-    method(global, "clearTimeout", clearTimerCallback);
-    method(global, "clearInterval", clearTimerCallback);
-    method(global, "requestAnimationFrame", requestAnimationFrameCallback);
-    method(global, "cancelAnimationFrame", cancelAnimationFrameCallback);
+    method(global, "clearTimeout", guarded<clearTimerCallback>);
+    method(global, "clearInterval", guarded<clearTimerCallback>);
+    method(global, "requestAnimationFrame", guarded<requestAnimationFrameCallback>);
+    method(global, "cancelAnimationFrame", guarded<cancelAnimationFrameCallback>);
 
     v8::Local<v8::Object> performance = v8::Object::New(isolate_);
-    method(performance, "now", performanceNowCallback);
+    method(performance, "now", guarded<performanceNowCallback>);
     global->Set(context, toV8(isolate_, "performance"), performance).Check();
 }
 

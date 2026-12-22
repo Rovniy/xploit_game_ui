@@ -1,8 +1,16 @@
 #include "js/v8/BindingSupport.h"
 
+#include "core/Log.h"
 #include "js/v8/V8Runtime.h"
 
 namespace xgu::js {
+
+void callbackFailed(v8::Isolate* isolate) noexcept {
+    logException("a function that a script has called");
+    if (!V8Runtime::isStopped(isolate)) {
+        isolate->ThrowException(v8::Exception::Error(toV8(isolate, "the engine failed in this call, see the log")));
+    }
+}
 
 uintptr_t typeTagOf(v8::Local<v8::Value> value) {
     if (value.IsEmpty() || !value->IsObject()) {
@@ -131,8 +139,7 @@ bool readOption(v8::Local<v8::Context> context, v8::Local<v8::Value> options, co
            !out->IsUndefined();
 }
 
-void Members::property(const char* name, v8::FunctionCallback getter, v8::FunctionCallback setter,
-                       v8::Local<v8::Value> data) const {
+void Members::property(const char* name, Callback getter, Callback setter, v8::Local<v8::Value> data) const {
     v8::Local<v8::FunctionTemplate> get = v8::FunctionTemplate::New(isolate_, getter, data);
     v8::Local<v8::FunctionTemplate> set;
     if (setter) {
@@ -141,11 +148,11 @@ void Members::property(const char* name, v8::FunctionCallback getter, v8::Functi
     target_->SetAccessorProperty(toV8(isolate_, name), get, set);
 }
 
-void Members::method(const char* name, v8::FunctionCallback callback) const {
+void Members::method(const char* name, Callback callback) const {
     target_->Set(isolate_, name, v8::FunctionTemplate::New(isolate_, callback));
 }
 
-void Members::iterator(v8::FunctionCallback callback) const {
+void Members::iterator(Callback callback) const {
     target_->Set(v8::Symbol::GetIterator(isolate_), v8::FunctionTemplate::New(isolate_, callback), v8::DontEnum);
 }
 

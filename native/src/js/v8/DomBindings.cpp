@@ -894,7 +894,7 @@ void DomBindings::install(v8::Local<v8::Context> context, dom::Document& documen
     v8::Local<v8::Object> listPrototype = v8::Object::New(isolate_);
     (void)listPrototype->SetPrototypeV2(context, v8::Array::New(isolate_)->GetPrototypeV2());
     v8::Local<v8::Function> item;
-    if (v8::Function::New(context, listItemCallback).ToLocal(&item)) {
+    if (v8::Function::New(context, guarded<listItemCallback>).ToLocal(&item)) {
         (void)listPrototype->DefineOwnProperty(context, toV8(isolate_, "item"), item, v8::DontEnum);
     }
     listPrototype_.Reset(isolate_, listPrototype);

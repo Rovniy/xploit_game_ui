@@ -351,7 +351,8 @@ void queueMicrotaskCallback(const Args& info) {
     v8::Local<v8::Context> context = info.GetIsolate()->GetCurrentContext();
     v8::Local<v8::Promise::Resolver> resolver;
     v8::Local<v8::Function> run;
-    if (v8::Function::New(context, runMicrotaskCallback, info[0], 0, v8::ConstructorBehavior::kThrow).ToLocal(&run) &&
+    if (v8::Function::New(context, guarded<runMicrotaskCallback>, info[0], 0, v8::ConstructorBehavior::kThrow)
+            .ToLocal(&run) &&
         v8::Promise::Resolver::New(context).ToLocal(&resolver) &&
         resolver->Resolve(context, v8::Undefined(info.GetIsolate())).FromMaybe(false)) {
         (void)resolver->GetPromise()->Then(context, run);
@@ -404,7 +405,7 @@ void defineStorageMembers(const Members& members) {
             info.GetReturnValue().Set(static_cast<uint32_t>(size));
         }
     });
-    members.method("getItem", getItemCallback);
+    members.method("getItem", guarded<getItemCallback>);
     members.method("setItem", [](const Args& info) {
         v8::Isolate* isolate = info.GetIsolate();
         const std::optional<StorageKind> kind = receiverStorage(info);
@@ -454,7 +455,8 @@ void defineStorageMembers(const Members& members) {
 
 void installStorageHandlers(v8::Local<v8::ObjectTemplate> instance) {
     instance->SetHandler(v8::NamedPropertyHandlerConfiguration(
-        storageGetter, storageSetter, nullptr, storageDeleter, storageEnumerator, v8::Local<v8::Value>(),
+        guarded<storageGetter>, guarded<storageSetter>, nullptr, guarded<storageDeleter>, guarded<storageEnumerator>,
+        v8::Local<v8::Value>(),
         static_cast<v8::PropertyHandlerFlags>(static_cast<int>(v8::PropertyHandlerFlags::kNonMasking) |
                                               static_cast<int>(v8::PropertyHandlerFlags::kOnlyInterceptStrings))));
 }
@@ -462,14 +464,14 @@ void installStorageHandlers(v8::Local<v8::ObjectTemplate> instance) {
 void installWindow(DomBindings& bindings, v8::Local<v8::Context> context) {
     v8::Isolate* isolate = bindings.isolate();
     v8::Local<v8::Object> global = context->Global();
-    const auto functionOf = [&](v8::FunctionCallback callback, v8::Local<v8::Value> data) {
+    const auto functionOf = [&](Callback callback, v8::Local<v8::Value> data) {
         return v8::Function::New(context, callback, data).FromMaybe(v8::Local<v8::Function>());
     };
     const auto define = [&](v8::Local<v8::Object> object, const char* name, v8::Local<v8::Value> value) {
         (void)object->DefineOwnProperty(context, toV8(isolate, name), value, v8::DontEnum);
     };
     // Accessors stay configurable, so a page may declare a variable of that name.
-    const auto accessor = [&](const char* name, v8::FunctionCallback getter, v8::FunctionCallback setter) {
+    const auto accessor = [&](const char* name, Callback getter, Callback setter) {
         v8::Local<v8::String> key = toV8(isolate, name);
         v8::Local<v8::Function> get = functionOf(getter, key);
         v8::Local<v8::Function> set = setter ? functionOf(setter, key) : v8::Local<v8::Function>();
@@ -479,19 +481,19 @@ void installWindow(DomBindings& bindings, v8::Local<v8::Context> context) {
     };
 
     define(global, "self", global);
-    accessor("innerWidth", innerSizeCallback<true>, missingSetter);
-    accessor("innerHeight", innerSizeCallback<false>, missingSetter);
-    accessor("devicePixelRatio", devicePixelRatioCallback, missingSetter);
+    accessor("innerWidth", guarded<innerSizeCallback<true>>, guarded<missingSetter>);
+    accessor("innerHeight", guarded<innerSizeCallback<false>>, guarded<missingSetter>);
+    accessor("devicePixelRatio", guarded<devicePixelRatioCallback>, guarded<missingSetter>);
 
-    const std::pair<const char*, v8::FunctionCallback> methods[] = {
-        {"getComputedStyle", getComputedStyleCallback},
-        {"queueMicrotask", queueMicrotaskCallback},
-        {"structuredClone", structuredCloneCallback},
-        {"navigate", navigateCallback},
+    const std::pair<const char*, Callback> methods[] = {
+        {"getComputedStyle", guarded<getComputedStyleCallback>},
+        {"queueMicrotask", guarded<queueMicrotaskCallback>},
+        {"structuredClone", guarded<structuredCloneCallback>},
+        {"navigate", guarded<navigateCallback>},
         // Taken away by the built-in media.js, which makes matchMedia of it.
-        {"__xguMedia", evaluateMediaCallback},
+        {"__xguMedia", guarded<evaluateMediaCallback>},
         // And by storage.js, which hands over what fires `storage`.
-        {"__xguStorage", registerStorageEventsCallback}};
+        {"__xguStorage", guarded<registerStorageEventsCallback>}};
     for (const auto& [name, callback] : methods) {
         if (v8::Local<v8::Function> function = functionOf(callback, {}); !function.IsEmpty()) {
             define(global, name, function);
@@ -499,7 +501,7 @@ void installWindow(DomBindings& bindings, v8::Local<v8::Context> context) {
     }
 
     v8::Local<v8::Object> css = v8::Object::New(isolate);
-    if (v8::Local<v8::Function> supports = functionOf(supportsCallback, {}); !supports.IsEmpty()) {
+    if (v8::Local<v8::Function> supports = functionOf(guarded<supportsCallback>, {}); !supports.IsEmpty()) {
         define(css, "supports", supports);
     }
     define(global, "CSS", css);
@@ -510,11 +512,11 @@ void installWindow(DomBindings& bindings, v8::Local<v8::Context> context) {
     define(global, "navigator", navigator);
 
     for (const char* name : {"localStorage", "sessionStorage"}) {
-        (void)global->SetLazyDataProperty(context, toV8(isolate, name), createStorage, v8::Local<v8::Value>(),
+        (void)global->SetLazyDataProperty(context, toV8(isolate, name), guarded<createStorage>, v8::Local<v8::Value>(),
                                           v8::DontEnum);
     }
     for (const char* name : {"fetch", "XMLHttpRequest", "WebSocket", "location", "history", "alert"}) {
-        accessor(name, missingGetter, missingSetter);
+        accessor(name, guarded<missingGetter>, guarded<missingSetter>);
     }
 }
 

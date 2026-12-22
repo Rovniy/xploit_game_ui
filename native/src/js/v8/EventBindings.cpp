@@ -476,24 +476,24 @@ void composedPathCallback(const Args& info) {
 using E = const dom::Event&;
 
 void defineModifiers(const Members& members) {
-    members.property("altKey", eventCallback<[](E e) { return e.modifiers.alt; }>);
-    members.property("ctrlKey", eventCallback<[](E e) { return e.modifiers.ctrl; }>);
-    members.property("shiftKey", eventCallback<[](E e) { return e.modifiers.shift; }>);
-    members.property("metaKey", eventCallback<[](E e) { return e.modifiers.meta; }>);
+    members.property("altKey", guarded<eventCallback<[](E e) { return e.modifiers.alt; }>>);
+    members.property("ctrlKey", guarded<eventCallback<[](E e) { return e.modifiers.ctrl; }>>);
+    members.property("shiftKey", guarded<eventCallback<[](E e) { return e.modifiers.shift; }>>);
+    members.property("metaKey", guarded<eventCallback<[](E e) { return e.modifiers.meta; }>>);
 }
 
 void defineEvent(const Members& members) {
-    members.property("type", eventCallback<[](E e) { return e.type().view(); }>);
-    members.property("bubbles", eventCallback<[](E e) { return e.bubbles(); }>);
-    members.property("cancelable", eventCallback<[](E e) { return e.cancelable(); }>);
-    members.property("eventPhase", eventCallback<[](E e) { return static_cast<int32_t>(e.phase()); }>);
-    members.property("defaultPrevented", eventCallback<[](E e) { return e.defaultPrevented(); }>);
-    members.property("timeStamp", eventCallback<[](E e) { return e.timeStamp() * 1000.0; }>);
-    members.property("isTrusted", eventCallback<[](E e) { return e.trusted; }>);
-    members.property("target", eventCallback<[](E e) { return e.target(); }>);
-    members.property("srcElement", eventCallback<[](E e) { return e.target(); }>);
-    members.property("currentTarget", eventCallback<[](E e) { return e.currentTarget(); }>);
-    members.method("composedPath", composedPathCallback);
+    members.property("type", guarded<eventCallback<[](E e) { return e.type().view(); }>>);
+    members.property("bubbles", guarded<eventCallback<[](E e) { return e.bubbles(); }>>);
+    members.property("cancelable", guarded<eventCallback<[](E e) { return e.cancelable(); }>>);
+    members.property("eventPhase", guarded<eventCallback<[](E e) { return static_cast<int32_t>(e.phase()); }>>);
+    members.property("defaultPrevented", guarded<eventCallback<[](E e) { return e.defaultPrevented(); }>>);
+    members.property("timeStamp", guarded<eventCallback<[](E e) { return e.timeStamp() * 1000.0; }>>);
+    members.property("isTrusted", guarded<eventCallback<[](E e) { return e.trusted; }>>);
+    members.property("target", guarded<eventCallback<[](E e) { return e.target(); }>>);
+    members.property("srcElement", guarded<eventCallback<[](E e) { return e.target(); }>>);
+    members.property("currentTarget", guarded<eventCallback<[](E e) { return e.currentTarget(); }>>);
+    members.method("composedPath", guarded<composedPathCallback>);
     members.method("preventDefault", [](const Args& info) {
         if (dom::Event* event = receiverEvent(info)) {
             event->preventDefault();
@@ -515,20 +515,20 @@ void defineMouseEvent(const Members& members) {
     // The view is the whole coordinate space here, so page and screen coordinates
     // are the client ones.
     for (const char* name : {"clientX", "pageX", "screenX", "x"}) {
-        members.property(name, eventCallback<[](E e) { return e.clientX; }>);
+        members.property(name, guarded<eventCallback<[](E e) { return e.clientX; }>>);
     }
     for (const char* name : {"clientY", "pageY", "screenY", "y"}) {
-        members.property(name, eventCallback<[](E e) { return e.clientY; }>);
+        members.property(name, guarded<eventCallback<[](E e) { return e.clientY; }>>);
     }
-    members.property("offsetX", offsetCallback<true>);
-    members.property("offsetY", offsetCallback<false>);
-    members.property("movementX", eventCallback<[](E e) { return e.movementX; }>);
-    members.property("movementY", eventCallback<[](E e) { return e.movementY; }>);
+    members.property("offsetX", guarded<offsetCallback<true>>);
+    members.property("offsetY", guarded<offsetCallback<false>>);
+    members.property("movementX", guarded<eventCallback<[](E e) { return e.movementX; }>>);
+    members.property("movementY", guarded<eventCallback<[](E e) { return e.movementY; }>>);
     // No button reads as the left one in a browser; `buttons` tells them apart.
-    members.property("button", eventCallback<[](E e) { return std::max(e.button, 0); }>);
-    members.property("buttons", eventCallback<[](E e) { return e.buttons; }>);
-    members.property("detail", eventCallback<[](E e) { return e.detail; }>);
-    members.property("relatedTarget", eventCallback<[](E e) { return e.relatedTarget(); }>);
+    members.property("button", guarded<eventCallback<[](E e) { return std::max(e.button, 0); }>>);
+    members.property("buttons", guarded<eventCallback<[](E e) { return e.buttons; }>>);
+    members.property("detail", guarded<eventCallback<[](E e) { return e.detail; }>>);
+    members.property("relatedTarget", guarded<eventCallback<[](E e) { return e.relatedTarget(); }>>);
     defineModifiers(members);
 }
 
@@ -701,45 +701,45 @@ void illegalConstructor(const Args& info) { throwTypeError(info.GetIsolate(), "I
 
 } // namespace
 
-v8::FunctionCallback constructorOf(Interface interface) {
+Callback constructorOf(Interface interface) {
     switch (interface) {
     case Interface::Text:
     case Interface::Comment:
     case Interface::DocumentFragment:
         return nodeConstructorOf(interface);
     case Interface::Event:
-        return constructEvent<dom::EventCategory::Plain>;
+        return guarded<constructEvent<dom::EventCategory::Plain>>;
     case Interface::MouseEvent:
-        return constructEvent<dom::EventCategory::Mouse>;
+        return guarded<constructEvent<dom::EventCategory::Mouse>>;
     case Interface::WheelEvent:
-        return constructEvent<dom::EventCategory::Wheel>;
+        return guarded<constructEvent<dom::EventCategory::Wheel>>;
     case Interface::KeyboardEvent:
-        return constructEvent<dom::EventCategory::Keyboard>;
+        return guarded<constructEvent<dom::EventCategory::Keyboard>>;
     case Interface::InputEvent:
-        return constructEvent<dom::EventCategory::Input>;
+        return guarded<constructEvent<dom::EventCategory::Input>>;
     case Interface::FocusEvent:
-        return constructEvent<dom::EventCategory::Focus>;
+        return guarded<constructEvent<dom::EventCategory::Focus>>;
     case Interface::CustomEvent:
-        return constructEvent<dom::EventCategory::Custom>;
+        return guarded<constructEvent<dom::EventCategory::Custom>>;
     case Interface::TransitionEvent:
-        return constructEvent<dom::EventCategory::Transition>;
+        return guarded<constructEvent<dom::EventCategory::Transition>>;
     case Interface::AnimationEvent:
-        return constructEvent<dom::EventCategory::Animation>;
+        return guarded<constructEvent<dom::EventCategory::Animation>>;
     case Interface::NavigationEvent:
-        return constructEvent<dom::EventCategory::Navigation>;
+        return guarded<constructEvent<dom::EventCategory::Navigation>>;
     case Interface::Path2D:
-        return constructPath2D;
+        return guarded<constructPath2D>;
     case Interface::ImageData:
-        return constructImageData;
+        return guarded<constructImageData>;
     default:
-        return illegalConstructor;
+        return guarded<illegalConstructor>;
     }
 }
 
 v8::Local<v8::Function> DomBindings::handlerCaller(v8::Local<v8::Context> context) {
     if (handlerCaller_.IsEmpty()) {
         v8::Local<v8::Function> function;
-        if (!v8::Function::New(context, callHandlerCallback).ToLocal(&function)) {
+        if (!v8::Function::New(context, guarded<callHandlerCallback>).ToLocal(&function)) {
             return {};
         }
         handlerCaller_.Reset(isolate_, function);
@@ -773,58 +773,59 @@ void eventAttributeChanged(DomBindings& bindings, dom::Element& element, const A
 void defineEventMembers(Interface interface, const Members& members) {
     switch (interface) {
     case Interface::EventTarget:
-        members.method("addEventListener", addEventListenerCallback);
-        members.method("removeEventListener", removeEventListenerCallback);
-        members.method("dispatchEvent", dispatchEventCallback);
+        members.method("addEventListener", guarded<addEventListenerCallback>);
+        members.method("removeEventListener", guarded<removeEventListenerCallback>);
+        members.method("dispatchEvent", guarded<dispatchEventCallback>);
         break;
     case Interface::Document:
-        members.method("createEvent", createEventCallback);
+        members.method("createEvent", guarded<createEventCallback>);
         [[fallthrough]];
     case Interface::HTMLElement:
         for (const char* name : kHandlers) {
-            members.property(name, getHandlerCallback, setHandlerCallback, toV8(members.isolate(), name));
+            members.property(name, guarded<getHandlerCallback>, guarded<setHandlerCallback>,
+                             toV8(members.isolate(), name));
         }
         break;
     case Interface::Event:
         defineEvent(members);
-        members.method("initEvent", initEventCallback<false>);
+        members.method("initEvent", guarded<initEventCallback<false>>);
         break;
     case Interface::MouseEvent:
         defineMouseEvent(members);
         break;
     case Interface::WheelEvent:
-        members.property("deltaX", eventCallback<[](E e) { return e.deltaX; }>);
-        members.property("deltaY", eventCallback<[](E e) { return e.deltaY; }>);
+        members.property("deltaX", guarded<eventCallback<[](E e) { return e.deltaX; }>>);
+        members.property("deltaY", guarded<eventCallback<[](E e) { return e.deltaY; }>>);
         // Always pixels: the host converts wheel notches for us.
         members.property("deltaMode", [](const Args& info) { info.GetReturnValue().Set(0); });
         break;
     case Interface::KeyboardEvent:
-        members.property("key", eventCallback<[](E e) -> const std::string& { return e.key; }>);
-        members.property("code", eventCallback<[](E e) -> const std::string& { return e.code; }>);
-        members.property("repeat", eventCallback<[](E e) { return e.repeat; }>);
+        members.property("key", guarded<eventCallback<[](E e) -> const std::string& { return e.key; }>>);
+        members.property("code", guarded<eventCallback<[](E e) -> const std::string& { return e.code; }>>);
+        members.property("repeat", guarded<eventCallback<[](E e) { return e.repeat; }>>);
         defineModifiers(members);
         break;
     case Interface::InputEvent:
-        members.property("data", eventCallback<[](E e) -> const std::string& { return e.data; }>);
-        members.property("inputType", eventCallback<[](E e) -> const std::string& { return e.inputType; }>);
+        members.property("data", guarded<eventCallback<[](E e) -> const std::string& { return e.data; }>>);
+        members.property("inputType", guarded<eventCallback<[](E e) -> const std::string& { return e.inputType; }>>);
         break;
     case Interface::FocusEvent:
-        members.property("relatedTarget", eventCallback<[](E e) { return e.relatedTarget(); }>);
+        members.property("relatedTarget", guarded<eventCallback<[](E e) { return e.relatedTarget(); }>>);
         break;
     case Interface::NavigationEvent:
-        members.property("dir", eventCallback<[](E e) -> const std::string& { return e.direction; }>);
-        members.property("relatedTarget", eventCallback<[](E e) { return e.relatedTarget(); }>);
+        members.property("dir", guarded<eventCallback<[](E e) -> const std::string& { return e.direction; }>>);
+        members.property("relatedTarget", guarded<eventCallback<[](E e) { return e.relatedTarget(); }>>);
         break;
     case Interface::TransitionEvent:
     case Interface::AnimationEvent:
         members.property(interface == Interface::TransitionEvent ? "propertyName" : "animationName",
-                         eventCallback<[](E e) -> const std::string& { return e.animationName; }>);
-        members.property("elapsedTime", eventCallback<[](E e) { return e.elapsedTime; }>);
+                         guarded<eventCallback<[](E e) -> const std::string& { return e.animationName; }>>);
+        members.property("elapsedTime", guarded<eventCallback<[](E e) { return e.elapsedTime; }>>);
         members.property("pseudoElement",
-                         eventCallback<[](E e) -> const std::string& { return e.pseudoElement; }>);
+                         guarded<eventCallback<[](E e) -> const std::string& { return e.pseudoElement; }>>);
         break;
     case Interface::CustomEvent:
-        members.method("initCustomEvent", initEventCallback<true>);
+        members.method("initCustomEvent", guarded<initEventCallback<true>>);
         members.property("detail", [](const Args& info) {
             if (receiverEvent(info)) {
                 info.GetReturnValue().Set(info.This()->GetInternalField(kEventDetailField).As<v8::Value>());
@@ -839,13 +840,13 @@ void defineEventMembers(Interface interface, const Members& members) {
 void installWindowEvents(v8::Local<v8::Context> context) {
     v8::Isolate* isolate = context->GetIsolate();
     v8::Local<v8::Object> global = context->Global();
-    const auto functionOf = [&](v8::FunctionCallback callback, v8::Local<v8::Value> data) {
+    const auto functionOf = [&](Callback callback, v8::Local<v8::Value> data) {
         return v8::Function::New(context, callback, data).FromMaybe(v8::Local<v8::Function>());
     };
-    const std::pair<const char*, v8::FunctionCallback> methods[] = {
-        {"addEventListener", addEventListenerCallback},
-        {"removeEventListener", removeEventListenerCallback},
-        {"dispatchEvent", dispatchEventCallback}};
+    const std::pair<const char*, Callback> methods[] = {
+        {"addEventListener", guarded<addEventListenerCallback>},
+        {"removeEventListener", guarded<removeEventListenerCallback>},
+        {"dispatchEvent", guarded<dispatchEventCallback>}};
     for (const auto& [name, callback] : methods) {
         if (v8::Local<v8::Function> function = functionOf(callback, {}); !function.IsEmpty()) {
             (void)global->Set(context, toV8(isolate, name), function);
@@ -853,8 +854,8 @@ void installWindowEvents(v8::Local<v8::Context> context) {
     }
     const auto handler = [&](const char* name) {
         v8::Local<v8::String> key = toV8(isolate, name);
-        v8::Local<v8::Function> getter = functionOf(getHandlerCallback, key);
-        v8::Local<v8::Function> setter = functionOf(setHandlerCallback, key);
+        v8::Local<v8::Function> getter = functionOf(guarded<getHandlerCallback>, key);
+        v8::Local<v8::Function> setter = functionOf(guarded<setHandlerCallback>, key);
         if (!getter.IsEmpty() && !setter.IsEmpty()) {
             global->SetAccessorProperty(key, getter, setter, v8::DontEnum);
         }

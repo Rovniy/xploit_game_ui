@@ -28,10 +28,10 @@ ErrorReports* reportsOf(v8::Isolate* isolate) {
 } // namespace
 
 void ErrorReports::install(v8::Local<v8::Context> context) {
-    const std::pair<const char*, v8::FunctionCallback> functions[] = {
-        {"reportError", reportErrorCallback},
+    const std::pair<const char*, Callback> functions[] = {
+        {"reportError", guarded<reportErrorCallback>},
         // Taken away by errors.js.
-        {"__xguErrors", registerCallback}};
+        {"__xguErrors", guarded<registerCallback>}};
     for (const auto& [name, callback] : functions) {
         v8::Local<v8::Function> function;
         if (v8::Function::New(context, callback, {}, 1, v8::ConstructorBehavior::kThrow).ToLocal(&function)) {

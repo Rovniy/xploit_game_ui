@@ -3,6 +3,7 @@
 #include "dom/Document.h"
 #include "dom/Element.h"
 #include "js/v8/DomBindings.h"
+#include "js/v8/Guarded.h"
 
 #include <v8.h>
 
@@ -20,8 +21,6 @@ struct ImageSource;
 // closed or its page runs out of memory, so nothing here uses Check() or
 // ToLocalChecked().
 namespace xgu::js {
-
-using Args = v8::FunctionCallbackInfo<v8::Value>;
 
 // Internal fields. The first two are the same in every wrapper: the native
 // object, and a tag that says what it is. Without the tag an Event would unwrap
@@ -141,11 +140,10 @@ public:
 
     // The setter gets the value as its first argument. Without one, assigning
     // does nothing, as with any read-only DOM property.
-    void property(const char* name, v8::FunctionCallback getter, v8::FunctionCallback setter = nullptr,
-                  v8::Local<v8::Value> data = {}) const;
-    void method(const char* name, v8::FunctionCallback callback) const;
+    void property(const char* name, Callback getter, Callback setter = nullptr, v8::Local<v8::Value> data = {}) const;
+    void method(const char* name, Callback callback) const;
     // What `for (const item of object)` and `[...object]` run.
-    void iterator(v8::FunctionCallback callback) const;
+    void iterator(Callback callback) const;
 
     v8::Isolate* isolate() const { return isolate_; }
 
@@ -172,8 +170,8 @@ paint::ImageSource pictureOf(const dom::Element& image);
 bool pictureLoads(const dom::Element& image);
 
 // What `new X()` does: builds an event or one of the few nodes, or throws.
-v8::FunctionCallback constructorOf(Interface interface);     // EventBindings.cpp
-v8::FunctionCallback nodeConstructorOf(Interface interface); // NodeBindings.cpp
+Callback constructorOf(Interface interface);     // EventBindings.cpp
+Callback nodeConstructorOf(Interface interface); // NodeBindings.cpp
 
 // Named access on the instances: style.color, dataset.itemId, localStorage.name.
 void installNamedHandlers(Interface interface, v8::Local<v8::ObjectTemplate> instance); // StyleBindings.cpp

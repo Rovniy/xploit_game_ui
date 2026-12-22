@@ -1152,8 +1152,8 @@ template <bool Width> void imageDataSizeGetter(const Args& info) {
 }
 
 void defineImageDataMembers(const Members& members) {
-    members.property("width", imageDataSizeGetter<true>);
-    members.property("height", imageDataSizeGetter<false>);
+    members.property("width", guarded<imageDataSizeGetter<true>>);
+    members.property("height", guarded<imageDataSizeGetter<false>>);
     members.property("data", [](const Args& info) {
         const v8::Local<v8::Uint8ClampedArray> pixels = imageDataOf(info.This())
                                                             ? pixelsOf(info.GetIsolate(), info.This(), "")
@@ -1322,22 +1322,22 @@ void defineContextMembers(const Members& members) {
     });
 
     // --- styles
-    members.property("fillStyle", styleGetter<true>, styleSetter<true>);
-    members.property("strokeStyle", styleGetter<false>, styleSetter<false>);
-    members.property("lineWidth", numberGetter<&Canvas2D::State::lineWidth>,
-                     numberSetter<&Canvas2D::State::lineWidth, Accept::Positive>);
-    members.property("miterLimit", numberGetter<&Canvas2D::State::miterLimit>,
-                     numberSetter<&Canvas2D::State::miterLimit, Accept::Positive>);
-    members.property("lineDashOffset", numberGetter<&Canvas2D::State::lineDashOffset>,
-                     numberSetter<&Canvas2D::State::lineDashOffset, Accept::Finite>);
-    members.property("globalAlpha", numberGetter<&Canvas2D::State::globalAlpha>,
-                     numberSetter<&Canvas2D::State::globalAlpha, Accept::UnitInterval>);
-    members.property("shadowBlur", numberGetter<&Canvas2D::State::shadowBlur>,
-                     numberSetter<&Canvas2D::State::shadowBlur, Accept::NotNegative>);
-    members.property("shadowOffsetX", numberGetter<&Canvas2D::State::shadowOffsetX>,
-                     numberSetter<&Canvas2D::State::shadowOffsetX, Accept::Finite>);
-    members.property("shadowOffsetY", numberGetter<&Canvas2D::State::shadowOffsetY>,
-                     numberSetter<&Canvas2D::State::shadowOffsetY, Accept::Finite>);
+    members.property("fillStyle", guarded<styleGetter<true>>, guarded<styleSetter<true>>);
+    members.property("strokeStyle", guarded<styleGetter<false>>, guarded<styleSetter<false>>);
+    members.property("lineWidth", guarded<numberGetter<&Canvas2D::State::lineWidth>>,
+                     guarded<numberSetter<&Canvas2D::State::lineWidth, Accept::Positive>>);
+    members.property("miterLimit", guarded<numberGetter<&Canvas2D::State::miterLimit>>,
+                     guarded<numberSetter<&Canvas2D::State::miterLimit, Accept::Positive>>);
+    members.property("lineDashOffset", guarded<numberGetter<&Canvas2D::State::lineDashOffset>>,
+                     guarded<numberSetter<&Canvas2D::State::lineDashOffset, Accept::Finite>>);
+    members.property("globalAlpha", guarded<numberGetter<&Canvas2D::State::globalAlpha>>,
+                     guarded<numberSetter<&Canvas2D::State::globalAlpha, Accept::UnitInterval>>);
+    members.property("shadowBlur", guarded<numberGetter<&Canvas2D::State::shadowBlur>>,
+                     guarded<numberSetter<&Canvas2D::State::shadowBlur, Accept::NotNegative>>);
+    members.property("shadowOffsetX", guarded<numberGetter<&Canvas2D::State::shadowOffsetX>>,
+                     guarded<numberSetter<&Canvas2D::State::shadowOffsetX, Accept::Finite>>);
+    members.property("shadowOffsetY", guarded<numberGetter<&Canvas2D::State::shadowOffsetY>>,
+                     guarded<numberSetter<&Canvas2D::State::shadowOffsetY, Accept::Finite>>);
     defineEnum<Canvas2D::LineCap, &Canvas2D::State::lineCap>(members, "lineCap", kLineCaps);
     defineEnum<Canvas2D::LineJoin, &Canvas2D::State::lineJoin>(members, "lineJoin", kLineJoins);
     members.property(
@@ -1542,25 +1542,25 @@ void defineContextMembers(const Members& members) {
     });
 
     // --- gradients
-    members.method("createLinearGradient", createGradient<paint::CanvasGradient::Kind::Linear, 4>);
-    members.method("createRadialGradient", createGradient<paint::CanvasGradient::Kind::Radial, 6>);
-    members.method("createConicGradient", createGradient<paint::CanvasGradient::Kind::Conic, 3>);
+    members.method("createLinearGradient", guarded<createGradient<paint::CanvasGradient::Kind::Linear, 4>>);
+    members.method("createRadialGradient", guarded<createGradient<paint::CanvasGradient::Kind::Radial, 6>>);
+    members.method("createConicGradient", guarded<createGradient<paint::CanvasGradient::Kind::Conic, 3>>);
 
     // --- pictures
-    members.method("drawImage", drawImageCallback);
-    members.method("createPattern", createPatternCallback);
+    members.method("drawImage", guarded<drawImageCallback>);
+    members.method("createPattern", guarded<createPatternCallback>);
     defineEnum<Canvas2D::Smoothing, &Canvas2D::State::imageSmoothingQuality>(members, "imageSmoothingQuality",
                                                                              kSmoothing);
 
     // --- pixels
-    members.method("getImageData", getImageDataCallback);
-    members.method("putImageData", putImageDataCallback);
-    members.method("createImageData", createImageDataCallback);
+    members.method("getImageData", guarded<getImageDataCallback>);
+    members.method("putImageData", guarded<putImageDataCallback>);
+    members.method("createImageData", guarded<createImageDataCallback>);
 
     // --- text
-    members.method("fillText", drawTextCallback<false>);
-    members.method("strokeText", drawTextCallback<true>);
-    members.method("measureText", measureTextCallback);
+    members.method("fillText", guarded<drawTextCallback<false>>);
+    members.method("strokeText", guarded<drawTextCallback<true>>);
+    members.method("measureText", guarded<measureTextCallback>);
     members.property(
         "font",
         [](const Args& info) {
@@ -1755,7 +1755,7 @@ void constructPath2D(const Args& info) {
 
 void defineCanvasMembers(Interface interface, const Members& members) {
     if (interface == Interface::CanvasGradient) {
-        members.method("addColorStop", addColorStopCallback);
+        members.method("addColorStop", guarded<addColorStopCallback>);
         return;
     }
     if (interface == Interface::ImageData) {
@@ -1763,19 +1763,19 @@ void defineCanvasMembers(Interface interface, const Members& members) {
         return;
     }
     if (interface == Interface::CanvasPattern) {
-        members.method("setTransform", patternSetTransformCallback);
+        members.method("setTransform", guarded<patternSetTransformCallback>);
         return;
     }
     if (interface == Interface::Path2D) {
         definePathMembers(members);
-        members.method("addPath", addPathCallback);
+        members.method("addPath", guarded<addPathCallback>);
         return;
     }
     if (interface == Interface::HTMLCanvasElement) {
-        members.property("width", canvasSizeGetter<true>, canvasSizeSetter<true>);
-        members.property("height", canvasSizeGetter<false>, canvasSizeSetter<false>);
-        members.method("getContext", getContextCallback);
-        members.method("toDataURL", toDataUrlCallback);
+        members.property("width", guarded<canvasSizeGetter<true>>, guarded<canvasSizeSetter<true>>);
+        members.property("height", guarded<canvasSizeGetter<false>>, guarded<canvasSizeSetter<false>>);
+        members.method("getContext", guarded<getContextCallback>);
+        members.method("toDataURL", guarded<toDataUrlCallback>);
     } else if (interface == Interface::CanvasRenderingContext2D) {
         defineContextMembers(members);
     }

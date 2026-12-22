@@ -1,6 +1,7 @@
 #include "js/v8/UnityBindings.h"
 
 #include "core/Log.h"
+#include "js/v8/Guarded.h"
 #include "js/v8/V8Runtime.h"
 
 #include <algorithm>
@@ -79,25 +80,25 @@ void UnityBindings::install(v8::Local<v8::Context> context) {
     v8::HandleScope scope(isolate_);
     v8::Local<v8::Object> unity = v8::Object::New(isolate_);
 
-    const auto method = [&](const char* name, v8::FunctionCallback callback) {
+    const auto method = [&](const char* name, Callback callback) {
         v8::Local<v8::Function> function;
         if (v8::FunctionTemplate::New(isolate_, callback)->GetFunction(context).ToLocal(&function)) {
             unity->Set(context, toV8(isolate_, name), function).Check();
         }
     };
-    method("emit", emitCallback);
-    method("on", onCallback);
-    method("off", offCallback);
-    method("call", callCallback);
-    method("watch", watchCallback);
+    method("emit", guarded<emitCallback>);
+    method("on", guarded<onCallback>);
+    method("off", guarded<offCallback>);
+    method("call", guarded<callCallback>);
+    method("watch", guarded<watchCallback>);
 
     // Unity.state answers through an interceptor, so a key the host adds later is
     // there without the page asking for it. No prototype: `'toString' in
     // Unity.state` is about the state only.
     v8::Local<v8::ObjectTemplate> stateTemplate = v8::ObjectTemplate::New(isolate_);
     stateTemplate->SetHandler(v8::NamedPropertyHandlerConfiguration(
-        stateGetter, stateSetter, stateQuery, stateDeleter, stateEnumerator, v8::Local<v8::Value>(),
-        v8::PropertyHandlerFlags::kOnlyInterceptStrings));
+        guarded<stateGetter>, guarded<stateSetter>, guarded<stateQuery>, guarded<stateDeleter>,
+        guarded<stateEnumerator>, v8::Local<v8::Value>(), v8::PropertyHandlerFlags::kOnlyInterceptStrings));
     v8::Local<v8::Object> state;
     if (stateTemplate->NewInstance(context).ToLocal(&state)) {
         (void)state->SetPrototype(context, v8::Null(isolate_));
@@ -384,7 +385,7 @@ void UnityBindings::watchCallback(const v8::FunctionCallbackInfo<v8::Value>& inf
     (void)data->Set(context, 0, toV8(isolate, key));
     (void)data->Set(context, 1, v8::Number::New(isolate, static_cast<double>(id)));
     v8::Local<v8::Function> stop;
-    if (v8::Function::New(context, unwatchCallback, data, 0).ToLocal(&stop)) {
+    if (v8::Function::New(context, guarded<unwatchCallback>, data, 0).ToLocal(&stop)) {
         info.GetReturnValue().Set(stop);
     }
     // The value there is now, so the page needs no second way to read it.

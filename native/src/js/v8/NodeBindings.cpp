@@ -841,22 +841,23 @@ void defineNode(const Members& members) {
             returnText(info, FileAssetLoader::toFileUrl(document ? document->url() : std::string()));
         }
     });
-    members.property("nodeValue", nodeValueCallback, setNodeValueCallback);
-    members.property("textContent", textContentCallback, setTextContentCallback);
-    members.property("childNodes", childListCallback<false>);
-    members.property("parentNode", relativeCallback<[](dom::Node& node) { return node.parentNode(); }>);
-    members.property("parentElement", relativeCallback<[](dom::Node& node) -> dom::Node* {
+    members.property("nodeValue", guarded<nodeValueCallback>, guarded<setNodeValueCallback>);
+    members.property("textContent", guarded<textContentCallback>, guarded<setTextContentCallback>);
+    members.property("childNodes", guarded<childListCallback<false>>);
+    members.property("parentNode", guarded<relativeCallback<[](dom::Node& node) { return node.parentNode(); }>>);
+    members.property("parentElement", guarded<relativeCallback<[](dom::Node& node) -> dom::Node* {
                          return node.parentElement();
-                     }>);
-    members.property("firstChild", relativeCallback<[](dom::Node& node) { return node.firstChild(); }>);
-    members.property("lastChild", relativeCallback<[](dom::Node& node) { return node.lastChild(); }>);
-    members.property("nextSibling", relativeCallback<[](dom::Node& node) { return node.nextSibling(); }>);
-    members.property("previousSibling", relativeCallback<[](dom::Node& node) { return node.previousSibling(); }>);
-    members.method("appendChild", appendChildCallback);
-    members.method("insertBefore", insertBeforeCallback);
-    members.method("removeChild", removeChildCallback);
-    members.method("replaceChild", replaceChildCallback);
-    members.method("cloneNode", cloneNodeCallback);
+                     }>>);
+    members.property("firstChild", guarded<relativeCallback<[](dom::Node& node) { return node.firstChild(); }>>);
+    members.property("lastChild", guarded<relativeCallback<[](dom::Node& node) { return node.lastChild(); }>>);
+    members.property("nextSibling", guarded<relativeCallback<[](dom::Node& node) { return node.nextSibling(); }>>);
+    members.property("previousSibling",
+                     guarded<relativeCallback<[](dom::Node& node) { return node.previousSibling(); }>>);
+    members.method("appendChild", guarded<appendChildCallback>);
+    members.method("insertBefore", guarded<insertBeforeCallback>);
+    members.method("removeChild", guarded<removeChildCallback>);
+    members.method("replaceChild", guarded<replaceChildCallback>);
+    members.method("cloneNode", guarded<cloneNodeCallback>);
     members.method("contains", [](const Args& info) {
         if (const dom::Node* node = receiverNode(info)) {
             const dom::Node* other = DomBindings::unwrap(info[0]);
@@ -868,18 +869,18 @@ void defineNode(const Members& members) {
             info.GetReturnValue().Set(node->childCount() > 0);
         }
     });
-    members.method("getRootNode", relativeCallback<[](dom::Node& node) {
+    members.method("getRootNode", guarded<relativeCallback<[](dom::Node& node) {
                        dom::Node* root = &node;
                        while (root->parentNode()) {
                            root = root->parentNode();
                        }
                        return root;
-                   }>);
+                   }>>);
 }
 
 // Elements, documents and fragments.
 void defineParent(const Members& members) {
-    members.property("children", childListCallback<true>);
+    members.property("children", guarded<childListCallback<true>>);
     members.property("childElementCount", [](const Args& info) {
         if (const dom::Node* node = receiverNode(info)) {
             uint32_t count = 0;
@@ -889,33 +890,33 @@ void defineParent(const Members& members) {
             info.GetReturnValue().Set(count);
         }
     });
-    members.property("firstElementChild", relativeCallback<[](dom::Node& node) -> dom::Node* {
+    members.property("firstElementChild", guarded<relativeCallback<[](dom::Node& node) -> dom::Node* {
                          return node.firstElementChild();
-                     }>);
-    members.property("lastElementChild", relativeCallback<[](dom::Node& node) -> dom::Node* {
+                     }>>);
+    members.property("lastElementChild", guarded<relativeCallback<[](dom::Node& node) -> dom::Node* {
                          return node.lastElementChild();
-                     }>);
-    members.method("append", appendCallback);
-    members.method("prepend", prependCallback);
-    members.method("replaceChildren", replaceChildrenCallback);
-    members.method("querySelector", querySelectorCallback);
-    members.method("querySelectorAll", querySelectorAllCallback);
-    members.method("getElementsByTagName", getElementsByTagNameCallback);
-    members.method("getElementsByClassName", getElementsByClassNameCallback);
+                     }>>);
+    members.method("append", guarded<appendCallback>);
+    members.method("prepend", guarded<prependCallback>);
+    members.method("replaceChildren", guarded<replaceChildrenCallback>);
+    members.method("querySelector", guarded<querySelectorCallback>);
+    members.method("querySelectorAll", guarded<querySelectorAllCallback>);
+    members.method("getElementsByTagName", guarded<getElementsByTagNameCallback>);
+    members.method("getElementsByClassName", guarded<getElementsByClassNameCallback>);
 }
 
 // Elements, texts and comments.
 void defineChild(const Members& members) {
-    members.property("nextElementSibling", relativeCallback<[](dom::Node& node) -> dom::Node* {
+    members.property("nextElementSibling", guarded<relativeCallback<[](dom::Node& node) -> dom::Node* {
                          return node.nextElementSibling();
-                     }>);
-    members.property("previousElementSibling", relativeCallback<[](dom::Node& node) -> dom::Node* {
+                     }>>);
+    members.property("previousElementSibling", guarded<relativeCallback<[](dom::Node& node) -> dom::Node* {
                          return node.previousElementSibling();
-                     }>);
-    members.method("before", beforeCallback);
-    members.method("after", afterCallback);
-    members.method("replaceWith", replaceWithCallback);
-    members.method("remove", removeCallback);
+                     }>>);
+    members.method("before", guarded<beforeCallback>);
+    members.method("after", guarded<afterCallback>);
+    members.method("replaceWith", guarded<replaceWithCallback>);
+    members.method("remove", guarded<removeCallback>);
 }
 
 void defineElement(const Members& members) {
@@ -950,7 +951,7 @@ void defineElement(const Members& members) {
                 returnText(info, element->innerHTML());
             }
         },
-        setInnerHtmlCallback);
+        guarded<setInnerHtmlCallback>);
     members.property(
         "outerHTML",
         [](const Args& info) {
@@ -958,19 +959,19 @@ void defineElement(const Members& members) {
                 returnText(info, element->outerHTML());
             }
         },
-        setOuterHtmlCallback);
-    members.property("attributes", attributesCallback);
-    members.method("getAttribute", getAttributeCallback);
-    members.method("setAttribute", setAttributeCallback);
-    members.method("removeAttribute", removeAttributeCallback);
-    members.method("hasAttribute", hasAttributeCallback);
-    members.method("toggleAttribute", toggleAttributeCallback);
-    members.method("getAttributeNames", getAttributeNamesCallback);
-    members.method("matches", matchesCallback);
-    members.method("closest", closestCallback);
-    members.method("insertAdjacentHTML", insertAdjacentHtmlCallback);
-    members.method("insertAdjacentElement", insertAdjacentElementCallback);
-    members.method("insertAdjacentText", insertAdjacentTextCallback);
+        guarded<setOuterHtmlCallback>);
+    members.property("attributes", guarded<attributesCallback>);
+    members.method("getAttribute", guarded<getAttributeCallback>);
+    members.method("setAttribute", guarded<setAttributeCallback>);
+    members.method("removeAttribute", guarded<removeAttributeCallback>);
+    members.method("hasAttribute", guarded<hasAttributeCallback>);
+    members.method("toggleAttribute", guarded<toggleAttributeCallback>);
+    members.method("getAttributeNames", guarded<getAttributeNamesCallback>);
+    members.method("matches", guarded<matchesCallback>);
+    members.method("closest", guarded<closestCallback>);
+    members.method("insertAdjacentHTML", guarded<insertAdjacentHtmlCallback>);
+    members.method("insertAdjacentElement", guarded<insertAdjacentElementCallback>);
+    members.method("insertAdjacentText", guarded<insertAdjacentTextCallback>);
 }
 
 template <dom::Element* (dom::Document::*Getter)() const>
@@ -981,9 +982,9 @@ void documentElementCallback(const Args& info) {
 }
 
 void defineDocument(const Members& members) {
-    members.property("documentElement", documentElementCallback<&dom::Document::documentElement>);
-    members.property("head", documentElementCallback<&dom::Document::head>);
-    members.property("body", documentElementCallback<&dom::Document::body>);
+    members.property("documentElement", guarded<documentElementCallback<&dom::Document::documentElement>>);
+    members.property("head", guarded<documentElementCallback<&dom::Document::head>>);
+    members.property("body", guarded<documentElementCallback<&dom::Document::body>>);
     members.property(
         "title",
         [](const Args& info) {
@@ -991,7 +992,7 @@ void defineDocument(const Members& members) {
                 returnText(info, document->title());
             }
         },
-        setTitleCallback);
+        guarded<setTitleCallback>);
     // The URLs of the document start at the UI root: file:///UI/Menu/index.html.
     // There is no <base>, so the base URL is the URL of the document.
     for (const char* name : {"URL", "documentURI"}) {
@@ -1006,28 +1007,28 @@ void defineDocument(const Members& members) {
             returnNode(info, document->currentScript());
         }
     });
-    members.property("readyState", readyStateCallback);
-    members.property("activeElement", activeElementCallback);
+    members.property("readyState", guarded<readyStateCallback>);
+    members.property("activeElement", guarded<activeElementCallback>);
     members.property("defaultView", [](const Args& info) {
         info.GetReturnValue().Set(info.GetIsolate()->GetCurrentContext()->Global());
     });
     // The engine is not told when the game loses the keyboard, other than through
     // the blur event, so a page that asks is told that it has it.
     members.method("hasFocus", [](const Args& info) { info.GetReturnValue().Set(true); });
-    members.method("getElementById", getElementByIdCallback);
-    members.method("createElement", createElementCallback);
-    members.method("createElementNS", createElementNsCallback);
-    members.method("createTextNode", createTextNodeCallback);
-    members.method("createComment", createCommentCallback);
-    members.method("createDocumentFragment", createDocumentFragmentCallback);
+    members.method("getElementById", guarded<getElementByIdCallback>);
+    members.method("createElement", guarded<createElementCallback>);
+    members.method("createElementNS", guarded<createElementNsCallback>);
+    members.method("createTextNode", guarded<createTextNodeCallback>);
+    members.method("createComment", guarded<createCommentCallback>);
+    members.method("createDocumentFragment", guarded<createDocumentFragmentCallback>);
 }
 
 } // namespace
 
-v8::FunctionCallback nodeConstructorOf(Interface interface) {
-    return interface == Interface::Text      ? constructNode<Interface::Text>
-           : interface == Interface::Comment ? constructNode<Interface::Comment>
-                                             : constructNode<Interface::DocumentFragment>;
+Callback nodeConstructorOf(Interface interface) {
+    return interface == Interface::Text      ? Callback(guarded<constructNode<Interface::Text>>)
+           : interface == Interface::Comment ? Callback(guarded<constructNode<Interface::Comment>>)
+                                             : Callback(guarded<constructNode<Interface::DocumentFragment>>);
 }
 
 void defineNodeMembers(Interface interface, const Members& members) {
@@ -1038,7 +1039,7 @@ void defineNodeMembers(Interface interface, const Members& members) {
     case Interface::Text:
     case Interface::Comment:
         defineChild(members);
-        members.property("data", nodeValueCallback, setNodeValueCallback);
+        members.property("data", guarded<nodeValueCallback>, guarded<setNodeValueCallback>);
         break;
     case Interface::Element:
         defineParent(members);
@@ -1047,7 +1048,7 @@ void defineNodeMembers(Interface interface, const Members& members) {
         break;
     case Interface::HTMLElement:
         // Without the layout a browser takes into account: the text as it is.
-        members.property("innerText", textContentCallback, setTextContentCallback);
+        members.property("innerText", guarded<textContentCallback>, guarded<setTextContentCallback>);
         break;
     case Interface::HTMLTemplateElement:
         members.property("content", [](const Args& info) {
@@ -1058,7 +1059,7 @@ void defineNodeMembers(Interface interface, const Members& members) {
         break;
     case Interface::DocumentFragment:
         defineParent(members);
-        members.method("getElementById", getElementByIdCallback);
+        members.method("getElementById", guarded<getElementByIdCallback>);
         break;
     case Interface::Document:
         defineParent(members);

@@ -139,7 +139,7 @@ void setReflected(const Args& info) {
 template <size_t Count>
 void reflect(const Members& members, const Reflected (&table)[Count]) {
     for (const Reflected& reflected : table) {
-        members.property(reflected.property, getReflected, setReflected,
+        members.property(reflected.property, guarded<getReflected>, guarded<setReflected>,
                          v8::External::New(members.isolate(), const_cast<Reflected*>(&reflected)));
     }
 }
@@ -193,7 +193,7 @@ void select(const Args& info, dom::TextControl& control, size_t start, size_t en
 }
 
 void defineTextControl(const Members& members) {
-    members.property("value", valueCallback, setValueCallback);
+    members.property("value", guarded<valueCallback>, guarded<setValueCallback>);
     members.property(
         "selectionStart",
         [](const Args& info) {
@@ -380,15 +380,15 @@ void defineFormMembers(Interface interface, const Members& members) {
         break;
     case Interface::HTMLElement:
         reflect(members, kHtmlElement);
-        members.property("tabIndex", tabIndexCallback, [](const Args& info) {
+        members.property("tabIndex", guarded<tabIndexCallback>, [](const Args& info) {
             dom::Element* element = receiverElement(info);
             if (const std::optional<std::string> text = element ? textArgument(info, 0) : std::nullopt) {
                 element->setAttribute(Atom("tabindex"), *text);
             }
         });
-        members.method("focus", focusCallback);
-        members.method("blur", blurCallback);
-        members.method("click", clickCallback);
+        members.method("focus", guarded<focusCallback>);
+        members.method("blur", guarded<blurCallback>);
+        members.method("click", guarded<clickCallback>);
         break;
     case Interface::HTMLInputElement:
         reflect(members, kInput);
@@ -428,10 +428,10 @@ void defineFormMembers(Interface interface, const Members& members) {
         break;
     case Interface::HTMLImageElement:
         reflect(members, kImage);
-        members.property("naturalWidth", naturalSizeCallback<true>);
-        members.property("naturalHeight", naturalSizeCallback<false>);
-        members.property("width", shownSizeCallback<true>, setShownSizeCallback<true>);
-        members.property("height", shownSizeCallback<false>, setShownSizeCallback<false>);
+        members.property("naturalWidth", guarded<naturalSizeCallback<true>>);
+        members.property("naturalHeight", guarded<naturalSizeCallback<false>>);
+        members.property("width", guarded<shownSizeCallback<true>>, guarded<setShownSizeCallback<true>>);
+        members.property("height", guarded<shownSizeCallback<false>>, guarded<setShownSizeCallback<false>>);
         members.property("complete", [](const Args& info) {
             const dom::Element* element = receiverElement(info);
             DomBindings* bindings = bindingsOf(info.GetIsolate());

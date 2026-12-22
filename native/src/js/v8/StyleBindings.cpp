@@ -209,15 +209,15 @@ void defineTokenList(const Members& members) {
     });
     members.method("add", [](const Args& info) { changeClasses(info, true); });
     members.method("remove", [](const Args& info) { changeClasses(info, false); });
-    members.method("toggle", toggleClassCallback);
-    members.method("replace", replaceClassCallback);
+    members.method("toggle", guarded<toggleClassCallback>);
+    members.method("replace", guarded<replaceClassCallback>);
     members.method("contains", [](const Args& info) {
         const dom::Element* element = receiverView(info);
         if (const std::optional<std::string> name = element ? textArgument(info, 0) : std::nullopt) {
             info.GetReturnValue().Set(hasClass(*element, *name));
         }
     });
-    members.method("item", classItemCallback);
+    members.method("item", guarded<classItemCallback>);
     members.method("forEach", [](const Args& info) { callOnClassArray(info, toV8(info.GetIsolate(), "forEach")); });
     members.iterator([](const Args& info) { callOnClassArray(info, v8::Symbol::GetIterator(info.GetIsolate())); });
 }
@@ -365,8 +365,8 @@ void defineStyleDeclaration(const Members& members) {
             info.GetReturnValue().Set(toV8(info.GetIsolate(), readStyle(*element, toCssName(*name))));
         }
     });
-    members.method("getPropertyPriority", getPropertyPriorityCallback);
-    members.method("setProperty", setPropertyCallback);
+    members.method("getPropertyPriority", guarded<getPropertyPriorityCallback>);
+    members.method("setProperty", guarded<setPropertyCallback>);
     members.method("removeProperty", [](const Args& info) {
         dom::Element* element = receiverView(info);
         if (const std::optional<std::string> given = element ? textArgument(info, 0) : std::nullopt) {
@@ -512,15 +512,15 @@ void datasetEnumerator(const v8::PropertyCallbackInfo<v8::Array>& info) {
 void defineStyleMembers(Interface interface, const Members& members) {
     switch (interface) {
     case Interface::Element:
-        members.property("classList", viewCallback<Interface::TokenList>, [](const Args& info) {
+        members.property("classList", guarded<viewCallback<Interface::TokenList>>, [](const Args& info) {
             dom::Element* element = receiverElement(info);
             if (const std::optional<std::string> text = element ? textArgument(info, 0) : std::nullopt) {
                 element->setClassName(*text);
             }
         });
-        members.property("style", viewCallback<Interface::StyleDeclaration>,
+        members.property("style", guarded<viewCallback<Interface::StyleDeclaration>>,
                          [](const Args& info) { setStyleText(info, receiverElement(info)); });
-        members.property("dataset", viewCallback<Interface::StringMap>);
+        members.property("dataset", guarded<viewCallback<Interface::StringMap>>);
         break;
     case Interface::TokenList:
         defineTokenList(members);
@@ -547,20 +547,22 @@ void installNamedHandlers(Interface interface, v8::Local<v8::ObjectTemplate> ins
         static_cast<int>(v8::PropertyHandlerFlags::kOnlyInterceptStrings));
     switch (interface) {
     case Interface::TokenList:
-        instance->SetHandler(v8::IndexedPropertyHandlerConfiguration(classIndexedGetter));
+        instance->SetHandler(v8::IndexedPropertyHandlerConfiguration(guarded<classIndexedGetter>));
         break;
     case Interface::StyleDeclaration:
-        instance->SetHandler(v8::NamedPropertyHandlerConfiguration(styleGetter, styleSetter, nullptr, nullptr, nullptr,
-                                                                   v8::Local<v8::Value>(), kOnlyUnknownNames));
+        instance->SetHandler(v8::NamedPropertyHandlerConfiguration(guarded<styleGetter>, guarded<styleSetter>, nullptr,
+                                                                   nullptr, nullptr, v8::Local<v8::Value>(),
+                                                                   kOnlyUnknownNames));
         break;
     case Interface::ComputedStyle:
-        instance->SetHandler(v8::NamedPropertyHandlerConfiguration(computedGetter, nullptr, nullptr, nullptr, nullptr,
-                                                                   v8::Local<v8::Value>(), kOnlyUnknownNames));
+        instance->SetHandler(v8::NamedPropertyHandlerConfiguration(guarded<computedGetter>, nullptr, nullptr, nullptr,
+                                                                   nullptr, v8::Local<v8::Value>(),
+                                                                   kOnlyUnknownNames));
         break;
     case Interface::StringMap:
         instance->SetHandler(v8::NamedPropertyHandlerConfiguration(
-            datasetGetter, datasetSetter, datasetQuery, datasetDeleter, datasetEnumerator, v8::Local<v8::Value>(),
-            v8::PropertyHandlerFlags::kOnlyInterceptStrings));
+            guarded<datasetGetter>, guarded<datasetSetter>, guarded<datasetQuery>, guarded<datasetDeleter>,
+            guarded<datasetEnumerator>, v8::Local<v8::Value>(), v8::PropertyHandlerFlags::kOnlyInterceptStrings));
         break;
     default:
         break;
