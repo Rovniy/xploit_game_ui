@@ -1074,6 +1074,84 @@ TEST_F(LayoutTest, AButtonInABlockIsAsWideAsItsContent) {
         "button");
 }
 
+TEST_F(LayoutTest, FitContentIsAsLargeAsTheContent) {
+    expectPlaces({
+        {"", "width: fit-content", {0, 0, 80, 20}},
+        {"", "width: fit-content; margin: 0 auto", {160, 0, 80, 20}},
+        {"", "width: fit-content; margin-left: auto", {320, 0, 80, 20}},
+        {"", "width: fit-content; max-width: 30px", {0, 0, 30, 20}},
+        {"", "width: fit-content; min-width: 150px", {0, 0, 150, 20}},
+        {"", "width: fit-content; padding: 0 10px", {0, 0, 100, 20}},
+        {"", "width: fit-content; display: flex", {0, 0, 160, 20}, "<p></p><p></p>"},
+        {"", "width: fit-content; display: grid; grid-template-columns: 30px 40px", {0, 0, 70, 20}},
+        {"", "width: fit-content", {0, 0, 80, 25}, "<div style='width: 50%; height: 5px'></div><p></p>"},
+        {"", "height: fit-content", {0, 0, 400, 20}},
+        {"width: 60px", "width: fit-content", {0, 0, 0, 5}, "<div style='height: 5px'></div>"},
+        {"display: flex", "height: fit-content", {0, 0, 80, 20}},
+        {"display: flex", "width: fit-content", {0, 0, 80, 100}},
+        {"display: flex; align-items: center", "height: fit-content", {0, 40, 80, 20}},
+        {"display: flex", "width: fit-content; flex: 1", {0, 0, 400, 100}},
+        {"display: flex; flex-direction: column", "width: fit-content", {0, 0, 80, 20}},
+        {"display: flex; flex-direction: column", "width: fit-content; align-self: flex-end", {320, 0, 80, 20}},
+        {"display: flex; flex-direction: column", "height: fit-content; flex: 1", {0, 0, 400, 100}},
+        {"display: grid", "width: fit-content", {0, 0, 80, 100}},
+        {"display: grid", "height: fit-content", {0, 0, 400, 20}},
+        {"display: grid; place-items: center", "width: fit-content; height: fit-content", {160, 40, 80, 20}},
+        {"width: 60px", "width: fit-content", {0, 0, 80, 20}},
+    });
+    // To Yoga it is `auto`, but it is another value.
+    load("<div id='c'><p></p></div>", "p { margin: 0; width: 80px; height: 20px }");
+    EXPECT_FLOAT_EQ(frame("c").width, 800.0f);
+    for (const auto& [style, width] : {std::pair{"width: fit-content", 80.0f}, std::pair{"width: auto", 800.0f}}) {
+        document_->getElementById("c")->setAttribute(Atom("style"), style);
+        relayout();
+        EXPECT_FLOAT_EQ(frame("c").width, width) << style;
+    }
+}
+
+TEST_F(LayoutTest, FitContentBetweenTwoInsetsDoesNotStretch) {
+    // What wraps ends at the right inset, what cannot get narrower goes past it.
+    expectPlaces({
+        {"position: relative", "position: absolute; inset: 0; width: fit-content", {0, 0, 80, 100}},
+        {"position: relative", "position: absolute; inset: 0; height: fit-content", {0, 0, 400, 20}},
+        {"position: relative",
+         "position: absolute; inset: 0; width: fit-content; height: fit-content; margin: auto",
+         {160, 40, 80, 20}},
+        {"position: relative",
+         "position: absolute; inset: 10px 20px; width: fit-content; height: fit-content; margin-left: auto",
+         {300, 10, 80, 20}},
+        {"position: relative",
+         "position: absolute; right: 5px; bottom: 5px; width: fit-content; height: fit-content",
+         {315, 75, 80, 20}},
+        {"position: relative",
+         "position: absolute; inset: 0; height: fit-content",
+         {0, 0, 400, 20},
+         "<div style='height: 50%'><p></p></div>"},
+        {"position: relative",
+         "position: absolute; left: 100px; right: 40px; width: fit-content; height: fit-content",
+         {100, 0, 300, 20},
+         "<p style='width: 300px'></p>"},
+        {"position: relative",
+         "position: absolute; left: 25%; right: 10px; margin: auto; width: fit-content; height: fit-content; padding: "
+         "0 5px",
+         {100, 0, 510, 20},
+         "<p style='width: 500px'></p>"},
+        {"position: relative",
+         "position: absolute; left: 100px; right: 40px; width: fit-content; max-width: 50px; height: fit-content",
+         {100, 0, 50, 20}},
+        {"position: relative",
+         "position: absolute; left: 100px; right: 40px; margin: auto 10px; width: fit-content; height: fit-content; "
+         "padding: 0 5px",
+         {110, 0, 240, 60},
+         "<div style='display: flex; flex-wrap: wrap'><p></p><p></p><p></p><p></p><p></p><p></p></div>"},
+        {"position: relative",
+         "position: absolute; left: 25%; right: calc(10% + 20px); margin: auto; width: fit-content; height: "
+         "fit-content",
+         {140, 0, 160, 20},
+         "<div style='display: flex; flex-wrap: wrap'><p></p><p></p></div>"},
+    });
+}
+
 TEST_F(LayoutTest, AGridRowIsAsHighAsAnItemWithACalcNeeds) {
     // The first size of the item is made of the view, before the grid has its columns.
     const std::string css = "p { margin: 0; height: 20px } #g { display: grid; grid-template-columns: 200px 100px }";

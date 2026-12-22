@@ -240,7 +240,7 @@ bool isOutOfFlow(const ComputedStyle& style);
 // Whether a box without a width is as wide as its content in a block, where others get
 // all the room there is.
 bool keepsItsWidth(const LayoutBox& box) {
-    return box.kind() == BoxKind::Replaced || hasTag(box, html::HtmlTag::Button);
+    return box.kind() == BoxKind::Replaced || hasTag(box, html::HtmlTag::Button) || box.style()->width.isFitContent();
 }
 
 // Some lengths along the width of the same container. An `auto` counts for nothing.
@@ -594,6 +594,9 @@ ItemAlignment alignmentOf(const LayoutBox& item, const ComputedStyle& grid) {
     if (justify == css::Align::Auto) {
         justify = replaced ? css::Align::FlexStart : css::Align::Stretch;
     }
+    if (justify == css::Align::Stretch && style && style->width.isFitContent()) {
+        justify = css::Align::FlexStart;
+    }
     ItemAlignment result;
     switch (justify) {
     case css::Align::FlexEnd:
@@ -609,8 +612,8 @@ ItemAlignment alignmentOf(const LayoutBox& item, const ComputedStyle& grid) {
         result.across = YGAlignFlexStart;
         break;
     }
-    const bool mayStretch = !style || (style->height.isAuto() && !style->margin[css::kTop].isAuto() &&
-                                       !style->margin[css::kBottom].isAuto());
+    const bool mayStretch = !style || (style->height.isAuto() && !style->height.isFitContent() &&
+                                       !style->margin[css::kTop].isAuto() && !style->margin[css::kBottom].isAuto());
     result.stretchesDown = align == css::Align::Stretch && mayStretch;
     result.down = align == css::Align::FlexEnd  ? YGJustifyFlexEnd
                   : align == css::Align::Center ? YGJustifyCenter
@@ -643,6 +646,12 @@ bool hasHeightInStyle(const LayoutBox& box) {
            !(isBasisContent(box) && !isRow(*box.parent()->style()));
 }
 
+// Whether two insets give an absolutely positioned box its size along one axis.
+bool isBetweenInsets(const ComputedStyle& style, css::Side start, css::Side end) {
+    const Length& size = start == css::kLeft ? style.width : style.height;
+    return size.isAuto() && !size.isFitContent() && !style.inset[start].isAuto() && !style.inset[end].isAuto();
+}
+
 // Whether a box has a height that does not follow from what is in it, so that there
 // is something to take a percentage of.
 bool hasGivenHeight(const LayoutBox& box) {
@@ -656,7 +665,7 @@ bool hasGivenHeight(const LayoutBox& box) {
         return true;
     }
     if (isOutOfFlow(style)) {
-        return !height.isAuto() || (!style.inset[css::kTop].isAuto() && !style.inset[css::kBottom].isAuto());
+        return !height.isAuto() || isBetweenInsets(style, css::kTop, css::kBottom);
     }
     if (isGridItem(box)) {
         return !height.isAuto() || alignmentOf(box, *parent->style()).stretchesDown;
@@ -675,7 +684,7 @@ bool hasGivenHeight(const LayoutBox& box) {
         // Stretched, it is as high as the row, once the row has its height.
         const css::Align align = style.alignSelf == css::Align::Auto ? parent->style()->alignItems : style.alignSelf;
         return (align == css::Align::Stretch || align == css::Align::Auto) && box.kind() != BoxKind::Replaced &&
-               !style.margin[css::kTop].isAuto() && !style.margin[css::kBottom].isAuto() &&
+               !height.isFitContent() && !style.margin[css::kTop].isAuto() && !style.margin[css::kBottom].isAuto() &&
                (given || isMeasuredFreely(*parent));
     }
     // In a column it is as high as the column leaves it, when it grows or shrinks to that.
@@ -710,8 +719,7 @@ WidthFrom widthFrom(const LayoutBox& box) {
         return WidthFrom::Around;
     }
     if (isOutOfFlow(style)) {
-        const bool between = !style.inset[css::kLeft].isAuto() && !style.inset[css::kRight].isAuto();
-        return !isAuto || between ? WidthFrom::Around : WidthFrom::Content;
+        return !isAuto || isBetweenInsets(style, css::kLeft, css::kRight) ? WidthFrom::Around : WidthFrom::Content;
     }
     if (parent->isAnonymous()) { // in a line
         return isAuto ? WidthFrom::Content : WidthFrom::Both;
@@ -752,7 +760,7 @@ WidthFrom widthFrom(const LayoutBox& box) {
     if (parent->kind() == BoxKind::Flex) {
         const css::Align align = style.alignSelf == css::Align::Auto ? outer.alignItems : style.alignSelf;
         stretched = (align == css::Align::Stretch || align == css::Align::Auto) && !hasAutoMargin &&
-                    box.kind() != BoxKind::Replaced;
+                    box.kind() != BoxKind::Replaced && !style.width.isFitContent();
     }
     return stretched ? around : WidthFrom::Content;
 }
@@ -770,7 +778,7 @@ bool isHeightFromAround(const LayoutBox& box) {
     }
     const bool isAuto = !style.height.isRelative();
     if (isOutOfFlow(style)) {
-        return !isAuto || (!style.inset[css::kTop].isAuto() && !style.inset[css::kBottom].isAuto());
+        return !isAuto || isBetweenInsets(style, css::kTop, css::kBottom);
     }
     if (parent->isAnonymous()) {
         return false;
@@ -805,7 +813,7 @@ bool isHeightFromAround(const LayoutBox& box) {
     }
     const css::Align align = style.alignSelf == css::Align::Auto ? outer.alignItems : style.alignSelf;
     return (align == css::Align::Stretch || align == css::Align::Auto) && !hasAutoMargin &&
-           box.kind() != BoxKind::Replaced && outer.flexWrap == css::FlexWrap::NoWrap;
+           box.kind() != BoxKind::Replaced && !style.height.isFitContent() && outer.flexWrap == css::FlexWrap::NoWrap;
 }
 
 // How the limits in per cent go to Yoga, if the box has any.
@@ -1730,6 +1738,9 @@ void LayoutEngine::applyStyle(LayoutBox& box, bool again) {
     YGAlign alignSelf = alignsItself ? toYogaAlign(style->alignSelf, YGAlignAuto) : YGAlignAuto;
     if (!inFlexParent && keepsItsWidth(box)) {
         alignSelf = YGAlignFlexStart;
+    } else if (inFlexParent && (isFlexRow(*parent) ? style->height : style->width).isFitContent()) {
+        alignSelf = alignSelf == YGAlignAuto ? toYogaAlign(parent->style()->alignItems, YGAlignStretch) : alignSelf;
+        alignSelf = alignSelf == YGAlignStretch ? YGAlignFlexStart : alignSelf;
     }
     YGNodeStyleSetAlignSelf(node, alignSelf);
     YGNodeStyleSetFlexGrow(node, inFlexParent ? style->flexGrow : 0.0f);
@@ -1751,6 +1762,16 @@ void LayoutEngine::applyStyle(LayoutBox& box, bool again) {
     std::array<Length, 4> margin = style->margin;
     if (parent && !isOutOfFlow(*style) && (parent->kind() == BoxKind::Block || parent->isAnonymous())) {
         resolveAutoMargins(box, width, margin);
+    } else if (isOutOfFlow(*style) && width.isFitContent() && !style->inset[css::kLeft].isAuto() &&
+               !style->inset[css::kRight].isAuto()) {
+        // Yoga gets the left inset only, see below, and would give the box all the width of its
+        // container. Behind the box the margin moves nothing, it only takes room.
+        const css::LengthContext context = box.lengthContext();
+        SumOfLengths taken;
+        taken.add(margin[css::kRight], context);
+        taken.add(style->inset[css::kLeft], context);
+        taken.add(style->inset[css::kRight], context);
+        margin[css::kRight] = taken.total();
     }
     size(
         width, basis.width, [&](float v) { YGNodeStyleSetWidth(node, v); },
@@ -1789,11 +1810,12 @@ void LayoutEngine::applyStyle(LayoutBox& box, bool again) {
             [&] { YGNodeStyleSetPadding(node, edge, 0.0f); });
         YGNodeStyleSetBorder(node, edge, style->borderWidth[index]);
         if (style->isPositioned()) {
-            // Both insets together would stretch the box, which an image resists: it
-            // stays at the first one.
+            // Both insets together would stretch the box, which an image and `fit-content`
+            // resist: it stays at the first one.
             const bool isEnd = edge == YGEdgeRight || edge == YGEdgeBottom;
-            const bool overridden = isEnd && box.kind() == BoxKind::Replaced && isOutOfFlow(*style) &&
-                                    (edge == YGEdgeRight ? style->width : style->height).isAuto() &&
+            const Length& along = edge == YGEdgeRight ? style->width : style->height;
+            const bool overridden = isEnd && isOutOfFlow(*style) &&
+                                    (along.isFitContent() || (along.isAuto() && box.kind() == BoxKind::Replaced)) &&
                                     !style->inset[edge == YGEdgeRight ? css::kLeft : css::kTop].isAuto();
             signedLength(
                 overridden ? Length::automatic() : style->inset[index],

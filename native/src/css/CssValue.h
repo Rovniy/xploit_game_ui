@@ -61,11 +61,14 @@ struct Length {
     static constexpr Length percent(float v) { return Length{v, LengthUnit::Percent}; }
     static constexpr Length number(float v) { return Length{v, LengthUnit::Number}; }
     static constexpr Length automatic() { return Length{0.0f, LengthUnit::Auto}; }
+    // `auto` that takes no more than the content needs where `auto` would stretch.
+    static constexpr Length fitContent() { return Length{1.0f, LengthUnit::Auto}; }
     static constexpr Length none() { return Length{0.0f, LengthUnit::None}; }
     static constexpr Length zero() { return Length{0.0f, LengthUnit::Px}; }
     static constexpr Length mixed(float percent, float px) { return Length{percent, LengthUnit::Mixed, px}; }
 
     bool isAuto() const { return unit == LengthUnit::Auto; }
+    bool isFitContent() const { return unit == LengthUnit::Auto && value != 0.0f; }
     bool isNone() const { return unit == LengthUnit::None; }
     bool isPercent() const { return unit == LengthUnit::Percent; }
     bool isMixed() const { return unit == LengthUnit::Mixed; }

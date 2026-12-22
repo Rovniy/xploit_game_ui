@@ -49,7 +49,7 @@ std::string colorText(const Color& color) {
 std::string lengthText(const Length& value, const LengthContext& lengths) {
     switch (value.unit) {
     case LengthUnit::Auto:
-        return "auto";
+        return value.isFitContent() ? "fit-content" : "auto";
     case LengthUnit::None:
         return "none";
     case LengthUnit::Percent:

@@ -674,6 +674,15 @@ TEST_F(StyleEngineTest, PxAndPercentagesTransitionThroughCalc) {
     EXPECT_EQ(at(1.5).width, Length::percent(50.0f));
 }
 
+TEST_F(StyleEngineTest, NothingLiesBetweenFitContentAndAuto) {
+    load("<div id=\"d\"></div>", "#d { width: fit-content; transition: width 1s linear }");
+    EXPECT_EQ(at(0.0).width, Length::fitContent());
+    element("d")->setAttribute(Atom("style"), "width: auto");
+    at(0.0);
+    EXPECT_EQ(at(0.25).width, Length::fitContent());
+    EXPECT_EQ(at(0.75).width, Length::automatic());
+}
+
 TEST_F(StyleEngineTest, BackgroundListsRepeatToCoverTheImages) {
     load("<div id=\"d\"></div><div id=\"e\"></div>",
          "#d { background-size: 10px 20px, cover; background-repeat: no-repeat;"

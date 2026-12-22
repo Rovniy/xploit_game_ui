@@ -251,8 +251,8 @@ constexpr Table kTable(
         .parsedBy(normalizeZIndex)
         .appliedBy(applyZIndex)
         .writtenBy([](const S& s, const LengthContext&) { return s.zIndexAuto ? "auto" : std::to_string(s.zIndex); }),
-    length<In<&S::width>, kAuto>(Id::Width, "width", kLayout),
-    length<In<&S::height>, kAuto>(Id::Height, "height", kLayout),
+    length<In<&S::width>, kAuto | kFitContent>(Id::Width, "width", kLayout),
+    length<In<&S::height>, kAuto | kFitContent>(Id::Height, "height", kLayout),
     length<In<&S::minWidth>, kAuto>(Id::MinWidth, "min-width", kLayout),
     length<In<&S::minHeight>, kAuto>(Id::MinHeight, "min-height", kLayout),
     length<In<&S::maxWidth>, kNone>(Id::MaxWidth, "max-width", kLayout),

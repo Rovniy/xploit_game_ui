@@ -62,7 +62,7 @@ Color blendColor(const Color& a, const Color& b, float t) {
 // zero, which is the same in every unit; otherwise the value switches at the
 // halfway point, which is what a browser does for non-interpolable pairs.
 Length blendLength(const Length& a, const Length& b, float t) {
-    if (a.unit == b.unit) {
+    if (a.unit == b.unit && !a.isAuto()) {
         return Length{lerp(a.value, b.value, t), a.unit, lerp(a.offset, b.offset, t)};
     }
     const auto isLength = [](const Length& length) { return !length.isAuto() && !length.isNone(); };

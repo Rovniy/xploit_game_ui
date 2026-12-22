@@ -128,6 +128,7 @@ constexpr const char* kStyleSheet = R"css(
     .areas > :nth-child(2) { grid-area: b }
     .areas > :nth-child(4) { grid-column: span 2 }
     .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center }
+    .fit { width: fit-content; height: fit-content; background: #e0c0ff }
     .fills { margin: 0 auto; max-width: 150px; background: #c0e0c0 }
     .one { flex: 1 1 30px; min-width: 0 }
     .out { outline: 3px solid #800000; outline-offset: -5px }
@@ -172,7 +173,7 @@ constexpr const char* kClasses[] = {
     "uses",  "hot",   "hot",  "press", "within", "slow",   "slow",  "soft",   "anim",   "size",   "bef",   "aft",
     "late",  "big2",  "mq",   "sel",  "areas",  "wrap",   "one",   "half",   "out",    "far",    "calc",  "vmid",   "pulse",
     "right", "pre",   "port", "thin", "deaf",   "ratio",  "over",  "neg",    "leaf",   "leaf",   "haze",  "slide",
-    "soft",  "extra", "fills", "fills"};
+    "soft",  "extra", "fills", "fills",  "fit",    "fit"};
 
 // "PICn" stands for the picture n.
 constexpr const char* kPieces[] = {
@@ -239,6 +240,7 @@ constexpr const char* kStyles[] = {"",
                                    "display: inline-block; vertical-align: top; width: 90px",
                                    "outline: 4px solid #ff0000",
                                    "white-space: pre; letter-spacing: 3px",
+                                   "width: fit-content; margin-left: auto",
                                    "margin: auto; max-width: 50%",
                                    "transform: scale(1.5) translate(4px, 2px)"};
 

@@ -58,6 +58,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - `xgu_cli bench --threads` measures a page as several threads draw it.
 - Lengths in the colour stops of `linear-gradient` and `radial-gradient`: `red 10px`, `blue 2em`,
   `calc(100% - 8px)`. They were taken and ignored.
+- `width: fit-content` and `height: fit-content`: a box as large as its content where `auto` would
+  stretch it, in a block, a flex container or a grid, or between two insets.
 
 ### Changed
 

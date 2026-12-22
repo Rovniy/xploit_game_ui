@@ -560,6 +560,13 @@ script and no measuring:
 .dialog { pointer-events: auto; }
 ```
 
+**A box as wide as what is in it**, a toast for example, has `width: fit-content`. Auto
+margins put it in the middle, and it needs no box around it:
+
+```css
+.toast { position: fixed; left: 0; right: 0; bottom: 20px; margin: 0 auto; width: fit-content; }
+```
+
 **When a script has to know a size, use `ResizeObserver`.** Its callbacks run
 after layout and before painting, and what they change is painted in the same
 frame:
@@ -972,6 +979,7 @@ behave differently, is [below it](#what-0180-changed).
 | keeps a handler in a field only to pass it to `Off` | 0.18.0 | the `IDisposable` that `On` returns |
 | compares `view.Texture` with the one of the last frame | 0.18.0 | `view.TextureChanged` |
 | shows a page with all its effects behind the loading screen, so that the first blur does not stop the game | 0.18.0 | `HtmlViewManager.WarmUp()`, see [section 8](#8-speed) |
+| puts a box into a flex container of its own, or makes it an `inline-block`, only so that it is as wide as its content | 0.18.0 | `width: fit-content` |
 | disables `WebInput` when it pauses a view, so that the view gives up the keyboard | 0.18.0 | `view.Paused = true` |
 
 ### What 0.18.0 changed
@@ -996,7 +1004,7 @@ behave differently, is [below it](#what-0180-changed).
 | `flex: 1`, or a `flex-basis` in per cent, in a flex column without a height, or in a row that is as wide as its content, leaves room for the content of the item; it was 0px high or wide there. `getComputedStyle` gives `0%` for the `flex-basis` of `flex: 1`, and no longer `0px` | give the column a `height`, or a `min-height`, where its items should share one; `flex: 1 1 0px; overflow: hidden` in a column for an item that should start from nothing |
 | a row of a grid is as high as an item needs that has a `calc()` with per cent in it, or in a box inside it; it kept the height of the first try, which was made for the width of the view | take a height away that was given to the row for it |
 | `align-self` says nothing for the child of a box that is not a flex container or a grid, nor for a box with `position: fixed`; it moved the child across, and made it as wide as its content | `display: flex; flex-direction: column` on the box around it |
-| `margin: auto` in a block centres a box from left to right only, and only one with a `width` or a `max-width`; without them the box is as wide as the block. It was as wide as its content, and in the middle of the height too | `display: flex` on the box around it |
+| `margin: auto` in a block centres a box from left to right only, and only one with a `width` or a `max-width`; without them the box is as wide as the block. It was as wide as its content, and in the middle of the height too | `width: fit-content` for a box as wide as its content, `display: flex` on the box around it for the middle of the height |
 | a `<button>` with `display: block` or `display: flex` in a block is as wide as its content; it was as wide as the block | `width: 100%` |
 | `margin: auto` on an item of a grid centres it from top to bottom too; it was as high as its area | `margin: 0 auto` |
 | a flex item with a `calc()` that has per cent in it does not get narrower or lower than its content, like any other item | `min-width: 0` or `min-height: 0` where it should |

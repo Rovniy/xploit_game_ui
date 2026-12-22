@@ -352,6 +352,17 @@ TEST_F(DomApiTest, AnInheritedBackgroundKeepsTheColourOfFullTransparency) {
     EXPECT_EQ(eval("getComputedStyle(document.getElementById('d')).backgroundColor"), "rgba(9, 8, 7, 0)");
 }
 
+TEST_F(DomApiTest, FitContentIsAValueOfWidthAndHeightOnly) {
+    load("<div id=\"d\">text</div>");
+    EXPECT_EQ(eval("['width', 'height', 'min-width', 'max-height', 'flex-basis'].map(p => CSS.supports(p, "
+                   "'fit-content')).join()"),
+              "true,true,false,false,false");
+    EXPECT_EQ(eval("CSS.supports('width', 'max-content') + ' ' + CSS.supports('width', 'fit-content 2px')"),
+              "false false");
+    run("d = document.getElementById('d'); d.style.width = 'FIT-CONTENT'; d.style.height = 'auto';");
+    EXPECT_EQ(eval("d.style.width + ' ' + d.style.height"), "fit-content auto");
+}
+
 TEST_F(DomApiTest, CssSupportsAnswersAsTheAtRuleDoes) {
     load("<div></div>");
     EXPECT_EQ(eval("[CSS.supports('display', 'grid'), CSS.supports('float', 'left'), CSS.supports('--x', '1'),"

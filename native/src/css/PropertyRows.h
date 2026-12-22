@@ -168,7 +168,7 @@ constexpr Row<Place> keywords(Id id, std::string_view name, uint8_t changes) {
 }
 
 // What a length may be besides 0 and more.
-enum LengthKind : uint8_t { kPositive = 0, kAuto = 1 << 0, kNone = 1 << 1, kNegative = 1 << 2 };
+enum LengthKind : uint8_t { kPositive = 0, kAuto = 1 << 0, kNone = 1 << 1, kNegative = 1 << 2, kFitContent = 1 << 3 };
 
 // A length that layout resolves, so it keeps its unit.
 template <typename Place, int Kind = kPositive>
@@ -178,6 +178,10 @@ constexpr Row<Place> length(Id id, std::string_view name, uint8_t changes) {
         .parsedBy([](const Group& components, CssValue& out) {
             if ((Kind & kNone) != 0 && components.size() == 1 && components.front().isKeyword("none")) {
                 out = CssValue::makeLength(Length::none());
+                return true;
+            }
+            if ((Kind & kFitContent) != 0 && components.size() == 1 && components.front().isKeyword("fit-content")) {
+                out = CssValue::makeLength(Length::fitContent());
                 return true;
             }
             return components.size() == 1 &&

@@ -82,7 +82,7 @@ std::string serializeValue(const CssValue& value) {
         break;
     case ValueType::Length:
         if (value.length.isAuto()) {
-            out = "auto";
+            out = value.length.isFitContent() ? "fit-content" : "auto";
         } else if (value.length.isNone()) {
             out = "none";
         } else {
