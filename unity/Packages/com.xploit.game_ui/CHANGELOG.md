@@ -7,6 +7,8 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-22
+
 Less work for a frame, a gamepad that moves the focus through a page, `@layer` and `@supports`, and
 layout that follows browsers in many places where it did not. On the pages of `native/tests/bench`
 a frame that changes something takes between 4 and 75 % of the time it took in 0.17.0.
@@ -1014,7 +1016,8 @@ The first public release.
 - The first slice: creating a view, a Skia texture on D3D12 plus the software
   provider, and `HtmlViewManager`.
 
-[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.18.0
 [0.17.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.17.0
 [0.16.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.16.0
 [0.15.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.15.0
