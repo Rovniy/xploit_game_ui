@@ -202,6 +202,8 @@ public:
     // True when the pictures that the last frame lacked are there, so that it can be
     // made again.
     bool picturesArrived() const;
+    // True while a frame is held back for its pictures.
+    bool waitsForPictures() const { return !missingPictures_.empty(); }
     // True while the document has shown nothing yet because of them. Time stands still
     // for it, or its first animation would be half over when it appears. Not once they are
     // there: the frame that is made then may fail, and it is the tick that makes another.

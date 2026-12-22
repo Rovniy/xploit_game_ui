@@ -391,6 +391,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/AnimationTest.cpp
         tests/unit/DamageTest.cpp
         tests/unit/IncrementalRenderTest.cpp
+        tests/unit/LivePageTest.cpp
         tests/unit/FrameMailboxTest.cpp
         tests/unit/RuntimeThreadTest.cpp
         tests/unit/CpuProviderTest.cpp
