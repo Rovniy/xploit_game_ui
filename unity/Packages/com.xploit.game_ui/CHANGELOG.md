@@ -171,6 +171,10 @@ minor release may contain a breaking change; those are called out explicitly.
   changed one changed it for the next. `unity-mock.js` does the same.
 - A style sheet with thousands of `@media` blocks in one another ended the process.
   Blocks more than 32 deep are left out, with a warning.
+- A comment inside a selector, `.menu/* x */.open`, no longer acts as a space.
+- Escapes in the string of an attribute selector: `[data-x="a\"b"]`.
+- `min()`, `max()` and `clamp()` in the functions of `transform`.
+- `z-index: 2.5` is dropped, as in a browser, and `z-index: calc(5 / 2)` is 3.
 
 ## [0.17.0] — 2026-12-21
 

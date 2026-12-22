@@ -301,3 +301,16 @@ TEST(Selector, MatchesTheOnlyOneOfItsType) {
     EXPECT_EQ(found("p:nth-last-of-type(odd)"), (std::vector<std::string>{"a", "e"}));
     EXPECT_EQ(found(":nth-last-of-type(2)"), (std::vector<std::string>{"c"}));
 }
+
+TEST(Selector, StringsHaveEscapes) {
+    const RefPtr<dom::Document> document = parse("<p id=a data-x='say \"hi\"'></p><p id=b data-x='a]b'></p>"
+                                                 "<p id=c data-x='A'></p>");
+    const SelectorMatcher matcher;
+    const auto found = [&](const char* text) { return idsOf(matcher.queryAll(*document->body(), parseSelector(text))); };
+    EXPECT_EQ(found("[data-x=\"say \\\"hi\\\"\"]"), (std::vector<std::string>{"a"}));
+    EXPECT_EQ(found("[data-x='a\\]b']"), (std::vector<std::string>{"b"}));
+    EXPECT_EQ(found("[data-x='\\41 ']"), (std::vector<std::string>{"c"})) << "the character with that code";
+    EXPECT_EQ(found("[data-x='a\\\n]b']"), (std::vector<std::string>{"b"})) << "a string may go on in the next line";
+    EXPECT_FALSE(SelectorList::parse("[data-x='a\\']").has_value());
+    EXPECT_FALSE(SelectorList::parse("[data-x='a\\").has_value());
+}

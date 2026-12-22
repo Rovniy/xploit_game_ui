@@ -21,6 +21,7 @@
 #include <initializer_list>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 
 namespace xgu::css {
 namespace {
@@ -308,6 +309,7 @@ bool ValueParser::parseCalc(Tokenizer& tokenizer, CssValue& out) {
 bool ValueParser::finishCalc(const CalcSum& sum, CssValue& out) {
     if (sum.isNumber) {
         out = CssValue::makeNumber(static_cast<float>(sum.number));
+        out.text = "calc"; // for what takes whole numbers only, and rounds one from here
         return true;
     }
     std::vector<CssValue> terms;
@@ -1037,8 +1039,9 @@ bool normalizeTransform(const Group& components, CssValue& out) {
     for (const CssValue& component : components) {
         if (component.type != ValueType::Function || component.items.empty() ||
             !std::all_of(component.items.begin(), component.items.end(), [](const CssValue& argument) {
-                return argument.isCalc() || (argument.isLength() && argument.length.unit != LengthUnit::Seconds &&
-                                             argument.length.unit != LengthUnit::Fr);
+                return argument.isCalc() || isMinMax(argument) ||
+                       (argument.isLength() && argument.length.unit != LengthUnit::Seconds &&
+                        argument.length.unit != LengthUnit::Fr);
             })) {
             return false;
         }
@@ -1246,7 +1249,12 @@ bool normalizeValue(PropertyId property, const Group& components, CssValue& out)
             out = first;
             return true;
         }
-        return single && isNumber(first) && (out = first, true);
+        if (!single || !isNumber(first) ||
+            (first.text.empty() && first.length.value != std::floor(first.length.value))) {
+            return false;
+        }
+        out = CssValue::makeNumber(std::floor(first.length.value + 0.5f));
+        return true;
 
     case PropertyId::FlexDirection:
         return single && isKeywordIn(first, {"row", "row-reverse", "column", "column-reverse"}) && (out = first, true);
@@ -2349,13 +2357,39 @@ size_t findBlockEnd(std::string_view text, size_t from) {
     return text.size();
 }
 
+// Whether the two parts of a text would run into one token without the comment that
+// stood between them: "10px" and "20px", "and" and "(", "1" and ".5". The two of
+// ".menu" and ".open" would not, and there a space would mean something else.
+bool wouldJoin(std::string_view before, char next) {
+    const auto inName = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || static_cast<unsigned char>(c) >= 0x80;
+    };
+    if (before.empty() || !inName(before.back())) {
+        return false;
+    }
+    if (next != '.') {
+        return inName(next) || next == '(' || next == '%' || next == '\\';
+    }
+    size_t start = before.size();
+    while (start > 0 && inName(before[start - 1])) {
+        --start;
+    }
+    return before[start] >= '0' && before[start] <= '9';
+}
+
 // Removes /* ... */ but leaves anything inside a string alone. Rules and
-// declarations are split textually, so a comment has to go before that. Line
-// breaks stay, because the warnings count them.
+// declarations are split textually, so a comment has to go before that. Its line
+// breaks stay, because the warnings count them, but at the next place where white
+// space means nothing or is there already.
 std::string stripComments(std::string_view text) {
+    const auto takesSpace = [](char c) { return std::string_view(" \t\r\n\f{};").find(c) != std::string_view::npos; };
     std::string result;
     result.reserve(text.size());
+    size_t lineBreaks = 0;
     for (size_t i = 0; i < text.size();) {
+        if (lineBreaks != 0 && (takesSpace(text[i]) || result.empty() || takesSpace(result.back()))) {
+            result.append(std::exchange(lineBreaks, 0), '\n');
+        }
         if (isQuote(text[i])) {
             const size_t end = skipString(text, i);
             result.append(text.substr(i, end - i));
@@ -2363,10 +2397,11 @@ std::string stripComments(std::string_view text) {
         } else if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '*') {
             const size_t close = text.find("*/", i + 2);
             const size_t end = close == std::string_view::npos ? text.size() : close + 2;
-            result.push_back(' '); // a comment separates tokens
-            result.append(static_cast<size_t>(std::count(text.begin() + static_cast<std::ptrdiff_t>(i),
-                                                         text.begin() + static_cast<std::ptrdiff_t>(end), '\n')),
-                          '\n');
+            const std::string_view comment = text.substr(i, end - i);
+            lineBreaks += static_cast<size_t>(std::count(comment.begin(), comment.end(), '\n'));
+            if (end < text.size() && wouldJoin(result, text[end])) {
+                result.push_back(' ');
+            }
             i = end;
         } else {
             result.push_back(text[i]);

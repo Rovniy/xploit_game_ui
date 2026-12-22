@@ -961,3 +961,41 @@ TEST(CssParser, LayersKeepTheirNames) {
         EXPECT_EQ(rejected.warnings.size(), 1u) << bad;
     }
 }
+
+TEST(CssParser, CommentsStandForNothing) {
+    const StyleSheet sheet = parseStyleSheet(".a/* x */.b { margin: 1px/* x */2px }\n"
+                                             ".a /* x */.b { width: calc(1px /**/+/**/ 2px) }\n"
+                                             ".col1/**/.b, .a/*\n*/.b/**//**/.c { color: red }\n"
+                                             "@media screen and/**/(min-width: 1px) { a { color: red } }\n"
+                                             "/*\n\n*/.a:nonsense { color: red }\n"
+                                             ".a/*\n*/:nonsense { color: red }\n",
+                                             Origin::Author, 0, "a.css");
+    ASSERT_EQ(sheet.rules.size(), 5u);
+    ASSERT_EQ(sheet.rules[0].selector.compounds.size(), 1u) << "one element with both classes";
+    EXPECT_EQ(sheet.rules[0].selector.compounds[0].classes.size(), 2u);
+    EXPECT_FLOAT_EQ(lengthPx(*sheet.rules[0].declarations, PropertyId::MarginRight), 2.0f) << "but two lengths";
+    EXPECT_EQ(sheet.rules[1].selector.compounds.size(), 2u) << "the space before the comment counts";
+    EXPECT_FLOAT_EQ(lengthPx(*sheet.rules[1].declarations, PropertyId::Width), 3.0f);
+    EXPECT_EQ(sheet.rules[2].selector.compounds.size(), 1u);
+    EXPECT_EQ(sheet.rules[3].selector.compounds.size(), 1u);
+    EXPECT_TRUE(sheet.rules[4].media->matches({800.0f, 600.0f, 1.0f}));
+    ASSERT_EQ(sheet.warnings.size(), 2u);
+    EXPECT_EQ(sheet.warnings[0].substr(0, 8), "a.css:8:") << "the lines of a comment are counted";
+    EXPECT_EQ(sheet.warnings[1].substr(0, 8), "a.css:9:");
+    EXPECT_EQ(textOf("transition: opacity 1/**/.5s", PropertyId::TransitionDuration), "") << "1 and .5s";
+}
+
+TEST(CssParser, TransformsTakeMinAndMax) {
+    EXPECT_EQ(textOf("transform: translateX(min(10px, 2vw)) scale(clamp(1, 2, 3))", PropertyId::Transform),
+              "translatex(min(10px, 2vw)) scale(clamp(1, 2, 3))");
+    EXPECT_EQ(textOf("transform: translateX(min(10px, 50%))", PropertyId::Transform), "") << "no percentage, as elsewhere";
+}
+
+TEST(CssParser, AZIndexIsAWholeNumber) {
+    EXPECT_EQ(textOf("z-index: -3", PropertyId::ZIndex), "-3");
+    EXPECT_EQ(textOf("z-index: 3.0", PropertyId::ZIndex), "3");
+    EXPECT_EQ(textOf("z-index: 4; z-index: 2.5", PropertyId::ZIndex), "4") << "the declaration counts for nothing";
+    EXPECT_EQ(textOf("z-index: calc(5 / 2)", PropertyId::ZIndex), "3") << "a calc() is rounded";
+    EXPECT_EQ(textOf("z-index: calc(-5 / 2)", PropertyId::ZIndex), "-2");
+    EXPECT_EQ(textOf("z-index: auto", PropertyId::ZIndex), "auto");
+}

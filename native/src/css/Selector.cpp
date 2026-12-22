@@ -362,7 +362,13 @@ private:
             ++position_;
             std::string value;
             while (!atEnd() && peek() != quote) {
-                value.push_back(text_[position_++]);
+                if (startsEscape()) {
+                    parseEscape(value);
+                } else if (peek() == '\\') {
+                    position_ += 2; // the string goes on in the next line
+                } else {
+                    value.push_back(text_[position_++]);
+                }
             }
             if (atEnd()) {
                 return fail("unterminated string");
