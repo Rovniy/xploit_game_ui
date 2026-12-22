@@ -353,10 +353,12 @@ HtmlViewManager.WarmUp();                     // compiles the shaders of the usu
 HtmlViewManager.IsWarmedUp                    // nothing is left to do
 HtmlViewManager.WarmUpProgress                // 0 to 1, for a loading bar
 HtmlViewManager.WarmUpWithFirstView = true;   // or: together with the first view
+HtmlViewManager.UseJit = false;               // V8 interprets the scripts, for a game that shows pages of others
 ```
 
 Without the warm-up the first gradient, shadow or blur of the game costs its frame 10 to
-100 ms on Direct3D 12.
+100 ms on Direct3D 12. `UseJit` has to be set before the first view, and in the editor a
+change counts after a restart of the editor.
 
 ### Pages in TypeScript and in a browser
 

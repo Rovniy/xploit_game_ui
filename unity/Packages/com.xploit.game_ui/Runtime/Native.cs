@@ -60,6 +60,7 @@ namespace Xploit.GameUI
         {
             None = 0,
             SingleThreaded = 1 << 0,
+            NoJit = 1 << 1,
         }
 
 

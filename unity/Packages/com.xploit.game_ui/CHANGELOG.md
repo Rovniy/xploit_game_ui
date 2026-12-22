@@ -44,6 +44,8 @@ minor release may contain a breaking change; those are called out explicitly.
 - `@layer`: the order of layers, blocks with and without a name, layers in layers,
   and `!important` that turns their order round. The rules in a layer were always
   left out before.
+- `HtmlViewManager.UseJit`: set it to `false` before the first view, and V8 interprets the
+  scripts instead of compiling them, for games that show pages of other people.
 
 ### Changed
 

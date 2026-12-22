@@ -43,6 +43,7 @@ namespace Xploit.GameUI
             AnyTextInputFocusedChanged = null;
             SuppressConsoleOutput = false;
             WarmUpWithFirstView = false;
+            s_useJit = true;
             s_recentLogs.Clear();
             s_focusScratch.Clear();
         }
@@ -126,6 +127,7 @@ namespace Xploit.GameUI
                 // StreamingAssets data ships with the player; persistentDataPath is empty on first launch.
                 // Native V8 loading also falls back to the plugin and executable directories.
                 data_dir = Native.Utf8(System.IO.Path.Combine(Application.streamingAssetsPath, RuntimeDataDirectoryName)),
+                flags = JitFlags(),
             };
             try
             {
