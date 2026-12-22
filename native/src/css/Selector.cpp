@@ -116,7 +116,9 @@ bool parsePosition(std::string_view text, int& step, int& offset) {
 
 class Parser {
 public:
-    Parser(std::string_view text, std::string* error) : text_(text), error_(error) {}
+    // With `namesNothing`, names are looked up and not interned, see parseQuery().
+    Parser(std::string_view text, std::string* error, bool* namesNothing = nullptr)
+        : text_(text), error_(error), namesNothing_(namesNothing) {}
 
     std::optional<SelectorList> parseList(char terminator = '\0') {
         SelectorList list;
@@ -129,8 +131,10 @@ public:
             if (!selector) {
                 return std::nullopt;
             }
-            selector->specificity = computeSpecificity(*selector);
-            list.selectors.push_back(std::move(*selector));
+            if (!matchesNothing_) {
+                selector->specificity = computeSpecificity(*selector);
+                list.selectors.push_back(std::move(*selector));
+            }
             skipSpace();
             if (atEnd() || peek() == terminator) {
                 break;
@@ -150,6 +154,7 @@ private:
     std::optional<Selector> parseComplex(char terminator) {
         Selector selector;
         pseudoElement_ = PseudoElement::None;
+        matchesNothing_ = false;
         Combinator pending = Combinator::None;
         bool expectCompound = false;
         for (;;) {
@@ -225,7 +230,7 @@ private:
                 if (name.empty()) {
                     return fail("expected an id after '#'");
                 }
-                compound.id = Atom(name);
+                compound.id = atomOf(name);
                 any = true;
             } else if (c == '.') {
                 ++position_;
@@ -233,7 +238,7 @@ private:
                 if (name.empty()) {
                     return fail("expected a class name after '.'");
                 }
-                compound.classes.push_back(Atom(name));
+                compound.classes.push_back(atomOf(name));
                 any = true;
             } else if (c == '[') {
                 std::optional<AttributeSelector> attribute = parseAttribute();
@@ -269,7 +274,7 @@ private:
                 if (name.empty()) {
                     return fail("expected a name");
                 }
-                compound.tagName = Atom::lowered(name);
+                compound.tagName = atomOfLowered(name);
                 any = true;
             } else {
                 break;
@@ -293,7 +298,7 @@ private:
         if (name.empty()) {
             return fail("expected an attribute name");
         }
-        attribute.name = Atom::lowered(name);
+        attribute.name = atomOfLowered(name);
         skipSpace();
         if (atEnd()) {
             return fail("unterminated attribute selector");
@@ -439,7 +444,7 @@ private:
                 return fail("pseudo-class ':" + lowered + "' takes no argument");
             }
             ++position_;
-            Parser inner(text_.substr(position_), error_);
+            Parser inner(text_.substr(position_), error_, namesNothing_);
             inner.nested_ = true;
             std::optional<SelectorList> nested = inner.parseList(')');
             if (!nested) {
@@ -455,6 +460,18 @@ private:
             return fail("':" + lowered + "' requires an argument");
         }
         return pseudo;
+    }
+
+    Atom atomOf(std::string_view name) { return namesNothing_ ? known(Atom::find(name)) : Atom(name); }
+    Atom atomOfLowered(std::string_view name) {
+        return namesNothing_ ? known(Atom::findLowered(name)) : Atom::lowered(name);
+    }
+    Atom known(const std::optional<Atom>& atom) {
+        if (!atom) {
+            *namesNothing_ = true;
+            matchesNothing_ = true;
+        }
+        return atom.value_or(Atom());
     }
 
     std::string parseIdent() {
@@ -520,6 +537,8 @@ private:
     // Inside :not(), :is() or :where(), where a pseudo-element cannot be.
     bool nested_ = false;
     PseudoElement pseudoElement_ = PseudoElement::None;
+    bool* namesNothing_;
+    bool matchesNothing_ = false; // the selector being read has a name that nothing has
     size_t position_ = 0;
 };
 
@@ -567,6 +586,13 @@ uint32_t computeSpecificity(const Selector& selector) {
 std::optional<SelectorList> SelectorList::parse(std::string_view text, std::string* error) {
     std::string localError;
     Parser parser(text, error ? error : &localError);
+    return parser.parseList();
+}
+
+std::optional<SelectorList> SelectorList::parseQuery(std::string_view text, bool& namesNothing, std::string* error) {
+    std::string localError;
+    namesNothing = false;
+    Parser parser(text, error ? error : &localError, &namesNothing);
     return parser.parseList();
 }
 

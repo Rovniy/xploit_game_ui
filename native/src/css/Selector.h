@@ -112,6 +112,11 @@ struct SelectorList {
     // Returns nullopt when the text is not a selector the engine understands;
     // `error` then explains why.
     static std::optional<SelectorList> parse(std::string_view text, std::string* error = nullptr);
+    // For a query of a script, which may be built from data: an atom lives as long as
+    // the process, so a name that nothing has does not get one. A selector with such a
+    // name matches nothing and is left out. `namesNothing` says so, because the list
+    // must not be used again: an element may have got the name by then.
+    static std::optional<SelectorList> parseQuery(std::string_view text, bool& namesNothing, std::string* error);
     // For style sheets: leaves out the selectors it does not understand, and
     // appends for each what it was and what is wrong with it. A browser drops the
     // whole rule, but it knows more selectors than this engine.

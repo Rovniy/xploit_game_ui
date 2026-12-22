@@ -365,6 +365,9 @@ bool SelectorMatcher::matches(const dom::Element& element, const SelectorList& l
 }
 
 dom::Element* SelectorMatcher::queryFirst(dom::Node& root, const SelectorList& list) const {
+    if (list.empty()) {
+        return nullptr;
+    }
     for (dom::Node* node = dom::nextInTreeOrder(&root, &root); node; node = dom::nextInTreeOrder(node, &root)) {
         if (node->isElement() && matches(static_cast<dom::Element&>(*node), list)) {
             return static_cast<dom::Element*>(node);
@@ -375,6 +378,9 @@ dom::Element* SelectorMatcher::queryFirst(dom::Node& root, const SelectorList& l
 
 std::vector<dom::Element*> SelectorMatcher::queryAll(dom::Node& root, const SelectorList& list) const {
     std::vector<dom::Element*> result;
+    if (list.empty()) {
+        return result;
+    }
     for (dom::Node* node = dom::nextInTreeOrder(&root, &root); node; node = dom::nextInTreeOrder(node, &root)) {
         if (node->isElement() && matches(static_cast<dom::Element&>(*node), list)) {
             result.push_back(static_cast<dom::Element*>(node));

@@ -156,7 +156,8 @@ public:
     // Runs an on* handler: (event, key in the listener map). See EventBindings.
     v8::Local<v8::Function> handlerCaller(v8::Local<v8::Context> context);
 
-    // A selector, parsed once. Null when it is not valid; `error` says why.
+    // A selector, parsed once. Null when it is not valid; `error` says why. The next
+    // call may take the list away.
     const css::SelectorList* selector(const std::string& text, std::string& error);
 
     // `element` was scrolled by the script; its event comes with the next frame.
@@ -241,6 +242,7 @@ private:
     uint32_t listenerId_ = 0;
 
     std::unordered_map<std::string, css::SelectorList> selectors_;
+    css::SelectorList passingSelector_; // one that is not kept, with a name nothing has yet
     std::unordered_set<std::string> warnings_;
     std::vector<RefPtr<dom::Element>> scrolled_;
     // Pictures whose event is due. The wrapper holds the listeners, and is kept

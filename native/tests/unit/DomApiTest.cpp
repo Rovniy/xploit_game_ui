@@ -571,6 +571,9 @@ TEST_F(DomApiTest, LookingForWhatIsNotThereLeavesNothingBehind) {
         "  no(document.getElementsByTagName(name));"
         "  no(document.querySelector('#' + name)); no(document.querySelectorAll('.' + name));"
         "  no(box.matches('#' + name)); no(box.closest('.' + name));"
+        "  no(document.querySelector('#box > p#' + name + ', p .' + name)); no(box.matches('div.' + name));"
+        "  no(document.querySelector('[' + name + ']')); no(document.querySelector(name + ' p'));"
+        "  no(box.closest('.a:is(.' + name + ', #' + name + ')')); no(!box.matches('.a:not(.' + name + ')'));"
         "  no(box.hasAttribute(name)); no(box.getAttribute(name)); no(box.removeAttribute(name));"
         "  no(box.dataset[name]); no(name in box.dataset); delete box.dataset[name];"
         "  no(box.classList.contains(name)); no(box.classList.remove(name)); no(box.classList.toggle(name, false));"
@@ -579,7 +582,7 @@ TEST_F(DomApiTest, LookingForWhatIsNotThereLeavesNothingBehind) {
         "look('warm-up');");
     const size_t before = xgu::Atom::internedCount();
     run("for (let i = 0; i < 100; ++i) { look('Missing-' + i); }");
-    EXPECT_LE(xgu::Atom::internedCount(), before + 5) << "each of 100 names was asked for in 20 ways";
+    EXPECT_LE(xgu::Atom::internedCount(), before + 5) << "each of 100 names was asked for in 26 ways";
     EXPECT_EQ(eval("found"), "0");
 
     // What is there is found as before, by the same calls.
@@ -591,6 +594,12 @@ TEST_F(DomApiTest, LookingForWhatIsNotThereLeavesNothingBehind) {
                    "box.classList.contains('Missing-8'), box.classList.replace('Missing-8', 'Missing-11'), box.classList.contains('Missing-11'), box.classList.length]"
                    ".join()"),
               "true,true,1,1,1,x,y,true,true,true,2");
+    run("box.className = 'Missing-8 a';");
+    EXPECT_EQ(eval("[box.matches('div.Missing-8'), box.matches('.a:not(.Missing-8)'), box.matches('[Missing-9]')].join()"),
+              "true,false,true")
+        << "the same texts were asked for while nothing had the names";
+    EXPECT_EQ(eval("(() => { try { box.matches('.Missing-50 >'); return 'none'; } catch (e) { return e.name; } })()"),
+              "SyntaxError");
     EXPECT_EQ(eval("(() => { try { document.querySelector('#1st'); return 'none'; } catch (e) { return e.name; } })()"),
               "SyntaxError");
     EXPECT_EQ(eval("document.getElementById('')"), "null");
