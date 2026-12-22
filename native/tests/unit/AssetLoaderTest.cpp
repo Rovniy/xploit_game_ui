@@ -4,9 +4,15 @@
 
 #include <gtest/gtest.h>
 
+#include <windows.h>
+#include <winioctl.h>
+
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <optional>
+#include <string>
 
 using namespace xgu;
 
@@ -205,6 +211,26 @@ TEST_F(AssetLoaderTest, AStreamOfAFileIsNotAFile) {
     EXPECT_FALSE(loader_->exists("UI/Menu/plain.txt:hidden"));
     EXPECT_FALSE(loader_->read("UI/Menu/plain.txt::$DATA").has_value());
     EXPECT_EQ(loader_->read("UI/Menu/plain.txt"), "plain");
+}
+
+TEST_F(AssetLoaderTest, AFileThatDoesNotFitIntoMemoryIsMissingRatherThanAnException) {
+    write("UI/Menu/video.mp4", "");
+    const HANDLE file = CreateFileW((root_ / "UI" / "Menu" / "video.mp4").c_str(), GENERIC_WRITE, 0, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(file, INVALID_HANDLE_VALUE);
+    DWORD ignored = 0;
+    LARGE_INTEGER size{};
+    size.QuadPart = 1ll << 42; // of zeros that take no room on the disk
+    const bool made = DeviceIoControl(file, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &ignored, nullptr) &&
+                      SetFilePointerEx(file, size, nullptr, FILE_BEGIN) && SetEndOfFile(file);
+    CloseHandle(file);
+    if (!made) {
+        GTEST_SKIP() << "the disk of the temporary files has no sparse files";
+    }
+    EXPECT_TRUE(loader_->exists("UI/Menu/video.mp4"));
+    std::optional<std::string> contents;
+    EXPECT_NO_THROW(contents = loader_->read("UI/Menu/video.mp4"));
+    EXPECT_FALSE(contents.has_value());
 }
 
 TEST_F(AssetLoaderTest, ReadsAPathLongerThanMaxPath) {

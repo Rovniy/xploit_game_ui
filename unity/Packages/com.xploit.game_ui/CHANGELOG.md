@@ -235,6 +235,9 @@ minor release may contain a breaking change; those are called out explicitly.
   stops the frames of the views created after it.
 - `getComputedStyle()` gives `normal`, not `auto`, for `align-items: normal` and
   `align-content: normal`.
+- A picture, script or page too large for the memory is reported as one that cannot be
+  read. The page that named it was not painted at all, and `xgu_view_load_status` stayed at
+  1 (queued) for ever.
 
 ## [0.17.0] — 2026-12-21
 

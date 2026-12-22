@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <exception>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -388,8 +389,15 @@ std::optional<std::string> FileAssetLoader::read(std::string_view relativePath) 
     }
     LARGE_INTEGER size{};
     GetFileSizeEx(opened.file.get(), &size); // a hint: the file may grow while it is read
-    // One byte more, so that the end is found before the buffer has to grow.
-    std::string contents(static_cast<size_t>(size.QuadPart) + 1, '\0');
+    std::string contents;
+    try {
+        // One byte more, so that the end is found before the buffer has to grow.
+        contents.resize(static_cast<size_t>(size.QuadPart) + 1);
+    } catch (const std::exception&) { // or the page would fail here again in every frame
+        XGU_LOG_ERROR("asset loader: \"%s\" (%lld MB) does not fit into memory", normalized->c_str(),
+                      size.QuadPart >> 20);
+        return std::nullopt;
+    }
     size_t length = 0;
     for (;;) {
         if (length == contents.size()) {
