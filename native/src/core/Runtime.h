@@ -74,6 +74,10 @@ public:
     // free: when the last view is gone, no PAINT event comes to do it.
     bool hasPendingGarbage() const;
 
+    // Any thread. How many XGU_EVT_WARM_UP are left until the shaders of the usual
+    // effects are compiled. The first call has the runtime thread record the frames.
+    int warmUpRemaining();
+
 private:
     Runtime();
     ~Runtime();
@@ -95,7 +99,8 @@ private:
     // Takes a removed view to the runtime thread, where its isolate lives.
     void scheduleDisposal(std::unique_ptr<View> view);
 
-    bool initialized_ = false;
+    std::atomic<bool> initialized_{false};
+    std::atomic<bool> warmUpAsked_{false};
     RuntimeInitDesc desc_;
     ViewRegistry views_;
     std::unique_ptr<render::RenderSystem> render_;

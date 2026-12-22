@@ -3,6 +3,7 @@
 #include "devtools/DevToolsHub.h"
 
 #include "core/Storage.h"
+#include "core/WarmUp.h"
 #include "dom/Document.h"
 #include "js/v8/V8Platform.h"
 #include "js/v8/V8Runtime.h"
@@ -147,6 +148,18 @@ void Runtime::scheduleDisposal(std::unique_ptr<View> view) {
 
 bool Runtime::hasPendingGarbage() const {
     return disposals_.load(std::memory_order_acquire) > 0 || render_->hasGarbage();
+}
+
+int Runtime::warmUpRemaining() {
+    if (!initialized_ || render_->activeProvider() != ProviderKind::D3D12External) {
+        return 0;
+    }
+    if (!warmUpAsked_.exchange(true)) {
+        render_->expectWarmUpFrames(warmUpFrameCount());
+        // The frames stay for the next device: after a reset it starts over.
+        thread_.post([this] { render_->setWarmUpFrames(recordWarmUpFrames()); });
+    }
+    return render_->warmUpRemaining();
 }
 
 void Runtime::requestPaint(ViewId id) {

@@ -1,5 +1,6 @@
 #include "render/RenderSystem.h"
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -22,6 +23,7 @@ void RenderSystem::setD3D12Device(const D3D12Handles& handles) {
     std::lock_guard lock(mutex_);
     context_->setDevice(handles.device, handles.queue);
     d3d12_->setFrameFence(handles.frameFence, handles.nextFenceValue);
+    warmUpDone_ = 0; // the shaders went with the context
     active_ = ProviderKind::D3D12External;
     deviceLost_ = false;
     XGU_LOG_INFO("Render provider: D3D12");
@@ -66,15 +68,12 @@ void RenderSystem::shutdownDevice(bool waitIdle) {
     }
 }
 
-ProviderKind RenderSystem::activeProvider() const {
-    std::lock_guard lock(mutex_);
-    return active_;
-}
+ProviderKind RenderSystem::activeProvider() const { return active_; }
 
 ITextureProvider* RenderSystem::providerFor(View& view) {
     ProviderKind kind = view.provider();
     if (kind == ProviderKind::Auto) {
-        kind = active_ == ProviderKind::None ? ProviderKind::Cpu : active_;
+        kind = active_ == ProviderKind::None ? ProviderKind::Cpu : active_.load();
         view.setProvider(kind);
     }
     switch (kind) {
@@ -211,6 +210,39 @@ bool RenderSystem::paintIfCpu(View& view) {
     return painted;
 }
 
+void RenderSystem::expectWarmUpFrames(int count) { warmUpSteps_ = count + 1; }
+
+void RenderSystem::setWarmUpFrames(std::vector<DisplayList> frames) {
+    std::lock_guard lock(mutex_);
+    warmUpFrames_ = std::move(frames);
+    expectWarmUpFrames(static_cast<int>(warmUpFrames_.size()));
+}
+
+int RenderSystem::warmUpRemaining() const {
+    return active_ == ProviderKind::D3D12External && !deviceLost_ ? std::max(0, warmUpSteps_ - warmUpDone_) : 0;
+}
+
+void RenderSystem::warmUpNext() {
+    std::lock_guard lock(mutex_);
+    if (warmUpRemaining() == 0) {
+        return;
+    }
+    const auto frame = static_cast<size_t>(warmUpDone_.load());
+    if (frame == 0) {
+        if (!context_->ensureContext()) {
+            warmUpDone_ = warmUpSteps_.load(); // or the host would try for ever
+            return;
+        }
+    } else if (frame > warmUpFrames_.size()) {
+        return; // not recorded yet
+    } else {
+        d3d12_->paintUnseen(warmUpFrames_[frame - 1]);
+    }
+    if (++warmUpDone_ == warmUpSteps_) {
+        d3d12_->dropUnseen();
+    }
+}
+
 void RenderSystem::handleRenderEvent(int eventId, void* data) {
     const int offset = eventId - eventBase_;
     switch (offset) {
@@ -224,6 +256,10 @@ void RenderSystem::handleRenderEvent(int eventId, void* data) {
         collectGarbage();
         break;
     }
+    case XGU_EVT_WARM_UP:
+        warmUpNext();
+        collectGarbage();
+        break;
     case XGU_EVT_GC:
         flushPendingRetires();
         collectGarbage();

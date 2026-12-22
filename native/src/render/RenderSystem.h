@@ -76,6 +76,15 @@ public:
     // for GPU providers, whose frames wait for XGU_EVT_PAINT.
     bool paintIfCpu(View& view);
 
+    // --- shader warm-up, any thread; see core/WarmUp.h ---
+    // Every XGU_EVT_WARM_UP takes one step: the Skia context first, then a frame each.
+    // The frames may come later than the number of them; until then the events after
+    // the first do nothing.
+    void expectWarmUpFrames(int count);
+    void setWarmUpFrames(std::vector<DisplayList> frames);
+    // 0 without a D3D12 device, whose shaders are the only ones there are.
+    int warmUpRemaining() const;
+
     // --- submission thread ---
     void handleRenderEvent(int eventId, void* data);
     bool paintView(View& view);
@@ -87,6 +96,7 @@ public:
     bool hasGarbage() const { return hasGarbage_.load(std::memory_order_acquire); }
 
 private:
+    void warmUpNext();
     void flushPendingRetires();
     void updateGarbageFlag(); // mutex_ held by the caller
     // Any thread, whatever locks it holds: see HostTexture::Retire.
@@ -103,9 +113,12 @@ private:
     std::mutex retireMutex_; // the innermost lock; guards the two below
     std::vector<std::unique_ptr<ViewSurface>> pendingRetire_;
     std::atomic<bool> hasGarbage_{false};
-    ProviderKind active_ = ProviderKind::None;
+    std::atomic<ProviderKind> active_{ProviderKind::None};
     int eventBase_ = 0;
-    bool deviceLost_ = false;
+    std::atomic<bool> deviceLost_{false};
+    std::vector<DisplayList> warmUpFrames_; // guarded by mutex_
+    std::atomic<int> warmUpSteps_{0};
+    std::atomic<int> warmUpDone_{0};
 };
 
 } // namespace xgu::render

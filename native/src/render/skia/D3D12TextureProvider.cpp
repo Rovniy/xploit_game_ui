@@ -259,6 +259,27 @@ bool D3D12TextureProvider::paint(View& view, const DisplayList& frame) {
     return !context_.isDeviceLost();
 }
 
+void D3D12TextureProvider::paintUnseen(const DisplayList& frame) {
+    const auto width = static_cast<uint32_t>(frame.sizePx.width());
+    const auto height = static_cast<uint32_t>(frame.sizePx.height());
+    if (unseen_ && (unseen_->width != width || unseen_->height != height)) {
+        dropUnseen();
+    }
+    if (!unseen_) {
+        unseen_ = createSurface(width, height, TextureFormat::BGRA8, false);
+    }
+    if (!unseen_ || !wrapSurface(*unseen_)) {
+        return;
+    }
+    drawFrame(*unseen_->surface->getCanvas(), frame, frame.sizePx, false,
+              [](HostTexture&) -> sk_sp<SkImage> { return nullptr; });
+    GrDirectContext* ctx = context_.context();
+    ctx->flush(unseen_->surface.get(), SkSurfaces::BackendSurfaceAccess::kPresent, GrFlushInfo{});
+    ctx->submit(GrSyncCpu::kNo);
+}
+
+void D3D12TextureProvider::dropUnseen() { retire(std::move(unseen_)); }
+
 bool D3D12TextureProvider::copyToShared(const D3D12ViewSurface& surface, const DamageRegion& painted) {
     ID3D12Device* device = context_.device();
     if (!copyFence_ && FAILED(device->CreateFence(copyFenceValue_, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&copyFence_)))) {
@@ -369,6 +390,7 @@ void D3D12TextureProvider::releaseAll(bool waitIdle) {
     copyList_.Reset();
     copyAllocators_.clear();
     copyFence_.Reset();
+    unseen_.reset();
     retired_.clear();
 }
 

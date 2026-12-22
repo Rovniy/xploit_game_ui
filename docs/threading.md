@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Unity main thread | Unity | The C# `HtmlView` API; feeding input (`WebInput`); `HtmlViewManager.LateUpdate()` sends the keyboard, ticks the runtime (`xgu_tick`), drains the native→C# queue (`xgu_view_poll_message`) and calls user handlers; creates external textures | Anything heavy — no layout and no JavaScript here |
 | Runtime thread | `xploit_game_ui.dll`, one per process, with a 16 MB stack because style, layout, paint and script recurse with the depth of the page | Takes everything that is queued: incoming messages, input → DOM events, then the tick: timers and `requestAnimationFrame`, V8 microtask checkpoint. After that, once per view that was touched: style → layout → `ResizeObserver` callbacks, with layout again after each round → paint → publish a `DisplayList`. Decodes images on first use (`SkCodec` → raster `SkImage`) | Calling the Unity API; touching `GrDirectContext` |
-| Unity submission thread | Unity (plugin events `XGU_EVT_PAINT`, `XGU_EVT_TEXTURE` and `XGU_EVT_GC`, mode `kUnityD3D12GraphicsQueueAccess_Allow`) | Creates `GrDirectContext` lazily, replays the `SkPicture` into the surface, `flush(kPresent)`, `submit`, and releases deferred GPU resources once the frame fence passes | Anything other than Skia GPU work and D3D12 |
+| Unity submission thread | Unity (plugin events `XGU_EVT_PAINT`, `XGU_EVT_TEXTURE`, `XGU_EVT_WARM_UP` and `XGU_EVT_GC`, mode `kUnityD3D12GraphicsQueueAccess_Allow`) | Creates `GrDirectContext` lazily, replays the `SkPicture` into the surface, `flush(kPresent)`, `submit`, and releases deferred GPU resources once the frame fence passes | Anything other than Skia GPU work and D3D12 |
 | Watchdog | `RuntimeThread` | Logs a warning when one task has kept the runtime thread busy for five seconds (not at a breakpoint) | Anything else |
 | V8 workers | V8, one for every two logical cores, four at most, for all views together | Compile hot functions and mark, sweep and evacuate the heaps beside the page | Running script or calling into the engine |
 | DevTools server | `DevToolsServer`, only while started | Accepts on 127.0.0.1, parses HTTP and WebSocket frames, queues protocol messages in `DevToolsHub`, and writes what the inspectors queue for the clients; a client that stops reading is dropped | Entering an isolate; everything it receives is handled on the runtime thread |
@@ -39,6 +39,10 @@ The runtime thread sleeps on a condition variable and wakes on `xgu_tick(time)` 
 Each view has a clock of its own that moves by the time between two ticks. Timers, animations and `performance.now` read it. The first tick after a load or a pause adds nothing, so neither the time a page took to load nor the time it was paused is taken from its first animation.
 
 The locks are taken in one order: the render mutex, then the view registry's. Painting holds only the first, so the host's other calls do not wait for a frame. The CPU provider's pixel buffers have a lock of their own per view, held just long enough to swap them. The last reference to a host texture may go on any thread, with any lock held; its GPU objects wait in a list under the innermost lock until the next plugin event.
+
+## Shader warm-up
+
+Skia compiles the shaders of an effect when something is first drawn with it, on the submission thread, which takes 10 to 60 ms for one effect on a fast machine. `xgu_warm_up_remaining` and `XGU_EVT_WARM_UP` move that to a moment the host chooses. The first call has the runtime thread record some 80 small frames (`core/WarmUp.cpp`), which takes it about 17 ms; they go through the style engine, layout and the painter like any page, because a shader depends on how something is drawn. Every event then draws one of them into a texture that nobody is shown, on the same Skia context as the views. The frames are for `XGU_FORMAT_BGRA8`: a view in another format compiles its own.
 
 ## Lifecycle
 

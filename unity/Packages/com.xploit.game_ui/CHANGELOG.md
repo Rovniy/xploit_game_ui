@@ -21,6 +21,9 @@ minor release may contain a breaking change; those are called out explicitly.
 - `HtmlView.TextureChanged` is raised when the view has another texture, and with null when
   it closes.
 - `HtmlView.TryGetFrameStats(out WebFrameStats)`, with the number of redrawn pixels.
+- `xgu_warm_up_remaining()` and the render event `XGU_EVT_WARM_UP`: a host can have the shaders
+  of the usual effects compiled while it shows a loading screen. The first gradient, shadow,
+  blur, mask or rounded border of the game then no longer costs its frame 10 to 100 ms.
 
 ### Changed
 

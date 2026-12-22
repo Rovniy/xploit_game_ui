@@ -184,6 +184,8 @@ TEST_F(CApiViewTest, TheSoftwareProviderLeavesNoGarbageForARenderEvent) {
     EXPECT_EQ(xgu_has_pending_garbage(), 0);
 }
 
+TEST_F(CApiViewTest, TheSoftwareProviderHasNoShadersToWarmUp) { EXPECT_EQ(xgu_warm_up_remaining(), 0); }
+
 TEST(CApi, CreateRejectsBadDescriptors) {
     EXPECT_EQ(xgu_view_create(nullptr), XGU_INVALID_VIEW);
     xgu_view_desc desc{};

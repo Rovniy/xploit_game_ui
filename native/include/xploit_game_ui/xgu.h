@@ -69,7 +69,8 @@ typedef enum xgu_render_event {
     XGU_EVT_PAINT = 0,
     XGU_EVT_TEXTURE = 1, /* data: a texture id. The commands before it drew new contents into the texture */
     XGU_EVT_GC = 2,
-    XGU_EVT_COUNT = 3
+    XGU_EVT_WARM_UP = 3, /* one step of what xgu_warm_up_remaining() counts */
+    XGU_EVT_COUNT = 4
 } xgu_render_event;
 
 /* Bit flags returned by xgu_view_status(). */
@@ -513,6 +514,19 @@ XGU_API int32_t xgu_view_js_available(xgu_view_id view);
    can free. XGU_EVT_PAINT does it along the way; a host with no view left to
    paint issues XGU_EVT_GC until this returns 0. */
 XGU_API int32_t xgu_has_pending_garbage(void);
+
+/* The GPU's shader for an effect (a gradient, a blur, a rounded border) is compiled
+   when a page first uses it, which takes the render thread 10 to 60 ms. A host that
+   has a loading screen gets that over with there: it issues one XGU_EVT_WARM_UP in
+   a frame, or several, until this returns 0. Each draws one small picture that
+   nobody sees.
+
+   The number of events left. The first call has the pictures made, and an event that
+   comes before they are ready does not count, so ask before every one. 0 when all
+   are drawn and when there is nothing to do: with the CPU provider, without a
+   device, or before xgu_initialize. Starts over after a reset of the device. Any
+   thread. */
+XGU_API int32_t xgu_warm_up_remaining(void);
 
 #ifdef __cplusplus
 } /* extern "C" */

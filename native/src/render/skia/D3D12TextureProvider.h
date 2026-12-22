@@ -66,6 +66,10 @@ public:
     bool ensureSurface(View& view) override;
     // Submission thread.
     bool paint(View& view, const DisplayList& frame) override;
+    // Submission thread. Paints a frame as paint() does, into a texture of its own
+    // that nobody is shown, and which dropUnseen() gives back.
+    void paintUnseen(const DisplayList& frame);
+    void dropUnseen();
     void retire(std::unique_ptr<ViewSurface> surface) override;
     void collectGarbage() override;
     bool hasRetired() const { return !retired_.empty(); }
@@ -109,6 +113,7 @@ private:
     D3D12GrContext& context_;
     Microsoft::WRL::ComPtr<ID3D12Fence> fence_;
     FenceValueFn nextFenceValue_;
+    std::unique_ptr<D3D12ViewSurface> unseen_;
     std::vector<Retired> retired_;
     std::vector<CopyAllocator> copyAllocators_;
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> copyList_;

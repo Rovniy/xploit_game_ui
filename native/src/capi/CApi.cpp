@@ -594,4 +594,6 @@ XGU_API int32_t xgu_view_js_available(xgu_view_id view) {
 
 XGU_API int32_t xgu_has_pending_garbage(void) { return Runtime::instance().hasPendingGarbage() ? 1 : 0; }
 
+XGU_API int32_t xgu_warm_up_remaining(void) { return Runtime::instance().warmUpRemaining(); }
+
 } // extern "C"

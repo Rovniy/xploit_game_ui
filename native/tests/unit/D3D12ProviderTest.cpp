@@ -3,9 +3,14 @@
 // paints and copies what it changed.
 
 #include "core/Runtime.h"
+#include "core/WarmUp.h"
 #include "render/RenderSystem.h"
 
 #include <xploit_game_ui/xgu.h>
+
+#include <include/core/SkBitmap.h>
+#include <include/core/SkCanvas.h>
+#include <include/core/SkPicture.h>
 
 #include <gtest/gtest.h>
 
@@ -465,6 +470,65 @@ TEST_P(D3D12ProviderTest, FiltersMasksAndBackdrops) {
         worst = std::max(worst, std::abs(int{part[i]} - int{whole[i]}));
     }
     EXPECT_LE(worst, 3);
+}
+
+TEST_P(D3D12ProviderTest, WarmingUpTakesOneStepForEveryEvent) {
+    const int steps = xgu_warm_up_remaining();
+    ASSERT_GT(steps, 1);
+    // All of them take seconds on this adapter, and half the test would wait for them.
+    const int last = GetParam() == XGU_PROVIDER_D3D12_EXTERNAL ? 0 : steps - 5;
+    for (int left = steps - 1; left >= last; --left) {
+        event(XGU_EVT_WARM_UP, XGU_INVALID_VIEW);
+        ASSERT_EQ(xgu_warm_up_remaining(), left);
+    }
+    if (last == 0) {
+        event(XGU_EVT_WARM_UP, XGU_INVALID_VIEW); // one too many
+        EXPECT_EQ(xgu_warm_up_remaining(), 0);
+    }
+    EXPECT_EQ(wrongPixels(), 0) << "the pages do not see any of it";
+
+    // The shaders go with the device.
+    signalAndWait();
+    render().shutdownDevice(true);
+    EXPECT_EQ(xgu_warm_up_remaining(), 0) << "there is nothing to draw with";
+    event(XGU_EVT_WARM_UP, XGU_INVALID_VIEW);
+    setDevice();
+    EXPECT_EQ(xgu_warm_up_remaining(), steps);
+    frame();
+    EXPECT_EQ(wrongPixels(), 0);
+}
+
+TEST_P(D3D12ProviderTest, AWarmUpThatIsNotRecordedYetTakesNoStep) {
+    render().setWarmUpFrames({});
+    render().expectWarmUpFrames(2);
+    event(XGU_EVT_WARM_UP, XGU_INVALID_VIEW); // the Skia context, which needs no frame
+    EXPECT_EQ(render().warmUpRemaining(), 2);
+    event(XGU_EVT_WARM_UP, XGU_INVALID_VIEW);
+    EXPECT_EQ(render().warmUpRemaining(), 2);
+    render().setWarmUpFrames(xgu::recordWarmUpFrames());
+    event(XGU_EVT_WARM_UP, XGU_INVALID_VIEW);
+    EXPECT_EQ(render().warmUpRemaining(), xgu::warmUpFrameCount() - 1);
+}
+
+TEST(WarmUpTest, EveryFrameDrawsSomething) {
+    const std::vector<xgu::render::DisplayList> frames = xgu::recordWarmUpFrames();
+    ASSERT_EQ(frames.size(), static_cast<size_t>(xgu::warmUpFrameCount()));
+    SkBitmap bitmap;
+    bitmap.allocPixels(SkImageInfo::MakeN32Premul(frames[0].sizePx));
+    for (size_t i = 0; i < frames.size(); ++i) {
+        ASSERT_TRUE(frames[i].valid()) << i;
+        bitmap.eraseColor(SK_ColorTRANSPARENT);
+        SkCanvas canvas(bitmap);
+        canvas.drawPicture(frames[i].picture);
+        bool drawn = false;
+        for (int y = 0; y < bitmap.height() && !drawn; ++y) {
+            for (int x = 0; x < bitmap.width() && !drawn; ++x) {
+                drawn = *bitmap.getAddr32(x, y) != 0;
+            }
+        }
+        // A backdrop-filter over nothing has nothing to show, but is there.
+        EXPECT_TRUE(drawn || !frames[i].backdrops.empty()) << i;
+    }
 }
 
 TEST_P(D3D12ProviderTest, AFrameThatFailedIsAskedForAgain) {

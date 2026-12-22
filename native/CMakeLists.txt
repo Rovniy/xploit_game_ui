@@ -243,7 +243,8 @@ target_include_directories(xgu_js PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 add_library(xgu_runtime STATIC
     src/core/HitMap.cpp
     src/core/Runtime.cpp
-    src/core/View.cpp)
+    src/core/View.cpp
+    src/core/WarmUp.cpp)
 target_link_libraries(xgu_runtime PUBLIC xgu_core xgu_dom xgu_layout xgu_render xgu_js)
 
 # The C ABI implementation is compiled into every host (DLL, tools, tests).
