@@ -28,6 +28,9 @@ class SelectorMatcher {
 public:
     explicit SelectorMatcher(const ElementStateProvider* state = nullptr) : state_(state) {}
 
+    // For a matcher that is kept while what knows about :hover comes and goes.
+    void setState(const ElementStateProvider* state) { state_ = state; }
+
     // An element never matches a selector that ends in a pseudo-element, as in
     // querySelector and matches().
     bool matches(const dom::Element& element, const Selector& selector) const;

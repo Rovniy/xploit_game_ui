@@ -150,6 +150,8 @@ minor release may contain a breaking change; those are called out explicitly.
   half the time for 1000 rows.
 - A text that fits on its lines is not broken into lines again when its box gets another width.
 - On Direct3D 11 and Vulkan, where the CPU draws the pages, a page with a large background picture is drawn about three times as fast.
+- `matches()` and `closest()` with `:nth-child()` and the like, asked for each row of a long
+  list, count the rows once and not once for every row: 0.1 ms instead of 3 for 1000 rows.
 
 ### Fixed
 

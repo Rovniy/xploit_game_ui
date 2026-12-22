@@ -864,6 +864,11 @@ const css::SelectorList* DomBindings::selector(const std::string& text, std::str
     return &selectors_.emplace(text, std::move(*parsed)).first->second;
 }
 
+const css::SelectorMatcher& DomBindings::matcher() {
+    matcher_.setState(document_ ? document_->elementStateProvider() : nullptr);
+    return matcher_;
+}
+
 void DomBindings::warnOnce(const std::string& message) {
     if (warnings_.size() < kMaxRememberedWarnings && warnings_.insert(message).second) {
         XGU_LOG_WARNING("%s", message.c_str());

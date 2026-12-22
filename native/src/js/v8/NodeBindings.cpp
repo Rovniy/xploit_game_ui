@@ -39,14 +39,8 @@ dom::Document* documentOf(const dom::Node& node) {
 
 // --- selectors --------------------------------------------------------------------
 
-// A matcher that knows about :hover/:active/:focus, so selectors behave the same
-// from script as they do in the cascade.
-css::SelectorMatcher matcherFor(const dom::Node& node) {
-    const dom::Document* document = documentOf(node);
-    return css::SelectorMatcher(document ? document->elementStateProvider() : nullptr);
-}
-
-// The selector in the first argument. Null after throwing a SyntaxError.
+// The selector in the first argument. Null after throwing a SyntaxError, and when
+// there are no bindings to ask for a matcher.
 const css::SelectorList* selectorArgument(const Args& info) {
     v8::Isolate* isolate = info.GetIsolate();
     DomBindings* bindings = bindingsOf(isolate);
@@ -91,13 +85,13 @@ void querySelectorCallback(const Args& info) {
         }
         // Another element outside has the same id; there may be one inside too.
     }
-    returnNode(info, matcherFor(*root).queryFirst(*root, *list));
+    returnNode(info, bindingsOf(info.GetIsolate())->matcher().queryFirst(*root, *list));
 }
 
 void querySelectorAllCallback(const Args& info) {
     dom::Node* root = receiverNode(info);
     if (const css::SelectorList* list = root ? selectorArgument(info) : nullptr) {
-        const std::vector<dom::Element*> found = matcherFor(*root).queryAll(*root, *list);
+        const std::vector<dom::Element*> found = bindingsOf(info.GetIsolate())->matcher().queryAll(*root, *list);
         returnList(info, std::vector<dom::Node*>(found.begin(), found.end()));
     }
 }
@@ -105,14 +99,14 @@ void querySelectorAllCallback(const Args& info) {
 void matchesCallback(const Args& info) {
     dom::Element* element = receiverElement(info);
     if (const css::SelectorList* list = element ? selectorArgument(info) : nullptr) {
-        info.GetReturnValue().Set(matcherFor(*element).matches(*element, *list));
+        info.GetReturnValue().Set(bindingsOf(info.GetIsolate())->matcher().matches(*element, *list));
     }
 }
 
 void closestCallback(const Args& info) {
     dom::Element* element = receiverElement(info);
     if (const css::SelectorList* list = element ? selectorArgument(info) : nullptr) {
-        const css::SelectorMatcher matcher = matcherFor(*element);
+        const css::SelectorMatcher& matcher = bindingsOf(info.GetIsolate())->matcher();
         returnNode(info, element->closest([&](const dom::Element& candidate) {
             return matcher.matches(candidate, *list);
         }));

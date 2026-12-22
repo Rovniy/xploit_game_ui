@@ -2,7 +2,7 @@
 
 #include "core/RefCounted.h"
 #include "core/WrapperSlot.h"
-#include "css/Selector.h"
+#include "css/SelectorMatcher.h"
 
 #include <v8.h>
 
@@ -159,6 +159,10 @@ public:
     // A selector, parsed once. Null when it is not valid; `error` says why. The next
     // call may take the list away.
     const css::SelectorList* selector(const std::string& text, std::string& error);
+    // Knows about :hover, :active and :focus, so selectors behave the same from script
+    // as they do in the cascade. One for the page: it keeps what it has counted for
+    // :nth-child() until the tree changes, for a script that asks row after row.
+    const css::SelectorMatcher& matcher();
 
     // `element` was scrolled by the script; its event comes with the next frame.
     void queueScroll(dom::Element& element);
@@ -243,6 +247,7 @@ private:
 
     std::unordered_map<std::string, css::SelectorList> selectors_;
     css::SelectorList passingSelector_; // one that is not kept, with a name nothing has yet
+    css::SelectorMatcher matcher_;
     std::unordered_set<std::string> warnings_;
     std::vector<RefPtr<dom::Element>> scrolled_;
     // Pictures whose event is due. The wrapper holds the listeners, and is kept

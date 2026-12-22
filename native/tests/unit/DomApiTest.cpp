@@ -617,6 +617,34 @@ TEST_F(DomApiTest, LookingForWhatIsNotThereLeavesNothingBehind) {
     EXPECT_EQ(eval("document.getElementById('')"), "null");
 }
 
+// The positions of many siblings are kept from one call to the next.
+TEST_F(DomApiTest, PositionsAreCountedAgainWhenTheTreeChanges) {
+    load("<ul id='list'></ul><script>const list = document.getElementById('list');"
+         "const fill = parent => { for (let i = 0; i < 40; ++i) parent.append(document.createElement('li')); };"
+         "const at = (node, n) => [node.matches(`:nth-child(${n})`), node.matches(`:nth-last-child(${41 - n})`),"
+         "                         node.closest(`li:nth-of-type(${n})`) === node].join();"
+         "fill(list);</script>");
+    const auto everyRow = [this](const std::string& parent) {
+        return eval("[...new Set([..." + parent + ".children].map((row, i) => at(row, i + 1)))].join(' ')");
+    };
+    EXPECT_EQ(everyRow("list"), "true,true,true");
+    EXPECT_EQ(everyRow("list"), "true,true,true");
+    run("list.prepend(list.lastChild);");
+    EXPECT_EQ(everyRow("list"), "true,true,true") << "a row moved to the front";
+    run("list.children[5].remove(); list.children[9].after(document.createElement('li'));");
+    EXPECT_EQ(everyRow("list"), "true,true,true") << "one went, and another came";
+    run("list.replaceChildren(); fill(list);");
+    EXPECT_EQ(everyRow("list"), "true,true,true");
+
+    // Trees outside of the document, made and dropped, may get the addresses of others.
+    run("const seen = new Set(); for (let round = 0; round < 50; ++round) {"
+        "  const loose = document.createElement('ol'); fill(loose);"
+        "  [...loose.children].forEach((row, i) => seen.add(at(row, i + 1)));"
+        "  loose.firstChild.remove(); loose.append(document.createElement('li'));"
+        "  [...loose.children].forEach((row, i) => seen.add(at(row, i + 1))); }");
+    EXPECT_EQ(eval("[...seen].join(' ')"), "true,true,true");
+}
+
 TEST_F(DomApiTest, ReadingAUrlMayTakeItsAttributeAway) {
     load(R"html(<a id="a" href="somewhere-quite-far-away.html" title="another-attribute-of-the-same-size"></a>
       <script>const a = document.getElementById('a');</script>)html");
