@@ -9,9 +9,14 @@
 
         dist/com.xploit.game_ui-<version>.tgz     install through Package Manager
         dist/xploit_game_ui-native-win-x64.zip    the DLLs alone, with the licences
+        dist/xploit_game_ui-symbols-win-x64.zip   the .pdb, to read a crash of this release
 
     The plugin DLL must already be built and copied into the package, which
     tools/build.ps1 does. Run that first, or pass -Build to have this script do it.
+
+    A release has to be what the repository holds, so the script stops when something is
+    not committed, when a tag disagrees with the version, or when the DLL was built from
+    another commit or without -Ltcg. -Trial packs whatever is there.
 
     With an organization ID the tarball is signed for that organization by Unity's
     UPM CLI, see docs/RELEASING.md. Without one it is not signed, and Unity 6.7
@@ -23,13 +28,19 @@
 
     .\tools\package.ps1 -Build      # build, test and package in one go
 
+    .\tools\package.ps1 -Trial      # to try the package, not to publish it
+
 .PARAMETER OrganizationId
     The Unity organization to sign for. UPM_ORGANIZATION_ID when it is left out.
+
+.PARAMETER Trial
+    Skips the checks of a release, and does not sign, so that the result is not taken for one.
 #>
 [CmdletBinding()]
 param(
     [switch]$Build,
     [switch]$SkipTests,
+    [switch]$Trial,
     [string]$OrganizationId
 )
 
@@ -38,6 +49,18 @@ $root = Split-Path -Parent $PSScriptRoot
 $package = Join-Path $root 'unity\Packages\com.xploit.game_ui'
 $dist = Join-Path $root 'dist'
 $staging = Join-Path $dist 'staging'
+
+# --- A release is what the repository holds -------------------------------------
+function Stop-Release([string]$reason) {
+    throw "$reason`nTo try a package that is not for publishing, pass -Trial."
+}
+if (-not $Trial) {
+    $changes = @(git -C $root status --porcelain)
+    if ($LASTEXITCODE -ne 0) { Stop-Release "git cannot say what state $root is in." }
+    if ($changes) {
+        Stop-Release "Not everything is committed, and the package would hold it:`n$($changes -join "`n")"
+    }
+}
 
 if ($Build) {
     $buildArgs = @{ Ltcg = $true } # a splatted array passes '-SkipTests' as a value, not as a switch
@@ -52,6 +75,18 @@ $version = $manifest.version
 if (-not $version) { throw "package.json has no version" }
 Write-Host "Packaging com.xploit.game_ui $version"
 
+# The tag usually comes after the package. If there is one, it has to name this version, and
+# the tag of this version has to be this commit.
+if (-not $Trial) {
+    $head = "$(git -C $root rev-parse HEAD)"
+    $others = @(git -C $root tag --points-at HEAD --list 'v*' | Where-Object { $_ -ne "v$version" })
+    if ($others) { Stop-Release "This commit is tagged $($others -join ', '), and package.json says $version." }
+    $tagged = "$(git -C $root tag --list "v$version")"
+    if ($tagged -and "$(git -C $root rev-parse "v$version^{commit}")" -ne $head) {
+        Stop-Release "v$version is another commit than the one checked out. Bump the version in package.json."
+    }
+}
+
 # --- What signing takes, checked before anything slow ---------------------------
 # Variables set for the user also count when this shell is older than they are.
 function Get-Setting([string]$name) {
@@ -60,6 +95,7 @@ function Get-Setting([string]$name) {
     return $value
 }
 if (-not $OrganizationId) { $OrganizationId = Get-Setting 'UPM_ORGANIZATION_ID' }
+if ($Trial) { $OrganizationId = $null }
 if ($OrganizationId) {
     $upm = Join-Path $env:USERPROFILE '.upm\bin\UnityPackageManager.exe'
     if (-not (Test-Path $upm)) {
@@ -99,6 +135,18 @@ The native runtime is not in the package: $($missing -join ', ')
 Run .\tools\build.ps1 first (or pass -Build to this script).
 "@
 }
+if (-not $Trial) {
+    $dll = Join-Path $plugins 'xploit_game_ui.dll'
+    $stamp = Join-Path $root 'build\plugin-build.json'
+    $made = if (Test-Path $stamp) { Get-Content $stamp -Raw | ConvertFrom-Json }
+    $reason = if (-not $made -or $made.sha256 -ne (Get-FileHash $dll -Algorithm SHA256).Hash) { 'was not put there by tools\build.ps1' }
+              elseif ($made.commit -ne $head -or -not $made.clean) { 'was built from other sources than this commit' }
+              elseif (-not $made.ltcg) { 'was built without -Ltcg' }
+    if ($reason) { Stop-Release "xploit_game_ui.dll $reason. Pass -Build, or run .\tools\build.ps1 -Ltcg." }
+    if (-not (Test-Path (Join-Path $plugins 'xploit_game_ui.pdb'))) {
+        Stop-Release 'xploit_game_ui.pdb is not next to the DLL, and a crash of this release could not be read.'
+    }
+}
 $binaries = @(Get-ChildItem -Path $plugins -File | Where-Object { $_.Extension -in '.dll', '.dat', '.bin' })
 $unknown = $binaries.Name | Where-Object { -not $madeOf.Contains($_) }
 if ($unknown) { throw "No licence is assigned to $($unknown -join ', '): add it to `$madeOf in this script." }
@@ -130,8 +178,8 @@ Copy-Item -Path (Join-Path $package '*') -Destination $stagedPackage -Recurse -F
 # Copy-Item's -Exclude is unreliable together with -Recurse, so everything that
 # must not ship is removed after the copy instead.
 #
-# The .pdb is ~280 MB of debug symbols and belongs in the native zip at most,
-# never in a package every consumer downloads. The rest is local editor state
+# The .pdb is 100 MB and more of debug symbols and has a zip of its own: it does
+# not belong in a package every consumer downloads. The rest is local editor state
 # that git ignores but that is still sitting in the working tree.
 Get-ChildItem -Path $stagedPackage -Recurse -File -Include '*.pdb', '*.pdb.meta', '.DS_Store', 'Thumbs.db' |
     Remove-Item -Force
@@ -216,7 +264,8 @@ if ($OrganizationId) {
     finally {
         Pop-Location
     }
-    Write-Warning 'The tarball is not signed: pass -OrganizationId or set UPM_ORGANIZATION_ID.'
+    if ($Trial) { Write-Warning 'A trial package: not signed, and without the checks of a release.' }
+    else { Write-Warning 'The tarball is not signed: pass -OrganizationId or set UPM_ORGANIZATION_ID.' }
 }
 
 # --- The native runtime on its own, for anyone not using UPM -------------------
@@ -225,6 +274,13 @@ if (Test-Path $zip) { Remove-Item $zip -Force }
 $licenceFiles = $licenceGuids.Keys | ForEach-Object { Join-Path $stagedPackage $_ }
 Compress-Archive -Path (@($binaries.FullName) + $licenceFiles) -DestinationPath $zip -CompressionLevel Optimal
 
+# --- The symbols of exactly this DLL ---------------------------------------------
+# A later build does not give the same ones, and without them a crash dump is addresses.
+$symbols = Join-Path $dist 'xploit_game_ui-symbols-win-x64.zip'
+if (Test-Path $symbols) { Remove-Item $symbols -Force }
+$pdb = Join-Path $plugins 'xploit_game_ui.pdb'
+if (Test-Path $pdb) { Compress-Archive -Path $pdb -DestinationPath $symbols -CompressionLevel Optimal }
+
 Remove-Item -Recurse -Force $staging
 
 $tgzSize = [math]::Round((Get-Item $tgz).Length / 1MB, 1)
@@ -232,5 +288,6 @@ $zipSize = [math]::Round((Get-Item $zip).Length / 1MB, 1)
 Write-Host ""
 Write-Host "  $tgz  ($tgzSize MB)"
 Write-Host "  $zip  ($zipSize MB)"
+if (Test-Path $symbols) { Write-Host "  $symbols  ($([math]::Round((Get-Item $symbols).Length / 1MB, 1)) MB)" }
 Write-Host ""
 Write-Host "Install in Unity: Window > Package Manager > + > Install package from tarball..."

@@ -80,6 +80,17 @@ if (-not $SkipCopy) {
         Get-ChildItem -Path $bin -Filter $pattern -ErrorAction SilentlyContinue | Copy-Item -Destination $dest -Force
     }
     Write-Host "Plugin binaries copied to $dest"
+
+    # What the DLL was made from, for package.ps1: it packs whatever lies in the folder.
+    $dll = Join-Path $dest 'xploit_game_ui.dll'
+    if (Test-Path (Join-Path $bin 'xploit_game_ui.dll')) {
+        @{
+            sha256 = (Get-FileHash $dll -Algorithm SHA256).Hash
+            commit = "$(git -C $root rev-parse HEAD)"
+            clean  = -not (git -C $root status --porcelain)
+            ltcg   = [bool]$Ltcg
+        } | ConvertTo-Json | Set-Content (Join-Path $root 'build\plugin-build.json') -Encoding ascii
+    }
 }
 
 Write-Host "Done."

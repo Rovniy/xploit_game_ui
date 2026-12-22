@@ -1,7 +1,7 @@
 # Cutting a release
 
-A release is two files: a UPM tarball that installs into Unity, and the native
-runtime zipped on its own.
+A release is three files: a UPM tarball that installs into Unity, the native
+runtime zipped on its own, and the debug symbols of its DLL.
 
 ## Why it is half manual
 
@@ -41,7 +41,13 @@ publish.
    ```
    dist\com.xploit.game_ui-<version>.tgz
    dist\xploit_game_ui-native-win-x64.zip
+   dist\xploit_game_ui-symbols-win-x64.zip
    ```
+
+   The script stops when something is not committed, when a tag disagrees with the
+   version in `package.json`, or when the DLL in the package was built from another
+   commit or without `-Ltcg`: `build.ps1` notes in `build/plugin-build.json` what it
+   built. `-Trial` packs whatever is there and does not sign it, to try something out.
 
    It has to say "Signed for the organization …", see [Signing](#signing).
 
@@ -76,7 +82,7 @@ publish.
 6. **Attach the artifacts and publish** once the workflow's draft release appears:
 
    ```powershell
-   gh release upload v<version> dist\com.xploit.game_ui-<version>.tgz dist\xploit_game_ui-native-win-x64.zip
+   gh release upload v<version> dist\com.xploit.game_ui-<version>.tgz dist\xploit_game_ui-native-win-x64.zip dist\xploit_game_ui-symbols-win-x64.zip
    gh release edit v<version> --draft=false
    ```
 
@@ -106,8 +112,10 @@ a signed tarball must not be repacked.
 `tools/package.ps1` assembles it and, in doing so, guarantees a few things worth
 knowing about:
 
-- The `.pdb` is excluded. It is around 280 MB of debug symbols and does not
-  belong in a package every consumer downloads.
+- The `.pdb` is excluded. It is 100 MB and more of debug symbols and does not
+  belong in a package every consumer downloads. It goes into the symbols zip, which is
+  kept with the release: no later build gives the symbols of this DLL again, and
+  without them the stack of a crash in `xploit_game_ui.dll` is a list of addresses.
 - Local editor state (`.idea`, `.vs`, `.vscode`) is stripped, so nothing that git
   ignores leaks into a published artifact.
 - `LICENSE.md` and `Third Party Notices.md` are copied in under the names the

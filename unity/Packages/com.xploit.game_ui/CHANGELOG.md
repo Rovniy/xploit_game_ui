@@ -35,6 +35,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - `xgu_cli bench --mouse X` moves the pointer down the page while it measures.
 - The selectors `:placeholder-shown`, `:read-only`, `:read-write`, `:required`,
   `:optional`, `:only-of-type` and `:nth-last-of-type()`.
+- The debug symbols of the DLL are attached to a release, `xploit_game_ui-symbols-win-x64.zip`.
 
 ### Changed
 
