@@ -829,6 +829,7 @@ bool InputRouter::handleMouseUp(const InputEvent& event) {
     const int32_t clickCount = clickCount_;
     if (endsPress) {
         endPress();
+        setActiveScrollbar(scrollbarAt(hit, event.x, event.y)); // none was during the press
     }
 
     if (target) {

@@ -500,6 +500,15 @@ TEST_F(ScrollTest, AThumbThatComesUnderTheRestingPointerIsPaintedWider) {
     EXPECT_EQ(pixelAt(93, 30).b, 0) << "also when it was put somewhere else in the page";
 }
 
+TEST_F(ScrollTest, AThumbIsPaintedWiderWhenAPressEndsOverIt) {
+    load(kScrollPage);
+    send(XGU_INPUT_MOUSE_DOWN, 50.0f, 50.0f);
+    send(XGU_INPUT_MOUSE_MOVE, 96.0f, 10.0f);
+    EXPECT_EQ(pixelAt(93, 10).b, 0) << "the press has the pointer";
+    send(XGU_INPUT_MOUSE_UP, 96.0f, 10.0f);
+    EXPECT_GT(pixelAt(93, 10).b, 0) << "a move would not have to follow";
+}
+
 TEST_F(ScrollTest, APressBesideTheThumbOrWithoutABarReachesThePage) {
     load(std::string(kScrollPage) + R"html(
       <style>#plain { position: absolute; left: 0; top: 100px; width: 100px; height: 100px;

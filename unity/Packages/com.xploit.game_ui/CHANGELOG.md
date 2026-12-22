@@ -313,6 +313,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - `<input type="hidden">` is not shown. It was an empty text field.
 - `event.currentTarget` is `window` in a listener that was added on `window`. It was `document`.
 - A colour stop below 0% or above 100% is where it says, and no longer at the end of the gradient.
+- The thumb of a scrollbar under the pointer gets wide when a press that began elsewhere ends over it, and not only with the next move.
 
 ## [0.17.0] — 2026-12-21
 
