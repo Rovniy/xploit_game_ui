@@ -10,6 +10,9 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 class SkCanvas;
@@ -38,6 +41,7 @@ class InlineContent;
 
 namespace xgu::paint {
 
+class PendingImage;
 struct ImageSource;
 struct StackedBox;
 
@@ -59,6 +63,11 @@ public:
     // only has to rasterise that much; `fullDamage` forces the whole surface,
     // which a resize or a new surface needs.
     render::DisplayList paint(int widthPx, int heightPx, float dpr, uint64_t frameId, bool fullDamage = false);
+
+    // From now on paint() leaves out a picture that is not decoded yet, instead of
+    // waiting for it, and notes it here. The frame is then not one to show.
+    void doNotWaitForPictures() { waitsForPictures_ = false; }
+    std::vector<std::shared_ptr<PendingImage>> takeMissingPictures() { return std::exchange(missingPictures_, {}); }
 
     // Paints into a canvas the caller owns (golden tests, the CLI).
     void paintInto(SkCanvas& canvas);
@@ -152,6 +161,8 @@ private:
         const Space before_;
     };
 
+    // What a src or a url() shows.
+    ImageSource find(const std::string& reference);
     // Notes a picture that is drawn in `area`: one from a file, to hold it, and where a
     // texture of the host is, so that new contents can be shown without recording the
     // page again.
@@ -179,6 +190,8 @@ private:
     std::vector<sk_sp<SkImage>> pictures_;      // from files, of this frame
     std::vector<sk_sp<SkImage>> heldPictures_;  // of the last one, see ImageCache
     bool warnedAboutPictures_ = false;
+    bool waitsForPictures_ = true;
+    std::vector<std::shared_ptr<PendingImage>> missingPictures_;
     // The filters around what is being painted, the outermost first.
     struct ActiveFilter {
         sk_sp<SkImageFilter> filter;

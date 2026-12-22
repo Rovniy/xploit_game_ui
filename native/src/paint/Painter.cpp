@@ -238,16 +238,13 @@ struct PlacedImage {
 };
 
 // Nothing when there is no image, or none of it is left to see.
-std::optional<PlacedImage> placeImage(const dom::Document& document, const css::ImageLayer& layer,
+std::optional<PlacedImage> placeImage(ImageSource source, const css::ImageLayer& layer,
                                       const css::LengthContext& context, const Rect& area) {
-    if (layer.image.empty()) {
+    if (!source.image) {
         return std::nullopt;
     }
     PlacedImage placed;
-    placed.source = findImage(document, layer.image);
-    if (!placed.source.image) {
-        return std::nullopt;
-    }
+    placed.source = std::move(source);
     const float imageWidth = static_cast<float>(placed.source.image->width());
     const float imageHeight = static_cast<float>(placed.source.image->height());
     if (imageWidth <= 0.0f || imageHeight <= 0.0f) {
@@ -519,7 +516,7 @@ void Painter::paintBackdrop(SkCanvas& canvas, const LayoutBox& box) {
         sk_sp<SkShader> mask;
         if (style.mask.gradient.valid()) {
             mask = gradientShader(style.mask.gradient, box.borderBox());
-        } else if (const auto placed = placeImage(document_, style.mask, box.lengthContext(), box.borderBox())) {
+        } else if (const auto placed = placeImage(find(style.mask.image), style.mask, box.lengthContext(), box.borderBox())) {
             mask = placed->shader();
             noteImage(placed->source, border);
             if (const SkRect covered = placed->covered(border); !covered.isEmpty()) {
@@ -891,8 +888,21 @@ bool Painter::trackDamage(LayoutBox& box, const SkRect& painted, bool repaint) {
     return !device.isEmpty();
 }
 
-void Painter::noteImage(const ImageSource& source, const SkRect& area) {
-    if (!source.texture) {
+ImageSource Painter::find(const std::string& reference) {
+    if (reference.empty()) {
+        return {};
+    }
+    if (waitsForPictures_) {
+        return findImage(document_, reference);
+    }
+    ImageSource source = findImageLater(document_, reference);
+    if (source.pending) {
+        missingPictures_.push_back(source.pending);
+    }
+    return source;
+}
+
+void Painter::noteImage(const ImageSource& source, const SkRect& area) {    if (!source.texture) {
         pictures_.push_back(source.image);
         return;
     }
@@ -1141,7 +1151,7 @@ void Painter::paintImageLayer(SkCanvas& canvas, const LayoutBox& box, const css:
     if (layer.gradient.valid()) {
         drawGradient(canvas, layer.gradient, area, clip);
     }
-    const std::optional<PlacedImage> placed = placeImage(document_, layer, box.lengthContext(), area);
+    const std::optional<PlacedImage> placed = placeImage(find(layer.image), layer, box.lengthContext(), area);
     if (!placed) {
         return;
     }
@@ -1353,7 +1363,7 @@ void Painter::paintReplaced(SkCanvas& canvas, const LayoutBox& box) {
         image = context ? context->snapshot() : nullptr;
         sampling = SkSamplingOptions(SkFilterMode::kLinear);
     } else if (const std::string* reference = box.owner().getAttribute(srcAttribute)) {
-        const ImageSource source = findImage(document_, *reference);
+        const ImageSource source = find(*reference);
         image = source.image;
         if (image) {
             noteImage(source, toSkRect(content));

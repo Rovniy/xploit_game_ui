@@ -10,7 +10,9 @@ namespace xgu {
 // Resolves and reads the files a document may touch (HTML, CSS, scripts,
 // images, fonts). Every path is confined to one UI root directory: JavaScript
 // never gets arbitrary filesystem access (see docs/architecture.md).
-class IAssetLoader {
+// Any thread may read through it. ImageCache reads a picture on another thread when a
+// shared_ptr owns the loader, which its view may outlive then.
+class IAssetLoader : public std::enable_shared_from_this<IAssetLoader> {
 public:
     virtual ~IAssetLoader() = default;
 

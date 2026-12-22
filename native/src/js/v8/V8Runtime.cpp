@@ -411,7 +411,7 @@ void V8Runtime::deliverImageEvents() {
         return;
     }
     const LogViewScope logScope(view_.id());
-    dom_->deliverImageEvents();
+    dom_->deliverImageEvents(true);
 }
 
 bool V8Runtime::resizeObservationsDue() const {

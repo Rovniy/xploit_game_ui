@@ -82,7 +82,8 @@ struct EventTargetData {
 bool dispatchEvent(Node& target, Event& event);
 
 // Whether an event of this type dispatched at `target` would reach a listener.
-// Lets the input router skip building events nobody asked for.
-bool hasListenerOnPath(const Node& target, const Atom& type);
+// Lets the input router skip building events nobody asked for. One that does not
+// bubble reaches only the capturing listeners of the ancestors.
+bool hasListenerOnPath(const Node& target, const Atom& type, bool bubbles = true);
 
 } // namespace xgu::dom

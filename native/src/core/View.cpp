@@ -38,7 +38,7 @@ View::View(ViewDesc desc)
     : desc_(std::move(desc)), provider_(desc_.provider), width_(desc_.width), height_(desc_.height),
       dpr_(desc_.devicePixelRatio) {
     if (!desc_.uiRoot.empty()) {
-        auto loader = std::make_unique<FileAssetLoader>(desc_.uiRoot);
+        auto loader = std::make_shared<FileAssetLoader>(desc_.uiRoot);
         // Fonts shipped with the UI live next to it. Skia reads them, and not the loader.
         if (loader->leadsOutside("fonts")) {
             XGU_LOG_ERROR("fonts are not read: \"fonts\" is a link out of the UI root %s", desc_.uiRoot.c_str());
@@ -180,6 +180,7 @@ dom::Document& View::ensureDocument() {
         styleEngine_ = std::make_unique<css::StyleEngine>(*document_);
         layoutEngine_ = std::make_unique<layout::LayoutEngine>(*document_);
         painter_ = std::make_unique<paint::Painter>(*document_, *layoutEngine_);
+        painter_->doNotWaitForPictures();
         inputRouter_ = std::make_unique<input::InputRouter>(*document_, *layoutEngine_);
         document_->setElementStateProvider(inputRouter_.get());
         document_->setFocusController(inputRouter_.get());
@@ -421,7 +422,7 @@ void View::publishFocus() {
 }
 
 bool View::updateAndPaint() {
-    if (!document_ || !painter_) {
+    if (!document_ || !painter_ || (!missingPictures_.empty() && !picturesArrived())) {
         return skipFrame();
     }
     // An idle document costs nothing: no restyle, no layout, no recording and
@@ -483,7 +484,9 @@ bool View::updateAndPaint() {
         stats_.styleMs = std::exchange(pendingStyleMs_, 0.0);
         stats_.layoutMs = std::exchange(pendingLayoutMs_, 0.0);
     }
-    if (!frame.valid()) {
+    // Held until then: what is decoded must not be dropped before a frame shows it.
+    missingPictures_ = painter_->takeMissingPictures();
+    if (!frame.valid() || !missingPictures_.empty()) {
         invalidateFrame(); // the painter may have taken note of damage nobody will see
         return skipFrame();
     }
@@ -506,10 +509,16 @@ bool View::updateAndPaint() {
     }
     document_->clearDirtyFlag();
     mailbox_.publish(std::move(frame));
+    appeared_ = true;
     if (state() == ViewState::JsReady) {
         setState(ViewState::Interactive);
     }
     return true;
+}
+
+bool View::picturesArrived() const {
+    return !missingPictures_.empty() && std::all_of(missingPictures_.begin(), missingPictures_.end(),
+                                                    [](const auto& picture) { return picture->done(); });
 }
 
 bool View::skipFrame() {
@@ -528,6 +537,8 @@ void View::resetDocument() {
     hitMap_.rebuild(nullptr);
     invalidateFrame(); // the surface still shows the old document
     animationEvents_.clear();
+    missingPictures_.clear();
+    appeared_ = false;
     inputRouter_.reset();
     painter_.reset();
     layoutEngine_.reset();

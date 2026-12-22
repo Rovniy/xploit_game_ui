@@ -12,6 +12,7 @@
 #include "js/v8/ResizeObservers.h"
 #include "js/v8/Timers.h"
 #include "js/v8/V8Runtime.h"
+#include "paint/ImageCache.h"
 
 #include <algorithm>
 #include <cmath>
@@ -731,19 +732,39 @@ bool DomBindings::imagePending(const dom::Element& image) const {
                        [&image](const PendingImage& pending) { return pending.element.get() == &image; });
 }
 
-void DomBindings::deliverImageEvents() {
+void DomBindings::deliverImageEvents(bool wait) {
     if (!document_ || pendingImages_.empty()) {
         return;
     }
     static const Atom srcAttribute("src");
     RefPtr<dom::Document> document(document_);
-    for (PendingImage& pending : std::exchange(pendingImages_, {})) {
+    std::vector<PendingImage> images = std::exchange(pendingImages_, {});
+    // All of them are decoded side by side, and only one that has a listener is waited for.
+    for (const PendingImage& pending : images) {
+        const std::string* src = pending.element->getAttribute(srcAttribute);
+        if (src && !HostTextureNames::nameIn(*src)) { // asking for a texture has the game told
+            paint::findImageLater(*document, *src);
+        }
+    }
+    for (PendingImage& pending : images) {
         if (document_ != document.get()) {
             return; // the page was replaced
         }
         dom::Element& image = *pending.element;
         if (!image.getAttribute(srcAttribute)) {
             continue; // removed again: nothing was asked for
+        }
+        // Not the `load` listener of the window, which nearly every page has.
+        if (!dom::hasListenerOnPath(image, dom::eventNames::load(), false) &&
+            !dom::hasListenerOnPath(image, dom::eventNames::error(), false)) {
+            continue;
+        }
+        const std::string& src = *image.getAttribute(srcAttribute);
+        if (!wait && !HostTextureNames::nameIn(src) && paint::findImageLater(*document, src).pending) {
+            if (!imagePending(image)) {
+                pendingImages_.push_back(std::move(pending)); // looked at again in the next frame
+            }
+            continue;
         }
         const Atom& type = pictureLoads(image) ? dom::eventNames::load() : dom::eventNames::error();
         RefPtr<dom::Event> event = makeRef<dom::Event>(type, dom::EventCategory::Plain, false, false);
@@ -755,7 +776,7 @@ void DomBindings::beginFrame() {
     if (!document_) {
         return;
     }
-    deliverImageEvents();
+    deliverImageEvents(false);
     if (!document_) {
         return;
     }

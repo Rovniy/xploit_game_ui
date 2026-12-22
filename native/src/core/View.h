@@ -35,7 +35,8 @@ class LayoutEngine;
 
 namespace xgu::paint {
 class Painter;
-}
+class PendingImage;
+} // namespace xgu::paint
 
 namespace xgu::input {
 class InputRouter;
@@ -195,6 +196,13 @@ private:
 
 public:
 
+    // True when the pictures that the last frame lacked are there, so that it can be
+    // made again.
+    bool picturesArrived() const;
+    // True while the document has shown nothing yet because of them. Time stands still
+    // for it, or its first animation would be half over when it appears.
+    bool waitsToAppear() const { return !missingPictures_.empty() && !appeared_; }
+
     // Routes one host input event into the DOM. Returns true when the document
     // changed and a repaint is due.
     bool sendInput(const input::InputEvent& event);
@@ -341,6 +349,9 @@ private:
     double frameTime_ = 0.0;
     double lastHostTime_ = 0.0;
     bool clockRunning_ = false;
+    // What the last frame lacked. There is no other one until it is decoded.
+    std::vector<std::shared_ptr<paint::PendingImage>> missingPictures_;
+    bool appeared_ = false; // a frame of this document was published
     // Ended since the last frame, and not told to the page yet.
     std::vector<css::AnimationEvent> animationEvents_;
     mutable std::mutex statsMutex_;
@@ -357,7 +368,7 @@ private:
     std::atomic<bool> textInputFocused_{false};
     std::atomic<int> queuedLoads_{0};
     std::atomic<int> loadStatus_{static_cast<int>(LoadStatus::None)};
-    std::unique_ptr<IAssetLoader> assetLoader_;
+    std::shared_ptr<IAssetLoader> assetLoader_; // shared with the threads that decode pictures
     // What reload() loads: a file, or HTML the host handed over.
     std::string loadedPath_;
     std::string loadedHtml_;

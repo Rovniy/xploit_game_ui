@@ -165,7 +165,7 @@ public:
     bool removeEventListener(const Atom& type, const EventListener& listener, bool capture);
     // True when this node has a listener for `type` in either phase. The input
     // router uses it to skip work nobody is listening for.
-    bool hasEventListener(const Atom& type) const;
+    bool hasEventListener(const Atom& type, bool capturing = false) const; // only such ones, or any
     // Runs this node's listeners for the event's current phase. The dispatcher
     // calls it; use dom::dispatchEvent to fire an event properly.
     void runEventListeners(Event& event, bool capture);

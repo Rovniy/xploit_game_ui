@@ -94,6 +94,8 @@ private:
     // ticks. Nobody sees more than one frame of them, so only the first is painted
     // at once and the others wait for the tick.
     void requestEarlyPaint(View& view);
+    // Any thread. Makes the frames that waited for a picture.
+    void onPictureDecoded();
     void paintRequested();
     // Has the runtime thread hand the page what waits in the bridge.
     void deliverMessages(View& view);
@@ -116,6 +118,7 @@ private:
     std::vector<ViewId> toPaint_;        // runtime thread only
     std::vector<EarlyFrame> earlyFrames_; // runtime thread only, since the last tick
     std::atomic<int> disposals_{0};
+    std::atomic<bool> pictureNoted_{false}; // a task that looks at the views is queued
     RuntimeThread thread_;
 };
 

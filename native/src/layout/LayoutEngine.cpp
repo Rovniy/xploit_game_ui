@@ -654,9 +654,10 @@ void LayoutEngine::updateIntrinsicSize(LayoutBox& box) {
         height = css::resolveLength(style.height, context);
     } else {
         const std::string* source = element.getAttribute(srcAttribute);
-        if (const sk_sp<SkImage> image = source ? paint::findImage(document_, *source).image : nullptr) {
-            width = static_cast<float>(image->width());
-            height = static_cast<float>(image->height());
+        const SkISize size = source ? paint::findImageSize(document_, *source) : SkISize::MakeEmpty();
+        if (!size.isEmpty()) {
+            width = static_cast<float>(size.width());
+            height = static_cast<float>(size.height());
         } else {
             // The proportions the page expects, until there is a picture.
             const auto number = [&element](const Atom& name) {

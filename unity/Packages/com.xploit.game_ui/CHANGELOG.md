@@ -140,6 +140,12 @@ minor release may contain a breaking change; those are called out explicitly.
   are found without ICU. A list of 1000 rows that is written anew takes 15 % less time.
 - What is scrolled out of a list or lies outside the view costs next to nothing in a frame: a list of
   2000 rows scrolls in half the time.
+- Pictures are read and decoded on threads of their own. Opening a page with large pictures no
+  longer holds up the other views: with a background of 1920x1080 and 60 icons the longest gap
+  between two frames of another view went from about 160 to 25 ms. A page still appears with all of
+  its pictures, and its animations start then.
+- `onload` of an image that a script makes comes when the picture is decoded, and the page goes on
+  until then. `new Image().src = "map.png"` has a picture decoded before it is shown.
 
 ### Fixed
 

@@ -663,6 +663,15 @@ up to 256 MB, and those on the screen always. When these alone take more, the lo
 says so once for each page. The size of the file does not matter here: a picture of
 1024 by 1024 pixels takes 5.6 MB, so make the files about as large as they are shown.
 
+A page appears when its pictures are decoded, which takes about 90 ms for a
+background of 1920 by 1080. Other views go on in the meantime. A page that is
+already on the screen stands still until a picture that is new to it is decoded. If
+a tab or a dialog of a page has large pictures, have them decoded before the player
+opens it: `new Image().src = "img/map.png"` is enough, with an `onload` if the page
+wants to know. Do not call `decode()` for this: it has the page wait for the picture,
+and every other view with it. So does an `<img>` with an `onload` in the HTML of the
+page, because the `load` of the window comes after it.
+
 **Fonts.**
 
 - The system fonts of Windows work by their names.

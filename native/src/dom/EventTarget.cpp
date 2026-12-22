@@ -61,12 +61,12 @@ bool Node::removeEventListener(const Atom& type, const EventListener& listener, 
     return false;
 }
 
-bool Node::hasEventListener(const Atom& type) const {
+bool Node::hasEventListener(const Atom& type, bool capturing) const {
     if (!events_) {
         return false;
     }
     for (const RegisteredListener& entry : events_->listeners) {
-        if (!entry.removed && entry.type == type) {
+        if (!entry.removed && entry.type == type && (entry.capture || !capturing)) {
             return true;
         }
     }
@@ -120,9 +120,9 @@ void Node::runEventListeners(Event& event, bool capture) {
     }
 }
 
-bool hasListenerOnPath(const Node& target, const Atom& type) {
+bool hasListenerOnPath(const Node& target, const Atom& type, bool bubbles) {
     for (const Node* node = &target; node; node = node->parentNode()) {
-        if (node->hasEventListener(type)) {
+        if (node->hasEventListener(type, node != &target && !bubbles)) {
             return true;
         }
     }

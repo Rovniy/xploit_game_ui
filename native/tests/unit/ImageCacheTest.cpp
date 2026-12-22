@@ -15,9 +15,16 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
+#include <fstream>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 using xgu::paint::ImageCache;
@@ -66,6 +73,127 @@ protected:
     std::filesystem::path directory_;
     std::unique_ptr<xgu::FileAssetLoader> a_;
     std::unique_ptr<xgu::FileAssetLoader> b_;
+};
+
+// While it is there, the threads of the cache wait for files that do not come, and
+// everything else they are asked for waits behind those.
+class BusyThreads {
+public:
+    BusyThreads() {
+        for (int i = 0; i < 16; ++i) {
+            const std::string name = std::to_string(i) + ".png";
+            EXPECT_TRUE(ImageCache::instance().getLater(*files_, "", name).pending);
+        }
+    }
+    ~BusyThreads() { release(); }
+    void release() {
+        {
+            std::lock_guard lock(files_->mutex);
+            files_->there = true;
+        }
+        files_->changed.notify_all();
+    }
+
+private:
+    struct Files final : xgu::IAssetLoader {
+        std::optional<std::string> resolve(std::string_view, std::string_view reference) const override {
+            return std::string(reference);
+        }
+        std::optional<std::string> read(std::string_view) const override {
+            std::unique_lock lock(mutex);
+            changed.wait(lock, [this] { return there; });
+            return std::nullopt;
+        }
+        bool exists(std::string_view) const override { return true; }
+        const std::string& root() const override { return name; }
+
+        const std::string name = "slow";
+        mutable std::mutex mutex;
+        mutable std::condition_variable changed;
+        bool there = false;
+    };
+    std::shared_ptr<Files> files_ = std::make_shared<Files>();
+};
+
+// Pages on the runtime thread, whose pictures the threads of the cache decode.
+class ImageThreadsTest : public ImageCacheTest {
+protected:
+    void SetUp() override {
+        ImageCacheTest::SetUp();
+        xgu_shutdown(); // an earlier test may have left the single-threaded one
+        xgu_init_desc init{};
+        init.struct_size = sizeof(init);
+        init.log_fn = [](void* user, int, const char* message) {
+            auto* test = static_cast<ImageThreadsTest*>(user);
+            std::lock_guard lock(test->logMutex_);
+            test->logs_.emplace_back(message);
+        };
+        init.log_user = this;
+        ASSERT_EQ(xgu_initialize(&init), XGU_OK);
+        xgu::Runtime::instance().render().setNoDevice();
+    }
+    void TearDown() override {
+        xgu_shutdown();
+        xgu_set_log_callback(nullptr, nullptr);
+        ImageCacheTest::TearDown();
+    }
+
+    xgu_view_id show(const std::string& html) {
+        const std::string root = rootOf("a");
+        xgu_view_desc desc{};
+        desc.struct_size = sizeof(desc);
+        desc.width = 64;
+        desc.height = 64;
+        desc.device_pixel_ratio = 1.0f;
+        desc.format = XGU_FORMAT_RGBA8;
+        desc.provider = XGU_PROVIDER_CPU;
+        desc.ui_root = root.c_str();
+        const xgu_view_id view = xgu_view_create(&desc);
+        EXPECT_EQ(xgu_view_load_html(view, ("<style>html,body{margin:0}</style>" + html).c_str(), "index.html"), XGU_OK);
+        return view;
+    }
+    static uint64_t framesOf(xgu_view_id view) {
+        xgu_frame_stats stats{};
+        stats.struct_size = sizeof(stats);
+        EXPECT_TRUE(xgu_view_get_stats(view, &stats));
+        return stats.frames_published;
+    }
+    template <typename Condition>
+    static bool tickUntil(const Condition& condition) {
+        static double time = 0.0;
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!condition()) {
+            if (std::chrono::steady_clock::now() > end) {
+                return false;
+            }
+            xgu_tick(time += 1.0 / 60.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return true;
+    }
+    static SkColor centreOf(xgu_view_id view) {
+        const void* data = nullptr;
+        if (!xgu_view_acquire_pixels(view, &data, nullptr, nullptr, nullptr, nullptr)) {
+            return SK_ColorTRANSPARENT;
+        }
+        const uint8_t* pixel = static_cast<const uint8_t*>(data) + (32 * 64 + 32) * 4;
+        const SkColor colour = SkColorSetRGB(pixel[0], pixel[1], pixel[2]);
+        xgu_view_release_pixels(view);
+        return colour;
+    }
+    int logged(const std::string& text) {
+        std::lock_guard lock(logMutex_);
+        return static_cast<int>(std::count_if(logs_.begin(), logs_.end(), [&text](const std::string& line) {
+            return line.find(text) != std::string::npos;
+        }));
+    }
+
+    static constexpr const char* kMoving = "<style>@keyframes m{to{transform:translateX(30px)}}"
+                                           "div{width:9px;height:9px;background:red;animation:m 1s infinite}</style><div>";
+
+private:
+    std::mutex logMutex_;
+    std::vector<std::string> logs_;
 };
 
 } // namespace
@@ -269,4 +397,131 @@ TEST_F(ImageCacheTest, AReloadShowsTheImageThatIsThereNow) {
     ASSERT_EQ(xgu_view_reload(view), XGU_OK);
     EXPECT_EQ(centre(), SK_ColorBLUE);
     xgu_views_destroy_all();
+}
+
+TEST_F(ImageThreadsTest, APageWaitsForItsPicturesAndTheOthersGoOn) {
+    writeImage("a/icon.png", SK_ColorRED);
+    writeImage("a/back.png", SK_ColorBLUE);
+    const xgu_view_id moving = show(kMoving);
+    ASSERT_TRUE(tickUntil([&] { return framesOf(moving) > 0; }));
+
+    BusyThreads busy;
+    const xgu_view_id opened = show("<style>body{background:url(back.png)} img{width:40px;height:40px}</style>"
+                                    "<img src=icon.png><script>let ticks = 0;"
+                                    "(function next() { console.log('tick', ++ticks); requestAnimationFrame(next) })()"
+                                    "</script>");
+    const uint64_t before = framesOf(moving);
+    EXPECT_TRUE(tickUntil([&] { return framesOf(moving) > before + 20; }));
+    EXPECT_EQ(framesOf(opened), 0u) << "a frame without its pictures";
+    EXPECT_EQ(logged("tick 5"), 0) << "the page moved on before it was seen";
+
+    busy.release();
+    ASSERT_TRUE(tickUntil([&] { return framesOf(opened) > 0; }));
+    EXPECT_TRUE(tickUntil([&] { return centreOf(opened) == SK_ColorRED; }));
+    EXPECT_TRUE(tickUntil([&] { return logged("tick 5") > 0; }));
+}
+
+TEST_F(ImageThreadsTest, APictureThatComesLaterDoesNotShowAsAHole) {
+    writeImage("a/red.png", SK_ColorRED);
+    writeImage("a/blue.png", SK_ColorBLUE);
+    const xgu_view_id view = show("<img id=i src=red.png>");
+    ASSERT_TRUE(tickUntil([&] { return centreOf(view) == SK_ColorRED; }));
+
+    BusyThreads busy;
+    const uint64_t before = framesOf(view);
+    ASSERT_EQ(xgu_view_execute_js(view, "document.getElementById('i').src = 'blue.png'", nullptr), XGU_OK);
+    for (int i = 0; i < 20; ++i) {
+        xgu_tick(100.0 + i / 60.0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_EQ(framesOf(view), before);
+    busy.release();
+    EXPECT_TRUE(tickUntil([&] { return framesOf(view) > before; }));
+    EXPECT_TRUE(tickUntil([&] { return centreOf(view) == SK_ColorBLUE; }));
+}
+
+TEST_F(ImageThreadsTest, APageIsShownWithoutAPictureThatCannotBeDecoded) {
+    std::ofstream(directory_ / "a/text.png") << "not a picture";
+    const xgu_view_id view = show("<style>div{width:64px;height:64px;background:#00f url(text.png)}</style><div></div>"
+                                  "<img src=missing.png>");
+    EXPECT_TRUE(tickUntil([&] { return centreOf(view) == SK_ColorBLUE; }));
+    EXPECT_EQ(logged("\"text.png\" is not a supported format"), 1);
+    EXPECT_EQ(logged("cannot read \"missing.png\""), 1);
+}
+
+TEST_F(ImageThreadsTest, PicturesOverTheBudgetAreShownAllTheSame) {
+    cache().setBudget(1);
+    std::string page = "<style>img{float:left;width:20px;height:20px}</style>";
+    for (int i = 0; i < 9; ++i) {
+        const std::string name = "p" + std::to_string(i) + ".png";
+        writeImage("a/" + name, SK_ColorRED);
+        page += "<img src=" + name + ">";
+    }
+    const xgu_view_id view = show(page);
+    EXPECT_TRUE(tickUntil([&] { return centreOf(view) == SK_ColorRED; }));
+}
+
+TEST_F(ImageThreadsTest, OnlyAListenerWaitsForAPicture) {
+    writeImage("a/icon.png", SK_ColorRED);
+    writeImage("a/other.png", SK_ColorRED);
+    BusyThreads busy;
+    const xgu_view_id view = show("<img src=icon.png><script>onload = () => console.log('page loaded')</script>");
+    EXPECT_TRUE(tickUntil([&] { return logged("page loaded") == 1; }));
+    const xgu_view_id listening = show("<img src=other.png onload='console.log(\"picture\", this.naturalWidth)'>"
+                                       "<script>onload = () => console.log('second loaded')</script>");
+    EXPECT_TRUE(tickUntil([&] { return logged("second loaded") == 1; })) << "decoded on the page's thread then";
+    EXPECT_EQ(logged("picture 64"), 1);
+    EXPECT_EQ(framesOf(view), 0u);
+    xgu_view_destroy(listening);
+}
+
+TEST_F(ImageThreadsTest, TheSizeIsThereBeforeThePicture) {
+    const auto files = std::make_shared<xgu::FileAssetLoader>(rootOf("a"));
+    writeImage("a/icon.png", SK_ColorRED, 48);
+    BusyThreads busy;
+    EXPECT_EQ(cache().sizeOf(*files, "", "icon.png"), SkISize::Make(48, 48));
+    const std::shared_ptr<xgu::paint::PendingImage> pending = cache().getLater(*files, "", "icon.png").pending;
+    EXPECT_TRUE(pending);
+    cache().forgetFailures(files->root());
+    EXPECT_EQ(cache().getLater(*files, "", "icon.png").pending, pending) << "it has not failed";
+    EXPECT_EQ(colourOf(cache().get(*files, "", "icon.png")), SK_ColorRED) << "who cannot wait decodes it";
+    EXPECT_FALSE(cache().getLater(*files, "", "icon.png").pending);
+    EXPECT_TRUE(cache().sizeOf(*files, "", "none.png").isEmpty());
+}
+
+TEST_F(ImageThreadsTest, WhatWasForgottenMeanwhileIsReadAgain) {
+    const auto files = std::make_shared<xgu::FileAssetLoader>(rootOf("a"));
+    writeImage("a/icon.png", SK_ColorRED);
+    BusyThreads busy;
+    const std::shared_ptr<xgu::paint::PendingImage> old = cache().getLater(*files, "", "icon.png").pending;
+    ASSERT_TRUE(old);
+    EXPECT_EQ(cache().sizeOf(*files, "", "icon.png"), SkISize::Make(64, 64)); // has read the file
+    writeImage("a/icon.png", SK_ColorGREEN);
+    cache().evict(files->root());
+    busy.release();
+    EXPECT_TRUE(tickUntil([&] { return old->done(); }));
+    EXPECT_EQ(colourOf(cache().get(*files, "", "icon.png")), SK_ColorGREEN);
+}
+
+TEST_F(ImageThreadsTest, ANewImageIsDecodedBeforeAnybodyShowsIt) {
+    writeImage("a/icon.png", SK_ColorRED);
+    show("<script>new Image().src = 'icon.png'</script>");
+    ASSERT_TRUE(tickUntil([&] { return cache().bytes() > 0; }));
+    EXPECT_EQ(colourOf(cache().getLater(xgu::FileAssetLoader(rootOf("a")), "", "icon.png").image), SK_ColorRED);
+}
+
+TEST_F(ImageThreadsTest, APageGoesOnUntilThePictureItListensForIsThere) {
+    writeImage("a/icon.png", SK_ColorRED);
+    const xgu_view_id view = show(std::string(kMoving) + "<script>var ticks = 0;"
+                                  "(function next() { ++ticks; requestAnimationFrame(next) })()</script>");
+    ASSERT_TRUE(tickUntil([&] { return framesOf(view) > 0; }));
+    BusyThreads busy;
+    ASSERT_EQ(xgu_view_execute_js(view, "const image = new Image(); const from = ticks;"
+                                        "image.onload = () => console.log('came', image.complete, ticks > from + 5);"
+                                        "image.src = 'icon.png'", nullptr), XGU_OK);
+    const uint64_t before = framesOf(view);
+    EXPECT_TRUE(tickUntil([&] { return framesOf(view) > before + 20; }));
+    EXPECT_EQ(logged("came"), 0);
+    busy.release();
+    EXPECT_TRUE(tickUntil([&] { return logged("came true true") == 1; }));
 }

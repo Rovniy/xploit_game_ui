@@ -8,6 +8,7 @@
 #include "dom/Document.h"
 #include "js/v8/V8Platform.h"
 #include "js/v8/V8Runtime.h"
+#include "paint/ImageCache.h"
 #include "render/skia/TestFrame.h"
 
 #include <include/core/SkData.h>
@@ -84,6 +85,9 @@ bool Runtime::initialize(const RuntimeInitDesc& desc) {
     if (!thread_.start(desc.singleThreaded)) {
         return false;
     }
+    if (!desc.singleThreaded) {
+        paint::ImageCache::instance().startThreads([this] { onPictureDecoded(); });
+    }
     // DevTools messages go to the runtime thread; the single-threaded runtime
     // picks them up in tick() instead, never on the server's own thread.
     if (desc.singleThreaded) {
@@ -107,6 +111,7 @@ void Runtime::shutdown() {
     devtools::DevToolsHub::instance().shutdown();
     destroyAllViews();
     render_->textures().removeAll();
+    paint::ImageCache::instance().stopThreads(); // before the thread they report to
     thread_.stop(); // drains the posted view disposals
     // What the last scripts set.
     LocalStorage::instance().flush();
@@ -208,6 +213,20 @@ void Runtime::requestEarlyPaint(View& view) {
         known->paintedAt = now;
     }
     requestPaint(view.id());
+}
+
+void Runtime::onPictureDecoded() {
+    if (pictureNoted_.exchange(true)) {
+        return;
+    }
+    thread_.post([this] {
+        pictureNoted_ = false;
+        views_.forEach([this](ViewId id, const View& view) {
+            if (view.picturesArrived()) {
+                requestPaint(id);
+            }
+        });
+    });
 }
 
 void Runtime::paintRequested() {
@@ -506,7 +525,7 @@ void Runtime::onTick(double timeSeconds) {
         if (!view) {
             continue;
         }
-        if (view->paused()) {
+        if (view->paused() || view->waitsToAppear()) {
             view->restartClock(); // the pause must not count when it ends
             continue;
         }

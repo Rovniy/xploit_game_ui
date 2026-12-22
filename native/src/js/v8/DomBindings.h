@@ -164,11 +164,11 @@ public:
     void queueScroll(dom::Element& element);
 
     // An <img> whose src was set or changed: its `load` or `error` comes at the
-    // start of the next frame, or before the `load` of the window, whichever is
-    // first. Until then it is pending, and `complete` is false.
+    // start of the first frame that has the picture decoded, or before the `load` of
+    // the window, which waits for it. Until then it is pending, and `complete` is false.
     void queueImage(dom::Element& image);
     bool imagePending(const dom::Element& image) const;
-    void deliverImageEvents();
+    void deliverImageEvents(bool wait);
 
     // What the bitmaps that scripts keep alive are charged to.
     ExternalMemory& memory() const { return *memory_; }
