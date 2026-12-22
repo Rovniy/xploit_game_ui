@@ -231,6 +231,8 @@ minor release may contain a breaking change; those are called out explicitly.
   offset back with `auto` works.
 - `transitionend` of several properties that started together comes in the order
   of their names, as in a browser.
+- A page that runs out of memory in its scripts, its layout or its painting no longer
+  stops the frames of the views created after it.
 
 ## [0.17.0] — 2026-12-21
 

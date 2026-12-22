@@ -27,6 +27,19 @@ namespace {
 // the host does not tick.
 constexpr std::chrono::milliseconds kLongestWaitForTick{50};
 
+// What goes wrong in one page, out of memory say, is not to cost the others their frame.
+// False when it did.
+template <typename Work> bool onItsOwn(const View& view, const char* what, const Work& work) {
+    const LogViewScope logScope(view.id());
+    try {
+        work();
+        return true;
+    } catch (...) {
+        logException(what);
+        return false;
+    }
+}
+
 } // namespace
 
 Runtime::Runtime() : render_(std::make_unique<render::RenderSystem>(views_)) {
@@ -227,12 +240,17 @@ void Runtime::paintRequested() {
         if (!view) {
             continue;
         }
-        if (view->updateAndPaint()) {
-            // The software provider rasterises right here; GPU providers wait for
-            // the host's render event.
-            render_->paintIfCpu(*view);
+        const bool done = onItsOwn(*view, "a frame of a page", [&] {
+            if (view->updateAndPaint()) {
+                // The software provider rasterises right here; GPU providers wait for
+                // the host's render event.
+                render_->paintIfCpu(*view);
+            }
+            view->publishFocus();
+        });
+        if (!done) {
+            view->invalidateFrame(); // what it was asked to paint is no longer noted anywhere
         }
-        view->publishFocus();
     }
 }
 
@@ -494,7 +512,7 @@ void Runtime::onTick(double timeSeconds) {
         }
         view->advanceClock(timeSeconds);
         if (IJavaScriptRuntime* js = view->javaScript()) {
-            js->tick(view->frameTime());
+            onItsOwn(*view, "the scripts of a page", [&] { js->tick(view->frameTime()); });
         }
         // Repaint when the document changed since the last frame. Style and
         // layout decide that by looking at the dirty bits they were given.

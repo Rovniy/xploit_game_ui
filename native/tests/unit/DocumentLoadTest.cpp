@@ -15,7 +15,9 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -296,6 +298,73 @@ TEST_F(DocumentLoadTest, APageWithoutAJavaScriptRuntimeIsStillDrawn) {
     ASSERT_EQ(xgu_view_reload(view), XGU_OK);
     EXPECT_EQ(xgu_view_js_available(view), 1) << "the next document tries again";
     EXPECT_EQ(xgu_view_get_state(view), XGU_STATE_INTERACTIVE);
+}
+
+namespace {
+
+// Scripts that throw as a page does that is out of memory, for as long as asked to.
+class ThrowingRuntime final : public xgu::IJavaScriptRuntime {
+public:
+    static inline bool inTick = false;
+    static inline bool inFrame = false;
+
+    bool initialize() override { return true; }
+    bool ready() const override { return true; }
+    void evaluate(std::string_view, std::string_view) override {}
+    void tick(double) override { throwIf(inTick); }
+    bool deliverResizeObservations() override {
+        throwIf(inFrame);
+        return false;
+    }
+    void deliverBridgeMessage(const xgu::BridgeMessage&) override {}
+    void terminate() override {}
+    void dispose() override {}
+
+private:
+    static void throwIf(bool asked) {
+        if (asked) {
+            throw std::bad_alloc();
+        }
+    }
+};
+
+uint64_t framesOf(xgu_view_id view) {
+    xgu_frame_stats stats{};
+    stats.struct_size = sizeof(stats);
+    EXPECT_TRUE(xgu_view_get_stats(view, &stats));
+    return stats.frames_published;
+}
+
+} // namespace
+
+TEST_F(DocumentLoadTest, APageThatThrowsCostsNoOtherPageItsFrame) {
+    xgu::View::setJavaScriptRuntimeFactory([](xgu::View&) { return std::make_unique<ThrowingRuntime>(); });
+    const xgu_view_id broken = createView();
+    ASSERT_EQ(xgu_view_load_html(broken, "<style>html { background: #ff0000 }</style>", nullptr), XGU_OK);
+    xgu::View::setJavaScriptRuntimeFactory(&xgu::js::V8Runtime::create);
+    const xgu_view_id other = createView();
+    ASSERT_EQ(xgu_view_load_html(other,
+                                 "<body><script>(function step(t) { document.body.style.background ="
+                                 "`rgb(${Math.round(t) % 256}, 0, 0)`; requestAnimationFrame(step); })(0)</script>",
+                                 nullptr),
+              XGU_OK);
+    double time = 1.0;
+    xgu_tick(time);
+
+    for (bool* where : {&ThrowingRuntime::inTick, &ThrowingRuntime::inFrame}) {
+        const uint64_t before = framesOf(other);
+        const uint64_t shown = framesOf(broken);
+        *where = true;
+        ASSERT_EQ(xgu_view_repaint(broken), XGU_OK);
+        for (int i = 0; i < 3; ++i) {
+            xgu_tick(time += 0.02);
+        }
+        *where = false;
+        EXPECT_EQ(framesOf(other), before + 3);
+        EXPECT_TRUE(logContains("bad allocation"));
+        xgu_tick(time += 0.02);
+        EXPECT_EQ(framesOf(broken), shown + 1) << "the frame that was asked for comes when it can";
+    }
 }
 
 TEST_F(DocumentLoadTest, DomMutationFromJavaScript) {
