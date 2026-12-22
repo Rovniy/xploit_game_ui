@@ -492,8 +492,17 @@ void UnityBindings::deliverSend(v8::Local<v8::Context> context, const BridgeMess
     for (const v8::Global<v8::Function>& handler : it->second) {
         handlers.push_back(handler.Get(isolate_));
     }
-    for (v8::Local<v8::Function>& handler : handlers) {
-        runtime_.callFunction(handler, context->Global(), static_cast<int>(args.size()),
+    const bool changeable = std::any_of(args.begin(), args.end(), [](v8::Local<v8::Value> arg) { return arg->IsObject(); });
+    for (size_t i = 0; i < handlers.size(); ++i) {
+        // Of its own for each handler: one that sorts the list it was given, or makes it
+        // the state of a framework, must not change what the next one gets.
+        if (i > 0 && changeable) {
+            args.clear();
+            if (!bindingsOf(isolate_) || !jsonToArguments(context, message.json, args)) {
+                return; // the page was stopped
+            }
+        }
+        runtime_.callFunction(handlers[i], context->Global(), static_cast<int>(args.size()),
                               args.empty() ? nullptr : args.data());
     }
 }

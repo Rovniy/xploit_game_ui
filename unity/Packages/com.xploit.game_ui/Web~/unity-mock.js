@@ -62,10 +62,11 @@
     }
 
     function run(handlers, name, values) {
-        // A copy: a handler may add or remove handlers while it runs.
+        // A copy: a handler may add or remove handlers while it runs. Each gets values of
+        // its own, as in the engine.
         for (const handler of [...(handlers.get(String(name)) || [])]) {
             try {
-                handler.apply(global, values);
+                handler.apply(global, cross(values));
             } catch (error) {
                 console.error(error);
             }

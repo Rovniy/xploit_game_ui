@@ -211,6 +211,18 @@ TEST_F(BridgeTest, SeveralHandlersAllRunAndOffRemovesOne) {
     EXPECT_FALSE(logged("second"));
 }
 
+TEST_F(BridgeTest, EachHandlerGetsArgumentsOfItsOwn) {
+    const xgu_view_id view = load(R"html(<script>
+      Unity.on('items', (list, name) => { list.sort(); list.push('mine'); console.log('first ' + list + ' ' + name); });
+      Unity.on('items', (list, name) => console.log('second ' + list + ' ' + name));
+      Unity.on('items', (list) => console.log('third ' + list.length));
+    </script>)html");
+    ASSERT_EQ(xgu_view_send_event(view, "items", R"([["c","a","b"],"bag"])"), XGU_OK);
+    EXPECT_TRUE(logged("first a,b,c,mine bag"));
+    EXPECT_TRUE(logged("second c,a,b bag"));
+    EXPECT_TRUE(logged("third 3"));
+}
+
 TEST_F(BridgeTest, CallResolvesWithTheHostReply) {
     const xgu_view_id view = load(R"html(<script>
       Unity.call('getProfile', 'player-1').then(function (profile) {

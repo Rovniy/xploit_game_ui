@@ -169,6 +169,13 @@ TEST_F(UnityMockTest, WithoutTheBridgeItKeepsTheState) {
                                 "Unity.watch needs a key and a function");
 }
 
+TEST_F(UnityMockTest, EachHandlerGetsArgumentsOfItsOwn) {
+    load("delete globalThis.Unity;", "Unity.on('items', list => { list.push(3); });"
+                                     "Unity.on('items', list => console.log('second got ' + list));"
+                                     "UnityMock.send('items', [1, 2]);");
+    EXPECT_EQ(logged("second got "), "1,2");
+}
+
 TEST_F(UnityMockTest, OffAndResetForgetHandlers) {
     load("delete globalThis.Unity;", R"(
 const seen = [];

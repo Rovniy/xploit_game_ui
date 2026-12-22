@@ -350,6 +350,8 @@ the frames after it.
 - From the page, the rules of `JSON.stringify` apply: `undefined` and functions
   in an array become `null`, and so do `NaN` and `Infinity`.
 - One message carries up to 4 MB.
+- Each handler of `Unity.on` gets lists and objects of its own, so it may sort them
+  or keep them as its state. The values of `Unity.state` are shared, and frozen.
 - Read what came with `e.Args.Get<T>(index)`, or walk it as a `WebValue`.
 
 **Errors.** An exception in a C# function rejects the promise of `Unity.call`

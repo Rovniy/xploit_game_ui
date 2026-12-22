@@ -156,6 +156,8 @@ minor release may contain a breaking change; those are called out explicitly.
   error, instead of reporting a frame of 0.000 ms.
 - Looking for an id, a class or an attribute that no element has no longer leaves the name in
   memory until the process ends.
+- Each handler of `Unity.on` gets lists and objects of its own. They were shared, so a handler that
+  changed one changed it for the next. `unity-mock.js` does the same.
 
 ## [0.17.0] — 2026-12-21
 
