@@ -830,10 +830,15 @@ while (!HtmlViewManager.IsWarmedUp)
 }
 ```
 
-It takes one step in a frame and some 80 of them, a second or two in all. A game without
-a loading screen sets `HtmlViewManager.WarmUpWithFirstView = true` before its first view;
-the steps then run while the main menu is up. Where the CPU draws there is nothing to
-prepare, and `IsWarmedUp` is true at once.
+It takes one step in a frame and some 80 of them, a second or two in all. A step
+draws a small page that needs new shaders, and a shader cannot be compiled in parts, so
+some of these frames are long: one in twenty took 40 ms or more, the longest 56 to 98 ms
+(24 starts on an RTX 4070 SUPER). A progress bar does not mind, an animation stutters.
+
+A game without a loading screen sets `HtmlViewManager.WarmUpWithFirstView = true` before
+its first view; the steps then run while the main menu is up, and what moves in the menu
+stutters for that time. Where the CPU draws there is nothing to prepare, and
+`IsWarmedUp` is true at once.
 
 **Hidden views** should be paused, as in [section 1](#1-plan-the-screens).
 
