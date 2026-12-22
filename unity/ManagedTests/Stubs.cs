@@ -61,6 +61,7 @@ namespace UnityEngine.TestTools
     {
         static readonly List<(LogType Type, Regex Message)> s_expected = new List<(LogType, Regex)>();
         static readonly List<string> s_unexpected = new List<string>();
+        static readonly List<string> s_unexpectedWarnings = new List<string>();
 
         public static void Expect(LogType type, Regex message) => s_expected.Add((type, message));
 
@@ -71,6 +72,7 @@ namespace UnityEngine.TestTools
         {
             s_expected.Clear();
             s_unexpected.Clear();
+            s_unexpectedWarnings.Clear();
         }
 
         internal static void Report(LogType type, object message)
@@ -88,7 +90,14 @@ namespace UnityEngine.TestTools
             {
                 s_unexpected.Add(text);
             }
+            else
+            {
+                s_unexpectedWarnings.Add(text);
+            }
         }
+
+        public static void NoUnexpectedReceived() =>
+            NUnit.Framework.Assert.IsTrue(s_unexpectedWarnings.Count == 0, string.Join("\n", s_unexpectedWarnings));
 
         internal static void NoneMissing()
         {

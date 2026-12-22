@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using System.Text;
 using UnityEngine;
 
@@ -570,12 +571,44 @@ namespace Xploit.GameUI
         static void WarnAboutLostData(Type type, string json)
         {
             // A [Serializable] type without any data is rightly {}.
-            if (s_emptyTypes.Add(type) &&
-                (json == "null" || !type.IsSerializable || type.GetProperties().Length > 0))
+            if (!s_emptyTypes.Add(type) || (json != "null" && type.IsSerializable && !HasData(type)))
             {
-                Debug.LogWarning($"[xploit_game_ui] {type} reaches the page as {json}: Unity cannot serialise it. Mark " +
-                                 "the type [Serializable] and keep the data in fields, or send a dictionary.");
+                return;
             }
+            string problem;
+            // Not written by reflection instead: IL2CPP strips the getters, which nothing
+            // else calls, and what works in the editor would be missing in the game.
+            if (type.Name.StartsWith("<>f__AnonymousType", StringComparison.Ordinal))
+            {
+                var members = string.Join(", ", Array.ConvertAll(type.GetProperties(), property => property.Name));
+                problem = $"an object of the anonymous type new {{ {members} }} reaches the page as {json}: JsonUtility " +
+                          "writes only fields of named types. Send a dictionary, or a [Serializable] type";
+            }
+            else if (type.IsSerializable)
+            {
+                problem = $"{type} is [Serializable] and still reaches the page as {json}: JsonUtility writes public " +
+                          "fields and those with [SerializeField], and it has none. Properties do not count";
+            }
+            else
+            {
+                problem = $"{type} reaches the page as {json}: Unity cannot serialise it. Mark the type [Serializable] and " +
+                          "keep the data in fields, or send a dictionary";
+            }
+            Debug.LogWarning("[xploit_game_ui] " + problem + ".");
+        }
+
+        static bool HasData(Type type)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic |
+                                       BindingFlags.DeclaredOnly;
+            for (; type != null; type = type.BaseType)
+            {
+                if (type.GetFields(flags).Length > 0)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 }

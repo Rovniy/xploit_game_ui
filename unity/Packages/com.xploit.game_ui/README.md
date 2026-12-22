@@ -249,7 +249,8 @@ DevTools panel can do, is [docs/devtools.md](https://github.com/Rovniy/xploit_ga
 | `WebEvent`, `WebArguments`, `WebValue` | what arrived from the page |
 | `WebJson` | serialising and parsing bridge payloads |
 | `WebLogMessage` | a line from the runtime, with its level and the view that produced it |
-| `WebTexture` | the view's texture and its recreation on resize |
+| `WebTexture` | the view's texture and its recreation on resize; the view owns it |
+| `WebFrameStats` | what the last frame of a view cost: `view.TryGetFrameStats(out var stats)` |
 
 ### HtmlView
 
@@ -261,6 +262,7 @@ view.ExecuteJS("console.log(document.title)");
 
 view.Send("healthChanged", 75);                       // → Unity.on
 view.On("play", e => Play(e.Args.GetString(0)));      // ← Unity.emit
+IDisposable s = view.On("play", OnPlay);               // s.Dispose() ends it, and so does view.Off("play", OnPlay)
 view.RegisterFunction("getAmmo", _ => ammo);          // ← await Unity.call
 view.RegisterFunctionAsync("loadSave", async _ => await LoadAsync());
 view.SetState("gold", 120);                            // → Unity.state.gold, Unity.watch("gold", ...)
@@ -283,6 +285,7 @@ view.JsReady     += v => { };   // scripts have run
 view.Interactive += v => { };   // the first frame has been painted
 view.LoadFailed  += (v, why) => { };   // not loaded; the document before is still there
 view.TextureRequested += (v, name) => { };   // the page shows unity:name, which nobody has set
+view.TextureChanged   += (v, texture) => { };   // view.Texture is another one, after a resize for example; null: closed
 view.Log         += m => { };   // console.* and errors from this page
 ```
 
@@ -310,7 +313,9 @@ document again from the start.
 `Send` and the results of registered functions take numbers, strings, booleans,
 enums (the page gets the name), `DateTime` and `Guid` (strings), lists,
 dictionaries, and `[Serializable]` types through `JsonUtility`, which means their
-fields and not their properties. One message carries up to 4 MB.
+fields and not their properties. An anonymous type, `new { gold }`, has no fields that
+`JsonUtility` writes: the page gets `{}`, and the Console says so. Send a dictionary
+instead. One message carries up to 4 MB.
 
 An array is one argument: `Send("items", names)` calls the handler with one array.
 Only an `object[]` stands for the list of arguments itself. Send 64-bit ids as

@@ -14,7 +14,7 @@ namespace Xploit.GameUI
 
         // The arrays are replaced, never changed, so that a handler may call On or
         // Off while its event is being delivered, without a copy for every event.
-        readonly Dictionary<string, Action<WebEvent>[]> m_eventHandlers = new Dictionary<string, Action<WebEvent>[]>();
+        readonly Dictionary<string, WebSubscription[]> m_eventHandlers = new Dictionary<string, WebSubscription[]>();
         readonly Dictionary<string, Func<WebArguments, object>> m_functions =
             new Dictionary<string, Func<WebArguments, object>>();
         readonly Dictionary<string, Func<WebArguments, Task<object>>> m_asyncFunctions =
@@ -150,21 +150,28 @@ namespace Xploit.GameUI
 
         // ---- from the page -------------------------------------------------
 
-        /// <summary>Subscribes to Unity.emit(eventName, ...) from page script.</summary>
-        public void On(string eventName, Action<WebEvent> callback)
+        /// <summary>
+        /// Subscribes to Unity.emit(eventName, ...) from page script. Dispose what it returns
+        /// to end the subscription, or call <see cref="Off"/>; a handler that lives as long
+        /// as the view needs neither.
+        /// </summary>
+        public IDisposable On(string eventName, Action<WebEvent> callback)
         {
+            var subscription = new WebSubscription(this, eventName, callback);
             if (string.IsNullOrEmpty(eventName) || callback == null)
             {
-                return;
+                subscription.End();
+                return subscription;
             }
             if (!m_eventHandlers.TryGetValue(eventName, out var handlers))
             {
-                handlers = Array.Empty<Action<WebEvent>>();
+                handlers = Array.Empty<WebSubscription>();
             }
-            var longer = new Action<WebEvent>[handlers.Length + 1];
+            var longer = new WebSubscription[handlers.Length + 1];
             handlers.CopyTo(longer, 0);
-            longer[handlers.Length] = callback;
+            longer[handlers.Length] = subscription;
             m_eventHandlers[eventName] = longer;
+            return subscription;
         }
 
         /// <summary>
@@ -177,25 +184,34 @@ namespace Xploit.GameUI
             {
                 return;
             }
+            foreach (var handler in handlers)
+            {
+                if (callback == null)
+                {
+                    handler.End();
+                }
+                else if (handler.Callback == callback)
+                {
+                    Remove(handler);
+                    return;
+                }
+            }
             if (callback == null)
             {
                 m_eventHandlers.Remove(eventName);
-                return;
             }
-            var index = Array.IndexOf(handlers, callback);
-            if (index < 0)
-            {
-                return;
-            }
+        }
+
+        internal void Remove(WebSubscription subscription)
+        {
+            subscription.End();
+            var handlers = m_eventHandlers[subscription.EventName];
             if (handlers.Length == 1)
             {
-                m_eventHandlers.Remove(eventName);
+                m_eventHandlers.Remove(subscription.EventName);
                 return;
             }
-            var shorter = new Action<WebEvent>[handlers.Length - 1];
-            Array.Copy(handlers, 0, shorter, 0, index);
-            Array.Copy(handlers, index + 1, shorter, index, shorter.Length - index);
-            m_eventHandlers[eventName] = shorter;
+            m_eventHandlers[subscription.EventName] = Array.FindAll(handlers, handler => handler != subscription);
         }
 
         /// <summary>
@@ -341,7 +357,7 @@ namespace Xploit.GameUI
             {
                 try
                 {
-                    handler(webEvent);
+                    handler.Callback?.Invoke(webEvent); // null when one before it ended it
                 }
                 catch (Exception error)
                 {

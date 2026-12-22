@@ -88,6 +88,33 @@ namespace Xploit.GameUI
         /// <summary>Texture with the rendered UI (premultiplied alpha, sRGB). Null until the first frame.</summary>
         public Texture Texture => m_webTexture?.Texture;
 
+        /// <summary>
+        /// Raised when <see cref="Texture"/> is another one: with the first frame, after a
+        /// change of size, and with null when the view closes. For showing the page
+        /// somewhere of your own, such as a material or a UI Toolkit element: the texture
+        /// before is destroyed, so do not keep it.
+        /// </summary>
+        public event Action<HtmlView, Texture> TextureChanged;
+
+        Texture m_reportedTexture;
+
+        void ReportTexture(Texture texture)
+        {
+            if (ReferenceEquals(texture, m_reportedTexture))
+            {
+                return;
+            }
+            m_reportedTexture = texture;
+            try
+            {
+                TextureChanged?.Invoke(this, texture);
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error, this);
+            }
+        }
+
         public WebTexture WebTexture => m_webTexture;
 
         /// <summary>Native view handle; 0 when the view is not created.</summary>
@@ -238,6 +265,7 @@ namespace Xploit.GameUI
                 m_manager.Unregister(this);
             }
             ReleaseNativeView();
+            ReportTexture(null);
             ReportTextInputFocus(false); // the page has closed, and its field with it
             if (m_manager != null)
             {
@@ -303,7 +331,7 @@ namespace Xploit.GameUI
             ClearImage();
             ClearRenderer();
             WebDevTools.CancelFor(m_handle);
-            m_webTexture?.Dispose();
+            m_webTexture?.Release();
             m_webTexture = null;
             if (m_handle != Native.InvalidView)
             {
@@ -351,6 +379,12 @@ namespace Xploit.GameUI
             {
                 return; // no frame yet: whatever is shown now stays
             }
+            ShowTexture(texture);
+            ReportTexture(texture);
+        }
+
+        void ShowTexture(Texture texture)
+        {
             if (m_targetImage != null && m_targetImage.texture != texture)
             {
                 m_targetImage.texture = texture;
@@ -1566,37 +1600,32 @@ namespace Xploit.GameUI
 
         /// <summary>
         /// What the view's last frame cost, and how many frames it has produced.
-        /// An idle document produces none at all. <paramref name="damage"/> is the
-        /// rectangle around everything that frame redrew. Changes that are far apart
-        /// are redrawn on their own, without what lies between them.
+        /// An idle document produces none at all. False while the view is not created.
         /// </summary>
+        public bool TryGetFrameStats(out WebFrameStats stats)
+        {
+            var native = new Native.FrameStats
+            {
+                StructSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Native.FrameStats>(),
+            };
+            var known = IsCreated && Native.xgu_view_get_stats(m_handle, ref native);
+            stats = known ? new WebFrameStats(native) : default;
+            return known;
+        }
+
+        /// <summary>The same as separate values; <see cref="WebFrameStats"/> says what they are.</summary>
         public bool TryGetFrameStats(out double styleMs, out double layoutMs, out double paintMs, out double rasterMs,
             out ulong published, out ulong skipped, out RectInt damage)
         {
-            styleMs = layoutMs = paintMs = rasterMs = 0;
-            published = skipped = 0;
-            damage = default;
-            if (!TryGetFrameStats(out var stats))
-            {
-                return false;
-            }
+            var known = TryGetFrameStats(out var stats);
             styleMs = stats.StyleMs;
             layoutMs = stats.LayoutMs;
             paintMs = stats.PaintMs;
             rasterMs = stats.RasterMs;
             published = stats.FramesPublished;
             skipped = stats.FramesSkipped;
-            damage = new RectInt(stats.DamageX, stats.DamageY, stats.DamageWidth, stats.DamageHeight);
-            return true;
-        }
-
-        internal bool TryGetFrameStats(out Native.FrameStats stats)
-        {
-            stats = new Native.FrameStats
-            {
-                StructSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Native.FrameStats>(),
-            };
-            return IsCreated && Native.xgu_view_get_stats(m_handle, ref stats);
+            damage = stats.Damage;
+            return known;
         }
 
         /// <summary>Messages dropped because a bridge queue filled up.</summary>

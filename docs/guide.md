@@ -343,7 +343,8 @@ the frames after it.
 
 - From C#: numbers, strings, booleans, enums (as their names), lists,
   dictionaries, and `[Serializable]` types through `JsonUtility`, which means
-  their fields and not their properties.
+  their fields and not their properties. An anonymous type, `new { gold }`, arrives
+  as `{}`, with a warning in the Console; send a dictionary.
 - An array is one argument. Only an `object[]` is the list of arguments itself.
 - Send 64-bit ids as strings: a JavaScript number is exact up to 2⁵³ only.
 - From the page, the rules of `JSON.stringify` apply: `undefined` and functions
@@ -664,7 +665,7 @@ whole frame of the game.
 
 - the inspector of the `HtmlView` shows, while the game runs, what the last frame
   cost in style, layout and recording, and which area it redrew;
-- `view.TryGetFrameStats(...)` gives the same numbers in code;
+- `view.TryGetFrameStats(out var stats)` gives the same numbers in code;
 - `xgu_cli bench page.html` measures a page without Unity;
 - the Profiler of Chrome DevTools shows what the scripts do.
 

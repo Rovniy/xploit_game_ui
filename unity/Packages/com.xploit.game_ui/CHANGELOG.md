@@ -17,6 +17,10 @@ minor release may contain a breaking change; those are called out explicitly.
   listeners, timers, observers and the handlers of `Unity.on` alike. The Unity Console shows the
   error as before, unless the page calls `preventDefault()` or returns `true` from
   `window.onerror`.
+- `HtmlView.On` returns an `IDisposable` that ends the subscription.
+- `HtmlView.TextureChanged` is raised when the view has another texture, and with null when
+  it closes.
+- `HtmlView.TryGetFrameStats(out WebFrameStats)`, with the number of redrawn pixels.
 
 ### Changed
 
@@ -51,6 +55,9 @@ minor release may contain a breaking change; those are called out explicitly.
   rows went from 39 to 4 ms a frame.
 - The released DLL is built with link-time code generation: a frame that changes something
   takes 3 to 6 % less time on the runtime thread.
+- `WebTexture.Dispose` is obsolete and does nothing: the texture belongs to the view.
+- The warning about a value that reaches the page as `{}` tells anonymous types and
+  `[Serializable]` types without a field to write from other types.
 
 ### Fixed
 

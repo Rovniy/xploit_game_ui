@@ -122,7 +122,16 @@ namespace Xploit.GameUI
             }
         }
 
+        /// <summary>
+        /// Does nothing: the texture belongs to the view, which lets go of it when it closes.
+        /// It is here because it always was.
+        /// </summary>
+        [Obsolete("The view owns its texture. Disable or destroy the HtmlView to release it.")]
         public void Dispose()
+        {
+        }
+
+        internal void Release()
         {
             if (m_texture != null)
             {

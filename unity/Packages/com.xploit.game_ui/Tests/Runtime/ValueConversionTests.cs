@@ -60,6 +60,32 @@ namespace Xploit.GameUI.Tests
             Assert.AreEqual("{\"id\":1,\"title\":\"a\"}", WebJson.Serialize(new Item { id = 1, title = "a" }));
         }
 
+        [Serializable]
+        class OnlyPrivateFields
+        {
+            readonly int m_gold = 5;
+
+            public int Twice() => m_gold * 2;
+        }
+
+        [Serializable]
+        class NoData
+        {
+        }
+
+        [Test]
+        public void TheWarningSaysWhatIsWrongWithTheType()
+        {
+            LogAssert.Expect(LogType.Warning, new Regex("anonymous type new { gold, title } reaches the page as {}.*dictionary"));
+            Assert.AreEqual("{}", WebJson.Serialize(new { gold = 5, title = "a" }));
+            LogAssert.Expect(LogType.Warning, new Regex("OnlyPrivateFields is \\[Serializable\\] and still.*SerializeField"));
+            Assert.AreEqual("{}", WebJson.Serialize(new OnlyPrivateFields()));
+            // Once for a type, however often it is sent.
+            Assert.AreEqual("{}", WebJson.Serialize(new { gold = 6, title = "b" }));
+            Assert.AreEqual("{}", WebJson.Serialize(new NoData()));
+            LogAssert.NoUnexpectedReceived();
+        }
+
         // ---- from the page -------------------------------------------------
 
         [Test]
