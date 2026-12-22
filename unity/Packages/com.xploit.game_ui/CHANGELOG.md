@@ -326,6 +326,12 @@ minor release may contain a breaking change; those are called out explicitly.
 - A `height` in per cent, also in a `calc()`, in a parent whose height follows from its content is
   `auto`, as in a browser, and such a `min-height` or `max-height` counts for nothing. The parent
   got a height that depended on the rest of the page.
+- A box with `position: absolute` or `fixed` and without `top` and `bottom`, or without `left` and
+  `right`, stands where it would be in the flow, as in a browser: a menu drops down below its button
+  without `top: 100%`. It stood at the start of the box it is positioned in.
+- In a flex container such a box follows `justify-content` and `align-items` also when it is
+  positioned in a box further out.
+- A grid item that becomes `position: fixed` does not keep its alignment in the grid.
 
 ## [0.17.0] — 2026-12-21
 

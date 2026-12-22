@@ -596,9 +596,9 @@ page that fills the view starts with `html, body { height: 100% }`, and the box 
 the fill of a health bar has a height. A parent that is stretched by a flex row, or that
 grows in a flex column, has one when the row or the column has.
 
-**One thing differs from a browser** and is met often: a box with `position: absolute`
-and no `top` or `bottom` stands at the top of the box it is positioned in, not below the
-text before it. A menu that drops down below its button needs `top: 100%`.
+**A menu that drops down below its button** needs `position: absolute` and no `top`: a
+positioned box without insets stands where it would be in the flow, as in a browser. The
+badge in the corner of a slot needs both, `top: 0; right: 0`.
 
 **Scrolling.** `overflow: auto` and `scroll` scroll with the wheel, which goes on
 to the box around when one reaches its end. `scrollTop`, `scrollTo` and
@@ -955,6 +955,7 @@ behave differently, is [below it](#what-0180-changed).
 | makes selectors longer, or adds `!important`, so that the rules of the page win over those of a library | 0.18.0 | the library in a layer: `@layer library { }` |
 | sets a class from a script while a text field is empty, for a floating label or a button that clears it | 0.18.0 | `:placeholder-shown`, with `placeholder=" "` where there is no text to show |
 | gives an animation a duration of `0.001s`, because one of `0s` never applied and never ended | 0.18.0 | `animation: hide 0s 2s forwards` |
+| gives a menu `top: 100%`, or measures its button, only so that it stands below the button | 0.18.0 | `position: absolute` without `top` |
 | takes a `top` or a `left` back with a number or `unset`, because `auto` was `0` | 0.18.0 | `top: auto` |
 | computes in a script what `min()`, `max()` or `clamp()` would give inside `transform` | 0.18.0 | the function: `transform: translateX(min(40px, 10vw))` |
 | hides an `<img>` in the page to have a large picture decoded in time | 0.18.0 | `new Image().src = "img/map.png"` |
@@ -984,6 +985,7 @@ behave differently, is [below it](#what-0180-changed).
 | the length of a colour stop counts, `linear-gradient(red 10px, blue)`, and so does a position below 0% or above 100%; a number without a unit (`red 10`) leaves the declaration out | look at gradients that have such stops: they were ignored before, or moved to the nearest end |
 | content that is replaced under a resting pointer brings no second `mouseenter` | do not wait for one |
 | a `height`, `min-height` or `max-height` in per cent is `auto` in a parent whose height follows from its content | give the parent a height: `html, body { height: 100% }` for a page that fills the view, where `#app { height: 100% }` alone was enough before |
+| a box with `position: absolute` or `fixed` and without `top` and `bottom`, or without `left` and `right`, stands where it would be in the flow | `top: 0; left: 0` for a box that belongs in the corner |
 | `event.currentTarget` of a listener on `window` is `window`, and no longer `document` | compare it with `window` |
 | `window.onerror` is called, and `true` from it keeps the error out of the Unity Console | return nothing from a handler that only reports |
 | each handler of `Unity.on` gets objects of its own | share a variable, not a changed argument |

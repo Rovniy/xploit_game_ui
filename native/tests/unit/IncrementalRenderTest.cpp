@@ -644,7 +644,10 @@ TEST_P(IncrementalRenderTest, HeightsAndPlacesFollowTheBoxesAround) {
                                        "position: absolute",
                                        "position: absolute; height: 50%",
                                        "position: absolute; top: 5px; bottom: 7px",
-                                       "position: fixed; left: 9px"};
+                                       "position: absolute; display: inline; left: 4px",
+                                       "position: absolute; margin: 3px 0 0 2px; right: 8px",
+                                       "position: fixed; left: 9px",
+                                       "position: fixed"};
     std::mt19937 random(GetParam() + 8000);
     const auto pick = [&random](size_t count) { return static_cast<size_t>(random() % count); };
     Page page(parse("<body><div>a<div><div>b</div>c</div></div><div><div><div>d</div></div><span>e</span></div></body>"));

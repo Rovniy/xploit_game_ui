@@ -176,7 +176,7 @@ ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const Compu
     const auto outOfFlow = [](const ComputedStyle& style) {
         return style.position == PositionType::Absolute || style.position == PositionType::Fixed;
     };
-    if (outOfFlow(before) != outOfFlow(after) ||
+    if (outOfFlow(before) != outOfFlow(after) || before.wouldBeInline != after.wouldBeInline ||
         (before.position == PositionType::Fixed) != (after.position == PositionType::Fixed)) {
         changes |= kBoxes;
     }

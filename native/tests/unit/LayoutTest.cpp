@@ -639,6 +639,101 @@ TEST_F(LayoutTest, TheLimitOfAFlexItemFollowsItsContent) {
     EXPECT_FLOAT_EQ(frame("a").width, 170.0f);
 }
 
+TEST_F(LayoutTest, APositionedBoxWithoutInsetsStandsWhereItWouldBeInTheFlow) {
+    const std::string css = "#b { position: absolute; width: 20px; height: 10px } p { margin: 0; height: 30px }"
+                            "#r { position: relative; margin: 40px; padding: 5px; width: 300px }";
+    const auto place = [&](const std::string& html, const std::string& more = {}) {
+        load(html, css + more);
+        return std::pair(frame("b").x, frame("b").y);
+    };
+    const auto at = [](float x, float y) { return std::pair(x, y); };
+    EXPECT_EQ(place("<p></p><div id='b'></div><p></p>"), at(0, 30));
+    EXPECT_EQ(place("<div id='b'></div><p></p>"), at(0, 0));
+    EXPECT_EQ(place("<p></p><p></p><div id='b'></div>", "p { margin: 0 0 7px }"), at(0, 74));
+    EXPECT_EQ(place("<p></p><div id='b'></div>", "#b { margin: 3px 0 0 4px }"), at(4, 33));
+    EXPECT_EQ(place("<p style='position: relative; top: 9px'></p><div id='b'></div>"), at(0, 30));
+    EXPECT_EQ(place("<p style='position: absolute'></p><div id='b'></div>"), at(0, 0));
+    // One axis at a time.
+    EXPECT_EQ(place("<div id='r'><p></p><div id='b'></div></div>", "#b { left: 1px }"), at(41, 75));
+    EXPECT_EQ(place("<div id='r'><p></p><div id='b'></div></div>", "#b { right: 0 }"), at(330, 75));
+    EXPECT_EQ(place("<div id='r'><p></p><div id='b'></div></div>", "#b { bottom: 0 }"), at(45, 70));
+    // The box it is positioned in is further out.
+    const std::string nested = "<div id='r'><p></p><div style='margin-left: 50px; padding: 2px'><p></p><div id='b'></div></div></div>";
+    EXPECT_EQ(place(nested), at(97, 107));
+    EXPECT_EQ(place(nested, "#b { top: 0 }"), at(97, 40));
+    EXPECT_EQ(place(nested, "#b { left: 0 }"), at(40, 107));
+    EXPECT_EQ(place(nested, "#b { position: fixed }"), at(97, 107));
+    EXPECT_EQ(place(nested, "#b { position: fixed; top: 0 }"), at(97, 0));
+    // What it reaches counts where it stands.
+    load("<div id='s'><p></p><div id='b'></div></div>", css + "#s { height: 35px; overflow: auto; position: relative }");
+    EXPECT_FLOAT_EQ(box("s")->scrollHeight(), 40.0f);
+    // It moves with what is before it.
+    load("<p id='p'></p><div id='b'></div>", css);
+    document_->getElementById("p")->setAttribute(Atom("style"), "height: 50px");
+    relayout();
+    EXPECT_FLOAT_EQ(frame("b").y, 50.0f);
+    document_->getElementById("b")->setAttribute(Atom("style"), "top: 2px");
+    relayout();
+    EXPECT_FLOAT_EQ(frame("b").y, 2.0f);
+    document_->getElementById("b")->setAttribute(Atom("style"), "");
+    relayout();
+    EXPECT_FLOAT_EQ(frame("b").y, 50.0f);
+}
+
+TEST_F(LayoutTest, APositionedBoxInAFlexContainerIsAlignedInIt) {
+    const std::string css = "#b { position: absolute; width: 20px; height: 10px }"
+                            "#r { position: relative; padding: 5px } #f { margin-left: 50px; display: flex; width: 100px; height: 60px }";
+    const std::string html = "<div id='r'><div id='f'><i style='width: 30px'></i><div id='b'></div></div></div>";
+    const auto place = [&](const std::string& more) {
+        load(html, css + more);
+        return std::pair(frame("b").x - frame("f").x, frame("b").y - frame("f").y);
+    };
+    const auto at = [](float x, float y) { return std::pair(x, y); };
+    for (const char* around : {"", "#f { position: relative }"}) {
+        EXPECT_EQ(place(around), at(0, 0));
+        EXPECT_EQ(place(std::string(around) + "#f { justify-content: center; align-items: center }"), at(40, 25)) << around;
+        EXPECT_EQ(place(std::string(around) + "#f { justify-content: flex-end } #b { align-self: flex-end }"), at(80, 50));
+        EXPECT_EQ(place(std::string(around) + "#f { flex-direction: column; justify-content: flex-end; align-items: center }"),
+                  at(40, 50));
+    }
+}
+
+TEST_F(LayoutTest, APositionedBoxInTextStandsWhereItWasFound) {
+    // The span is where the letters before it end, the div on a line of its own below.
+    const std::string css = "body { font-size: 20px; line-height: 30px } #b { position: absolute; width: 9px; height: 9px }"
+                            "#k { display: inline-block; width: 50px; height: 30px; vertical-align: top }";
+    const auto expectPlace = [&](const std::string& html, float x, float y) {
+        load(html, css);
+        EXPECT_NEAR(frame("b").x, x, 1.0f) << html;
+        EXPECT_FLOAT_EQ(frame("b").y, y) << html;
+    };
+    load("<i id='t'>Text</i>", css);
+    const float width = textFrame("t").right();
+    expectPlace("<div>Text<span id='b'></span>, more</div>", width, 0.0f);
+    expectPlace("<div>Text<div id='b'></div>, more</div>", 0.0f, 30.0f);
+    expectPlace("<div>Text<i><span id='b'></span></i></div>", width, 0.0f);
+    expectPlace("<div>\n<i id='k'></i><div id='b'></div>\n</div>", 0.0f, 30.0f);
+    expectPlace("<div>\n<i id='k'></i><span id='b'></span>\n</div>", 50.0f, 0.0f);
+    expectPlace("<div>one<br>Text<span id='b'></span></div>", width, 30.0f);
+    expectPlace("<div>one<br><span id='b'></span>two</div>", 0.0f, 30.0f);
+    expectPlace("<div>one<br>two<div id='b'></div></div>", 0.0f, 60.0f);
+    expectPlace("<div>\n<div id='b'></div>Text</div>", 0.0f, 0.0f);
+    expectPlace("<p style='margin: 0'>one</p>\n<div id='b'></div>\n<p style='margin: 0'>two</p>", 0.0f, 30.0f);
+    // What it would be without a position decides, and may change.
+    load("<div>Text<span id='b'></span></div>", css);
+    document_->getElementById("b")->setAttribute(Atom("style"), "display: block");
+    relayout();
+    EXPECT_FLOAT_EQ(frame("b").y, 30.0f);
+    EXPECT_FLOAT_EQ(frame("b").x, 0.0f);
+}
+
+TEST_F(LayoutTest, AGridItemThatBecomesFixedLeavesTheAlignmentOfTheGrid) {
+    load("<div id='g'><p id='b'></p></div>", "#g { display: grid; padding: 5px } p { margin: 0; width: 10px; height: 10px; align-self: end }");
+    document_->getElementById("b")->setAttribute(Atom("style"), "position: fixed; left: 9px");
+    relayout();
+    EXPECT_EQ(frame("b"), (Rect{9.0f, 5.0f, 10.0f, 10.0f}));
+}
+
 // The child with a percentage is #c, and what holds it is #o.
 TEST_F(LayoutTest, APercentageOfAHeightThatFollowsFromTheContentIsAuto) {
     const std::string css = "i { display: block; height: 20px } ";

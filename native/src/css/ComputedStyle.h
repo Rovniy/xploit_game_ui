@@ -268,6 +268,9 @@ struct StyleValues {
     // --- box ---
     Display display = Display::Inline;
     PositionType position = PositionType::Static;
+    // A positioned box is a block. Whether it would be part of a line if it were not
+    // positioned says where it stands without insets.
+    bool wouldBeInline = false;
     std::array<Length, 4> inset{Length::automatic(), Length::automatic(), Length::automatic(), Length::automatic()};
     bool zIndexAuto = true;
     int zIndex = 0;

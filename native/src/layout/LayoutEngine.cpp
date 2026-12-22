@@ -1087,6 +1087,14 @@ bool isInFlow(const LayoutBox& box) {
     return style && (box.isAnonymous() || (style->display != css::Display::None && !isOutOfFlow(*style)));
 }
 
+// A positioned box that stands where it would be in the flow, on one axis at least.
+bool hasPlaceInFlow(const LayoutBox& box) {
+    const ComputedStyle* style = box.isAnonymous() ? nullptr : box.style();
+    return style && isOutOfFlow(*style) &&
+           ((style->inset[css::kTop].isAuto() && style->inset[css::kBottom].isAuto()) ||
+            (style->inset[css::kLeft].isAuto() && style->inset[css::kRight].isAuto()));
+}
+
 } // namespace
 
 float LayoutEngine::minContentWidth(LayoutBox& box) {
@@ -1405,7 +1413,8 @@ void LayoutEngine::applyStyle(LayoutBox& box) {
                 overridden ? Length::automatic() : style->inset[index],
                 edge == YGEdgeLeft || edge == YGEdgeRight ? basis.width : basis.height, [&](float v) { YGNodeStyleSetPosition(node, edge, v); },
                 [&](float v) { YGNodeStyleSetPositionPercent(node, edge, v); },
-                [&] { YGNodeStyleSetPositionAuto(node, edge); });
+                // Not "auto", which Yoga takes for an inset when the container is further out.
+                [&] { YGNodeStyleSetPosition(node, edge, YGUndefined); });
         }
     }
 
@@ -1710,6 +1719,39 @@ LayoutEngine::Offset LayoutEngine::automaticMargins(const LayoutBox& box) const 
             along(css::kTop, css::kBottom, height, YGNodeLayoutGetHeight(box.yogaNode()))};
 }
 
+LayoutEngine::Offset LayoutEngine::placeInFlow(const LayoutBox& child, const LayoutBox* before, LayoutBox* next) {
+    const LayoutBox& block = *child.parent();
+    YGNodeRef node = block.yogaNode();
+    Offset place{YGNodeLayoutGetBorder(node, YGEdgeLeft) + YGNodeLayoutGetPadding(node, YGEdgeLeft),
+                 YGNodeLayoutGetBorder(node, YGEdgeTop) + YGNodeLayoutGetPadding(node, YGEdgeTop)};
+    if (before) {
+        YGNodeRef above = before->yogaNode();
+        place.y = YGNodeLayoutGetTop(above) + YGNodeLayoutGetHeight(above) + YGNodeLayoutGetMargin(above, YGEdgeBottom);
+        const ComputedStyle& style = *before->style();
+        if (!before->isAnonymous() && style.position == css::PositionType::Relative) {
+            // What `position: relative` moves it by does not move what follows.
+            const bool fromTop = !style.inset[css::kTop].isAuto();
+            const Length& inset = style.inset[fromTop ? css::kTop : css::kBottom];
+            const float moved =
+                inset.isAuto() ? 0.0f : css::resolveAgainst(inset, block.contentBox().height, before->lengthContext());
+            place.y -= fromTop ? moved : -moved;
+        }
+    } else if (next && centresContent(block)) {
+        place.y = YGNodeLayoutGetTop(next->yogaNode()) - YGNodeLayoutGetMargin(next->yogaNode(), YGEdgeTop);
+    }
+    if (text::InlineContent* content = next ? next->inlineContent() : nullptr) {
+        const std::optional<text::InlineContent::Place> found = content->placeOf(child.owner());
+        const text::InlineContent::Place inText = found ? *found : content->placeAtStart();
+        const float top = YGNodeLayoutGetTop(next->yogaNode());
+        if (child.style()->wouldBeInline) {
+            place = {YGNodeLayoutGetLeft(next->yogaNode()) + inText.x, top + inText.top};
+        } else if (found) {
+            place.y = top + inText.below;
+        }
+    }
+    return place;
+}
+
 void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) {
     YGNodeRef node = box.yogaNode();
     const Offset margins = automaticMargins(box);
@@ -1768,13 +1810,49 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
             content = unite(content, item->overflowRect());
         }
     }
+    // Yoga puts a positioned child without insets at the start of a block. It belongs after
+    // the box before it, or where it was found in the text, which is the box after it.
+    std::vector<LayoutBox*> waiting;
+    const LayoutBox* before = nullptr;
+    const auto placeWaiting = [&](LayoutBox* next) {
+        if (waiting.empty()) {
+            return;
+        }
+        if (next && next->inlineContent()) {
+            settleText(*next); // it may have been measured at another width since
+        }
+        for (LayoutBox* child : waiting) {
+            const Offset place = placeInFlow(*child, before, next);
+            const auto moved = [&](css::Side start, css::Side end, float to, YGEdge edge, float from) {
+                const std::array<Length, 4>& inset = child->style()->inset;
+                return inset[start].isAuto() && inset[end].isAuto()
+                           ? to + YGNodeLayoutGetMargin(child->yogaNode(), edge) - from
+                           : 0.0f;
+            };
+            transferInside(*child,
+                           x + moved(css::kLeft, css::kRight, place.x, YGEdgeLeft, YGNodeLayoutGetLeft(child->yogaNode())),
+                           y + moved(css::kTop, css::kBottom, place.y, YGEdgeTop, YGNodeLayoutGetTop(child->yogaNode())));
+            content = unite(content, child->overflowRect());
+        }
+        waiting.clear();
+    };
     for (const std::unique_ptr<LayoutBox>& child : box.children()) {
         if (child->layoutRoot()) {
             continue; // fixed, or a grid item: laid out on its own
         }
+        const bool outOfFlow = YGNodeStyleGetPositionType(child->yogaNode()) == YGPositionTypeAbsolute;
+        if (outOfFlow && box.kind() == BoxKind::Block && hasPlaceInFlow(*child)) {
+            waiting.push_back(child.get());
+            continue;
+        }
         transferInside(*child, x, y);
         content = unite(content, child->overflowRect());
+        if (!outOfFlow) {
+            placeWaiting(child.get());
+            before = child.get();
+        }
     }
+    placeWaiting(nullptr);
 
     // How far the content reaches past the padding box is what can be scrolled.
     // The anonymous box of a line has the style of its owner, which does the clipping.
@@ -1840,12 +1918,29 @@ void LayoutEngine::layoutFixed() {
         if (!style) {
             continue;
         }
+        YGNodeStyleSetJustifyContent(box->layoutRoot(), YGJustifyFlexStart); // it may have been a grid item
         YGNodeStyleSetWidth(box->layoutRoot(), viewportWidth_);
         YGNodeStyleSetHeight(box->layoutRoot(), viewportHeight_);
         YGNodeCalculateLayout(box->layoutRoot(), viewportWidth_, viewportHeight_, YGDirectionLTR);
-        // Without an offset on an axis the box stays where it would have been;
-        // the start of its parent is the closest this engine gets to that.
-        const Rect parent = box->parent()->contentBox();
+        // Without an offset on an axis the box stays where it would have been. In a flex
+        // container and in a grid the start is the closest this engine gets to that.
+        const LayoutBox& holder = *box->parent();
+        Rect parent = holder.contentBox();
+        if (holder.kind() == BoxKind::Block && hasPlaceInFlow(*box)) {
+            const std::vector<std::unique_ptr<LayoutBox>>& siblings = holder.children();
+            const auto self = std::find_if(siblings.begin(), siblings.end(),
+                                           [box](const std::unique_ptr<LayoutBox>& child) { return child.get() == box; });
+            const auto inFlow = [](const std::unique_ptr<LayoutBox>& child) { return isInFlow(*child); };
+            const auto next = std::find_if(self, siblings.end(), inFlow);
+            const auto before = std::find_if(std::make_reverse_iterator(self), siblings.rend(), inFlow);
+            if (next != siblings.end() && (*next)->inlineContent()) {
+                settleText(**next);
+            }
+            const Offset place = placeInFlow(*box, before == siblings.rend() ? nullptr : before->get(),
+                                             next == siblings.end() ? nullptr : next->get());
+            parent.x = holder.layoutX() + place.x;
+            parent.y = holder.layoutY() + place.y;
+        }
         const bool placedX = !style->inset[css::kLeft].isAuto() || !style->inset[css::kRight].isAuto();
         const bool placedY = !style->inset[css::kTop].isAuto() || !style->inset[css::kBottom].isAuto();
         transferFrames(*box, placedX ? 0.0f : parent.x, placedY ? 0.0f : parent.y);

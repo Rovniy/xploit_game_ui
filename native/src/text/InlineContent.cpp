@@ -246,6 +246,7 @@ void InlineContent::collect(dom::Element& parent, size_t begin, size_t end, cons
         case InlineRole::Hidden:
             break;
         case InlineRole::OutOfFlow:
+            positioned_.push_back({&element, items_.size()});
             if (delegate.outOfFlow) {
                 delegate.outOfFlow(element);
             }
@@ -341,6 +342,7 @@ void InlineContent::build(dom::Element& container, size_t begin, size_t end, con
     items_.clear();
     elements_.clear();
     placeholders_.clear();
+    positioned_.clear();
     literal_ = false;
     containerStyle_ = container.computedStyleRef();
     if (containerStyle_) {
@@ -358,6 +360,7 @@ void InlineContent::buildLiteral(dom::Element& control, std::string utf8) {
     items_.clear();
     elements_.clear();
     placeholders_.clear();
+    positioned_.clear();
     literal_ = true;
     if (!utf8.empty()) {
         addText(control, utf8);
@@ -436,6 +439,7 @@ InlineContent::Outsets InlineContent::paintOutsets(float boxWidth, float boxHeig
 void InlineContent::invalidate() {
     shaped_ = {};
     baselineWidth_ = -1.0f;
+    lastPlaceCount_ = static_cast<size_t>(-1);
 }
 
 void InlineContent::park() {
@@ -590,6 +594,7 @@ void InlineContent::findFallbacks() {
 void InlineContent::placeLines() {
     ParagraphImpl& paragraph = implementationOf(*shaped_.paragraph);
     const Extent strut = extentOf(*setting_.base);
+    lastPlaceCount_ = static_cast<size_t>(-1);
     shaped_.lines.clear();
     shaped_.height = 0.0f;
     for (InlinePlaceholder& placeholder : placeholders_) {
@@ -865,6 +870,64 @@ std::vector<layout::Rect> InlineContent::rectsForItems(const InlineElement& elem
         }
     }
     return result;
+}
+
+std::optional<InlineContent::Place> InlineContent::placeOf(const dom::Element& element) {
+    const size_t count = positioned_.size();
+    for (size_t i = 1; i <= count; ++i) {
+        const size_t index = (lastPositioned_ + i) % count;
+        if (positioned_[index].element.get() != &element) {
+            continue;
+        }
+        lastPositioned_ = index;
+        if (lastPlaceCount_ != positioned_[index].itemsBefore) {
+            lastPlace_ = placeAfter(positioned_[index].itemsBefore);
+            lastPlaceCount_ = positioned_[index].itemsBefore;
+        }
+        return lastPlace_;
+    }
+    return std::nullopt;
+}
+
+InlineContent::Place InlineContent::placeAfter(size_t count) {
+    ensureParagraph();
+    if (!shaped_.paragraph || shaped_.lines.empty()) {
+        return {};
+    }
+    const auto placeOn = [this](size_t line, float x) {
+        return Place{x, shaped_.lines[line].top, shaped_.lines[line].top + shaped_.lines[line].height};
+    };
+    for (size_t i = std::min(count, items_.size()); i-- > 0;) {
+        const Item& item = items_[i];
+        if (item.placeholder >= 0) {
+            const InlinePlaceholder& hole = placeholders_[static_cast<size_t>(item.placeholder)];
+            if (hole.line >= 0) { // or it is cut off
+                return placeOn(static_cast<size_t>(hole.line), hole.x + hole.width);
+            }
+            continue;
+        }
+        if (item.length > 0 && text_[item.start + item.length - 1] == '\n') {
+            const auto next = std::find_if(shaped_.lines.begin(), shaped_.lines.end(),
+                                           [&item](const LineBox& line) { return line.byteStart >= item.byteEnd; });
+            const float top = next == shaped_.lines.end() ? shaped_.height : next->top;
+            return Place{0.0f, top, top};
+        }
+        std::optional<Place> place;
+        forEachTextRect(item.paragraphStart, item.paragraphStart + item.paragraphLength,
+                        [&](size_t line, const SkRect& rect) { place = placeOn(line, rect.right()); });
+        if (place) {
+            return *place;
+        }
+    }
+    // Nothing before it. The text may begin further to the right, with text-align.
+    Place start;
+    if (!items_.empty() && items_.front().placeholder >= 0) {
+        start.x = placeholders_[static_cast<size_t>(items_.front().placeholder)].x;
+    } else {
+        bool first = true;
+        forEachTextRect(0, 1, [&](size_t, const SkRect& rect) { start.x = std::exchange(first, false) ? rect.left() : start.x; });
+    }
+    return start;
 }
 
 // The paragraph counts in UTF-16 code units; the text is stored as UTF-8.

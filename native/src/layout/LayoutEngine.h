@@ -129,6 +129,10 @@ private:
         float y = 0.0f;
     };
     Offset automaticMargins(const LayoutBox& box) const;
+    // Where a positioned child of a block would begin if it were in the flow, from the
+    // border box of the block. `before` and `next` are the boxes around it that are in
+    // the flow, or null; a text in `next` is laid out. An axis with an inset does not ask.
+    Offset placeInFlow(const LayoutBox& child, const LayoutBox* before, LayoutBox* next);
     // Lays the text of a box out at the width the box ended up with.
     text::InlineContent::Size settleText(LayoutBox& box);
     void collectFixed(LayoutBox& box);

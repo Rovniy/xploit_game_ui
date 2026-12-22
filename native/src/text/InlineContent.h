@@ -136,6 +136,18 @@ public:
         }
     }
 
+    // --- positioned elements ------------------------------------------------
+    // Where a positioned element that was found in the text would begin if it were part
+    // of it, as the text was laid out last. Empty for any other element.
+    struct Place {
+        float x = 0.0f;
+        float top = 0.0f;   // of its line
+        float below = 0.0f; // where a block would begin: under the line, when something is on it
+    };
+    std::optional<Place> placeOf(const dom::Element& element);
+    // The same for one right before the text.
+    Place placeAtStart() { return placeAfter(0); }
+
     const std::vector<InlinePlaceholder>& placeholders() const { return placeholders_; }
     // Updates the room reserved for an atomic inline after it was measured.
     void setPlaceholder(const layout::LayoutBox& box, float width, float height, float baseline,
@@ -196,6 +208,8 @@ private:
 
     void collect(dom::Element& parent, size_t begin, size_t end, const css::LengthContext& context,
                  const Delegate& delegate, bool& lastWasSpace);
+    // Where what follows the first `count` items begins.
+    Place placeAfter(size_t count);
     void addText(dom::Element& source, std::string_view text);
     void addEdge(dom::Element& source, float width);
     void trimTrailingSpace();
@@ -220,6 +234,15 @@ private:
     std::vector<Item> items_;
     std::vector<InlineElement> elements_;
     std::vector<InlinePlaceholder> placeholders_;
+    struct Positioned {
+        RefPtr<dom::Element> element;
+        size_t itemsBefore = 0;
+    };
+    std::vector<Positioned> positioned_;
+    // They are asked for one after the other, and many of them are in one place.
+    size_t lastPositioned_ = 0;
+    size_t lastPlaceCount_ = static_cast<size_t>(-1); // the items before lastPlace_, once it is known
+    Place lastPlace_;
     RefPtr<css::ComputedStyle> containerStyle_;
     const std::shared_ptr<ShapedTexts> texts_;
     TextSetting setting_;

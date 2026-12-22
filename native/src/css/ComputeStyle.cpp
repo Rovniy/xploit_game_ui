@@ -457,6 +457,7 @@ RefPtr<ComputedStyle> StyleEngine::computeStyle(dom::Element& element, const Com
     }
     // Absolutely positioned and floated boxes are blockified.
     if (style->position == PositionType::Absolute || style->position == PositionType::Fixed) {
+        style->wouldBeInline = style->isInlineLevel();
         if (style->display == Display::Inline || style->display == Display::InlineBlock) {
             style->display = Display::Block;
         } else if (style->display == Display::InlineFlex) {
