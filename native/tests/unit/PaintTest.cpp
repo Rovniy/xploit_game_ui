@@ -4,6 +4,8 @@
 // depend on which fonts the machine has installed. Whole-image comparisons live
 // in GoldenImageTest.cpp, whose fixtures deliberately contain no text.
 
+#include "TestImages.h"
+
 #include "core/Runtime.h"
 #include "render/RenderSystem.h"
 
@@ -418,6 +420,18 @@ TEST_F(PaintTest, BackgroundLayersArePaintedFromTheLastUp) {
     EXPECT_EQ(frame.at(5, 5), kBlue) << "the first layer is on top";
     EXPECT_EQ(frame.at(50, 30), kRed) << "the gradient under it";
     EXPECT_EQ(frame.at(5, 45), kRed) << "a gradient on top covers the picture";
+}
+
+TEST_F(PaintTest, ABackgroundThatOneCopyFillsKeepsItsEdges) {
+    SkBitmap halves; // red on the left, blue on the right
+    halves.allocPixels(SkImageInfo::MakeN32Premul(4, 4));
+    halves.eraseColor(SK_ColorRED);
+    halves.erase(SK_ColorBLUE, SkIRect::MakeXYWH(2, 0, 2, 4));
+    // Nothing says no-repeat, but there is no second copy for the edges to run into.
+    const Frame frame = paint("<div style='width:100px;height:50px;background:url(" + xgu::test::pngDataUrl(halves) +
+                              ") 0 0 / cover'></div>");
+    EXPECT_EQ(frame.at(0, 25), kRed);
+    EXPECT_EQ(frame.at(99, 25), kBlue);
 }
 
 TEST_F(PaintTest, ScrollbarsTakeTheirWidthAndColoursFromCss) {

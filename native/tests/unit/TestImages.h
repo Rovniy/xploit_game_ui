@@ -38,10 +38,7 @@ inline std::string base64(const void* data, size_t size) {
     return out;
 }
 
-inline std::string pngDataUrl(SkColor colour, int width, int height) {
-    SkBitmap bitmap;
-    bitmap.allocPixels(SkImageInfo::MakeN32Premul(width, height));
-    bitmap.eraseColor(colour);
+inline std::string pngDataUrl(const SkBitmap& bitmap) {
     SkDynamicMemoryWStream stream;
     if (!SkPngEncoder::Encode(&stream, bitmap.pixmap(), SkPngEncoder::Options{})) {
         return {};
@@ -66,6 +63,13 @@ inline render::DisplayList frameThatThrows(int width, int height) {
     frame.picture = recorder.finishRecordingAsPicture();
     frame.sizePx = SkISize::Make(width, height);
     return frame;
+}
+
+inline std::string pngDataUrl(SkColor colour, int width, int height) {
+    SkBitmap bitmap;
+    bitmap.allocPixels(SkImageInfo::MakeN32Premul(width, height));
+    bitmap.eraseColor(colour);
+    return pngDataUrl(bitmap);
 }
 
 } // namespace xgu::test

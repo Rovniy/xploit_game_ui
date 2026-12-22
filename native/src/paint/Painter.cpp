@@ -1160,15 +1160,19 @@ void Painter::paintImageLayer(SkCanvas& canvas, const LayoutBox& box, const css:
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.clipRRect(clip, true);
     noteImage(placed->source, clip.rect());
-    if (layer.repeat == css::BackgroundRepeat::NoRepeat) {
-        canvas.drawImageRect(placed->source.image, placed->target, kImageSampling);
-        return;
-    }
-    // Tiling: a shader repeats the scaled image across the area.
     const SkRect covered = placed->covered(clip.rect());
     if (covered.isEmpty()) {
         return;
     }
+    // One copy that reaches everywhere is not repeated, whatever the property says, and
+    // most backgrounds do not say no-repeat. With a shader the colours of one edge would
+    // run into the opposite one, and the software provider would be several times slower.
+    // (`cover` may end a rounding error before the box does.)
+    if (layer.repeat == css::BackgroundRepeat::NoRepeat || placed->target.makeOutset(0.01f, 0.01f).contains(covered)) {
+        canvas.drawImageRect(placed->source.image, placed->target, kImageSampling);
+        return;
+    }
+    // Tiling: a shader repeats the scaled image across the area.
     SkPaint paint;
     paint.setAntiAlias(true);
     paint.setShader(placed->shader());

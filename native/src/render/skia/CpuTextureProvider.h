@@ -15,8 +15,8 @@ namespace xgu::render {
 struct CpuViewSurface final : ViewSurface {
     // --- the painting thread, under the render mutex ---
     sk_sp<SkSurface> raster;
-    // Where each buffer is behind `raster`, in its (bottom-up) coordinates. The
-    // two take turns, so either one has missed more than the latest frame.
+    // Where each buffer is behind `raster`, in the coordinates of the page. The two
+    // take turns, so either one has missed more than the latest frame.
     DamageRegion stale[2];
 
     // --- both sides, under View::pixelsMutex() ---
@@ -35,7 +35,7 @@ struct CpuViewSurface final : ViewSurface {
 // with Texture2D.LoadRawTextureData. Used when Unity runs without D3D12
 // (D3D11, -nographics), for headless tools and for pixel-exact tests.
 //
-// Pixels are stored bottom-up (Unity convention) in the view's format.
+// The page is drawn upright and copied into the buffers bottom-up (Unity convention).
 class CpuTextureProvider final : public ITextureProvider {
 public:
     ProviderKind kind() const override { return ProviderKind::Cpu; }

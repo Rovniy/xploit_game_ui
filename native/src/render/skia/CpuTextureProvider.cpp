@@ -5,7 +5,9 @@
 
 #include <include/core/SkCanvas.h>
 #include <include/core/SkImageInfo.h>
+#include <include/core/SkPixmap.h>
 
+#include <cstring>
 #include <mutex>
 #include <utility>
 
@@ -59,23 +61,14 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
     }
     auto* surface = static_cast<CpuViewSurface*>(view.surface());
     SkCanvas* canvas = surface->raster->getCanvas();
-    SkAutoCanvasRestore restore(canvas, true); // whatever happens in between: the next frame starts here
-    // Flip vertically: Unity's LoadRawTextureData expects the bottom row first.
-    canvas->translate(0, static_cast<SkScalar>(surface->height));
-    canvas->scale(1, -1);
+    const SkAutoCanvasRestore restore(canvas, true); // whatever happens in between: the next frame starts here
     const int height = static_cast<int>(surface->height);
     const DamageRegion painted =
         drawFrame(*canvas, frame, SkISize::Make(static_cast<int>(surface->width), height), surface->needsFullPaint,
                   [](HostTexture& texture) { return texture.pixels(); });
     surface->needsFullPaint = false;
-    restore.restore();
-
-    for (const SkIRect& rect : painted.rects()) {
-        const SkIRect flipped =
-            SkIRect::MakeLTRB(rect.left(), height - rect.bottom(), rect.right(), height - rect.top());
-        surface->stale[0].add(flipped);
-        surface->stale[1].add(flipped);
-    }
+    surface->stale[0].add(painted);
+    surface->stale[1].add(painted);
 
     int back = 0;
     {
@@ -85,14 +78,20 @@ bool CpuTextureProvider::paint(View& view, const DisplayList& frame) {
         back = surface->front < 0 ? 0 : 1 - surface->front;
         surface->pendingSwap = false;
     }
+    SkPixmap raster;
+    if (!surface->raster->peekPixels(&raster)) {
+        XGU_LOG_ERROR("CpuTextureProvider: no pixels to copy");
+        return false;
+    }
+    // Unity's LoadRawTextureData expects the bottom row first. The rows are turned round
+    // here, for a copy is made anyway: under a canvas that is upside down Skia has to
+    // sample a picture that otherwise is copied as it is.
     const size_t rowBytes = static_cast<size_t>(surface->width) * 4u;
     for (const SkIRect& area : surface->stale[back].rects()) {
-        uint8_t* target = surface->buffers[back]->data() + static_cast<size_t>(area.top()) * rowBytes +
-                          static_cast<size_t>(area.left()) * 4u;
-        if (!surface->raster->readPixels(surface->raster->imageInfo().makeDimensions(area.size()), target, rowBytes,
-                                         area.left(), area.top())) {
-            XGU_LOG_ERROR("CpuTextureProvider: readPixels failed");
-            return false;
+        uint8_t* target = surface->buffers[back]->data() + static_cast<size_t>(area.left()) * 4u;
+        for (int y = area.top(); y < area.bottom(); ++y) {
+            std::memcpy(target + static_cast<size_t>(height - 1 - y) * rowBytes, raster.addr32(area.left(), y),
+                        static_cast<size_t>(area.width()) * 4u);
         }
     }
     surface->stale[back] = {};

@@ -149,6 +149,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - A list that is written anew with `innerHTML` takes the shaped texts of the old one: about
   half the time for 1000 rows.
 - A text that fits on its lines is not broken into lines again when its box gets another width.
+- On Direct3D 11 and Vulkan, where the CPU draws the pages, a page with a large background picture is drawn about three times as fast.
 
 ### Fixed
 
@@ -268,6 +269,7 @@ minor release may contain a breaking change; those are called out explicitly.
 - A `localStorage` file that another program has open when the game starts is no longer
   replaced by an empty one. The pages start with an empty `localStorage`, and the entries come
   back as soon as the file can be read.
+- A background picture that fills its box, and does not say `no-repeat`, no longer mixes the colours of its opposite edges.
 
 ## [0.17.0] — 2026-12-21
 
