@@ -480,7 +480,8 @@ TEST_P(D3D12ProviderTest, AnIdleHostIsAskedToFreeWhatSkiaKeeps) {
         render().grContext()->context()->getResourceCacheUsage(nullptr, &bytes);
         return bytes;
     };
-    render().setKeepFor({200ms, 1200ms});
+    // Never by waiting: a frame takes seconds here when other programs keep the CPU busy.
+    render().setKeepFor({1h, 1h});
     ASSERT_EQ(xgu_view_load_html(view_,
                                  "<style>html,body{margin:0} div{width:60px;height:40px;filter:blur(6px);"
                                  "background:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAA"
@@ -492,14 +493,14 @@ TEST_P(D3D12ProviderTest, AnIdleHostIsAskedToFreeWhatSkiaKeeps) {
     EXPECT_EQ(xgu_has_pending_garbage(), 0) << "the next frame may need all of it";
     const size_t all = cached();
 
-    std::this_thread::sleep_for(250ms);
+    render().setKeepFor({0ms, 1h});
     EXPECT_EQ(xgu_has_pending_garbage(), 1);
     event(XGU_EVT_GC, XGU_INVALID_VIEW);
     const size_t withoutTargets = cached();
     EXPECT_LT(withoutTargets, all);
     EXPECT_EQ(xgu_has_pending_garbage(), 0) << "the pictures have time";
 
-    std::this_thread::sleep_for(1s);
+    render().setKeepFor({0ms, 0ms});
     EXPECT_EQ(xgu_has_pending_garbage(), 1);
     event(XGU_EVT_GC, XGU_INVALID_VIEW);
     EXPECT_LT(cached(), withoutTargets);

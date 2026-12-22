@@ -108,7 +108,7 @@ public:
         std::chrono::milliseconds targets{2000};
         std::chrono::milliseconds pictures{10000};
     };
-    void setKeepFor(KeepFor keepFor); // for the tests, which cannot wait that long
+    void setKeepFor(KeepFor keepFor); // for the tests, which do not wait; counts for the last frame too
 
 private:
     using Clock = std::chrono::steady_clock;

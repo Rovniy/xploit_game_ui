@@ -331,6 +331,9 @@ void RenderSystem::flushPendingRetires() {
 void RenderSystem::setKeepFor(KeepFor keepFor) {
     std::lock_guard lock(mutex_);
     keepFor_ = keepFor;
+    if (cleanUpAt_ != kNever) {
+        cleanUpAt_ = (lastDrawn_ + keepFor_.targets).time_since_epoch().count();
+    }
 }
 
 void RenderSystem::drewWithSkia() {
