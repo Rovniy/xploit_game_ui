@@ -14,6 +14,7 @@ A page can also be run on its own:
 | `hud-transform` | the arrow of the map turns |
 | `hud-width` | the health bar gets another width |
 | `hud-text` | the gold counter gets another number |
+| `inventory` | one of 800 cells, all in the view, is selected or not any more |
 | `list-hover-*` | the mouse goes on to another row |
 | `list-transform-*` | the icon of one row moves |
 | `list-class-*` | one row gets or loses a class |

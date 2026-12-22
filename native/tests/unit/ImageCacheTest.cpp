@@ -2,6 +2,7 @@
 #include "core/Runtime.h"
 #include "js/v8/V8Runtime.h"
 #include "paint/ImageCache.h"
+#include "paint/KeptPicture.h"
 #include "render/RenderSystem.h"
 
 #include "TestDirectory.h"
@@ -317,6 +318,51 @@ TEST_F(ImageCacheTest, ThePicturesOnTheScreenAreDecodedOnce) {
     ASSERT_EQ(xgu_view_destroy(view), XGU_OK);
     cache().dropUnused();
     EXPECT_LE(cache().bytes(), cache().budget());
+    xgu_set_log_callback(nullptr, nullptr);
+    xgu_views_destroy_all();
+}
+
+TEST_F(ImageCacheTest, APictureThatIsNotRecordedAgainStillCounts) {
+    static std::vector<std::string> logs;
+    logs.clear();
+    xgu_init_desc init{};
+    init.struct_size = sizeof(init);
+    init.flags = XGU_INIT_SINGLE_THREADED;
+    ASSERT_EQ(xgu_initialize(&init), XGU_OK);
+    xgu_set_log_callback([](void*, int, const char* message) { logs.emplace_back(message ? message : ""); }, nullptr);
+    xgu::Runtime::instance().render().setNoDevice();
+    std::string body = "<style>html,body{margin:0} img{display:block;width:20px;height:20px}</style>"
+                       "<div id=\"other\">a</div><div style=\"display:flex\">";
+    for (int i = 0; i < 5; ++i) {
+        const std::string name = std::to_string(i) + ".png";
+        writeImage("a/" + name, SK_ColorRED);
+        body += "<img src=\"" + name + "\">";
+    }
+    const std::string root = rootOf("a");
+    xgu_view_desc desc{};
+    desc.struct_size = sizeof(desc);
+    desc.width = 100;
+    desc.height = 60;
+    desc.device_pixel_ratio = 1.0f;
+    desc.format = XGU_FORMAT_RGBA8;
+    desc.provider = XGU_PROVIDER_CPU;
+    desc.ui_root = root.c_str();
+    const xgu_view_id view = xgu_view_create(&desc);
+    ASSERT_EQ(xgu_view_load_html(view, body.c_str(), "index.html"), XGU_OK);
+    for (const char* colour : {"red", "green", "blue", "black"}) {
+        const std::string script = std::string("document.getElementById('other').style.color = '") + colour + "'";
+        ASSERT_EQ(xgu_view_execute_js(view, script.c_str(), nullptr), XGU_OK);
+        xgu_tick(0.016);
+        if (colour == std::string("blue")) { // the images are in a picture by now
+            EXPECT_GT(xgu::paint::KeptPicture::totalBytes(), 0u);
+            EXPECT_EQ(cache().size(), 5u);
+            cache().setBudget(64 * 64 * 4 * 3); // two of them
+        }
+    }
+    EXPECT_EQ(cache().size(), 5u) << "all of them are on the screen";
+    EXPECT_EQ(std::count_if(logs.begin(), logs.end(),
+                            [](const std::string& line) { return line.find("5 pictures on the screen") != std::string::npos; }),
+              1);
     xgu_set_log_callback(nullptr, nullptr);
     xgu_views_destroy_all();
 }

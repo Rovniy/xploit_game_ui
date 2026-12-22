@@ -794,6 +794,8 @@ only the rectangles that look different are drawn again.
   Text with `text-decoration`, or with a `text-shadow` that names no colour, is the
   exception;
 - hover moving through a list;
+- one cell of a large inventory: the others are drawn from pictures that are kept of
+  them;
 - many `Send` calls in one frame of the game: the page is painted at most twice for
   all of them.
 

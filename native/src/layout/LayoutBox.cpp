@@ -2,6 +2,7 @@
 
 #include "dom/Document.h"
 #include "layout/LayoutEngine.h"
+#include "paint/KeptPicture.h"
 
 #include <algorithm>
 #include <utility>
@@ -96,6 +97,10 @@ void LayoutBox::syncLayoutChildren() {
     }
     YGNodeSetChildren(yogaNode_, nodes.data(), nodes.size());
 }
+
+void LayoutBox::keepPicture(std::unique_ptr<paint::KeptPicture> picture) { keptPicture_ = std::move(picture); }
+
+void LayoutBox::keepRuns(std::unique_ptr<paint::KeptRuns> runs) { keptRuns_ = std::move(runs); }
 
 css::LengthContext LayoutBox::lengthContext() const {
     css::LengthContext context = *units_;

@@ -10,6 +10,7 @@
 #include <include/core/SkImage.h>
 #include <include/core/SkImageInfo.h>
 #include <include/core/SkPaint.h>
+#include <include/core/SkPicture.h>
 #include <include/core/SkPictureRecorder.h>
 #include <include/effects/SkImageFilters.h>
 
@@ -189,6 +190,40 @@ TEST(ScaledImagesTest, LeavesTheRestToSkia) {
         EXPECT_FALSE(tryToDraw(images, canvas, image, SkRect::MakeWH(100, 100), &plus));
     });
     EXPECT_EQ(images.bytes(), 0u);
+}
+
+// The painter keeps a picture of what does not change, and puts it into that of the frame.
+TEST(ScaledImagesTest, APictureInsideThePictureIsDrawnTheSameWay) {
+    const sk_sp<SkImage> image = picture(700, 500, true);
+    const auto icons = [&image](SkCanvas& canvas) {
+        for (int i = 0; i < 20; ++i) {
+            canvas.drawImageRect(image, SkRect::MakeXYWH(static_cast<float>(i) * 25.0f, 10.3f, 70.6f, 50.0f), kMipmaps);
+        }
+    };
+    const auto shown = [&icons](bool nested, size_t& bytes) {
+        SkPictureRecorder recorder;
+        icons(*recorder.beginRecording(kSize, kSize));
+        const sk_sp<SkPicture> inside = recorder.finishRecordingAsPicture();
+        SkCanvas& page = *recorder.beginRecording(kSize, kSize);
+        page.translate(0.0f, 20.0f);
+        if (nested) {
+            page.drawPicture(inside);
+        } else {
+            icons(page);
+        }
+        xgu::render::DisplayList frame;
+        frame.picture = recorder.finishRecordingAsPicture();
+        frame.sizePx = SkISize::Make(kSize, kSize);
+        ScaledImages images(kRGBA_8888_SkColorType, kPlenty);
+        const SkBitmap bitmap = drawn([&](SkCanvas& canvas) { drawFrame(canvas, frame, frame.sizePx, true, {}, &images); });
+        bytes = images.bytes();
+        return bitmap;
+    };
+    size_t flat = 0;
+    size_t nested = 0;
+    EXPECT_EQ(difference(shown(false, flat), shown(true, nested)), 0);
+    EXPECT_GT(flat, 0u);
+    EXPECT_EQ(nested, flat);
 }
 
 TEST(ScaledImagesTest, ABlurAtTheEdgeOfTheDamageSeesWhatIsBeyondIt) {

@@ -234,7 +234,7 @@ bool leavesTreeOrder(const layout::LayoutBox& box) {
 
 namespace {
 
-void collectStacked(const layout::LayoutBox& parent, bool damaged, std::vector<StackedBox>& out) {
+void collectStacked(const layout::LayoutBox& parent, bool damaged, bool clipped, std::vector<StackedBox>& out) {
     const auto visit = [&](layout::LayoutBox& child) {
         const css::ComputedStyle* style = child.style();
         if (!style || style->display == css::Display::None) {
@@ -242,7 +242,7 @@ void collectStacked(const layout::LayoutBox& parent, bool damaged, std::vector<S
         }
         if (leavesTreeOrder(child)) {
             const bool context = createsStackingContext(child);
-            out.push_back({&child, context ? stackingOrder(child) : 0, damaged});
+            out.push_back({&child, context ? stackingOrder(child) : 0, damaged, clipped});
             if (context) {
                 return;
             }
@@ -253,7 +253,8 @@ void collectStacked(const layout::LayoutBox& parent, bool damaged, std::vector<S
             return; // there was nothing in here when it was painted, and nothing has changed
         }
         const size_t before = out.size();
-        collectStacked(child, damaged || (element && (element->dirtyBits() & dom::kDirtyPaintChildren) != 0), out);
+        collectStacked(child, damaged || (element && (element->dirtyBits() & dom::kDirtyPaintChildren) != 0),
+                       clipped || (element && style->clipsOverflow()), out);
         child.setStackedInside(out.size() > before);
     };
     for (const std::unique_ptr<layout::LayoutBox>& child : parent.atomicInlines()) {
@@ -268,7 +269,7 @@ void collectStacked(const layout::LayoutBox& parent, bool damaged, std::vector<S
 
 std::vector<StackedBox> stackedBoxes(const layout::LayoutBox& context) {
     std::vector<StackedBox> boxes;
-    collectStacked(context, false, boxes);
+    collectStacked(context, false, false, boxes);
     std::stable_sort(boxes.begin(), boxes.end(),
                      [](const StackedBox& a, const StackedBox& b) { return a.order < b.order; });
     return boxes;

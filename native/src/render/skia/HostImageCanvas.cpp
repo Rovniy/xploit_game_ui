@@ -4,6 +4,7 @@
 #include <include/core/SkClipOp.h>
 #include <include/core/SkMatrix.h>
 #include <include/core/SkPaint.h>
+#include <include/core/SkPicture.h>
 #include <include/core/SkSamplingOptions.h>
 #include <include/core/SkShader.h>
 #include <include/core/SkTileMode.h>
@@ -37,6 +38,12 @@ protected:
     void onClipShader(sk_sp<SkShader> shader, SkClipOp op) override {
         shader = replaced(std::move(shader));
         SkPaintFilterCanvas::onClipShader(shader ? std::move(shader) : SkShaders::Color(SK_ColorTRANSPARENT), op);
+    }
+
+    // A picture inside the picture. The base class hands it to the target as a whole, and
+    // the images in it would not come by here.
+    void onDrawPicture(const SkPicture* picture, const SkMatrix* matrix, const SkPaint* paint) override {
+        SkCanvas::onDrawPicture(picture, matrix, paint);
     }
 
     void onDrawImageRect2(const SkImage* image, const SkRect& source, const SkRect& target,

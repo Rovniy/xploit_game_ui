@@ -868,6 +868,11 @@ void LayoutEngine::rebuildChildren(LayoutBox& box) {
         }
         *former = {};
     }
+    // What has gone was painted with the boxes around it, and may have had no part in
+    // where they are.
+    for (LayoutBox* around = &box; around; around = around->parent()) {
+        around->forgetPaintReach();
+    }
     document_.noteHitAreas();
     boxesChanged_ = true;
 }

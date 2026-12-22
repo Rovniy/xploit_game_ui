@@ -1,0 +1,20 @@
+<!doctype html>
+<style>
+body { margin: 0; font: 9px sans-serif; color: #eee; background: #101418 }
+.cells { display: grid; grid-template-columns: repeat(40, 30px); gap: 1px; padding: 4px }
+.cell { position: relative; box-sizing: border-box; height: 34px; border: 1px solid #445; background: #223 }
+.cell.selected { border-color: #fc4 }
+.icon { width: 20px; height: 20px; margin: 4px; border-radius: 4px; background: #48f }
+.count { position: absolute; right: 1px; bottom: 0 }
+</style>
+<body>
+<script src="bench.js"></script>
+<script>
+const cells = add(document.body, 'cells');
+for (let i = 0; i < 800; ++i) {
+  const cell = add(cells, 'cell');
+  add(cell, 'icon');
+  add(cell, 'count', String(i % 100));
+}
+everyFrame(frame => { cells.children[frame % 800].classList.toggle('selected'); });
+</script>

@@ -197,6 +197,7 @@ add_library(xgu_layout STATIC
     src/layout/Scrollbars.cpp
     src/paint/BoxGeometry.cpp
     src/paint/ImageCache.cpp
+    src/paint/KeptPicture.cpp
     src/paint/Canvas2D.cpp
     src/paint/CanvasPath.cpp
     src/paint/CanvasStyle.cpp

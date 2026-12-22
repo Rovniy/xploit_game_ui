@@ -166,6 +166,7 @@ minor release may contain a breaking change; those are called out explicitly.
   changed since.
 - `setTimeout` and `setInterval` with a string of code log a warning. The code is not run, as before.
 - A colour stop at a number without a unit, `red 10`, leaves the declaration out, as in a browser.
+- A frame records again only what has changed in it, and what is around that. What stays as it is is drawn from pictures that are kept of it, 64 MB at most for all views. Selecting one of 800 cells of an inventory took 1.6 ms on the runtime thread to record and takes 0.14 ms.
 
 ### Fixed
 

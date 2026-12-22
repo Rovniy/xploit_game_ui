@@ -3,13 +3,18 @@
 // scratch would have, so a missed invalidation shows up as a difference here and
 // not as a glitch in somebody's game.
 
+#include "TestImages.h"
 #include "core/Crew.h"
 #include "core/HitMap.h"
+#include "core/HostTexture.h"
 #include "css/StyleEngine.h"
 #include "dom/Document.h"
 #include "dom/Element.h"
+#include "dom/TextControl.h"
 #include "html/LexborHtmlParser.h"
 #include "layout/LayoutEngine.h"
+#include "paint/Canvas2D.h"
+#include "paint/KeptPicture.h"
 #include "paint/Painter.h"
 #include "render/skia/HostImageCanvas.h"
 
@@ -19,7 +24,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <random>
@@ -116,9 +123,9 @@ struct Page {
         style->addStyleSheet(kStyleSheet);
         layout = std::make_unique<layout::LayoutEngine>(*document);
     }
-    void update() {
+    void update(float pixelRatio = 1.0f) {
         style->recalcStyles(static_cast<float>(kWidth), static_cast<float>(kHeight));
-        layout->layout(static_cast<float>(kWidth), static_cast<float>(kHeight), 1.0f);
+        layout->layout(static_cast<float>(kWidth), static_cast<float>(kHeight), pixelRatio);
     }
 };
 
@@ -293,6 +300,14 @@ std::string describe(const render::DamageRegion& damage) {
     return out.str();
 }
 
+std::string describe(const std::vector<render::HostImage>& images) {
+    render::DamageRegion places;
+    for (const render::HostImage& image : images) {
+        places.add(image.boundsPx);
+    }
+    return std::to_string(images.size()) + " textures, " + describe(places);
+}
+
 // The first pixel outside `damage` that is not what it was, or an empty string.
 std::string firstMissed(const SkBitmap& before, const SkBitmap& after, const render::DamageRegion& damage,
                         int tolerance = 2) {
@@ -329,6 +344,257 @@ constexpr const char* kNothingRound = ".spin { transform: translate(7px, 5px) }"
                                       ".cut { clip-path: polygon(5px 0, 90% 0, 90% 100%, 5px 100%) }";
 
 class IncrementalRenderTest : public ::testing::TestWithParam<unsigned> {};
+
+// One of two pages that go through the same changes: this one draws what did not change
+// from the pictures it kept, or records everything in every frame.
+class Twin {
+public:
+    Twin(bool keeps, const std::string& html, const char* sheet = "")
+        : page_(parse(html)), painter_(*page_.document, *page_.layout), keeps_(keeps) {
+        page_.style->addStyleSheet(sheet);
+        page_.document->setHostTextures(&textures_);
+        page_.document->setElementStateProvider(&states_);
+        page_.style->addStyleSheet(
+            ".chip { border-radius: 0.5rem; background: #80ff80; width: 40px; height: 16px }"
+            "html.large { font-size: 40px } html.green { background: #c0ffc0 } body.tinted { background: #ffc0c0 }"
+            "input, canvas, img { width: 60px; height: 20px } .map { background: url(unity:map); height: 20px }"
+            ".quote::before { content: '> '; background: #ffff80 } .quote.warm::before { background: #80ffff }"
+            ".masked { mask: url(unity:map) } .ring { outline: 2px solid #ff00ff; outline-offset: 1px }");
+    }
+
+    void addStyleSheet(const char* sheet) { page_.style->addStyleSheet(sheet); }
+    dom::Document& document() { return *page_.document; }
+    HostTextureNames& textures() { return textures_; }
+
+    struct Frame {
+        render::DisplayList list;
+        SkBitmap bitmap = makeBitmap();
+        SkBitmap surface; // with only the damage drawn, over the frame before
+    };
+    Frame frame(float pixelRatio) {
+        page_.update(pixelRatio);
+        paint::KeptPicture::setBudget(keeps_ ? paint::KeptPicture::kDefaultBudgetBytes : 0);
+        Frame frame;
+        frame.list = painter_.paint(kWidth, kHeight, pixelRatio, ++frames_, pixelRatio != pixelRatio_);
+        paint::KeptPicture::setBudget(paint::KeptPicture::kDefaultBudgetBytes);
+        pixelRatio_ = pixelRatio;
+        SkCanvas(frame.bitmap).drawPicture(frame.list.picture);
+        SkCanvas surface(surface_);
+        scaled_.beginFrame();
+        render::drawFrame(surface, frame.list, SkISize::Make(kWidth, kHeight), false,
+                          [this](HostTexture&) { return contents_; }, &scaled_);
+        frame.surface = makeBitmap();
+        SkCanvas(frame.surface).drawImage(surface_.asImage(), 0.0f, 0.0f);
+        return frame;
+    }
+    std::string describe() const { return ::describe(page_); }
+
+private:
+    HostTextureNames textures_;
+    ElementStates states_;
+    Page page_;
+    paint::Painter painter_;
+    SkBitmap surface_ = makeBitmap();
+    render::ScaledImages scaled_{kN32_SkColorType, size_t{1} << 20};
+    const sk_sp<SkImage> contents_ = [] { // of every texture
+        SkBitmap bitmap;
+        bitmap.allocN32Pixels(16, 8);
+        bitmap.eraseColor(SK_ColorCYAN);
+        return bitmap.asImage();
+    }();
+    const bool keeps_;
+    uint64_t frames_ = 0;
+    float pixelRatio_ = 0.0f;
+};
+
+// Whether the two made the same of their page, down to the pixel.
+::testing::AssertionResult sameFrame(const Twin::Frame& kept, const Twin::Frame& recorded) {
+    const auto differ = [] { return ::testing::AssertionFailure(); };
+    if (const std::string pixel = firstMissed(recorded.bitmap, kept.bitmap, {}, 0); !pixel.empty()) {
+        return differ() << pixel;
+    }
+    if (describe(kept.list.damage) != describe(recorded.list.damage)) {
+        return differ() << describe(kept.list.damage) << "instead of " << describe(recorded.list.damage);
+    }
+    if (kept.list.backdrops != recorded.list.backdrops) {
+        return differ() << kept.list.backdrops.size() << " backdrops, " << recorded.list.backdrops.size();
+    }
+    const auto same = [](const render::HostImage& a, const render::HostImage& b) {
+        return a.texture == b.texture && a.boundsPx == b.boundsPx;
+    };
+    if (!std::equal(kept.list.hostImages.begin(), kept.list.hostImages.end(), recorded.list.hostImages.begin(),
+                    recorded.list.hostImages.end(), same)) {
+        return differ() << describe(kept.list.hostImages) << "instead of " << describe(recorded.list.hostImages);
+    }
+    if (const std::string pixel = firstMissed(recorded.surface, kept.surface, {}, 0); !pixel.empty()) {
+        return differ() << "on the surface " << pixel;
+    }
+    return ::testing::AssertionSuccess();
+}
+
+// Sets the style of one element after the other, each before a frame.
+struct Restyle {
+    const char* id;
+    const char* style;
+};
+void expectSameFrames(const char* sheet, const std::string& body, std::initializer_list<Restyle> changes,
+                      const std::shared_ptr<HostTexture>& texture = nullptr) {
+    Twin keeps(true, "<body>" + body + "</body>", sheet);
+    Twin records(false, "<body>" + body + "</body>", sheet);
+    for (Twin* twin : {&keeps, &records}) { // a wrapper with a border would damage what is in it
+        twin->addStyleSheet("div { border: 0 !important; padding: 0 !important }");
+        twin->textures().set("map", texture);
+    }
+    for (int i = 0; i < 3; ++i) { // the second one makes the pictures, the third draws them
+        ASSERT_TRUE(sameFrame(keeps.frame(1.0f), records.frame(1.0f)));
+    }
+    for (const Restyle& change : changes) {
+        for (Twin* twin : {&keeps, &records}) {
+            twin->document().getElementById(change.id)->setAttribute(Atom("style"), change.style);
+        }
+        ASSERT_TRUE(sameFrame(keeps.frame(1.0f), records.frame(1.0f))) << change.id << ": " << change.style;
+    }
+}
+
+// Enough of them that a stacking context paints them in runs.
+std::string cells(int count) {
+    std::string html = "<div class='cells'>";
+    for (int i = 0; i < count; ++i) {
+        html += "<div class='cell'><b>" + std::to_string(i % 10) + "</b></div>";
+    }
+    return html + "</div>";
+}
+
+// What changes a frame and is no edit of the document, as the engine does it.
+std::string disturb(Twin& twin, std::mt19937& random, const std::shared_ptr<HostTexture>& texture) {
+    const auto pick = [&random](size_t count) { return static_cast<size_t>(random() % count); };
+    dom::Document& document = twin.document();
+    dom::Element& body = *document.body();
+    std::vector<dom::Element*> elements;
+    collectElements(body, elements);
+    dom::Element& target = elements.empty() ? body : *elements[pick(elements.size())];
+    const std::string where = target.tagName().string() + "." + target.getAttributeOrEmpty(Atom("class"));
+    // One of the elements with this tag, sometimes a new one.
+    const auto some = [&](const char* tag) -> dom::Element& {
+        std::vector<dom::Element*> found;
+        for (dom::Element* element : elements) {
+            if (element->tagName().string() == tag) {
+                found.push_back(element);
+            }
+        }
+        if (!found.empty() && (found.size() > 2 || pick(3) != 0)) {
+            return *found[pick(found.size())];
+        }
+        RefPtr<dom::Element> fresh = document.createElement(tag);
+        dom::Element& parent = target.isTextControl() || target.tagName().string() == "canvas" ||
+                                       target.tagName().string() == "img"
+                                   ? body
+                                   : target;
+        parent.appendChild(*fresh);
+        return *fresh;
+    };
+    const auto setClass = [](dom::Element& element, const char* name, bool on) {
+        element.setAttribute(Atom("class"), on ? name : "");
+    };
+
+    switch (pick(16)) {
+    case 0: { // the caret, the selection and the focus
+        dom::Element& input = some("input");
+        dom::TextControl& control = input.ensureTextControl();
+        if (control.empty()) {
+            input.setAttribute(Atom("value"), "some text");
+        }
+        const size_t length = control.text().size();
+        control.setSelection(pick(length + 1), pick(length + 1));
+        input.markDirty(dom::kDirtyPaintSelf);
+        input.setState(dom::Element::kStateFocus, pick(4) != 0);
+        return "caret in input." + input.getAttributeOrEmpty(Atom("class"));
+    }
+    case 1:
+    case 2: { // a script draws
+        dom::Element& canvas = some("canvas");
+        if (!canvas.canvasContext()) {
+            canvas.setAttribute(Atom("width"), "30");
+            canvas.setAttribute(Atom("height"), "10");
+            canvas.setCanvasContext(std::make_unique<paint::Canvas2D>(canvas));
+        }
+        auto& context = static_cast<paint::Canvas2D&>(*canvas.canvasContext());
+        if (pick(8) == 0) {
+            canvas.setAttribute(Atom("width"), std::to_string(20 + pick(20)));
+            context.reset(dom::canvasSize(canvas));
+        } else {
+            context.fillRect(static_cast<float>(pick(30)), static_cast<float>(pick(10)), 7.0f, 4.0f);
+        }
+        return "canvas";
+    }
+    case 3: { // another picture
+        static const std::string red = test::pngDataUrl(SK_ColorRED, 4, 4);
+        static const std::string blue = test::pngDataUrl(SK_ColorBLUE, 8, 4);
+        const std::string* sources[] = {&red, &blue};
+        some("img").setAttribute(Atom("src"), *sources[pick(2)]);
+        return "src of an img";
+    }
+    case 4: // a texture of the host, by an element of its own or by a style
+        if (pick(2) == 0) {
+            some("img").setAttribute(Atom("src"), "unity:map");
+        } else {
+            setClass(target, pick(3) == 0 ? "masked" : "map", true);
+        }
+        return "texture in " + where;
+    case 5: { // which the host sets or takes away, see View::applyHostTextures()
+        twin.textures().set("map", pick(3) == 0 ? nullptr : texture);
+        twin.textures().takeChanged();
+        for (dom::Element* element : elements) {
+            if (element->getAttributeOrEmpty(Atom("src")) == "unity:map") {
+                element->markDirty(dom::kDirtyLayout | dom::kDirtyPaintSelf);
+            }
+            const std::string classes = element->getAttributeOrEmpty(Atom("class"));
+            if (classes.find("map") != std::string::npos) {
+                element->markDirty(dom::kDirtyPaintSelf);
+            }
+            if (classes.find("masked") != std::string::npos) {
+                element->markDirty(dom::kDirtyPaintChildren);
+            }
+        }
+        return "the host sets the texture";
+    }
+    case 6: // the pointer over a scrollbar
+        for (dom::Element* element : elements) {
+            if (element->layoutBox() && element->layoutBox()->scrollsVertically()) {
+                element->layoutBox()->setActiveScrollbars(
+                    element->layoutBox()->activeScrollbars() ^ layout::LayoutBox::kScrollbarVertical);
+                element->markDirty(dom::kDirtyPaintSelf);
+                return "hover on a scrollbar";
+            }
+        }
+        return "no scrollbar";
+    case 7:
+        setClass(*document.documentElement(), "large", pick(2) == 0);
+        return "font size of the root";
+    case 8:
+        setClass(*document.documentElement(), "green", pick(2) == 0);
+        return "background of the root";
+    case 9:
+        setClass(body, "tinted", pick(2) == 0);
+        return "background of the body";
+    case 10: {
+        const char* name = pick(2) == 0 ? "chip" : pick(2) == 0 ? "quote" : "quote warm";
+        setClass(target, name, true);
+        return "class of " + where + " -> " + name;
+    }
+    case 11:
+        setClass(target, "ring", true);
+        return "outline of " + where;
+    default: { // a step of an animation
+        const std::string amount = std::to_string(pick(10));
+        const std::string styles[] = {"opacity: 0." + amount, "transform: translate(" + amount + "px, 3px)",
+                                      "transform: rotate(" + amount + "deg)", "opacity: 1",
+                                      "transform: translateX(-" + amount + "0px); opacity: 0.7"};
+        target.setAttribute(Atom("style"), styles[pick(std::size(styles))]);
+        return "animates " + where + ": " + target.getAttributeOrEmpty(Atom("style"));
+    }
+    }
+}
 
 } // namespace
 
@@ -472,6 +738,43 @@ TEST_P(IncrementalRenderTest, AListWrittenAnewLooksLikeOneThatIsShapedAnew) {
             paint::Painter(*fresh.document, *fresh.layout).paint(kWidth, kHeight, 1.0f, 1, true).picture);
         ASSERT_EQ(describe(page), describe(fresh)) << "step " << step << "\n" << body;
         ASSERT_EQ(firstMissed(expected, kept, {}, 0), "") << "step " << step << "\n" << body;
+    }
+}
+
+// What did not change is drawn from pictures of earlier frames. Neither the frame nor its
+// damage may tell.
+TEST_P(IncrementalRenderTest, AFrameFromKeptPicturesIsTheFrameRecordedAnew) {
+    std::mt19937 random(GetParam() + 5000);
+    std::mt19937 same = random;
+    HostTextures host;
+    const std::shared_ptr<HostTexture> texture = host.create(16, 8, nullptr);
+    // Cells of a grid, each with something on top of it, in every other page.
+    std::string start = kStart;
+    if (GetParam() % 2 == 0) {
+        start.insert(start.find("</body>"), cells(45));
+    }
+    const char* sheet = ".cells { display: flex; flex-wrap: wrap; gap: 1px } .cell { position: relative; width: 14px;"
+                        "height: 14px; background: #ffd0a0 } .cell b { position: absolute; right: 0; font-size: 8px }";
+    Twin keeps(true, start, sheet);
+    Twin records(false, start, sheet);
+    float pixelRatio = 1.0f;
+    std::string history;
+    for (int step = 0; step < 60; ++step) {
+        const Twin::Frame kept = keeps.frame(pixelRatio);
+        const Twin::Frame recorded = records.frame(pixelRatio);
+        ASSERT_TRUE(sameFrame(kept, recorded)) << "after\n" << history << keeps.describe();
+
+        const auto change = [&](Twin& twin, std::mt19937& numbers) {
+            return numbers() % 2 ? mutate(twin.document(), numbers) : disturb(twin, numbers, texture);
+        };
+        const std::string done = change(keeps, random);
+        ASSERT_EQ(done, change(records, same));
+        history += std::to_string(step) + ": " + done + "\n";
+        if (random() % 40 == 0) {
+            pixelRatio = pixelRatio == 1.0f ? 1.5f : 1.0f;
+            history += "another pixel ratio\n";
+        }
+        same = random;
     }
 }
 
@@ -760,17 +1063,161 @@ TEST(IncrementalRenderTest, AContextLeavesTheSurfaceAndComesBackWithWhatIsStacke
 }
 
 TEST(IncrementalRenderTest, ABodyThatNoLongerLendsItsBackgroundPaintsItItself) {
-    Page page(parse("<body></body>"));
+    Page page(parse("<body><p class='pad'>a</p><p class='pad'>b</p></body>"));
     page.style->addStyleSheet("body { height: 50px; background: #00ff00 }");
     paint::Painter painter(*page.document, *page.layout);
     page.update();
     painter.paint(kWidth, kHeight, 1.0f, 1, true);
-    page.document->documentElement()->setAttribute(Atom("style"), "background: #ff0000");
-    page.update();
+    // Nothing on <body> changes, so that there is a picture of it by the last frame.
     SkBitmap bitmap = makeBitmap();
-    SkCanvas(bitmap).drawPicture(painter.paint(kWidth, kHeight, 1.0f, 2).picture);
-    EXPECT_EQ(bitmap.getColor(10, 10), SK_ColorGREEN) << "nothing on <body> has changed";
-    EXPECT_EQ(bitmap.getColor(10, 100), SK_ColorRED);
+    uint64_t frames = 1;
+    for (const char* style : {"outline: 1px solid #0000ff", "outline: none", "background: #ff0000"}) {
+        page.document->documentElement()->setAttribute(Atom("style"), style);
+        page.update();
+        bitmap = makeBitmap();
+        SkCanvas(bitmap).drawPicture(painter.paint(kWidth, kHeight, 1.0f, ++frames).picture);
+        EXPECT_EQ(bitmap.getColor(100, 10), SK_ColorGREEN) << style;
+    }
+    EXPECT_EQ(bitmap.getColor(100, 100), SK_ColorRED);
+}
+
+TEST(IncrementalRenderTest, WhatDoesNotChangeIsKeptAsAPicture) {
+    std::string body = "<p id='counter'>0</p><main id='rest'><div>" + cells(100) + "</div><section>";
+    for (int i = 0; i < 100; ++i) {
+        body += "<p>text</p>";
+    }
+    Page page(parse("<body>" + body + "</section></main></body>"));
+    page.style->addStyleSheet("p, div { margin: 0; border: 0 !important; padding: 0 !important }"
+                              ".cells, section { display: flex; flex-wrap: wrap }"
+                              ".cell, section p { width: 14px; height: 6px; font-size: 5px }"
+                              ".cell { position: relative; background: #ffd0a0 }"
+                              "main { display: block; transform: translateX(1px) }");
+    paint::Painter painter(*page.document, *page.layout);
+    uint64_t frames = 0;
+    const auto frame = [&] {
+        page.document->getElementById("counter")->setAttribute(Atom("style"), frames % 2 ? "color: red" : "");
+        page.update();
+        ++frames;
+        return painter.paint(kWidth, kHeight, 1.0f, frames, frames == 1).picture;
+    };
+    const size_t before = paint::KeptPicture::totalBytes();
+    const int everything = frame()->approximateOpCount();
+    EXPECT_EQ(paint::KeptPicture::totalBytes(), before) << "it may look different in the next frame";
+    frame();
+    EXPECT_GT(paint::KeptPicture::totalBytes(), before);
+    const sk_sp<SkPicture> third = frame();
+    EXPECT_LT(third->approximateOpCount(), everything / 10);
+    EXPECT_EQ(third->approximateOpCount(true), frame()->approximateOpCount(true));
+
+    // No room for any: everything is recorded again.
+    paint::KeptPicture::setBudget(0);
+    page.document->body()->setAttribute(Atom("style"), "color: blue");
+    EXPECT_GE(frame()->approximateOpCount(), everything);
+    paint::KeptPicture::setBudget(paint::KeptPicture::kDefaultBudgetBytes);
+    // Nor is one kept of what does not show.
+    for (const char* style : {"transform: translateY(-1000px)", "opacity: 0"}) {
+        page.document->getElementById("rest")->setAttribute(Atom("style"), "");
+        for (int i = 0; i < 3; ++i) {
+            frame();
+        }
+        EXPECT_GT(paint::KeptPicture::totalBytes(), before);
+        page.document->getElementById("rest")->setAttribute(Atom("style"), style);
+        frame();
+        frame();
+        EXPECT_EQ(paint::KeptPicture::totalBytes(), before) << style;
+        EXPECT_LT(frame()->approximateOpCount(true), 20) << style;
+    }
+}
+
+TEST(IncrementalRenderTest, AKeptPictureIsCutByTheClipOfNow) {
+    // Neither wrapper paints anything itself, and the panel stays where it is.
+    const char* sheet = ".clip { overflow: hidden; height: 100px; border-radius: 0 }"
+                        "#panel { position: absolute; left: 10px; top: 10px; width: 60px; height: 40px; background: red }"
+                        "#panel p { margin: 5px; height: 20px; background: blue }"
+                        "#shadow { filter: drop-shadow(0 20px 0 #00ff00) }";
+    expectSameFrames(sheet, "<div id='clip' class='clip'><div id='panel'><p></p></div></div>",
+                     {{"clip", "height: 99px"}, {"clip", "height: 30px"}, {"clip", "height: 80px"}});
+    // The shadow is cut and the panel is not.
+    expectSameFrames(sheet, "<div id='clip' class='clip'><div id='shadow'><div id='panel'><p></p></div></div></div>",
+                     {{"clip", "height: 99px"}, {"clip", "height: 60px"}, {"clip", "height: 80px"}});
+}
+
+TEST(IncrementalRenderTest, WhatIsPartlyOffTheSurfaceIsNotKeptWithoutTheRest) {
+    expectSameFrames("#panel { width: 60px } #panel p { margin: 0; height: 20px; background: blue }",
+                     "<div id='mover'><div id='panel'><p id='first'></p><p></p><p></p></div></div>",
+                     {{"first", "background: red"}, {"mover", "transform: translateY(210px)"}, {"mover", ""},
+                      {"first", ""}, {"mover", "transform: translateY(190px)"}, {"mover", "transform: translateY(150px)"}});
+}
+
+TEST(IncrementalRenderTest, AKeptPictureHasWhatIsStackedInTheBox) {
+    // The mark is painted by the root as long as the panel is no stacking context.
+    expectSameFrames("#panel { width: 60px; height: 40px; background: red } #panel p { height: 10px; background: blue }"
+                     "#mark { position: absolute; left: 100px; top: 100px; width: 20px; height: 20px; background: green }",
+                     "<i id='other'></i><div id='panel'><p></p><div id='mark'></div></div>",
+                     {{"other", "color: red"}, {"panel", "opacity: 0.5"}, {"panel", "opacity: 0.4"}, {"panel", "opacity: 0.3"}, {"other", ""},
+                      {"panel", ""}, {"other", "color: red"}, {"mark", "top: 90px"}});
+}
+
+TEST(IncrementalRenderTest, AKeptPictureHasNoBackdrop) {
+    const char* sheet = "#panel { width: 60px; height: 40px; background: red } #under { height: 30px; background: blue }"
+                        "#glass { backdrop-filter: invert(1); height: 20px; margin-top: -20px }";
+    expectSameFrames(sheet, "<div id='under'></div><div id='panel'><div id='glass'></div><p>a</p></div>",
+                     {{"under", "background: green"}, {"under", "background: yellow"}, {"under", "background: red"}});
+}
+
+TEST(IncrementalRenderTest, AKeptPictureShowsATextureOfTheHostWhereItIsNow) {
+    HostTextures host;
+    const std::shared_ptr<HostTexture> texture = host.create(16, 8, nullptr);
+    expectSameFrames("#panel { width: 90px; height: 60px; background: red }",
+                     "<i id='other'></i><div id='panel'><img src='unity:map'><p class='map'></p></div>",
+                     {{"other", "color: red"}, {"panel", "transform: translateX(50px)"}, {"other", ""},
+                      {"panel", "transform: translate(290px, 20px)"}, {"panel", "transform: translateX(300px)"},
+                      {"panel", "transform: translateX(10px)"}, {"other", "color: red"}},
+                     texture);
+}
+
+TEST(IncrementalRenderTest, NothingIsKeptOfWhatWasScrolledBy) {
+    std::string rows;
+    for (int i = 0; i < 200; ++i) {
+        rows += "<div class='row pad'><span class='pad'>a</span><span class='pad'>b</span></div>";
+    }
+    Page page(parse("<body><div id='list' class='list'>" + rows + "</div></body>"));
+    page.style->addStyleSheet("#list { height: 200px }");
+    paint::Painter painter(*page.document, *page.layout);
+    dom::Element& list = *page.document->getElementById("list");
+    const size_t before = paint::KeptPicture::totalBytes();
+    size_t most = 0;
+    for (int i = 0; i < 100; ++i) {
+        page.update();
+        painter.paint(kWidth, kHeight, 1.0f, static_cast<uint64_t>(i) + 1, i == 0);
+        const size_t bytes = paint::KeptPicture::totalBytes() - before;
+        if (i < 10) {
+            most = std::max(most, bytes);
+        } else {
+            ASSERT_LE(bytes, most * 3 / 2) << "at row " << i;
+        }
+        ASSERT_TRUE(list.layoutBox()->setScroll(0.0f, static_cast<float>(i + 1) * 20.0f));
+        list.markDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
+    }
+    EXPECT_GT(most, 0u);
+}
+
+TEST(IncrementalRenderTest, BoxesAreKeptInRunsOnlyWhereNothingBetweenClipsThem) {
+    const char* sheet = ".cells { display: flex; flex-wrap: wrap; width: 200px } .cell { position: relative; width: 20px;"
+                        "height: 20px; background: #ffd0a0 } .cell b { position: absolute; right: 0; font-size: 8px }"
+                        "#around { height: 90px }";
+    const std::string body = "<div id='around'>" + cells(40) + "</div>";
+    expectSameFrames(sheet, body, {{"around", "overflow: hidden"}, {"around", "overflow: hidden; height: 50px"},
+                                   {"around", "overflow: hidden; height: 30px"}, {"around", "overflow: hidden"},
+                                   {"around", ""}, {"around", "z-index: 1"}, {"around", "z-index: 2"}});
+    // One that goes is not in the way of the others, which are in other runs then.
+    std::string marks = "<i id='other'></i>";
+    for (int i = 0; i < 40; ++i) {
+        marks += "<div class='mark' id='m" + std::to_string(i) + "' style='left: " + std::to_string(i * 7) + "px'></div>";
+    }
+    expectSameFrames(".mark { position: absolute; top: 20px; width: 9px; height: 9px; background: #ffd0a0 }", marks,
+                     {{"other", "color: red"}, {"m3", "display: none"}, {"other", ""}, {"m30", "display: none"},
+                      {"m3", "left: 40px; background: blue"}});
 }
 
 TEST(IncrementalRenderTest, AnotherRootFontSizeRepaintsWhatIsSizedInRem) {

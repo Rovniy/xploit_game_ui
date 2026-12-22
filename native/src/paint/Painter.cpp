@@ -12,6 +12,7 @@
 #include "layout/Scrollbars.h"
 #include "paint/BoxGeometry.h"
 #include "paint/ImageCache.h"
+#include "paint/KeptPicture.h"
 
 #include <include/core/SkBBHFactory.h>
 #include <include/core/SkBlurTypes.h>
@@ -29,11 +30,13 @@
 #include <include/effects/SkDashPathEffect.h>
 #include <include/effects/SkGradient.h>
 #include <include/effects/SkImageFilters.h>
+#include <include/utils/SkNoDrawCanvas.h>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -49,6 +52,23 @@ SkColor toSkColor(const css::Color& color) { return static_cast<SkColor>(color.t
 
 // Icons are usually drawn smaller than the file; without mipmaps they shimmer.
 const SkSamplingOptions kImageSampling(SkFilterMode::kLinear, SkMipmapMode::kLinear);
+
+// A smaller one costs more to keep and to look up than to record again.
+constexpr uint32_t kBoxesWorthAPicture = 2;
+// From here on a picture gets an index, for the frames that redraw a part of it.
+constexpr uint32_t kBoxesWorthAnIndex = 24;
+// What a stacking context paints apart is kept in runs of this many, when there are
+// enough of them.
+constexpr size_t kBoxesInARun = 32;
+constexpr size_t kBoxesWorthARun = 8;
+
+// Whether a box would be recorded as it was the last time, wherever it is by now: the
+// bit of its children stands for what is applied around it, as an opacity.
+bool looksTheSame(const LayoutBox& box) {
+    constexpr uint16_t kLooksDifferent = dom::kDirtyPaintSelf | dom::kDirtyPaintCanvas | dom::kDirtyPaintBelow;
+    const dom::Element* element = box.element();
+    return element && box.paintReach() && (element->dirtyBits() & kLooksDifferent) == 0;
+}
 
 bool hasBackground(const ComputedStyle& style) {
     return !style.backgroundColor.isTransparent() || style.hasBackgroundImage();
@@ -330,7 +350,10 @@ std::optional<PlacedImage> placeImage(ImageSource source, const css::ImageLayer&
 } // namespace
 
 Painter::Painter(dom::Document& document, layout::LayoutEngine& layout)
-    : document_(document), layout_(layout) {}
+    : document_(document), layout_(layout), recorder_(std::make_unique<SkPictureRecorder>()),
+      nowhere_(std::make_unique<SkNoDrawCanvas>(1, 1)) {}
+
+Painter::~Painter() = default;
 
 render::DisplayList Painter::paint(int widthPx, int heightPx, float dpr, uint64_t frameId, bool fullDamage) {
     render::DisplayList list;
@@ -395,6 +418,8 @@ void Painter::paintInto(SkCanvas& canvas) {
     }
     damageSubtree_ = false;
     invisible_ = false;
+    recording_ = false;
+    tracksOnly_ = false;
     // As in a browser, the root element's background fills the view whatever the
     // size of its box, and <body> lends its own when the root has none.
     canvasBackground_ = nullptr;
@@ -431,7 +456,7 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
     const Inside around = std::exchange(inside_, {});
     // The box has its reach as if it had no filter and no transformation.
     const auto leave = [&](const sk_sp<SkImageFilter>& filter) {
-        SkRect reach = toSkRect(box.paintReach().value_or(Rect{}));
+        SkRect reach = toSkRect(box.painted().reach);
         if (filter && !reach.isEmpty()) {
             reach = filter->computeFastBounds(reach);
         }
@@ -439,8 +464,8 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
             reach = mapRect(transformMatrix(box), reach);
         }
         box.setPaintReach(fromSkRect(reach));
-        reach.join(around.reach);
-        inside_ = {reach, around.onSurface || inside_.onSurface};
+        inside_.reach = reach;
+        inside_.join(around);
     };
     SkAutoCanvasRestore restore(&canvas, hasTransform || hasOpacity || hasClip || hasMask || !style->filter.empty());
     const SpaceScope spaceScope(*this);
@@ -459,7 +484,7 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
     }
     if (invisible_) {
         const size_t firstOutline = outlines_.size();
-        paintBoxAndDescendants(canvas, box, false, true);
+        paintKept(canvas, box, true);
         outlines_.resize(firstOutline);
         invisible_ = wasInvisible;
         leave(makeFilter(style->filter));
@@ -499,9 +524,7 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
         const SkRect bounds = subtreeBounds(box);
         canvas.saveLayerAlphaf(&bounds, style->opacity);
     }
-    const size_t firstOutline = outlines_.size();
-    paintBoxAndDescendants(canvas, box, false, true);
-    paintOutlines(canvas, box, firstOutline);
+    paintKept(canvas, box, true);
     if (filter) {
         filters_.pop_back();
     }
@@ -514,6 +537,190 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
         paintImageLayer(canvas, box, style->mask, box.borderBox(), SkRRect::MakeRect(toSkRect(box.borderBox())));
         canvas.restore();
     }
+}
+
+void Painter::paintInside(SkCanvas& canvas, LayoutBox& box, bool isContext) {
+    const size_t firstOutline = outlines_.size();
+    paintBoxAndDescendants(canvas, box, false, isContext);
+    if (isContext) {
+        paintOutlines(canvas, box, firstOutline);
+    }
+}
+
+void Painter::paintKept(SkCanvas& canvas, LayoutBox& box, bool isContext) {
+    // One that was no stacking context until now left what is stacked in it to the one
+    // around.
+    const bool looksAsBefore =
+        leavesOut_ && !invisible_ && looksTheSame(box) && box.painted().isContext == isContext;
+    KeptPicture* kept = box.keptPicture();
+    if (kept && !looksAsBefore) {
+        box.keepPicture(nullptr);
+        kept = nullptr;
+    }
+    if (kept) {
+        const bool stays = isWhereItWas(*kept) && (box.element()->dirtyBits() & dom::kDirtyPaintMask) == 0;
+        if (drawKept(canvas, *kept, stays)) {
+            inside_.join({toSkRect(box.painted().reach), box.wasOnSurface(), box.painted().boxes});
+            return;
+        }
+        followKept(canvas, *kept, [&](SkCanvas& nowhere) { paintInside(nowhere, box, isContext); });
+        if (!box.wasOnSurface()) {
+            box.keepPicture(nullptr); // as leaveSurface() does
+        }
+        return;
+    }
+    // The second time that it looks the same, as many change in every frame. The boxes in
+    // it get no picture of their own before one of them changes.
+    if (!looksAsBefore || !isWorthKeeping(box.painted())) {
+        paintInside(canvas, box, isContext);
+        return;
+    }
+    const LayoutBox::Painted before = box.painted();
+    std::unique_ptr<KeptPicture> picture =
+        record(canvas, before, [&](SkCanvas& own) { paintInside(own, box, isContext); });
+    if (!box.painted().leftOut) {
+        box.keepPicture(std::move(picture));
+    }
+}
+
+void Painter::paintRuns(SkCanvas& canvas, LayoutBox& context, std::span<const StackedBox> boxes, size_t& next) {
+    if (boxes.size() < kBoxesWorthARun) {
+        for (const StackedBox& stacked : boxes) {
+            paintStacked(canvas, context, stacked);
+        }
+        return;
+    }
+    if (!context.keptRuns()) {
+        context.keepRuns(std::make_unique<KeptRuns>());
+    }
+    std::vector<KeptRun>& runs = context.keptRuns()->runs;
+    for (; !boxes.empty(); ++next) {
+        if (next >= runs.size()) {
+            runs.resize(next + 1);
+        }
+        const size_t count = std::min(boxes.size(), kBoxesInARun);
+        paintRun(canvas, context, boxes.first(count), runs[next]);
+        boxes = boxes.subspan(count);
+    }
+}
+
+void Painter::paintRun(SkCanvas& canvas, const LayoutBox& context, std::span<const StackedBox> boxes, KeptRun& run) {
+    const auto paintEach = [&](SkCanvas& target) {
+        for (const StackedBox& stacked : boxes) {
+            paintStacked(target, context, stacked);
+        }
+    };
+    const bool lookAsBefore =
+        leavesOut_ && !invisible_ && std::all_of(boxes.begin(), boxes.end(), [](const StackedBox& stacked) {
+            return !stacked.damaged && !stacked.clipped && stacked.box->paintReach() &&
+                   (stacked.box->owner().dirtyBits() & dom::kDirtyPaintMask) == 0;
+        });
+    if (run.picture && !(lookAsBefore && std::equal(boxes.begin(), boxes.end(), run.boxes.begin(), run.boxes.end(),
+                                                    [](const StackedBox& stacked, const LayoutBox* kept) {
+                                                        return stacked.box == kept;
+                                                    }))) {
+        run = {};
+    }
+    if (run.picture) {
+        if (drawKept(canvas, *run.picture, isWhereItWas(*run.picture))) {
+            inside_.join({toSkRect(run.painted.reach), true, run.painted.boxes});
+            return;
+        }
+        const Inside around = std::exchange(inside_, {});
+        followKept(canvas, *run.picture, paintEach);
+        if (!inside_.onSurface) {
+            run = {}; // they are left out one by one from now on
+        }
+        inside_.join(around);
+        return;
+    }
+    Inside before;
+    if (lookAsBefore) {
+        for (const StackedBox& stacked : boxes) {
+            const LayoutBox::Painted& painted = stacked.box->painted();
+            before.join({toSkRect(*stacked.box->paintReach()), true, painted.boxes, painted.live, painted.leftOut});
+        }
+    }
+    const LayoutBox::Painted painted{fromSkRect(before.reach), before.boxes, before.live, before.leftOut};
+    if (!lookAsBefore || !isWorthKeeping(painted)) {
+        paintEach(canvas);
+        return;
+    }
+    const Inside around = std::exchange(inside_, {});
+    std::unique_ptr<KeptPicture> picture = record(canvas, painted, paintEach);
+    if (!inside_.leftOut) {
+        run.picture = std::move(picture);
+        run.painted = painted;
+        run.boxes.clear();
+        for (const StackedBox& stacked : boxes) {
+            run.boxes.push_back(stacked.box);
+        }
+    }
+    inside_.join(around);
+}
+
+bool Painter::isWhereItWas(const KeptPicture& kept) const {
+    // A filter around may have changed what the boxes reach.
+    return kept.matrix == space_.matrix && kept.clip == space_.clip && !damageSubtree_ && filters_.empty();
+}
+
+bool Painter::isWorthKeeping(const LayoutBox::Painted& painted) const {
+    return !recording_ && !tracksOnly_ && !painted.live && !painted.leftOut && painted.boxes >= kBoxesWorthAPicture &&
+           KeptPicture::totalBytes() < KeptPicture::budget();
+}
+
+bool Painter::drawKept(SkCanvas& canvas, const KeptPicture& kept, bool stays) {
+    if (tracksOnly_) {
+        return false;
+    }
+    canvas.drawPicture(kept.picture);
+    pictures_.insert(pictures_.end(), kept.images.begin(), kept.images.end());
+    outlines_.insert(outlines_.end(), kept.outlines.begin(), kept.outlines.end());
+    if (recording_) {
+        keptInside_ += kept.picture->approximateBytesUsed();
+    }
+    if (stays) {
+        for (const render::HostImage& image : kept.hostImages) {
+            addHostImage(image);
+        }
+    }
+    return stays;
+}
+
+template <typename Paint>
+void Painter::followKept(SkCanvas& canvas, KeptPicture& kept, const Paint& paint) {
+    const bool around = std::exchange(tracksOnly_, true);
+    kept.hostImages = hostImagesOf([&] { paint(around ? canvas : *nowhere_); });
+    tracksOnly_ = around;
+    kept.matrix = space_.matrix;
+    kept.clip = space_.clip;
+}
+
+template <typename Paint>
+std::unique_ptr<KeptPicture> Painter::record(SkCanvas& canvas, const LayoutBox::Painted& before, const Paint& paint) {
+    const size_t firstOutline = outlines_.size();
+    const size_t firstImage = pictures_.size();
+    SkRTreeFactory index;
+    recording_ = true;
+    keptInside_ = 0;
+    SkCanvas& own =
+        *recorder_->beginRecording(toSkRect(before.reach), before.boxes >= kBoxesWorthAnIndex ? &index : nullptr);
+    std::vector<render::HostImage> hostImages = hostImagesOf([&] { paint(own); });
+    sk_sp<SkPicture> picture = recorder_->finishRecordingAsPicture();
+    recording_ = false;
+    canvas.drawPicture(picture);
+
+    const size_t bytes = picture->approximateBytesUsed();
+    auto kept = std::make_unique<KeptPicture>(std::move(picture), bytes - std::min(bytes, keptInside_));
+    kept->outlines.assign(outlines_.begin() + static_cast<std::ptrdiff_t>(firstOutline), outlines_.end());
+    kept->images.assign(pictures_.begin() + static_cast<std::ptrdiff_t>(firstImage), pictures_.end());
+    std::sort(kept->images.begin(), kept->images.end(),
+              [](const sk_sp<SkImage>& a, const sk_sp<SkImage>& b) { return a.get() < b.get(); });
+    kept->images.erase(std::unique(kept->images.begin(), kept->images.end()), kept->images.end());
+    kept->hostImages = std::move(hostImages);
+    kept->matrix = space_.matrix;
+    kept->clip = space_.clip;
+    return kept;
 }
 
 void Painter::paintBackdrop(SkCanvas& canvas, const LayoutBox& box) {
@@ -614,35 +821,46 @@ void Painter::paintOutlines(SkCanvas& canvas, const LayoutBox& context, size_t f
 }
 
 void Painter::paintStacked(SkCanvas& canvas, const LayoutBox& context, const StackedBox& stacked) {
-    const auto clips = [](const LayoutBox& box) { return !box.isAnonymous() && box.style()->clipsOverflow(); };
-    bool clipped = false;
-    for (const LayoutBox* box = stacked.box->parent(); box && box != &context; box = box->parent()) {
-        clipped = clipped || clips(*box);
-    }
-    SkAutoCanvasRestore restore(&canvas, clipped);
-    const SpaceScope spaceScope(*this);
-    if (clipped) {
-        enterContent(canvas, context, stacked.box->parent());
-    }
     const Inside around = std::exchange(inside_, {});
-    const bool isContext = createsStackingContext(*stacked.box);
-    if (!isOffSurface(*stacked.box, isContext)) {
-        const bool wasDamagingSubtree = damageSubtree_;
-        damageSubtree_ = damageSubtree_ || stacked.damaged;
-        if (isContext) {
-            paintStackingContext(canvas, *stacked.box);
-        } else {
-            paintBoxAndDescendants(canvas, *stacked.box);
+    {
+        SkAutoCanvasRestore restore(&canvas, stacked.clipped);
+        const SpaceScope spaceScope(*this);
+        if (stacked.clipped) {
+            enterContent(canvas, context, stacked.box->parent());
         }
-        damageSubtree_ = wasDamagingSubtree;
-    }
-    for (const LayoutBox* box = stacked.box->parent(); clipped && box && box != &context; box = box->parent()) {
-        if (!inside_.reach.isEmpty() && clips(*box)) {
-            inside_.reach = toSkRect(box->paddingBox());
+        const bool isContext = createsStackingContext(*stacked.box);
+        if (!isOffSurface(*stacked.box, isContext)) {
+            const bool wasDamagingSubtree = damageSubtree_;
+            damageSubtree_ = damageSubtree_ || stacked.damaged;
+            if (isContext) {
+                paintStackingContext(canvas, *stacked.box);
+            } else {
+                paintKept(canvas, *stacked.box, false);
+            }
+            damageSubtree_ = wasDamagingSubtree;
         }
     }
-    inside_.reach.join(around.reach);
-    inside_.onSurface = inside_.onSurface || around.onSurface;
+    const LayoutBox* outermost = nullptr;
+    for (const LayoutBox* box = stacked.box->parent(); stacked.clipped && box && box != &context;
+         box = box->parent()) {
+        if (!box->isAnonymous() && box->style()->clipsOverflow()) {
+            outermost = box;
+            if (!inside_.reach.isEmpty()) {
+                inside_.reach = toSkRect(box->paddingBox());
+            }
+        }
+    }
+    if (outermost) {
+        hideInside(*outermost);
+    }
+    inside_.join(around);
+}
+
+void Painter::hideInside(const LayoutBox& box) {
+    // Hidden by the box itself, and so wherever the box is.
+    if (inside_.leftOut && space_.clip.contains(mapRect(space_.matrix, toSkRect(box.paddingBox())).roundOut())) {
+        inside_.leftOut = false;
+    }
 }
 
 bool Painter::isOffSurface(LayoutBox& box, bool isContext) {
@@ -652,13 +870,16 @@ bool Painter::isOffSurface(LayoutBox& box, bool isContext) {
     }
     const SkRect reach = toSkRect(*box.paintReach());
     // As trackDamage() decides whether a box shows.
-    if (!reach.isEmpty() && mapRect(space_.matrix, reach).roundOut().intersect(space_.clip)) {
+    const bool staysHidden = invisible_ && !box.wasOnSurface();
+    if (!staysHidden && !reach.isEmpty() && mapRect(space_.matrix, reach).roundOut().intersect(space_.clip)) {
         return false;
     }
     if (box.wasOnSurface()) {
         leaveSurface(box, isContext);
     }
     inside_.reach.join(reach);
+    inside_.live = inside_.live || box.painted().live;
+    inside_.leftOut = inside_.leftOut || (!staysHidden && !reach.isEmpty());
     return true;
 }
 
@@ -668,6 +889,8 @@ void Painter::leaveSurface(LayoutBox& box, bool isContext) {
     }
     box.markPainted(box.lastPaintedPosition(), Rect{});
     box.setOnSurface(false);
+    box.keepPicture(nullptr); // or a long list would keep all that was ever scrolled by
+    box.keepRuns(nullptr);
     const auto leave = [&](LayoutBox& child) {
         if (isContext || !leavesTreeOrder(child)) { // or the context decides about it
             leaveSurface(child, isContext);
@@ -716,18 +939,28 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
 
     const Inside around = std::exchange(inside_, {});
     const SkRect painted = paintedBounds(box);
-    if (trackDamage(box, invisible_ ? SkRect::MakeEmpty() : painted, repaint || damageSubtree_)) {
+    const bool shows = trackDamage(box, invisible_ ? SkRect::MakeEmpty() : painted, repaint || damageSubtree_);
+    inside_.leftOut = !shows && !invisible_ && !painted.isEmpty();
+    bool showsTexture = box.painted().showsTexture;
+    if (shows) {
         inside_.onSurface = true;
+        inside_.boxes = 1;
         if (!damageEverything_ && !drawnByScript.isEmpty()) {
             damage_.add(deviceBounds(drawnByScript));
         }
-        if (box.isAnonymous()) {
-            paintInlineContent(canvas, box);
-        } else {
-            paintDecorations(canvas, box);
-            if (style->hasOutline() && isVisible(box)) {
-                outlines_.push_back(&box);
+        // Or it is drawn from a picture already, its outline too. A texture of the host is
+        // asked for its place again.
+        if (!tracksOnly_ || showsTexture) {
+            const size_t noted = texturesNoted_;
+            if (box.isAnonymous()) {
+                paintInlineContent(canvas, box);
+            } else {
+                paintDecorations(canvas, box);
             }
+            showsTexture = texturesNoted_ != noted;
+        }
+        if (!tracksOnly_ && !box.isAnonymous() && style->hasOutline() && isVisible(box)) {
+            outlines_.push_back(&box);
         }
     }
 
@@ -741,16 +974,18 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
         if (clips) {
             enterContent(canvas, box);
         }
-        auto next = stacked.begin();
-        for (; next != stacked.end() && next->order < 0; ++next) {
-            paintStacked(canvas, box, *next);
-        }
+        const auto above =
+            std::partition_point(stacked.begin(), stacked.end(), [](const StackedBox& each) { return each.order < 0; });
+        const size_t below = static_cast<size_t>(above - stacked.begin());
+        size_t run = 0;
+        paintRuns(canvas, box, std::span(stacked).first(below), run);
         paintChildren(canvas, box, repaint);
-        for (; next != stacked.end(); ++next) {
-            paintStacked(canvas, box, *next);
+        paintRuns(canvas, box, std::span(stacked).subspan(below), run);
+        if (KeptRuns* kept = box.keptRuns()) {
+            kept->runs.resize(run);
         }
     }
-    if (clips && !invisible_ && isVisible(box)) {
+    if (clips && !invisible_ && !tracksOnly_ && isVisible(box)) {
         // The bars sit on top of the content and do not scroll with it.
         paintScrollbars(canvas, box);
     }
@@ -758,10 +993,15 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
 
     SkRect reach = clips && !inside_.reach.isEmpty() ? toSkRect(box.paddingBox()) : inside_.reach;
     reach.join(painted);
+    inside_.live = inside_.live || (!box.isAnonymous() && !style->backdropFilter.empty());
     box.setPaintReach(fromSkRect(reach));
+    if (clips) {
+        hideInside(box);
+    }
+    box.setPainted({fromSkRect(reach), inside_.boxes, inside_.live, inside_.leftOut, isContext, showsTexture});
     box.setOnSurface(inside_.onSurface);
-    reach.join(around.reach);
-    inside_ = {reach, around.onSurface || inside_.onSurface};
+    inside_.reach = reach;
+    inside_.join(around);
 }
 
 void Painter::paintScrollbars(SkCanvas& canvas, LayoutBox& box) {
@@ -933,18 +1173,34 @@ void Painter::noteImage(const ImageSource& source, const SkRect& area) {
         pictures_.push_back(source.image);
         return;
     }
+    ++texturesNoted_;
     const SkIRect device = deviceBounds(area);
     if (device.isEmpty()) {
         return;
     }
-    const auto known = std::find_if(hostImages_.begin(), hostImages_.end(), [&source](const render::HostImage& image) {
-        return image.texture == source.texture;
+    addHostImage({source.texture, device});
+}
+
+void Painter::addHostImage(const render::HostImage& added) {
+    const auto known = std::find_if(hostImages_.begin(), hostImages_.end(), [&added](const render::HostImage& image) {
+        return image.texture == added.texture;
     });
     if (known != hostImages_.end()) {
-        known->boundsPx.join(device);
+        known->boundsPx.join(added.boundsPx);
     } else {
-        hostImages_.push_back({source.texture, device});
+        hostImages_.push_back(added);
     }
+}
+
+template <typename Paint>
+std::vector<render::HostImage> Painter::hostImagesOf(const Paint& paint) {
+    std::vector<render::HostImage> around = std::exchange(hostImages_, {});
+    paint();
+    around.swap(hostImages_);
+    for (const render::HostImage& image : around) {
+        addHostImage(image);
+    }
+    return around;
 }
 
 void Painter::keepPictures() {
@@ -1431,7 +1687,7 @@ void Painter::paintChildren(SkCanvas& canvas, LayoutBox& box, bool repaintText) 
             answered = answered || (repaint && !repaintText);
             paintBoxAndDescendants(canvas, child, repaint);
         } else if (!leavesTreeOrder(child) && !isOffSurface(child, false)) {
-            paintBoxAndDescendants(canvas, child);
+            paintKept(canvas, child, false);
         }
     };
     for (const std::unique_ptr<LayoutBox>& atomic : box.atomicInlines()) {

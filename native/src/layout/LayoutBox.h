@@ -15,6 +15,11 @@
 #include <utility>
 #include <vector>
 
+namespace xgu::paint {
+struct KeptPicture;
+struct KeptRuns;
+}
+
 namespace xgu::layout {
 
 enum class BoxKind : uint8_t {
@@ -240,6 +245,26 @@ public:
     // Whether something in here leaves the tree order. Good for as long as paintReach().
     bool hasStackedInside() const { return stackedInside_; }
     void setStackedInside(bool inside) { stackedInside_ = inside; }
+    // What painting the inside of the box came to, good for as long as paintReach().
+    struct Painted {
+        Rect reach;         // as paintReach(), before a filter and a transformation of the box
+        uint32_t boxes = 0; // that were drawn
+        // Something in it reads the page behind it, which no picture has.
+        bool live = false;
+        // Something in it was not drawn because it is off the surface, or because a clip
+        // around the box hides it.
+        bool leftOut = false;
+        bool isContext = false;    // so with what is stacked in it
+        bool showsTexture = false; // of the host, in the box itself
+    };
+    const Painted& painted() const { return painted_; }
+    void setPainted(const Painted& painted) { painted_ = painted; }
+    // Null when there is none.
+    paint::KeptPicture* keptPicture() const { return keptPicture_.get(); }
+    void keepPicture(std::unique_ptr<paint::KeptPicture> picture);
+    // Of what is stacked in the box.
+    paint::KeptRuns* keptRuns() const { return keptRuns_.get(); }
+    void keepRuns(std::unique_ptr<paint::KeptRuns> runs);
 
     // --- scrolling -----------------------------------------------------------
     // How far the content is scrolled, in CSS pixels. Applied when painting and
@@ -319,6 +344,9 @@ private:
     bool onSurface_ = false;
     bool stackedInside_ = false;
     std::optional<Rect> paintReach_;
+    Painted painted_;
+    std::unique_ptr<paint::KeptPicture> keptPicture_;
+    std::unique_ptr<paint::KeptRuns> keptRuns_;
 };
 
 } // namespace xgu::layout

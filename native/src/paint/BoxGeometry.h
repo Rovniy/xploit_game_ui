@@ -73,6 +73,8 @@ struct StackedBox {
     // Something between the context and the box asks for all it holds to be
     // painted again.
     bool damaged = false;
+    // Something between the two clips it.
+    bool clipped = false;
 };
 // The boxes in `context` that leave the tree order, however deep, from the lowest to
 // the highest. Those with a negative order go below what stays in it, the others
