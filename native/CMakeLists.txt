@@ -126,7 +126,20 @@ target_link_libraries(xgu_core PUBLIC xgu_settings xgu_skia)
 # ---------------------------------------------------------------------------
 # dom/, html/ and css/Selector* are mutually dependent (innerHTML parses, the
 # parser builds nodes, selectors inspect them), so they form one target.
+
+# The style sheet every page starts from, compiled into the engine as a byte array.
+set(XGU_USER_AGENT_CSS ${CMAKE_CURRENT_SOURCE_DIR}/src/css/userAgent.css)
+set(XGU_USER_AGENT_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/css/UserAgentCss.h)
+add_custom_command(
+    OUTPUT ${XGU_USER_AGENT_HEADER}
+    COMMAND ${CMAKE_COMMAND} -DOUTPUT=${XGU_USER_AGENT_HEADER} -DNAMESPACE=xgu::css::embedded
+            "-DINPUTS=${XGU_USER_AGENT_CSS}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedFiles.cmake
+    DEPENDS ${XGU_USER_AGENT_CSS} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedFiles.cmake
+    COMMENT "Embedding the user agent style sheet"
+    VERBATIM)
+
 add_library(xgu_dom STATIC
+    ${XGU_USER_AGENT_HEADER}
     src/dom/Node.cpp
     src/dom/Element.cpp
     src/dom/Document.cpp
@@ -152,6 +165,7 @@ add_library(xgu_dom STATIC
     src/css/ComputedStyle.cpp
     src/css/StyleEngine.cpp)
 target_link_libraries(xgu_dom PUBLIC xgu_core PRIVATE lexbor::lexbor_static)
+target_include_directories(xgu_dom PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
 # ---------------------------------------------------------------------------
 # Text and layout: skparagraph for inline content, Yoga for boxes
@@ -214,9 +228,9 @@ set(XGU_BUILTIN_SCRIPTS ${CMAKE_CURRENT_SOURCE_DIR}/src/js/v8/builtins/url.js
 set(XGU_BUILTINS_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/js/BuiltinScripts.h)
 add_custom_command(
     OUTPUT ${XGU_BUILTINS_HEADER}
-    COMMAND ${CMAKE_COMMAND} -DOUTPUT=${XGU_BUILTINS_HEADER} "-DINPUTS=${XGU_BUILTIN_SCRIPTS}"
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedScripts.cmake
-    DEPENDS ${XGU_BUILTIN_SCRIPTS} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedScripts.cmake
+    COMMAND ${CMAKE_COMMAND} -DOUTPUT=${XGU_BUILTINS_HEADER} -DNAMESPACE=xgu::js::builtins
+            "-DINPUTS=${XGU_BUILTIN_SCRIPTS}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedFiles.cmake
+    DEPENDS ${XGU_BUILTIN_SCRIPTS} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedFiles.cmake
     COMMENT "Embedding the built-in page scripts"
     VERBATIM)
 

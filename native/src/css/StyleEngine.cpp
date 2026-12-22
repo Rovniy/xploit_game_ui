@@ -3,6 +3,7 @@
 #include "core/AssetLoader.h"
 #include "core/DataUrl.h"
 #include "core/Log.h"
+#include "css/UserAgentCss.h"
 #include "dom/Element.h"
 #include "text/FontManager.h"
 
@@ -16,45 +17,6 @@
 
 namespace xgu::css {
 namespace {
-
-constexpr std::string_view kUserAgentCss = R"CSS(
-html { display: block; font-family: "Segoe UI", Arial, sans-serif; font-size: 16px; color: #000000; }
-body { display: block; margin: 8px; }
-div, p, ul, ol, li, h1, h2, h3, h4, h5, h6, header, footer, section, nav, main, article, aside { display: block; }
-span, label, a, strong, b, em, i, small, code { display: inline; }
-head, meta, link, style, script, title { display: none; }
-[hidden] { display: none; }
-p { margin-top: 1em; margin-bottom: 1em; }
-ul, ol { margin-top: 1em; margin-bottom: 1em; padding-left: 40px; }
-h1 { font-size: 2em; font-weight: bold; margin-top: 0.67em; margin-bottom: 0.67em; }
-h2 { font-size: 1.5em; font-weight: bold; margin-top: 0.83em; margin-bottom: 0.83em; }
-h3 { font-size: 1.17em; font-weight: bold; margin-top: 1em; margin-bottom: 1em; }
-h4 { font-weight: bold; margin-top: 1.33em; margin-bottom: 1.33em; }
-h5 { font-size: 0.83em; font-weight: bold; }
-h6 { font-size: 0.67em; font-weight: bold; }
-strong, b { font-weight: bold; }
-em, i { font-style: italic; }
-small { font-size: 0.8em; }
-a { text-decoration: underline; }
-img, canvas { display: inline-block; }
-button {
-  display: inline-block; box-sizing: border-box; padding: 2px 8px;
-  border: 1px solid #767676; border-radius: 2px; background-color: #efefef;
-  color: #000000; font-size: 13.333px; text-align: center; white-space: nowrap; cursor: pointer;
-}
-input {
-  display: inline-block; box-sizing: border-box; width: 150px; padding: 1px 2px;
-  border: 1px solid #767676; border-radius: 2px; background-color: #ffffff;
-  color: #000000; font-size: 13.333px; white-space: pre; overflow: hidden; cursor: text;
-}
-textarea {
-  display: inline-block; box-sizing: border-box; width: 300px; height: 60px; padding: 2px;
-  border: 1px solid #767676; background-color: #ffffff; color: #000000;
-  font-size: 13.333px; white-space: pre-wrap; overflow: hidden; cursor: text;
-}
-button:focus, input:focus, textarea:focus { border-color: #0078d4; }
-button[disabled], input[disabled], textarea[disabled] { color: #808080; background-color: #f0f0f0; cursor: auto; }
-)CSS";
 
 // The parser lowercases keywords, so comparing the text is enough.
 bool keywordIs(const CssValue& value, std::string_view name) { return value.isKeyword(name); }
@@ -1096,7 +1058,9 @@ std::string urlOfSheet(const IAssetLoader& loader, const std::string& sheetPath,
 
 } // namespace
 
-std::string_view userAgentStyleSheet() { return kUserAgentCss; }
+std::string_view userAgentStyleSheet() {
+    return {reinterpret_cast<const char*>(embedded::k_userAgent), embedded::k_userAgentSize};
+}
 
 // --- RuleIndex ---------------------------------------------------------------
 
@@ -1418,7 +1382,7 @@ void RuleIndex::collect(const dom::Element& element, const AncestorNames* above,
 // --- StyleEngine ---------------------------------------------------------------
 
 StyleEngine::StyleEngine(dom::Document& document) : document_(document) {
-    userAgentSheet_ = parseStyleSheet(kUserAgentCss, Origin::UserAgent);
+    userAgentSheet_ = parseStyleSheet(userAgentStyleSheet(), Origin::UserAgent);
     document_.setMutationSink(this);
 }
 
