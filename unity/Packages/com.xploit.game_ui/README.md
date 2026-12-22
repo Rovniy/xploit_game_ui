@@ -44,27 +44,7 @@ Full documentation: <https://github.com/Rovniy/xploit_game_ui>. Start with the g
 A Windows x64 build needs nothing more: the pages go along with `StreamingAssets`,
 and the package adds its shaders and V8's data file (`icudtl.dat`) itself.
 
-## On a mesh
-
-A view can also be a screen in the world: a monitor on a desk, a panel on a
-wall, a curved display.
-
-1. Create a Quad (or any mesh with UVs) and add `HtmlView` to it. The view finds
-   the `MeshRenderer` on its own (or set **Target Renderer**) and draws with the
-   built-in `XploitGameUI/WorldPremultiplied` shader, an unlit transparent shader
-   with *Cull* and *ZWrite* switches. Turn on **Keep Material** to use a material
-   of your own instead; the view then only sets **Texture Property** on it, and
-   the shader has to expect premultiplied alpha.
-2. Turn off **Size From Rect Transform** and set **Size** in pixels, with the
-   aspect of the mesh: 1280 × 720 on a quad scaled 16 × 9.
-3. For input, add `WebInput` to the same object, keep a Collider on it and put a
-   `PhysicsRaycaster` on the camera; the scene needs an `EventSystem` as usual.
-   A non-convex `MeshCollider` maps the hit through the mesh UVs, so the pointer
-   follows the texture on any shape. Any other collider is mapped as a quad in
-   the local XY plane from -0.5 to 0.5, which is what Unity's Quad is.
-
-`HtmlView.RayToView(ray, out point)` and `HitToView(hit, out point)` do the same
-mapping for input of your own, such as a VR controller ray.
+The game and the page talk through the view:
 
 ```csharp
 public sealed class Menu : MonoBehaviour
@@ -87,6 +67,28 @@ enabled again, and after the graphics device was lost. The state is there again 
 message sent before is not.
 
 A complete worked example ships as **Samples → HUD** in the Package Manager.
+
+## On a mesh
+
+A view can also be a screen in the world: a monitor on a desk, a panel on a
+wall, a curved display.
+
+1. Create a Quad (or any mesh with UVs) and add `HtmlView` to it. The view finds
+   the `MeshRenderer` on its own (or set **Target Renderer**) and draws with the
+   built-in `XploitGameUI/WorldPremultiplied` shader, an unlit transparent shader
+   with *Cull* and *ZWrite* switches. Turn on **Keep Material** to use a material
+   of your own instead; the view then only sets **Texture Property** on it, and
+   the shader has to expect premultiplied alpha.
+2. Turn off **Size From Rect Transform** and set **Size** in pixels, with the
+   aspect of the mesh: 1280 × 720 on a quad scaled 16 × 9.
+3. For input, add `WebInput` to the same object, keep a Collider on it and put a
+   `PhysicsRaycaster` on the camera; the scene needs an `EventSystem` as usual.
+   A non-convex `MeshCollider` maps the hit through the mesh UVs, so the pointer
+   follows the texture on any shape. Any other collider is mapped as a quad in
+   the local XY plane from -0.5 to 0.5, which is what Unity's Quad is.
+
+`HtmlView.RayToView(ray, out point)` and `HitToView(hit, out point)` do the same
+mapping for input of your own, such as a VR controller ray.
 
 ## Textures of the game in a page
 
