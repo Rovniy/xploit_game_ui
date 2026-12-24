@@ -17,18 +17,20 @@ enum class BridgeMessageKind : uint8_t {
     Reply, // host -> page: the result of a Call
     // page -> host: a step of the focus found nothing in the direction `name`
     NavigateOut,
+    ClipboardWrite, // page -> host: the text to put into the clipboard
+    ClipboardRead,  // page -> host: navigator.clipboard.readText(); expects a Reply
 };
 
 struct BridgeMessage {
     BridgeMessageKind kind = BridgeMessageKind::Emit;
-    // Correlates a Call with its Reply; zero for the others.
+    // Correlates a Call or a ClipboardRead with its Reply; zero for the others.
     uint64_t id = 0;
     // Reply only: false means `json` holds {name, message, stack} and the page's
     // promise is rejected.
     bool ok = true;
     std::string name;
-    // A JSON array of arguments for Emit, Send and Call; a single JSON value for
-    // Reply. Empty means "no arguments".
+    // A JSON array of arguments for Emit, Send, Call and ClipboardWrite; a single JSON
+    // value for Reply. Empty means "no arguments".
     std::string json;
 };
 

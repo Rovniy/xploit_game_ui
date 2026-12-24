@@ -194,8 +194,7 @@ void warnAboutUnsupportedEvent(DomBindings& bindings, std::string_view type) {
         {"pointerenter", "mouseenter"}, {"pointerleave", "mouseleave"}, {"touchstart", "mousedown"},
         {"touchend", "mouseup"},        {"touchmove", "mousemove"},     {"keypress", "keydown"},
         {"dragstart", "mousedown"},     {"drop", "mouseup"},            {"submit", "click"},
-        {"hashchange", ""},             {"popstate", ""},               {"paste", ""},
-        {"copy", ""},                   {"compositionend", "input"}};
+        {"hashchange", ""},             {"popstate", ""},               {"compositionend", "input"}};
     for (const auto& [name, instead] : kUnsupported) {
         if (name == type) {
             bindings.warnOnce("\"" + std::string(type) + "\" events are not fired" +
@@ -410,11 +409,11 @@ void setHandlerCallback(const Args& info) {
 }
 
 constexpr const char* kHandlers[] = {
-    "onclick",    "ondblclick",   "onmousedown",  "onmouseup",     "onmousemove",     "onmouseover",
-    "onmouseout", "onmouseenter", "onmouseleave", "oncontextmenu", "onwheel",         "onkeydown",
-    "onkeyup",    "onbeforeinput", "oninput",     "onchange",      "onscroll",        "onfocus",
-    "onblur",     "onload",       "onerror",      "onresize",      "ontransitionend", "onanimationend",
-    "onanimationstart", "onstorage"};
+    "onclick",          "ondblclick",    "onmousedown",  "onmouseup",     "onmousemove",     "onmouseover",
+    "onmouseout",       "onmouseenter",  "onmouseleave", "oncontextmenu", "onwheel",         "onkeydown",
+    "onkeyup",          "onbeforeinput", "oninput",      "onchange",      "onscroll",        "onfocus",
+    "onblur",           "onload",        "onerror",      "onresize",      "ontransitionend", "onanimationend",
+    "onanimationstart", "onstorage",     "oncopy",       "oncut",         "onpaste"};
 constexpr const char* kWindowHandlers[] = {"onunhandledrejection", "onrejectionhandled"};
 
 // --- event objects ---------------------------------------------------------------------------
@@ -629,6 +628,9 @@ void readPayload(const InitReader& init, dom::Event& event) {
     case dom::EventCategory::Navigation:
         init.read("dir", event.direction);
         break;
+    case dom::EventCategory::Clipboard:
+        event.clipboardData = clipboardDataOf(init.value("clipboardData"));
+        break;
     default:
         break;
     }
@@ -737,6 +739,10 @@ Callback constructorOf(Interface interface) {
         return guarded<constructEvent<dom::EventCategory::Animation>>;
     case Interface::NavigationEvent:
         return guarded<constructEvent<dom::EventCategory::Navigation>>;
+    case Interface::ClipboardEvent:
+        return guarded<constructEvent<dom::EventCategory::Clipboard>>;
+    case Interface::DataTransfer:
+        return guarded<constructDataTransfer>;
     case Interface::Path2D:
         return guarded<constructPath2D>;
     case Interface::ImageData:
@@ -825,6 +831,13 @@ void defineEventMembers(Interface interface, const Members& members) {
     case Interface::NavigationEvent:
         members.property("dir", guarded<eventCallback<[](E e) -> const std::string& { return e.direction; }>>);
         members.property("relatedTarget", guarded<eventCallback<[](E e) { return e.relatedTarget(); }>>);
+        break;
+    case Interface::ClipboardEvent:
+        members.property("clipboardData", [](const Args& info) {
+            if (const dom::Event* event = receiverEvent(info)) {
+                info.GetReturnValue().Set(wrapClipboardData(info.GetIsolate(), event->clipboardData.get()));
+            }
+        });
         break;
     case Interface::TransitionEvent:
     case Interface::AnimationEvent:

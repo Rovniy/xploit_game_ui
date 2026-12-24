@@ -118,6 +118,30 @@ bool spaceClicks(const Element& element) {
 
 bool isSpaceKey(const InputEvent& event) { return event.key == " " || event.code == "Space"; }
 
+// The key of a shortcut such as Ctrl+C: the one that types `letter`. In a layout without
+// Latin letters it is the one that is there on an English keyboard, as in a browser.
+bool isLetterKey(const InputEvent& event, char letter) {
+    const auto isLetter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    if (event.key.size() == 1 && isLetter(event.key[0])) {
+        return (event.key[0] | 0x20) == letter;
+    }
+    return event.code.size() == 4 && event.code.compare(0, 3, "Key") == 0 && (event.code[3] | 0x20) == letter;
+}
+
+// The clipboard of Windows ends its lines with \r\n, and the value of a <textarea> with \n.
+std::string withPlainLineEnds(std::string_view text) {
+    std::string result;
+    result.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '\r') {
+            result.push_back(text[i]);
+        } else if (i + 1 == text.size() || text[i + 1] != '\n') {
+            result.push_back('\n');
+        }
+    }
+    return result;
+}
+
 // The elements a click does something to by itself. The innermost one decides: a
 // link inside a label is followed, and the label does nothing.
 bool reactsToClick(const Element& element) {
@@ -300,7 +324,6 @@ bool InputRouter::fire(Element& target, const Atom& type, dom::EventCategory cat
     event->key = source.key;
     event->code = source.code;
     event->repeat = source.repeat;
-    event->data = source.text;
     event->setRelatedTarget(relatedTarget);
     if (hasLastPosition_) {
         event->movementX = source.x - lastX_;
@@ -593,12 +616,23 @@ void InputRouter::revealCaret(Element& element) {
     }
 }
 
+bool InputRouter::mayEdit(Element& element, const InputEvent& event, const char* inputType) {
+    if (!dom::hasListenerOnPath(element, dom::eventNames::beforeinput())) {
+        return true;
+    }
+    RefPtr<dom::Event> fired =
+        makeRef<dom::Event>(dom::eventNames::beforeinput(), dom::EventCategory::Input, true, true);
+    fired->data = event.text;
+    fired->inputType = inputType;
+    return dom::dispatchEvent(element, *fired) && element.isConnected();
+}
+
 void InputRouter::afterEdit(Element& element, const InputEvent& event, const char* inputType) {
     element.markDirty(dom::kDirtyText | dom::kDirtyPaintSelf);
     if (dom::hasListenerOnPath(element, dom::eventNames::input())) {
         RefPtr<dom::Event> fired =
             makeRef<dom::Event>(dom::eventNames::input(), dom::EventCategory::Input, true, false);
-        fired->data = std::string_view(inputType) == "insertText" ? event.text : std::string();
+        fired->data = event.text;
         fired->inputType = inputType;
         dom::dispatchEvent(element, *fired);
     }
@@ -668,7 +702,7 @@ bool InputRouter::editWithKey(Element& element, const InputEvent& event) {
     }
     const bool ctrl = event.modifiers.ctrl;
 
-    if (ctrl && (event.key == "a" || event.key == "A")) {
+    if (ctrl && !event.modifiers.alt && isLetterKey(event, 'a')) {
         control->selectAll();
         element.markDirty(dom::kDirtyPaintSelf);
         return true;
@@ -681,18 +715,18 @@ bool InputRouter::editWithKey(Element& element, const InputEvent& event) {
     }
     if (event.key == "Backspace" || event.key == "Delete") {
         const bool backward = event.key == "Backspace";
+        const char* const inputType = ctrl ? (backward ? "deleteWordBackward" : "deleteWordForward")
+                                           : (backward ? "deleteContentBackward" : "deleteContentForward");
         InputEvent probe = event;
         probe.text.clear();
-        if (!fire(element, dom::eventNames::beforeinput(), dom::EventCategory::Input, true, true, probe)) {
+        if (!mayEdit(element, probe, inputType)) {
             return true;
         }
         const bool edited = ctrl       ? (backward ? control->deleteWordBackward() : control->deleteWordForward())
                             : backward ? control->deleteBackward()
                                        : control->deleteForward();
         if (edited) {
-            afterEdit(element, probe,
-                      ctrl ? (backward ? "deleteWordBackward" : "deleteWordForward")
-                           : (backward ? "deleteContentBackward" : "deleteContentForward"));
+            afterEdit(element, probe, inputType);
         }
         return true;
     }
@@ -700,7 +734,7 @@ bool InputRouter::editWithKey(Element& element, const InputEvent& event) {
         if (control->isMultiline()) {
             InputEvent insertion = event;
             insertion.text = "\n";
-            if (!fire(element, dom::eventNames::beforeinput(), dom::EventCategory::Input, true, true, insertion)) {
+            if (!mayEdit(element, insertion, "insertText")) {
                 return true;
             }
             if (control->insertText(u"\n")) {
@@ -716,6 +750,83 @@ bool InputRouter::editWithKey(Element& element, const InputEvent& event) {
         return false; // the page still sees keydown
     }
     return false;
+}
+
+bool InputRouter::handleClipboardKey(Element& target, const InputEvent& event) {
+    if (!event.modifiers.ctrl || event.modifiers.alt || event.modifiers.meta) {
+        return false; // with Alt it is AltGr, which types something
+    }
+    if (isLetterKey(event, 'v')) {
+        paste(target, event);
+        return true;
+    }
+    const bool cut = isLetterKey(event, 'x');
+    if (event.modifiers.shift || !(cut || isLetterKey(event, 'c'))) {
+        return false;
+    }
+    copySelection(target, event, cut);
+    return true;
+}
+
+void InputRouter::copySelection(Element& target, const InputEvent& event, bool cut) {
+    const auto write = [this](std::string_view text) {
+        if (writeClipboard_) {
+            writeClipboard_(text);
+        }
+    };
+    const Atom& type = cut ? dom::eventNames::cut() : dom::eventNames::copy();
+    if (dom::hasListenerOnPath(target, type)) {
+        RefPtr<dom::Event> fired = makeRef<dom::Event>(type, dom::EventCategory::Clipboard, true, true);
+        const RefPtr<dom::ClipboardData> chosen = makeRef<dom::ClipboardData>();
+        fired->clipboardData = chosen;
+        const bool allowed = dom::dispatchEvent(target, *fired);
+        chosen->readOnly = true;
+        if (!allowed) {
+            if (chosen->text) {
+                write(*chosen->text);
+            }
+            return;
+        }
+    }
+    dom::TextControl* control = &target == focused_ && target.isConnected() ? target.textControl() : nullptr;
+    if (!control || !control->acceptsText() || control->isPassword() || !control->hasSelection() ||
+        (cut && !control->isEditable())) {
+        return;
+    }
+    const size_t start = control->selectionStart();
+    write(dom::utf16ToUtf8(std::u16string_view(control->text()).substr(start, control->selectionEnd() - start)));
+    if (!cut) {
+        return;
+    }
+    InputEvent deletion = event;
+    deletion.text.clear();
+    if (mayEdit(target, deletion, "deleteByCut") && control->deleteSelection()) {
+        afterEdit(target, deletion, "deleteByCut");
+    }
+}
+
+void InputRouter::paste(Element& target, const InputEvent& event) {
+    if (dom::hasListenerOnPath(target, dom::eventNames::paste())) {
+        RefPtr<dom::Event> fired =
+            makeRef<dom::Event>(dom::eventNames::paste(), dom::EventCategory::Clipboard, true, true);
+        fired->clipboardData = makeRef<dom::ClipboardData>();
+        fired->clipboardData->readOnly = true;
+        if (!event.text.empty()) {
+            fired->clipboardData->text = event.text;
+        }
+        if (!dom::dispatchEvent(target, *fired)) {
+            return;
+        }
+    }
+    dom::TextControl* control = &target == focused_ && target.isConnected() ? target.textControl() : nullptr;
+    if (!control || !control->isEditable() || event.text.empty()) {
+        return;
+    }
+    InputEvent insertion = event;
+    insertion.text = withPlainLineEnds(event.text);
+    if (mayEdit(target, insertion, "insertFromPaste") && control->insertText(dom::utf8ToUtf16(insertion.text))) {
+        afterEdit(target, insertion, "insertFromPaste");
+    }
 }
 
 void InputRouter::countClick(const InputEvent& event) {
@@ -1127,6 +1238,9 @@ void InputRouter::handleKeyDefault(Element& target, const InputEvent& event) {
         fireContextMenu(target, menu);
         return;
     }
+    if (handleClipboardKey(target, event)) {
+        return;
+    }
     if (&target != focused_ || (target.textControl() && editWithKey(target, event)) || !target.isConnected()) {
         return;
     }
@@ -1366,8 +1480,7 @@ bool InputRouter::handleTextInput(const InputEvent& source) {
         return false;
     }
     RefPtr<Element> keepTarget(target);
-    if (!fire(*target, dom::eventNames::beforeinput(), dom::EventCategory::Input, true, true, event) ||
-        !target->isConnected()) {
+    if (!mayEdit(*target, event, "insertText")) {
         return true; // the page cancelled the insertion or removed the control
     }
     if (control->insertText(dom::utf8ToUtf16(event.text))) {

@@ -418,9 +418,39 @@ focused a text field, or the one given it with `view.SetFocus(id)` or `WebInput.
 While no view has it, all of them hear the keys, so hotkeys of a page work without a
 click. Tab walks through the buttons and fields of the view that has the keyboard.
 
+**Copy and paste** work in the text fields with Ctrl+C, Ctrl+X and Ctrl+V, and there is
+nothing to set up. A password field gives nothing away. A button that copies a code is one
+line:
+
+```js
+copyButton.onclick = () => navigator.clipboard.writeText(room.code);
+```
+
+A page that wants to look at what the player pastes, to split a key into its fields for
+example, listens for `paste`. It works without a text field too:
+
+```js
+document.addEventListener('paste', (event) => {
+  event.preventDefault(); // the field stays as it is
+  fillKey(event.clipboardData.getData('text/plain'));
+});
+```
+
+`navigator.clipboard.readText()`, for a Paste button, is rejected with a
+`NotAllowedError` until the game sets `view.AllowClipboardRead = true`. The player may
+have a password in the clipboard, and no browser is there to ask them. Allow it only for
+pages of your own.
+
 **Input of your own**, a VR controller for example, goes in through
 `view.SendInput(...)`, `view.SetFocus(id)`, `RayToView` and `HitToView`. A gamepad
-needs none of it, see below.
+needs none of it, see below. If you read the keyboard yourself, send Ctrl+C, Ctrl+X and
+Ctrl+V as keys, and the page copies and pastes with the clipboard of the system:
+
+```csharp
+var paste = WebInputEvent.Keyboard(WebInputType.KeyDown, "v", "KeyV");
+paste.Modifiers = WebModifiers.Ctrl;
+view.SendInput(paste);
+```
 
 ### Gamepad and keyboard
 
@@ -983,6 +1013,8 @@ behave differently, is below it, for [0.19.0](#what-0190-changed) and
 | puts a box into a flex container of its own, or makes it an `inline-block`, only so that it is as wide as its content | 0.18.0 | `width: fit-content` |
 | disables `WebInput` when it pauses a view, so that the view gives up the keyboard | 0.18.0 | `view.Paused = true` |
 | makes a `span` a `div` or an `inline-block` only because it has `position`, `opacity`, `filter`, `mask` or `clip-path` | 0.19.0 | the `span`; `transform`, `box-shadow` and `outline` still need `inline-block` |
+| types the text of the clipboard into the page when the player presses Ctrl+V | 0.19.0 | nothing with `WebInput`; the key Ctrl+V with input of your own, see [section 5](#5-input) |
+| sends a text to the game to have it copied | 0.19.0 | `navigator.clipboard.writeText(text)` |
 | sets a state again a frame later, or reads `Unity.state` in a timer, because `Unity.watch` now and then kept the value before the last | 0.19.0 | nothing: `Unity.watch` always comes to the last value |
 
 ### What 0.19.0 changed
@@ -992,6 +1024,7 @@ behave differently, is below it, for [0.19.0](#what-0190-changed) and
 | `position`, `z-index`, `opacity`, `filter`, `backdrop-filter`, `mask` and `clip-path` count on a `span` and other inline elements; they did nothing there, or drew the element under its neighbours | look at inline elements that have them, and take the rule away where it was not wanted |
 | `visibility` counts for each inline element; the one of the block around it counted for all of its text | nothing, unless a `span` has a `visibility` that did nothing |
 | the line of `text-decoration: underline` stops at a button, a picture or another inline-block in the text | nothing: a browser does the same |
+| Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste in the text fields | drop code of your own that pastes, or the text comes twice; `preventDefault()` on the `keydown` where a page has these keys for something else |
 
 ### What 0.18.0 changed
 

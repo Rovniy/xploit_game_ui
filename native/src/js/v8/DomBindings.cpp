@@ -72,12 +72,14 @@ const InterfaceInfo& infoOf(DomBindings::Interface interface) {
         {"TransitionEvent", I::Event, kEventFieldCount},
         {"AnimationEvent", I::Event, kEventFieldCount},
         {"NavigationEvent", I::Event, kEventFieldCount},
+        {"ClipboardEvent", I::Event, kEventFieldCount},
         {"Storage", I::Count, kStorageFieldCount},
         {"CanvasRenderingContext2D", I::Count, kViewFieldCount},
         {"CanvasGradient", I::Count, kObjectFieldCount},
         {"CanvasPattern", I::Count, kObjectFieldCount},
         {"ImageData", I::Count, kObjectFieldCount},
         {"Path2D", I::Count, kObjectFieldCount},
+        {"DataTransfer", I::Count, kObjectFieldCount},
     };
     static_assert(std::size(kInfos) == static_cast<size_t>(I::Count));
     return kInfos[static_cast<size_t>(interface)];
@@ -146,6 +148,8 @@ DomBindings::Interface interfaceOf(dom::EventCategory category) {
         return I::AnimationEvent;
     case dom::EventCategory::Navigation:
         return I::NavigationEvent;
+    case dom::EventCategory::Clipboard:
+        return I::ClipboardEvent;
     case dom::EventCategory::Plain:
         break;
     }
@@ -312,6 +316,7 @@ v8::Local<v8::FunctionTemplate> DomBindings::makeTemplate(Interface interface) {
     defineFormMembers(interface, members);
     defineEventMembers(interface, members);
     defineCanvasMembers(interface, members);
+    defineClipboardMembers(interface, members);
     if (interface == Interface::Storage) {
         defineStorageMembers(members);
         installStorageHandlers(tmpl->InstanceTemplate());

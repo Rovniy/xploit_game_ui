@@ -1,6 +1,7 @@
 #include "js/v8/UnityBindings.h"
 
 #include "core/Log.h"
+#include "core/View.h"
 #include "js/v8/Guarded.h"
 #include "js/v8/V8Runtime.h"
 
@@ -22,7 +23,7 @@ std::string toUtf8(v8::Isolate* isolate, v8::Local<v8::Value> value) {
     return *utf8 ? std::string(*utf8, static_cast<size_t>(utf8.length())) : std::string();
 }
 
-// The name of a message, whatever the page passes. False when converting it throws.
+// The first argument as text: the name of a message, mostly. False when converting it throws.
 bool readName(const v8::FunctionCallbackInfo<v8::Value>& info, std::string& out) {
     v8::Local<v8::String> name;
     if (!info[0]->ToString(info.GetIsolate()->GetCurrentContext()).ToLocal(&name)) {
@@ -111,6 +112,24 @@ void UnityBindings::install(v8::Local<v8::Context> context) {
     deliveredVersion_ = state_.version();
 
     context->Global()->Set(context, toV8(isolate_, "Unity"), unity).Check();
+}
+
+void UnityBindings::installClipboard(v8::Local<v8::Context> context) {
+    v8::HandleScope scope(isolate_);
+    v8::Local<v8::Value> navigator;
+    if (!context->Global()->Get(context, toV8(isolate_, "navigator")).ToLocal(&navigator) || !navigator->IsObject()) {
+        return;
+    }
+    v8::Local<v8::Object> clipboard = v8::Object::New(isolate_);
+    const std::pair<const char*, Callback> methods[] = {{"writeText", guarded<writeTextCallback>},
+                                                        {"readText", guarded<readTextCallback>}};
+    for (const auto& [name, callback] : methods) {
+        v8::Local<v8::Function> function;
+        if (v8::FunctionTemplate::New(isolate_, callback)->GetFunction(context).ToLocal(&function)) {
+            (void)clipboard->Set(context, toV8(isolate_, name), function);
+        }
+    }
+    (void)navigator.As<v8::Object>()->DefineOwnProperty(context, toV8(isolate_, "clipboard"), clipboard, v8::DontEnum);
 }
 
 void UnityBindings::dispose() {
@@ -253,7 +272,6 @@ void UnityBindings::callCallback(const v8::FunctionCallbackInfo<v8::Value>& info
     }
     BridgeMessage message;
     message.kind = BridgeMessageKind::Call;
-    message.id = g_nextCallId.fetch_add(1, std::memory_order_relaxed);
     v8::Local<v8::Promise::Resolver> resolver;
     if (!readName(info, message.name) || !v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
         return;
@@ -272,12 +290,56 @@ void UnityBindings::callCallback(const v8::FunctionCallbackInfo<v8::Value>& info
         (void)resolver->Reject(context, v8::Exception::TypeError(toV8(isolate, "arguments are not JSON-serialisable")));
         return;
     }
-    const uint64_t id = message.id;
-    if (!bindings->bridge_.postToHost(std::move(message))) {
-        (void)resolver->Reject(context, v8::Exception::Error(toV8(isolate, "the bridge refused the call")));
+    bindings->ask(context, resolver, std::move(message));
+}
+
+void UnityBindings::ask(v8::Local<v8::Context> context, v8::Local<v8::Promise::Resolver> resolver,
+                        BridgeMessage message) {
+    const uint64_t id = g_nextCallId.fetch_add(1, std::memory_order_relaxed);
+    message.id = id;
+    if (!bridge_.postToHost(std::move(message))) {
+        (void)resolver->Reject(context, v8::Exception::Error(toV8(isolate_, "the bridge refused the call")));
         return;
     }
-    bindings->pendingCalls_.emplace(id, v8::Global<v8::Promise::Resolver>(isolate, resolver));
+    pendingCalls_.emplace(id, v8::Global<v8::Promise::Resolver>(isolate_, resolver));
+}
+
+// ---- clipboard ----------------------------------------------------------------
+
+void UnityBindings::writeTextCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    v8::Isolate* isolate = info.GetIsolate();
+    UnityBindings* bindings = bindingsOf(isolate);
+    v8::Local<v8::Context> context = isolate->GetCurrentContext();
+    if (!bindings || info.Length() < 1) {
+        throwTypeError(isolate, "navigator.clipboard.writeText needs a text");
+        return;
+    }
+    std::string text;
+    v8::Local<v8::Promise::Resolver> resolver;
+    if (!readName(info, text) || !bindingsOf(isolate) || !v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+        return;
+    }
+    info.GetReturnValue().Set(resolver->GetPromise());
+    if (bindings->runtime_.view().writeClipboard(text)) {
+        (void)resolver->Resolve(context, v8::Undefined(isolate));
+    } else {
+        (void)resolver->Reject(context, v8::Exception::Error(toV8(isolate, "the text is too long for the clipboard")));
+    }
+}
+
+void UnityBindings::readTextCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    v8::Isolate* isolate = info.GetIsolate();
+    UnityBindings* bindings = bindingsOf(isolate);
+    v8::Local<v8::Context> context = isolate->GetCurrentContext();
+    v8::Local<v8::Promise::Resolver> resolver;
+    if (!bindings || !v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+        return;
+    }
+    info.GetReturnValue().Set(resolver->GetPromise());
+    BridgeMessage message;
+    message.kind = BridgeMessageKind::ClipboardRead;
+    message.name = "clipboard";
+    bindings->ask(context, resolver, std::move(message));
 }
 
 // ---- state --------------------------------------------------------------------
@@ -582,6 +644,8 @@ void UnityBindings::deliver(const BridgeMessage& message) {
     case BridgeMessageKind::Emit:
     case BridgeMessageKind::Call:
     case BridgeMessageKind::NavigateOut:
+    case BridgeMessageKind::ClipboardWrite:
+    case BridgeMessageKind::ClipboardRead:
         break; // page to host only
     }
     runtime_.performMicrotaskCheckpoint();

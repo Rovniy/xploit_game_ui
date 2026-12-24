@@ -12,6 +12,9 @@ namespace Xploit.GameUI
         /// Sends one input event to the native view. Positions are CSS pixels
         /// from the view's top-left. <see cref="WebInput"/> is the usual caller;
         /// call this directly to feed input from your own source.
+        ///
+        /// The keys of the clipboard are ordinary ones: send the keydown of "c", "x" or "v"
+        /// with <see cref="WebModifiers.Ctrl"/>, and the page copies, cuts or pastes.
         /// </summary>
         public void SendInput(WebInputEvent input)
         {
@@ -23,7 +26,7 @@ namespace Xploit.GameUI
             // survive this call.
             var keyPtr = Native.Utf8(input.Key);
             var codePtr = Native.Utf8(input.Code);
-            var textPtr = Native.Utf8(input.Text);
+            var textPtr = Native.Utf8(input.Text ?? (IsPaste(input) ? GUIUtility.systemCopyBuffer : null));
             try
             {
                 var evt = new Native.InputEvent
@@ -56,6 +59,15 @@ namespace Xploit.GameUI
                 if (codePtr != IntPtr.Zero) System.Runtime.InteropServices.Marshal.FreeCoTaskMem(codePtr);
                 if (textPtr != IntPtr.Zero) System.Runtime.InteropServices.Marshal.FreeCoTaskMem(textPtr);
             }
+        }
+
+        // With Alt it is AltGr, which types a character. The page has the last word on whether
+        // it pastes.
+        static bool IsPaste(in WebInputEvent input)
+        {
+            const WebModifiers shortcut = WebModifiers.Ctrl | WebModifiers.Alt | WebModifiers.Meta;
+            return input.Type == WebInputType.KeyDown && (input.Modifiers & shortcut) == WebModifiers.Ctrl &&
+                   (input.Code == "KeyV" || string.Equals(input.Key, "v", StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>

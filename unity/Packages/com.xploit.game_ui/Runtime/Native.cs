@@ -350,6 +350,10 @@ namespace Xploit.GameUI
             Call = 1,
             /// <summary>A step of the focus found nothing; Name is the direction.</summary>
             NavigateOut = 2,
+            /// <summary>The page copied something; Json is an array with the text.</summary>
+            ClipboardWrite = 3,
+            /// <summary>navigator.clipboard.readText(), which waits for a reply.</summary>
+            ClipboardRead = 4,
         }
 
         /// <summary>

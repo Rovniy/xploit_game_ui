@@ -70,7 +70,10 @@ namespace Xploit.GameUI
         public string Key;
         /// <summary>Key events: the physical key, such as "KeyA".</summary>
         public string Code;
-        /// <summary><see cref="WebInputType.Text"/>: the text to insert.</summary>
+        /// <summary>
+        /// <see cref="WebInputType.Text"/>: the text to insert. <see cref="WebInputType.KeyDown"/>
+        /// of Ctrl+V: the text to paste; null is what the clipboard of the system holds.
+        /// </summary>
         public string Text;
         public int TouchId;
         /// <summary>Seconds; used for double-click detection. Defaults to the current time.</summary>

@@ -7,8 +7,11 @@
 #include "input/SpatialNavigation.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace xgu::dom {
@@ -53,7 +56,8 @@ struct InputEvent {
     // KeyDown/KeyUp: the produced value and the physical key.
     std::string key;
     std::string code;
-    // TextInput: the composed text the host produced.
+    // TextInput: the composed text the host produced. KeyDown of Ctrl+V: what is in the
+    // clipboard of the host.
     std::string text;
     int32_t touchId = 0;
     // Seconds since the runtime started.
@@ -107,6 +111,9 @@ public:
     bool refreshFocus();
 
     dom::Element* hoveredElement() const { return hovered_; }
+
+    // Where the text goes that the user copies or cuts.
+    void setClipboardWriter(std::function<void(std::string_view)> writer) { writeClipboard_ = std::move(writer); }
 
     // css::ElementStateProvider
     bool isHovered(const dom::Element& element) const override;
@@ -185,7 +192,15 @@ private:
     void placeCaretAt(dom::Element& element, float x, float y, bool extend);
     // Scrolls the control so that its caret shows.
     void revealCaret(dom::Element& element);
-    // Tells layout the value changed and fires beforeinput/input.
+    // Ctrl+C, Ctrl+X and Ctrl+V. The page hears of each and may do something else. False
+    // for any other key.
+    bool handleClipboardKey(dom::Element& target, const InputEvent& event);
+    void copySelection(dom::Element& target, const InputEvent& event, bool cut);
+    void paste(dom::Element& target, const InputEvent& event);
+    // Fires `beforeinput`. False when the edit is not to happen: a listener prevented it,
+    // or took the control away.
+    bool mayEdit(dom::Element& element, const InputEvent& event, const char* inputType);
+    // Tells layout the value changed and fires `input`.
     void afterEdit(dom::Element& element, const InputEvent& event, const char* inputType);
 
     // Replaces the hover chain, firing mouseover/out and mouseenter/leave.
@@ -196,6 +211,7 @@ private:
 
     dom::Document& document_;
     layout::LayoutEngine& layout_;
+    std::function<void(std::string_view)> writeClipboard_;
 
     // Deepest hovered element; its ancestors carry kStateHover too.
     dom::Element* hovered_ = nullptr;

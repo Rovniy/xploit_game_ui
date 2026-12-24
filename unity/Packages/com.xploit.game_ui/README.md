@@ -195,6 +195,12 @@ HtmlViewManager.AnyTextInputFocusedChanged += typing =>
 };
 ```
 
+**Copy and paste** go through the clipboard of the system. Ctrl+C, Ctrl+X and Ctrl+V work in
+the text fields of a page, which hears of them with `copy`, `cut` and `paste`, and
+`navigator.clipboard.writeText()` copies from a script. `readText()` is rejected unless the
+game sets `view.AllowClipboardRead = true`, because the player may have copied a password
+elsewhere.
+
 **The empty part of a page lets the pointer through**, to UI behind it and, by
 way of `EventSystem.current.IsPointerOverGameObject()`, to the game. What counts is
 an element that is visible and not `pointer-events: none`; `body` and `html` count
@@ -294,6 +300,7 @@ view.RemoveTexture("minimap");
 
 view.SendInput(WebInputEvent.Mouse(WebInputType.MouseDown, point));
 view.SetFocus("search");                // also gives the view the keyboard; matches :focus-visible
+view.AllowClipboardRead = true;         // navigator.clipboard.readText() works; off by default
 view.Navigate(WebDirection.Down);       // the focus goes to the next element below, as `navigate('down')` in the page
 view.NavigatedOut += (v, direction) => { };   // ...and there was nothing in that direction
 view.Resize(1280, 720);                 // turns Size From Rect Transform off

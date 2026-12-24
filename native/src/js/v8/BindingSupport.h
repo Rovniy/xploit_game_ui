@@ -14,6 +14,9 @@
 namespace xgu::paint {
 struct ImageSource;
 }
+namespace xgu::dom {
+class ClipboardData;
+}
 
 // What the files that make up the DOM bindings share. Not for anyone else.
 //
@@ -61,7 +64,7 @@ enum WrapperField : int {
     kStorageKindField = 2,
     kStorageFieldCount = 3,
 
-    // CanvasGradient and Path2D: the native object and the tag, nothing else.
+    // CanvasGradient, Path2D and DataTransfer: the native object and the tag, nothing else.
     kObjectFieldCount = 2,
 
     // ResizeObserver: its callback, and a Set of the elements it observes, which
@@ -91,6 +94,7 @@ constexpr uintptr_t kTagCanvasGradient = 16;
 constexpr uintptr_t kTagPath2D = 18;
 constexpr uintptr_t kTagCanvasPattern = 20;
 constexpr uintptr_t kTagImageData = 22;
+constexpr uintptr_t kTagDataTransfer = 24;
 
 // The tag of a wrapper, or 0 for any other value.
 uintptr_t typeTagOf(v8::Local<v8::Value> value);
@@ -162,6 +166,13 @@ void defineEventMembers(Interface interface, const Members& members);    // Even
 void defineCanvasMembers(Interface interface, const Members& members);   // CanvasBindings.cpp
 void constructPath2D(const Args& info);                                  // CanvasBindings.cpp
 void constructImageData(const Args& info);                              // CanvasBindings.cpp
+void defineClipboardMembers(Interface interface, const Members& members); // ClipboardBindings.cpp
+void constructDataTransfer(const Args& info);                             // ClipboardBindings.cpp
+
+// The clipboardData of an event for a script, and what an object is that a script gives
+// for one. Null for null, and for anything else.
+v8::Local<v8::Value> wrapClipboardData(v8::Isolate* isolate, dom::ClipboardData* data);
+dom::ClipboardData* clipboardDataOf(v8::Local<v8::Value> value);
 
 // What the src of an <img> shows, decoded when it is first asked for; empty
 // without a src. pictureLoads: it can be shown, or it names a texture of the

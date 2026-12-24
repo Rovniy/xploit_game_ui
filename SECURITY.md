@@ -83,5 +83,10 @@ These are **not** vulnerabilities in this project:
   writes and that may be executed. Long computations get several times slower; what
   a user interface usually does, hardly. The flag counts for the whole process and
   only before V8 has started, so in the Unity editor it takes a restart.
+- A page gets the text in the clipboard when the player presses Ctrl+V while the page has the
+  keyboard, or while no view has it, as all of them hear the keys then. It can put text into the
+  clipboard at any time. It can ask for the clipboard without a key only where the game sets
+  `HtmlView.AllowClipboardRead`, which is off by default: leave it off for pages that come from
+  other people.
 - `ExecuteJS` executes whatever you hand it. Do not build a string out of player
   input and run it.

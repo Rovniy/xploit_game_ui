@@ -462,6 +462,9 @@ void V8Runtime::installDom(dom::Document& document) {
     v8::Local<v8::Context> context = context_.Get(isolate_);
     v8::Context::Scope contextScope(context);
     dom_->install(context, document);
+    if (unity_) {
+        unity_->installClipboard(context);
+    }
     // First, so that an error in what follows can be heard as well.
     evaluate(std::string_view(reinterpret_cast<const char*>(builtins::k_errors), builtins::k_errorsSize),
              "xgu://builtins/errors.js");

@@ -452,6 +452,25 @@ namespace Xploit.GameUI.Tests
             Assert.AreEqual("bye", client.Value, "select all, then typed over");
         }
 
+        [UnityTest]
+        public IEnumerator CtrlVPastesOnce()
+        {
+            var before = GUIUtility.systemCopyBuffer;
+            GUIUtility.systemCopyBuffer = "KEY-1";
+            var client = Create("view");
+            yield return Settle();
+            Click(client, 10f, 10f);
+            m_source.Modifiers = WebModifiers.Ctrl;
+            m_source.Press("KeyV", ((char)22).ToString()); // Windows types a control character for it
+            yield return null;
+            GUIUtility.systemCopyBuffer = before;
+            m_source.Modifiers = WebModifiers.None;
+            m_source.Release("KeyV");
+            yield return Settle();
+            yield return Ask(client);
+            Assert.AreEqual("KEY-1", client.Value);
+        }
+
         // ---- the pointer ---------------------------------------------------
 
         [UnityTest]

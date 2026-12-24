@@ -342,6 +342,12 @@ namespace Xploit.GameUI
                     case Native.MessageKind.NavigateOut:
                         DispatchNavigatedOut(name);
                         break;
+                    case Native.MessageKind.ClipboardWrite:
+                        GUIUtility.systemCopyBuffer = WebArguments.FromJson(Utf8Text.Decode(message.Json)).GetString(0);
+                        break;
+                    case Native.MessageKind.ClipboardRead:
+                        AnswerClipboardRead(message.Id);
+                        break;
                 }
             }
         }
@@ -401,6 +407,27 @@ namespace Xploit.GameUI
                 return;
             }
             Reject(handle, id, functionName, "ReferenceError", $"no C# function is registered as \"{functionName}\"");
+        }
+
+        /// <summary>
+        /// Whether the page may ask what is in the clipboard at any time, with
+        /// <c>navigator.clipboard.readText()</c>, for a Paste button for example. Off, as the
+        /// player may have copied a password elsewhere: the promise is rejected with a
+        /// NotAllowedError then. Ctrl+V needs no permission, and neither does
+        /// <c>writeText()</c>.
+        /// </summary>
+        public bool AllowClipboardRead { get; set; }
+
+        void AnswerClipboardRead(ulong id)
+        {
+            const string function = "navigator.clipboard.readText";
+            if (AllowClipboardRead)
+            {
+                Reply(m_handle, id, function, true, GUIUtility.systemCopyBuffer);
+                return;
+            }
+            Reject(m_handle, id, function, "NotAllowedError",
+                "the game does not let this page read the clipboard; HtmlView.AllowClipboardRead does");
         }
 
         async void RunAsyncCall(ulong handle, ulong id, string functionName, Func<WebArguments, Task<object>> handler,

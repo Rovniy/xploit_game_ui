@@ -1,10 +1,10 @@
 #include "devtools/DevToolsHub.h"
 
+#include "core/JsonText.h"
 #include "core/Log.h"
 #include "devtools/DevToolsServer.h"
 
 #include <charconv>
-#include <cstdio>
 #include <system_error>
 
 #ifndef XGU_VERSION_STRING
@@ -13,38 +13,6 @@
 
 namespace xgu::devtools {
 namespace {
-
-void appendJsonString(std::string& out, const std::string& text) {
-    out.push_back('"');
-    for (const char c : text) {
-        switch (c) {
-        case '"':
-            out += "\\\"";
-            break;
-        case '\\':
-            out += "\\\\";
-            break;
-        case '\n':
-            out += "\\n";
-            break;
-        case '\r':
-            out += "\\r";
-            break;
-        case '\t':
-            out += "\\t";
-            break;
-        default:
-            if (static_cast<unsigned char>(c) < 0x20) {
-                char escaped[8];
-                std::snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(c));
-                out += escaped;
-            } else {
-                out.push_back(c);
-            }
-        }
-    }
-    out.push_back('"');
-}
 
 // "/devtools/page/<id>" (what the discovery list advertises) or "/<id>".
 bool targetFromPath(const std::string& path, TargetId& out) {

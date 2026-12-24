@@ -64,6 +64,9 @@ XGU_EVENT_NAME(error, "error")
 XGU_EVENT_NAME(resize, "resize")
 XGU_EVENT_NAME(storage, "storage")
 XGU_EVENT_NAME(navbeforefocus, "navbeforefocus")
+XGU_EVENT_NAME(copy, "copy")
+XGU_EVENT_NAME(cut, "cut")
+XGU_EVENT_NAME(paste, "paste")
 
 #undef XGU_EVENT_NAME
 

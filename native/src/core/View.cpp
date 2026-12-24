@@ -1,6 +1,7 @@
 #include "core/View.h"
 
 #include "core/DataUrl.h"
+#include "core/JsonText.h"
 #include "core/Log.h"
 #include "css/ComputedStyle.h"
 #include "css/StyleEngine.h"
@@ -184,6 +185,7 @@ dom::Document& View::ensureDocument() {
         painter_ = std::make_unique<paint::Painter>(*document_, *layoutEngine_);
         painter_->doNotWaitForPictures();
         inputRouter_ = std::make_unique<input::InputRouter>(*document_, *layoutEngine_);
+        inputRouter_->setClipboardWriter([this](std::string_view text) { writeClipboard(text); });
         document_->setElementStateProvider(inputRouter_.get());
         document_->setFocusController(inputRouter_.get());
         document_->setBoxProvider(layoutEngine_.get());
@@ -430,6 +432,16 @@ void View::navigate(input::Direction direction) {
     message.kind = BridgeMessageKind::NavigateOut;
     message.name = input::directionName(direction);
     bridge().postToHost(std::move(message));
+}
+
+bool View::writeClipboard(std::string_view text) {
+    BridgeMessage message;
+    message.kind = BridgeMessageKind::ClipboardWrite;
+    message.name = "clipboard";
+    message.json = "[";
+    appendJsonString(message.json, text);
+    message.json += "]";
+    return bridge().postToHost(std::move(message));
 }
 
 void View::advanceClock(double hostSeconds) {

@@ -32,6 +32,9 @@ public:
 
     // Installs `Unity` on the context's global object.
     void install(v8::Local<v8::Context> context);
+    // navigator.clipboard, once there is a navigator. The clipboard belongs to the host, and
+    // the bridge is the way there.
+    void installClipboard(v8::Local<v8::Context> context);
     // Releases every handle; the pending calls are rejected first, so no promise
     // is left hanging when a document is replaced.
     void dispose();
@@ -50,6 +53,8 @@ private:
     static void callCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void watchCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void unwatchCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void writeTextCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void readTextCallback(const v8::FunctionCallbackInfo<v8::Value>& info);
     static v8::Intercepted stateGetter(v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::Value>& info);
     static v8::Intercepted stateSetter(v8::Local<v8::Name> name, v8::Local<v8::Value> value,
                                        const v8::PropertyCallbackInfo<void>& info);
@@ -70,6 +75,8 @@ private:
     // Parses a JSON array into `out`; an empty string means no arguments.
     bool jsonToArguments(v8::Local<v8::Context> context, const std::string& json, std::vector<v8::Local<v8::Value>>& out);
 
+    // Sends a message that the host answers, which settles the promise.
+    void ask(v8::Local<v8::Context> context, v8::Local<v8::Promise::Resolver> resolver, BridgeMessage message);
     void deliverSend(v8::Local<v8::Context> context, const BridgeMessage& message);
     void deliverReply(v8::Local<v8::Context> context, const BridgeMessage& message);
 

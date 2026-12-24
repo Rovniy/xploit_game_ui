@@ -446,6 +446,28 @@ XGU_API xgu_status xgu_view_navigate(xgu_view_id view, int32_t direction) try {
 }
 XGU_CATCH(XGU_ERR_INTERNAL)
 
+namespace {
+
+extern "C++" xgu_message_kind messageKind(BridgeMessageKind kind) {
+    switch (kind) {
+    case BridgeMessageKind::Call:
+        return XGU_MSG_CALL;
+    case BridgeMessageKind::NavigateOut:
+        return XGU_MSG_NAVIGATE_OUT;
+    case BridgeMessageKind::ClipboardWrite:
+        return XGU_MSG_CLIPBOARD_WRITE;
+    case BridgeMessageKind::ClipboardRead:
+        return XGU_MSG_CLIPBOARD_READ;
+    case BridgeMessageKind::Emit:
+    case BridgeMessageKind::Send:  // these two
+    case BridgeMessageKind::Reply: // go the other way
+        break;
+    }
+    return XGU_MSG_EMIT;
+}
+
+} // namespace
+
 XGU_API bool xgu_view_poll_message(xgu_view_id view, xgu_message* out_message) try {
     if (!Runtime::instance().initialized() || !out_message || !hasField(out_message, &xgu_message::json)) {
         return false;
@@ -457,9 +479,7 @@ XGU_API bool xgu_view_poll_message(xgu_view_id view, xgu_message* out_message) t
     std::lock_guard lock(g_polledMutex);
     BridgeMessage& held = g_polled[view];
     held = std::move(message);
-    out_message->kind = held.kind == BridgeMessageKind::Call          ? XGU_MSG_CALL
-                        : held.kind == BridgeMessageKind::NavigateOut ? XGU_MSG_NAVIGATE_OUT
-                                                                      : XGU_MSG_EMIT;
+    out_message->kind = messageKind(held.kind);
     out_message->id = held.id;
     out_message->name = held.name.c_str();
     out_message->json = held.json.empty() ? nullptr : held.json.c_str();

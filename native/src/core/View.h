@@ -215,6 +215,8 @@ public:
     // Moves the focus one step in a direction, see InputRouter::navigate(). The host
     // hears of it when there is nothing.
     void navigate(input::Direction direction);
+    // Hands text to the host for its clipboard. False when there is too much of it.
+    bool writeClipboard(std::string_view text);
 
     // What the last frames cost, so the host and the benchmark can see where
     // the time goes without a profiler attached.

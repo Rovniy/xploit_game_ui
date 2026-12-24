@@ -651,6 +651,40 @@ TEST_F(InputTest, TextInputFiresBeforeInputThenInput) {
     EXPECT_TRUE(logged("input data=hi"));
 }
 
+TEST_F(InputTest, CtrlASelectsAllInEveryKeyboardLayoutAndAltGrTypes) {
+    const xgu_view_id view = load(R"html(
+      <input id="field" value="abc">
+      <script>
+        const field = document.getElementById('field');
+        field.focus();
+        const tell = () => console.log('selected=' + field.selectionStart + '-' + field.selectionEnd);
+      </script>)html");
+
+    press(view, "\xC4\x85", "KeyA", XGU_MOD_CTRL | XGU_MOD_ALT); // a with an ogonek, in a Polish layout
+    run(view, "tell()");
+    EXPECT_TRUE(logged("selected=3-3")) << transcript();
+    press(view, "\xD1\x84", "KeyA", XGU_MOD_CTRL); // the same key in a Russian one
+    run(view, "tell()");
+    EXPECT_TRUE(logged("selected=0-3")) << transcript();
+}
+
+TEST_F(InputTest, BeforeInputTellsTheKindOfTheEdit) {
+    const xgu_view_id view = load(R"html(
+      <textarea id="field"></textarea>
+      <script>
+        const field = document.getElementById('field');
+        field.focus();
+        field.addEventListener('beforeinput', function (e) { console.log('before=' + e.inputType); });
+      </script>)html");
+
+    text(view, "a b");
+    EXPECT_TRUE(logged("before=insertText")) << transcript();
+    press(view, "Backspace", "Backspace");
+    EXPECT_TRUE(logged("before=deleteContentBackward"));
+    press(view, "Backspace", "Backspace", XGU_MOD_CTRL);
+    EXPECT_TRUE(logged("before=deleteWordBackward"));
+}
+
 TEST_F(InputTest, CancellingBeforeInputSuppressesInput) {
     const xgu_view_id view = load(R"html(
       <input id="field" style="position:absolute;left:0;top:0;width:100px;height:30px">

@@ -119,6 +119,7 @@ add_library(xgu_core STATIC
     src/core/Crew.cpp
     src/core/DataUrl.cpp
     src/core/HostTexture.cpp
+    src/core/JsonText.cpp
     src/core/Log.cpp
     src/core/Storage.cpp
     src/core/ViewRegistry.cpp
@@ -258,6 +259,7 @@ add_library(xgu_js STATIC
     src/js/v8/V8Runtime.cpp
     src/js/v8/BindingSupport.cpp
     src/js/v8/CanvasBindings.cpp
+    src/js/v8/ClipboardBindings.cpp
     src/js/v8/ComputedStyleText.cpp
     src/js/v8/DomBindings.cpp
     src/js/v8/ErrorReports.cpp
@@ -383,6 +385,7 @@ if(XGU_BUILD_TESTS)
         tests/unit/SpatialNavigationTest.cpp
         tests/unit/TextControlTest.cpp
         tests/unit/BridgeTest.cpp
+        tests/unit/ClipboardTest.cpp
         tests/unit/TimerTest.cpp
         tests/unit/ScrollTest.cpp
         tests/unit/GradientTest.cpp

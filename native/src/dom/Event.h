@@ -5,6 +5,7 @@
 #include "core/WrapperSlot.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace xgu::dom {
@@ -32,6 +33,7 @@ enum class EventCategory : uint8_t {
     Transition, // TransitionEvent
     Animation,  // AnimationEvent
     Navigation, // NavigationEvent
+    Clipboard,  // ClipboardEvent
 };
 
 // Mouse buttons, matching the DOM numbering.
@@ -54,6 +56,19 @@ struct Modifiers {
     bool ctrl = false;
     bool shift = false;
     bool meta = false;
+};
+
+// What a ClipboardEvent carries, a DataTransfer for a script: the text to paste, or what
+// the page wants to have copied instead of the selection. Only plain text goes through the
+// clipboard here.
+class ClipboardData final : public RefCounted {
+public:
+    std::optional<std::string> text;
+    bool readOnly = false; // a paste is to be read, and a copy that is over is made
+    WrapperSlot& wrapperSlot() { return wrapper_; }
+
+private:
+    WrapperSlot wrapper_;
 };
 
 // A dispatched event. Reference counted because JavaScript may keep it past the
@@ -139,6 +154,9 @@ public:
     // Navigation: "up", "down", "left" or "right".
     std::string direction;
 
+    // Clipboard; null in an event that a script made without any.
+    RefPtr<ClipboardData> clipboardData;
+
     Modifiers modifiers;
 
 private:
@@ -191,6 +209,9 @@ const Atom& error();
 const Atom& resize();
 const Atom& storage();
 const Atom& navbeforefocus();
+const Atom& copy();
+const Atom& cut();
+const Atom& paste();
 } // namespace eventNames
 
 } // namespace xgu::dom

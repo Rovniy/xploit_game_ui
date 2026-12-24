@@ -370,7 +370,8 @@ typedef struct xgu_input_event {
        buttons too. */
     const char* key;
     const char* code;
-    /* XGU_INPUT_TEXT: the UTF-8 text to insert. */
+    /* XGU_INPUT_TEXT: the UTF-8 text to insert. XGU_INPUT_KEY_DOWN of Ctrl+V: the text in
+       the clipboard, which the page then pastes; no other key needs it. */
     const char* text;
     int32_t touch_id;
     double time; /* seconds; used for double-click detection */
@@ -414,13 +415,20 @@ typedef enum xgu_message_kind {
     /* A step of the focus found nothing in its direction, whether xgu_view_navigate or
        the page's own navigate() asked for it. `name` is "up", "down", "left" or
        "right", `json` is NULL, and no reply is expected. */
-    XGU_MSG_NAVIGATE_OUT = 2
+    XGU_MSG_NAVIGATE_OUT = 2,
+    /* The page copied something: put it into the clipboard. `json` is an array with the
+       text, and no reply is expected. */
+    XGU_MSG_CLIPBOARD_WRITE = 3,
+    /* navigator.clipboard.readText(): answer with xgu_view_reply, the text as a JSON
+       string. A page that is not to know what the player has copied elsewhere gets
+       `ok` false and {"name":"NotAllowedError","message":...}. */
+    XGU_MSG_CLIPBOARD_READ = 4
 } xgu_message_kind;
 
 typedef struct xgu_message {
     uint32_t struct_size;
     xgu_message_kind kind;
-    /* Correlates a call with its reply; zero for the other kinds. */
+    /* Correlates a call or a clipboard read with its reply; zero for the other kinds. */
     uint64_t id;
     /* UTF-8, owned by the runtime. Valid until the next xgu_view_poll_message
        on the same view, so copy what you need before polling again. */
@@ -437,7 +445,8 @@ XGU_API bool xgu_view_poll_message(xgu_view_id view, xgu_message* out_message);
    runs on the runtime thread. `json` is a JSON array of arguments (may be NULL). */
 XGU_API xgu_status xgu_view_send_event(xgu_view_id view, const char* name, const char* json);
 
-/* Answers an XGU_MSG_CALL. `ok` false rejects the page's promise, and `json`
+/* Answers an XGU_MSG_CALL or an XGU_MSG_CLIPBOARD_READ, whose `json` is the text
+   as a JSON string. `ok` false rejects the page's promise, and `json`
    should then be {"name":...,"message":...,"stack":...}. `json` is a single JSON
    value (may be NULL for undefined). */
 XGU_API xgu_status xgu_view_reply(xgu_view_id view, uint64_t id, bool ok, const char* json);

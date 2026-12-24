@@ -79,12 +79,14 @@ public:
         TransitionEvent,
         AnimationEvent,
         NavigationEvent,
+        ClipboardEvent,
         Storage,
         CanvasRenderingContext2D,
         CanvasGradient,
         CanvasPattern,
         ImageData,
         Path2D,
+        DataTransfer,
         Count,
     };
 

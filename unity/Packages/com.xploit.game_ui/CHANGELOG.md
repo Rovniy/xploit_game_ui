@@ -7,6 +7,22 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+Copy and paste, and inline elements that may be positioned and faded. Read
+[What 0.19.0 changed](https://github.com/Rovniy/xploit_game_ui/blob/main/docs/guide.md#what-0190-changed)
+in the guide if a game pastes into its pages itself, or has `opacity` or `position` on a `span`.
+
+### Added
+
+- Ctrl+C, Ctrl+X and Ctrl+V in the text fields of a page, with the clipboard of the system. The
+  page hears of them with `copy`, `cut` and `paste`, reads and sets the text with
+  `event.clipboardData`, and may call `preventDefault()`. Nothing is copied from a password
+  field. A game with input of its own sends the keys with `SendInput`.
+- `navigator.clipboard.writeText()`, and `readText()` for a page that the game allows it with
+  `HtmlView.AllowClipboardRead`. It is off by default.
+- `inputType` of `beforeinput`, which only `input` had.
+- For a host of its own: `text` of an `XGU_INPUT_KEY_DOWN` is what Ctrl+V pastes, and the messages
+  `XGU_MSG_CLIPBOARD_WRITE` and `XGU_MSG_CLIPBOARD_READ`.
+
 ### Fixed
 
 - `position`, `z-index`, `opacity`, `filter`, `backdrop-filter`, `mask` and `clip-path` work on a
@@ -18,6 +34,7 @@ minor release may contain a breaking change; those are called out explicitly.
   new one.
 - `visibility` on an inline element counts for that element. The one of the block around it counted
   for all of its text.
+- Ctrl+A selects the text of a field in a keyboard layout without Latin letters too.
 - The line of `text-decoration: underline` no longer runs through a button, a picture or another
   inline-block in the text.
 
