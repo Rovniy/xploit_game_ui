@@ -19,9 +19,16 @@ using xgu::bridge::StateStore;
 std::mutex g_logMutex;
 std::vector<std::string> g_logs;
 
+void (*g_onLog)(const std::string& message) = nullptr; // what a test does while the runtime logs
+
 void captureLog(void*, int, const char* message) {
-    std::lock_guard lock(g_logMutex);
-    g_logs.emplace_back(message ? message : "");
+    {
+        std::lock_guard lock(g_logMutex);
+        g_logs.emplace_back(message ? message : "");
+    }
+    if (g_onLog) {
+        g_onLog(message ? message : "");
+    }
 }
 
 TEST(StateStore, TellsOnlyWhatChanged) {
@@ -196,6 +203,27 @@ TEST_F(StateTest, AWatcherGetsTheValueNowAndEachChangeOnce) {
     set("gold", "8");
     frames(2);
     EXPECT_EQ(eval("log.join()"), "none,5,7,none");
+}
+
+// The host writes on its own thread, also while the page is being told of the value
+// before. Here it does so from the log callback, which runs at just that moment: after
+// the value was read, and before the watchers get it.
+TEST_F(StateTest, AValueSetWhileTheOneBeforeItIsToldIsNotLost) {
+    static xgu_view_id view;
+    view = view_;
+    load("window.log = [];"
+         "Unity.watch('hint', v => log.push(v === undefined ? 'none' : v));");
+    g_onLog = [](const std::string& message) {
+        if (message.find("is not valid JSON") != std::string::npos) {
+            g_onLog = nullptr;
+            EXPECT_EQ(xgu_view_set_state(view, "hint", "2"), XGU_OK);
+        }
+    };
+    set("hint", "{");
+    frames(3);
+    EXPECT_EQ(g_onLog, nullptr) << "the value was not parsed";
+    g_onLog = nullptr;
+    EXPECT_EQ(eval("log.join() + ' ' + Unity.state.hint"), "none,none,2 2");
 }
 
 TEST_F(StateTest, AHandlerOfASendSeesTheStateSetBeforeIt) {

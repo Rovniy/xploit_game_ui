@@ -282,9 +282,16 @@ void UnityBindings::callCallback(const v8::FunctionCallbackInfo<v8::Value>& info
 
 // ---- state --------------------------------------------------------------------
 
-v8::Local<v8::Value> UnityBindings::stateValue(v8::Local<v8::Context> context, const std::string& key) {
+v8::Local<v8::Value> UnityBindings::stateValue(v8::Local<v8::Context> context, const std::string& key,
+                                               uint64_t* outVersion) {
+    if (outVersion) {
+        *outVersion = 0;
+    }
     const auto cached = parsed_.find(key);
     if (cached != parsed_.end() && cached->second.version == state_.versionOf(key)) {
+        if (outVersion) {
+            *outVersion = cached->second.version;
+        }
         return cached->second.value.Get(isolate_);
     }
     std::string json;
@@ -307,6 +314,9 @@ v8::Local<v8::Value> UnityBindings::stateValue(v8::Local<v8::Context> context, c
     Parsed& entry = parsed_[key];
     entry.version = version;
     entry.value.Reset(isolate_, value);
+    if (outVersion) {
+        *outVersion = version;
+    }
     return value;
 }
 
@@ -451,9 +461,13 @@ void UnityBindings::deliverState() {
         if (it == watchers_.end()) {
             continue;
         }
-        // The value of now: the host may have changed it again in the meantime.
-        const v8::Local<v8::Value> value = stateValue(context, change.key);
-        const uint64_t current = std::max(change.version, state_.versionOf(change.key));
+        // The value of now: the host may have changed it again in the meantime. The
+        // version comes with it: the host may be changing it at this very moment, and
+        // whoever asked the store for it afterwards would take note of a value that
+        // the watchers were never given.
+        uint64_t version = 0;
+        const v8::Local<v8::Value> value = stateValue(context, change.key, &version);
+        const uint64_t current = std::max(change.version, version);
         // A copy: a handler may watch or stop watching while it runs.
         std::vector<std::pair<uint64_t, v8::Local<v8::Function>>> due;
         for (Watcher& watcher : it->second) {

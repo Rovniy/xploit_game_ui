@@ -981,6 +981,7 @@ behave differently, is [below it](#what-0180-changed).
 | shows a page with all its effects behind the loading screen, so that the first blur does not stop the game | 0.18.0 | `HtmlViewManager.WarmUp()`, see [section 8](#8-speed) |
 | puts a box into a flex container of its own, or makes it an `inline-block`, only so that it is as wide as its content | 0.18.0 | `width: fit-content` |
 | disables `WebInput` when it pauses a view, so that the view gives up the keyboard | 0.18.0 | `view.Paused = true` |
+| sets a state again a frame later, or reads `Unity.state` in a timer, because `Unity.watch` now and then kept the value before the last | 0.19.0 | nothing: `Unity.watch` always comes to the last value |
 
 ### What 0.18.0 changed
 

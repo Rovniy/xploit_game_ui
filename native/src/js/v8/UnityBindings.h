@@ -57,9 +57,10 @@ private:
     static v8::Intercepted stateDeleter(v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::Boolean>& info);
     static void stateEnumerator(const v8::PropertyCallbackInfo<v8::Array>& info);
 
-    // The value of a state key, parsed once for each version; undefined when the
-    // host has not set it.
-    v8::Local<v8::Value> stateValue(v8::Local<v8::Context> context, const std::string& key);
+    // The value of a state key, parsed once for each version; empty when the host has
+    // not set it. `outVersion` gets the version of just this value, zero for none.
+    v8::Local<v8::Value> stateValue(v8::Local<v8::Context> context, const std::string& key,
+                                    uint64_t* outVersion = nullptr);
 
     // Serialises the call arguments from `first` onwards into a JSON array.
     // Returns false and leaves an exception pending when a value cannot be

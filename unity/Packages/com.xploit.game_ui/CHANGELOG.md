@@ -7,6 +7,12 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Unity.watch` missed a value that the game set while the page was being told the one before
+  it. The page then showed the old value until the next change, although `Unity.state` had the
+  new one.
+
 ## [0.18.0] — 2026-12-22
 
 Less work for a frame, a gamepad that moves the focus through a page, `@layer` and `@supports`, and
