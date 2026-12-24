@@ -150,6 +150,18 @@ YGOverflow toYogaOverflow(css::Overflow overflow) {
 
 void measureAtomicInlines(LayoutBox& inlineBox, float available);
 
+// Calls visit(box) for what is laid out on its own in a text, or in an inline element that
+// is painted apart from it: the atomic inlines, and what is positioned in such an element.
+template <typename Visit> void forEachBoxInText(const LayoutBox& holder, const Visit& visit) {
+    for (const std::unique_ptr<LayoutBox>& child : holder.atomicInlines()) {
+        if (child->kind() == BoxKind::InlineElement) {
+            forEachBoxInText(*child, visit);
+        } else {
+            visit(*child);
+        }
+    }
+}
+
 LayoutEngine& engineOf(const LayoutBox& box) {
     return *static_cast<LayoutEngine*>(YGConfigGetContext(YGNodeGetConfig(box.yogaNode())));
 }
@@ -331,18 +343,23 @@ void measureAtomicInlines(LayoutBox& inlineBox, float available) {
     if (!content) {
         return;
     }
-    for (const std::unique_ptr<LayoutBox>& child : inlineBox.atomicInlines()) {
-        YGNodeCalculateLayout(child->layoutRoot(), available >= kUnboundedWidth ? YGUndefined : available,
-                              YGUndefined, YGDirectionLTR);
-        YGNodeRef node = child->yogaNode();
+    forEachBoxInText(inlineBox, [&](LayoutBox& child) {
+        if (child.style() && isOutOfFlow(*child.style())) {
+            return;
+        }
+        YGNodeStyleSetWidthAuto(child.layoutRoot()); // it may have been out of the flow
+        YGNodeStyleSetHeightAuto(child.layoutRoot());
+        YGNodeCalculateLayout(child.layoutRoot(), available >= kUnboundedWidth ? YGUndefined : available, YGUndefined,
+                              YGDirectionLTR);
+        YGNodeRef node = child.yogaNode();
         const float top = YGNodeLayoutGetMargin(node, YGEdgeTop);
         const float width = YGNodeLayoutGetMargin(node, YGEdgeLeft) + YGNodeLayoutGetWidth(node) +
                             YGNodeLayoutGetMargin(node, YGEdgeRight);
         const float height = top + YGNodeLayoutGetHeight(node) + YGNodeLayoutGetMargin(node, YGEdgeBottom);
         // Text lines up with the text around it; anything else stands on it.
-        content->setPlaceholder(*child, width, height, top + atomicBaseline(*child),
-                                child->style() ? child->style()->verticalAlign : css::VerticalAlign::Baseline);
-    }
+        content->setPlaceholder(child, width, height, top + atomicBaseline(child),
+                                child.style() ? child.style()->verticalAlign : css::VerticalAlign::Baseline);
+    });
 }
 
 // The smallest and the largest extent of the content box that the style allows.
@@ -547,6 +564,43 @@ bool isGridItem(const LayoutBox& box) {
 
 bool isOutOfFlow(const ComputedStyle& style) {
     return style.position == css::PositionType::Absolute || style.position == css::PositionType::Fixed;
+}
+
+// The box whose padding box an absolutely positioned one is placed in. Null when that is
+// the view, as it is for a fixed one.
+const LayoutBox* containingBlockOf(const LayoutBox& box) {
+    if (box.style()->position == css::PositionType::Fixed) {
+        return nullptr;
+    }
+    const LayoutBox* around = box.parent();
+    while (around &&
+           (around->kind() == BoxKind::InlineContext || !around->style() || !around->style()->isPositioned())) {
+        around = around->parent();
+    }
+    return around;
+}
+
+// Whether a box is positioned in an inline element of the text it stands in, so that it
+// has its place as soon as the text has. LayoutEngine::layoutFixed() sees to the others
+// that are laid out on their own.
+bool isPlacedWithText(const LayoutBox& box) {
+    if (!box.parent() || box.parent()->kind() != BoxKind::InlineElement || !box.style() || !isOutOfFlow(*box.style())) {
+        return false;
+    }
+    const LayoutBox* container = containingBlockOf(box);
+    return container && container->kind() == BoxKind::InlineElement && container->textBox() == box.textBox();
+}
+
+// Whether what is in `before` is painted in the same place among the others as what is in
+// `after`: in the same inline elements that are painted apart, up to the text itself.
+bool isHeldAlike(const LayoutBox& before, const LayoutBox& after) {
+    const LayoutBox* a = &before;
+    const LayoutBox* b = &after;
+    while (a->kind() == BoxKind::InlineElement && b->kind() == BoxKind::InlineElement && &a->owner() == &b->owner()) {
+        a = a->parent();
+        b = b->parent();
+    }
+    return a->kind() == BoxKind::InlineContext && b->kind() == BoxKind::InlineContext;
 }
 
 // The kind of box an element that is not replaced makes. A text control shows
@@ -1099,24 +1153,44 @@ void LayoutEngine::buildInlineRun(dom::Element& container, size_t begin, size_t 
     std::unique_ptr<LayoutBox> inlineBox = makeBox(BoxKind::InlineContext, container);
     inlineBox->setInlineRange(begin, end);
 
-    text::InlineContent::Delegate delegate;
-    delegate.atomicInline = [&](dom::Element& element) -> LayoutBox* {
+    // The text itself, and in it the inline elements that are painted apart.
+    std::vector<LayoutBox*> holders{inlineBox.get()};
+    const auto addBox = [&](dom::Element& element) -> LayoutBox* {
         if (std::unique_ptr<LayoutBox> kept = reuseBox(element, parent, formerAtomics_)) {
-            return &inlineBox->addAtomicInline(std::move(kept));
+            if (!isHeldAlike(*kept->parent(), *holders.back())) {
+                element.markDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
+            }
+            return &holders.back()->addAtomicInline(std::move(kept));
         }
         std::unique_ptr<LayoutBox> box = buildBox(element);
         if (!box) {
             return nullptr;
         }
         box->detachLayout(config_);
-        return &inlineBox->addAtomicInline(std::move(box));
+        return &holders.back()->addAtomicInline(std::move(box));
     };
-    delegate.outOfFlow = [&](dom::Element& element) { addChildBox(element, parent); };
+    text::InlineContent::Delegate delegate;
+    delegate.atomicInline = addBox;
+    delegate.outOfFlow = [&](dom::Element& element) {
+        if (holders.size() > 1) {
+            addBox(element); // painted with the element it is in, see layoutOutOfFlow()
+        } else {
+            addChildBox(element, parent);
+        }
+    };
+    delegate.beginApart = [&](dom::Element& element) {
+        holders.push_back(&holders.back()->addAtomicInline(makeBox(BoxKind::InlineElement, element)));
+        return holders.back();
+    };
+    delegate.endApart = [&] { holders.pop_back(); };
     inlineBox->ensureInlineContent(texts_)
         .build(container, begin, end, inlineBox->lengthContext(), delegate);
 
-    // White space between blocks is not worth a box.
-    if (!inlineBox->inlineContent()->empty()) {
+    // White space between blocks is not worth a box. A positioned one may be all there is in
+    // an inline element.
+    bool hasBoxes = false;
+    forEachBoxInText(*inlineBox, [&hasBoxes](const LayoutBox&) { hasBoxes = true; });
+    if (hasBoxes || !inlineBox->inlineContent()->empty()) {
         if (parent.kind() == BoxKind::Grid) {
             inlineBox->detachLayout(config_); // an item of the grid
         }
@@ -1145,7 +1219,7 @@ std::unique_ptr<LayoutBox> LayoutEngine::reuseBox(dom::Element& element, const L
     // Between an atomic inline and the parent is the box of the text it was in.
     const bool atomic = &former == &formerAtomics_;
     const LayoutBox* container = existing->parent();
-    if (atomic && container) {
+    while (atomic && container && container->isAnonymous()) {
         container = container->parent();
     }
     if (container != &parent) {
@@ -1178,15 +1252,24 @@ std::unique_ptr<LayoutBox> LayoutEngine::reuseBox(dom::Element& element, const L
     return nullptr;
 }
 
+void LayoutEngine::takeBoxesInText(LayoutBox& holder) {
+    for (std::unique_ptr<LayoutBox>& child : holder.takeAtomicInlines()) {
+        if (child->kind() == BoxKind::InlineElement) {
+            takeBoxesInText(*child);
+            holder.addAtomicInline(std::move(child)); // made anew with the text it is in
+        } else {
+            formerAtomics_.boxes.push_back(std::move(child));
+        }
+    }
+}
+
 void LayoutEngine::rebuildChildren(LayoutBox& box) {
     if (box.kind() == BoxKind::Replaced) {
         return; // whatever an <img> has inside is not shown
     }
     formerChildren_.boxes = box.takeChildren();
     for (const std::unique_ptr<LayoutBox>& child : formerChildren_.boxes) {
-        for (std::unique_ptr<LayoutBox>& atomic : child->takeAtomicInlines()) { // none but in a box of text
-            formerAtomics_.boxes.push_back(std::move(atomic));
-        }
+        takeBoxesInText(*child); // none but in a box of text
     }
     buildChildren(box.owner(), box);
     box.syncLayoutChildren();
@@ -1304,11 +1387,21 @@ void LayoutEngine::rebuildText(LayoutBox& box) {
     }
     // The boxes inside the text are still the right ones, or the tree would
     // have been rebuilt, so they are only looked up here.
+    std::vector<LayoutBox*> holders{&box};
     text::InlineContent::Delegate delegate;
-    delegate.atomicInline = [&box](dom::Element& element) -> LayoutBox* {
+    delegate.atomicInline = [&holders](dom::Element& element) -> LayoutBox* {
         LayoutBox* existing = element.layoutBox();
-        return existing && existing->parent() == &box ? existing : nullptr;
+        return existing && existing->parent() == holders.back() ? existing : nullptr;
     };
+    delegate.beginApart = [&holders](dom::Element& element) -> LayoutBox* {
+        const std::vector<std::unique_ptr<LayoutBox>>& boxes = holders.back()->atomicInlines();
+        const auto existing =
+            std::find_if(boxes.begin(), boxes.end(), [&element](const std::unique_ptr<LayoutBox>& child) {
+                return child->kind() == BoxKind::InlineElement && &child->owner() == &element;
+            });
+        return existing == boxes.end() ? nullptr : holders.emplace_back(existing->get());
+    };
+    delegate.endApart = [&holders] { holders.pop_back(); };
     content.build(owner, box.inlineBegin(), box.inlineEnd(), box.lengthContext(), delegate);
 }
 
@@ -1387,9 +1480,11 @@ float LayoutEngine::minContentWidth(LayoutBox& box) {
     if (box.isAnonymous()) {
         text::InlineContent* content = box.inlineContent();
         if (content && !content->empty() && !style.clipsOverflow()) {
-            for (const std::unique_ptr<LayoutBox>& atomic : box.atomicInlines()) {
-                width = std::max(width, outerMinWidth(*atomic));
-            }
+            forEachBoxInText(box, [&](LayoutBox& atomic) {
+                if (isInFlow(atomic)) {
+                    width = std::max(width, outerMinWidth(atomic));
+                }
+            });
             noteMeasured(box);
             measureAtomicInlines(box, std::max(width, 1.0f));
             width = std::max(width, content->minContentWidth());
@@ -1532,12 +1627,12 @@ void LayoutEngine::update(LayoutBox& box, bool restyleAll) {
             const bool shrinks = box.parent()->kind() == BoxKind::Flex || centresContent(*box.parent());
             YGNodeStyleSetFlexShrink(box.yogaNode(), shrinks ? 1.0f : 0.0f);
         }
-        for (const std::unique_ptr<LayoutBox>& child : box.atomicInlines()) {
+        forEachBoxInText(box, [&](LayoutBox& child) {
             // The style also says how the box is aligned in its line.
-            changed = changed || child->isPending(LayoutBox::kPendingStyle);
-            refresh(*child, restyleAll);
-            changed = changed || YGNodeIsDirty(child->layoutRoot());
-        }
+            changed = changed || child.isPending(LayoutBox::kPendingStyle);
+            refresh(child, restyleAll);
+            changed = changed || YGNodeIsDirty(child.layoutRoot());
+        });
         if (changed) {
             YGNodeMarkDirty(box.yogaNode());
         }
@@ -1857,15 +1952,16 @@ Rect LayoutEngine::percentBasis(const LayoutBox& box) const {
     if (!style || style->position == css::PositionType::Fixed) {
         return viewport;
     }
-    const LayoutBox* reference = box.parent();
     if (isGridItem(box) && box.gridArea()) {
         return known(Rect{0.0f, 0.0f, box.gridArea()->width, box.gridArea()->height});
     }
     if (style->position == css::PositionType::Absolute) {
-        while (reference && (reference->isAnonymous() || !reference->style() || !reference->style()->isPositioned())) {
-            reference = reference->parent();
-        }
-        return reference ? known(reference->paddingBox()) : viewport;
+        const LayoutBox* container = containingBlockOf(box);
+        return container ? known(container->paddingBox()) : viewport;
+    }
+    const LayoutBox* reference = box.parent();
+    if (reference && reference->kind() == BoxKind::InlineElement) {
+        reference = reference->textBox();
     }
     return reference ? known(reference->contentBox()) : viewport;
 }
@@ -1915,8 +2011,8 @@ bool LayoutEngine::reapplyMixed() {
                 }
                 if (isGridItem(*current)) {
                     YGNodeMarkDirty(holder.gridNode());
-                } else if (holder.kind() == BoxKind::InlineContext) {
-                    YGNodeMarkDirty(holder.yogaNode());
+                } else if (LayoutBox* text = holder.isAnonymous() ? holder.textBox() : nullptr) {
+                    YGNodeMarkDirty(text->yogaNode());
                 }
             }
         }
@@ -2123,15 +2219,17 @@ LayoutEngine::Offset LayoutEngine::automaticMargins(const LayoutBox& box) const 
     float width = viewportWidth_;
     float height = viewportHeight_;
     if (style.position == css::PositionType::Absolute) {
-        const LayoutBox* container = box.parent();
-        while (container->parent() && (container->isAnonymous() || !container->style()->isPositioned())) {
-            container = container->parent();
+        const LayoutBox* container = containingBlockOf(box);
+        YGNodeRef node = (container ? *container : *root_).yogaNode();
+        if (container && container->kind() == BoxKind::InlineElement) {
+            width = container->paddingBox().width;
+            height = container->paddingBox().height;
+        } else {
+            width = YGNodeLayoutGetWidth(node) - YGNodeLayoutGetBorder(node, YGEdgeLeft) -
+                    YGNodeLayoutGetBorder(node, YGEdgeRight);
+            height = YGNodeLayoutGetHeight(node) - YGNodeLayoutGetBorder(node, YGEdgeTop) -
+                     YGNodeLayoutGetBorder(node, YGEdgeBottom);
         }
-        YGNodeRef node = container->yogaNode();
-        width = YGNodeLayoutGetWidth(node) - YGNodeLayoutGetBorder(node, YGEdgeLeft) -
-                YGNodeLayoutGetBorder(node, YGEdgeRight);
-        height = YGNodeLayoutGetHeight(node) - YGNodeLayoutGetBorder(node, YGEdgeTop) -
-                 YGNodeLayoutGetBorder(node, YGEdgeBottom);
     }
 
     const css::LengthContext context = box.lengthContext();
@@ -2151,6 +2249,26 @@ LayoutEngine::Offset LayoutEngine::automaticMargins(const LayoutBox& box) const 
             along(css::kTop, css::kBottom, height, YGNodeLayoutGetHeight(box.yogaNode()))};
 }
 
+LayoutEngine::Offset LayoutEngine::relativeShift(const LayoutBox& box, const LayoutBox& container) const {
+    const ComputedStyle& style = *box.style();
+    if (style.position != css::PositionType::Relative) {
+        return {};
+    }
+    const auto along = [&](css::Side start, css::Side end, float extent) {
+        const bool fromStart = !style.inset[start].isAuto();
+        const Length& inset = style.inset[fromStart ? start : end];
+        const float moved = inset.isAuto() ? 0.0f : css::resolveAgainst(inset, extent, box.lengthContext());
+        return fromStart ? moved : -moved;
+    };
+    const Rect around = container.contentBox();
+    Offset shift{along(css::kLeft, css::kRight, around.width), along(css::kTop, css::kBottom, around.height)};
+    const Length& down = style.inset[style.inset[css::kTop].isAuto() ? css::kBottom : css::kTop];
+    if (box.isAnonymous() && down.isRelative() && !hasGivenHeight(container)) {
+        shift.y = 0.0f; // Yoga sees to that for the others
+    }
+    return shift;
+}
+
 LayoutEngine::Offset LayoutEngine::placeInFlow(const LayoutBox& child, const LayoutBox* before, LayoutBox* next) {
     const LayoutBox& block = *child.parent();
     YGNodeRef node = block.yogaNode();
@@ -2159,14 +2277,9 @@ LayoutEngine::Offset LayoutEngine::placeInFlow(const LayoutBox& child, const Lay
     if (before) {
         YGNodeRef above = before->yogaNode();
         place.y = YGNodeLayoutGetTop(above) + YGNodeLayoutGetHeight(above) + YGNodeLayoutGetMargin(above, YGEdgeBottom);
-        const ComputedStyle& style = *before->style();
-        if (!before->isAnonymous() && style.position == css::PositionType::Relative) {
+        if (!before->isAnonymous()) {
             // What `position: relative` moves it by does not move what follows.
-            const bool fromTop = !style.inset[css::kTop].isAuto();
-            const Length& inset = style.inset[fromTop ? css::kTop : css::kBottom];
-            const float moved =
-                inset.isAuto() ? 0.0f : css::resolveAgainst(inset, block.contentBox().height, before->lengthContext());
-            place.y -= fromTop ? moved : -moved;
+            place.y -= relativeShift(*before, block).y;
         }
     } else if (next && centresContent(block)) {
         place.y = YGNodeLayoutGetTop(next->yogaNode()) - YGNodeLayoutGetMargin(next->yogaNode(), YGEdgeTop);
@@ -2216,10 +2329,12 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
         reachChanged = reachChanged || !child.paintReach();
     };
     Rect content{}; // what is inside, wherever it reaches
-    if (text::InlineContent* inlineContent = box.inlineContent(); inlineContent && !inlineContent->empty()) {
+    if (text::InlineContent* inlineContent = box.inlineContent();
+        inlineContent && !(inlineContent->empty() && inlineContent->aparts().empty())) {
         const Rect frame = box.borderBox();
         const text::InlineContent::Size size = settleText(box);
-        if (inlineContent->takeReshaped()) {
+        const bool reshaped = inlineContent->takeReshaped();
+        if (reshaped) {
             box.requestRepaint(); // the box may be where it was, the glyphs are not
             reachChanged = true;
             if (inlineContent->hasInlineElements()) {
@@ -2227,11 +2342,24 @@ void LayoutEngine::transferFrames(LayoutBox& box, float parentX, float parentY) 
             }
         }
         content = unite(content, Rect{frame.x, frame.y, inlineContent->lineExtent(), size.height});
+        const std::vector<text::InlineContent::Apart>& aparts = inlineContent->aparts();
+        for (size_t i = 0; i < aparts.size(); ++i) {
+            const Offset moved = relativeShift(*aparts[i].box, *box.parent());
+            inlineContent->moveApart(i, moved.x, moved.y);
+        }
         for (const text::InlinePlaceholder& placeholder : inlineContent->placeholders()) {
             if (placeholder.box) {
-                transferInside(*placeholder.box, frame.x + placeholder.x, frame.y + placeholder.y);
+                const text::InlineContent::Apart apart = placeholder.apart < 0
+                                                             ? text::InlineContent::Apart{}
+                                                             : aparts[static_cast<size_t>(placeholder.apart)];
+                transferInside(*placeholder.box, frame.x + placeholder.x + apart.shiftX,
+                               frame.y + placeholder.y + apart.shiftY);
                 content = unite(content, placeholder.box->overflowRect());
             }
+        }
+        if (!aparts.empty()) {
+            content = unite(content, transferAparts(box, reshaped));
+            reachChanged = true;
         }
     }
     if (box.kind() == BoxKind::Grid) {
@@ -2330,8 +2458,47 @@ text::InlineContent::Size LayoutEngine::settleText(LayoutBox& box) {
     return box.inlineContent()->layout(width);
 }
 
+Rect LayoutEngine::transferAparts(LayoutBox& text, bool reshaped) {
+    text::InlineContent& content = *text.inlineContent();
+    const Rect origin = text.borderBox();
+    const std::vector<text::InlineContent::Apart>& aparts = content.aparts();
+    for (size_t i = 0; i < aparts.size(); ++i) {
+        LayoutBox& box = *aparts[i].box;
+        const ComputedStyle& style = *box.style();
+        const Rect frame = content.frameOfApart(i);
+        box.setBorderBox(snap(origin.x + frame.x, origin.y + frame.y, frame.width, frame.height, false));
+        const css::LengthContext context = box.lengthContext();
+        std::array<float, 4> padding{};
+        for (size_t side = 0; side < padding.size(); ++side) {
+            padding[side] = std::max(0.0f, css::resolveLength(style.padding[side], context, 0.0f));
+        }
+        box.setEdges(style.borderWidth, padding);
+        box.forgetPaintReach();
+        if (reshaped) {
+            box.requestRepaint();
+        }
+    }
+    // Each after those inside it, whose overflow is part of its own.
+    Rect all{};
+    for (size_t i = aparts.size(); i-- > 0;) {
+        LayoutBox& box = *aparts[i].box;
+        Rect inside = box.borderBox();
+        for (const std::unique_ptr<LayoutBox>& child : box.atomicInlines()) {
+            if (isPlacedWithText(*child)) {
+                layoutOutOfFlow(*child);
+            } else if (child->style() && isOutOfFlow(*child->style())) {
+                continue; // its place is not known yet, see layoutFixed()
+            }
+            inside = unite(inside, child->overflowRect());
+        }
+        box.setOverflowRect(inside);
+        all = unite(all, inside);
+    }
+    return all;
+}
+
 void LayoutEngine::collectFixed(LayoutBox& box) {
-    if (box.layoutRoot() && box.parent() && box.parent()->kind() != BoxKind::InlineContext && !isGridItem(box)) {
+    if (box.layoutRoot() && box.parent() && box.style() && isOutOfFlow(*box.style())) {
         fixedBoxes_.push_back(&box);
     }
     for (const std::unique_ptr<LayoutBox>& child : box.children()) {
@@ -2349,36 +2516,10 @@ void LayoutEngine::layoutFixed() {
         boxesChanged_ = false;
     }
     for (LayoutBox* box : fixedBoxes_) {
-        const ComputedStyle* style = box->style();
-        if (!style) {
-            continue;
+        if (!box->style() || isPlacedWithText(*box)) {
+            continue; // the latter follows from the style of what is around it
         }
-        YGNodeStyleSetJustifyContent(box->layoutRoot(), YGJustifyFlexStart); // it may have been a grid item
-        YGNodeStyleSetWidth(box->layoutRoot(), viewportWidth_);
-        YGNodeStyleSetHeight(box->layoutRoot(), viewportHeight_);
-        YGNodeCalculateLayout(box->layoutRoot(), viewportWidth_, viewportHeight_, YGDirectionLTR);
-        // Without an offset on an axis the box stays where it would have been. In a flex
-        // container and in a grid the start is the closest this engine gets to that.
-        const LayoutBox& holder = *box->parent();
-        Rect parent = holder.contentBox();
-        if (holder.kind() == BoxKind::Block && hasPlaceInFlow(*box)) {
-            const std::vector<std::unique_ptr<LayoutBox>>& siblings = holder.children();
-            const auto self = std::find_if(siblings.begin(), siblings.end(),
-                                           [box](const std::unique_ptr<LayoutBox>& child) { return child.get() == box; });
-            const auto inFlow = [](const std::unique_ptr<LayoutBox>& child) { return isInFlow(*child); };
-            const auto next = std::find_if(self, siblings.end(), inFlow);
-            const auto before = std::find_if(std::make_reverse_iterator(self), siblings.rend(), inFlow);
-            if (next != siblings.end() && (*next)->inlineContent()) {
-                settleText(**next);
-            }
-            const Offset place = placeInFlow(*box, before == siblings.rend() ? nullptr : before->get(),
-                                             next == siblings.end() ? nullptr : next->get());
-            parent.x = holder.layoutX() + place.x;
-            parent.y = holder.layoutY() + place.y;
-        }
-        const bool placedX = !style->inset[css::kLeft].isAuto() || !style->inset[css::kRight].isAuto();
-        const bool placedY = !style->inset[css::kTop].isAuto() || !style->inset[css::kBottom].isAuto();
-        transferFrames(*box, placedX ? 0.0f : parent.x, placedY ? 0.0f : parent.y);
+        layoutOutOfFlow(*box);
         if (!box->paintReach()) {
             // The boxes around it may have no part in this layout.
             for (LayoutBox* around = box->parent(); around; around = around->parent()) {
@@ -2386,6 +2527,45 @@ void LayoutEngine::layoutFixed() {
             }
         }
     }
+}
+
+void LayoutEngine::layoutOutOfFlow(LayoutBox& box) {
+    const LayoutBox* container = containingBlockOf(box);
+    const Rect around = container ? container->paddingBox() : Rect{0.0f, 0.0f, viewportWidth_, viewportHeight_};
+    YGNodeStyleSetJustifyContent(box.layoutRoot(), YGJustifyFlexStart); // it may have been a grid item
+    YGNodeStyleSetWidth(box.layoutRoot(), around.width);
+    YGNodeStyleSetHeight(box.layoutRoot(), around.height);
+    YGNodeCalculateLayout(box.layoutRoot(), around.width, around.height, YGDirectionLTR);
+    // Without an offset on an axis the box stays where it would have been. In a flex
+    // container and in a grid the start is the closest this engine gets to that.
+    const LayoutBox& holder = *box.parent();
+    Rect start = holder.contentBox();
+    if (holder.kind() == BoxKind::InlineElement) {
+        const LayoutBox& text = *holder.textBox();
+        const text::InlineContent::Place place =
+            text.inlineContent()->placeOf(box.owner()).value_or(text::InlineContent::Place{});
+        const bool inLine = box.style()->wouldBeInline;
+        start.x = text.borderBox().x + (inLine ? place.x : 0.0f);
+        start.y = text.borderBox().y + (inLine ? place.top : place.below);
+    } else if (holder.kind() == BoxKind::Block && hasPlaceInFlow(box)) {
+        const std::vector<std::unique_ptr<LayoutBox>>& siblings = holder.children();
+        const auto self = std::find_if(siblings.begin(), siblings.end(),
+                                       [&box](const std::unique_ptr<LayoutBox>& child) { return child.get() == &box; });
+        const auto inFlow = [](const std::unique_ptr<LayoutBox>& child) { return isInFlow(*child); };
+        const auto next = std::find_if(self, siblings.end(), inFlow);
+        const auto before = std::find_if(std::make_reverse_iterator(self), siblings.rend(), inFlow);
+        if (next != siblings.end() && (*next)->inlineContent()) {
+            settleText(**next);
+        }
+        const Offset place = placeInFlow(box, before == siblings.rend() ? nullptr : before->get(),
+                                         next == siblings.end() ? nullptr : next->get());
+        start.x = holder.layoutX() + place.x;
+        start.y = holder.layoutY() + place.y;
+    }
+    const std::array<Length, 4>& inset = box.style()->inset;
+    const bool placedX = !inset[css::kLeft].isAuto() || !inset[css::kRight].isAuto();
+    const bool placedY = !inset[css::kTop].isAuto() || !inset[css::kBottom].isAuto();
+    transferFrames(box, placedX ? around.x : start.x, placedY ? around.y : start.y);
 }
 
 void LayoutEngine::layout(float viewportWidth, float viewportHeight, float devicePixelRatio) {

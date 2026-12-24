@@ -79,6 +79,8 @@ private:
     // Builds the children again, keeping the boxes that can stay: adding a row
     // to a list costs one row.
     void rebuildChildren(LayoutBox& box);
+    // Puts what a text holds into formerAtomics_.
+    void takeBoxesInText(LayoutBox& holder);
     // Former boxes of the children of the box rebuildChildren() is working on.
     struct FormerBoxes {
         std::vector<std::unique_ptr<LayoutBox>> boxes;
@@ -138,12 +140,20 @@ private:
         float y = 0.0f;
     };
     Offset automaticMargins(const LayoutBox& box) const;
+    // How far `position: relative` moves a box, or an inline element, in `container`.
+    Offset relativeShift(const LayoutBox& box, const LayoutBox& container) const;
     // Where a positioned child of a block would begin if it were in the flow, from the
     // border box of the block. `before` and `next` are the boxes around it that are in
     // the flow, or null; a text in `next` is laid out. An axis with an inset does not ask.
     Offset placeInFlow(const LayoutBox& child, const LayoutBox* before, LayoutBox* next);
     // Lays the text of a box out at the width the box ended up with.
     text::InlineContent::Size settleText(LayoutBox& box);
+    // Gives the inline elements that are painted apart from `text` their frames, and what is
+    // positioned in them its place. Returns what they cover.
+    Rect transferAparts(LayoutBox& text, bool reshaped);
+    // Lays out a positioned box that has a root of its own, once its containing block has
+    // its frame: a fixed one, and one in an inline element that is painted apart.
+    void layoutOutOfFlow(LayoutBox& box);
     void collectFixed(LayoutBox& box);
     // The grid at the size of its leaf: the areas, and each item laid out in its own.
     void layoutGridItems(LayoutBox& box);
@@ -178,7 +188,7 @@ private:
     std::vector<LayoutBox*> measured_;
     uint32_t pass_ = 0;
     FormerBoxes formerChildren_;
-    FormerBoxes formerAtomics_; // out of the anonymous boxes among formerChildren_
+    FormerBoxes formerAtomics_; // and what else is laid out on its own, out of the texts among formerChildren_
     render::DamageRegion removedBounds_;
 };
 

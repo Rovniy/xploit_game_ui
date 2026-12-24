@@ -931,8 +931,9 @@ The whole story is in [Debugging a page](devtools.md).
 ## 11. Pages made for an older version
 
 Code written against an older version often works round things that are fixed
-since. What to drop is in this table; what 0.18.0 changed, so that a page may look or
-behave differently, is [below it](#what-0180-changed).
+since. What to drop is in this table. What a version changed, so that a page may look or
+behave differently, is below it, for [0.19.0](#what-0190-changed) and
+[0.18.0](#what-0180-changed).
 
 | What the page or the game does | Not needed since | Instead |
 |---|---|---|
@@ -981,7 +982,16 @@ behave differently, is [below it](#what-0180-changed).
 | shows a page with all its effects behind the loading screen, so that the first blur does not stop the game | 0.18.0 | `HtmlViewManager.WarmUp()`, see [section 8](#8-speed) |
 | puts a box into a flex container of its own, or makes it an `inline-block`, only so that it is as wide as its content | 0.18.0 | `width: fit-content` |
 | disables `WebInput` when it pauses a view, so that the view gives up the keyboard | 0.18.0 | `view.Paused = true` |
+| makes a `span` a `div` or an `inline-block` only because it has `position`, `opacity`, `filter`, `mask` or `clip-path` | 0.19.0 | the `span`; `transform`, `box-shadow` and `outline` still need `inline-block` |
 | sets a state again a frame later, or reads `Unity.state` in a timer, because `Unity.watch` now and then kept the value before the last | 0.19.0 | nothing: `Unity.watch` always comes to the last value |
+
+### What 0.19.0 changed
+
+| What is different | What to do |
+|---|---|
+| `position`, `z-index`, `opacity`, `filter`, `backdrop-filter`, `mask` and `clip-path` count on a `span` and other inline elements; they did nothing there, or drew the element under its neighbours | look at inline elements that have them, and take the rule away where it was not wanted |
+| `visibility` counts for each inline element; the one of the block around it counted for all of its text | nothing, unless a `span` has a `visibility` that did nothing |
+| the line of `text-decoration: underline` stops at a button, a picture or another inline-block in the text | nothing: a browser does the same |
 
 ### What 0.18.0 changed
 

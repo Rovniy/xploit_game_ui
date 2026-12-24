@@ -9,9 +9,17 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ### Fixed
 
+- `position`, `z-index`, `opacity`, `filter`, `backdrop-filter`, `mask` and `clip-path` work on a
+  `span` and other inline elements. One with `position` or `opacity` was painted under its
+  neighbours, without a word in the log. It is now also what an absolutely positioned element in
+  it is positioned in.
 - `Unity.watch` missed a value that the game set while the page was being told the one before
   it. The page then showed the old value until the next change, although `Unity.state` had the
   new one.
+- `visibility` on an inline element counts for that element. The one of the block around it counted
+  for all of its text.
+- The line of `text-decoration: underline` no longer runs through a button, a picture or another
+  inline-block in the text.
 
 ## [0.18.0] — 2026-12-22
 

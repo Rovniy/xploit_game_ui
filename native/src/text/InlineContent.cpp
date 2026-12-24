@@ -14,7 +14,8 @@
 #include <modules/skparagraph/include/ParagraphCache.h>
 #include <modules/skparagraph/include/ParagraphStyle.h>
 #include <modules/skparagraph/include/TextStyle.h>
-// Not part of the public interface: the only way to move a line.
+// Not part of the public interface: the only way to move a line, and to paint a part of one.
+#include <modules/skparagraph/src/Decorations.h>
 #include <modules/skparagraph/src/ParagraphImpl.h>
 #include <modules/skparagraph/src/ParagraphPainterImpl.h>
 #include <modules/skparagraph/src/TextLine.h>
@@ -116,6 +117,87 @@ constexpr float kWidthUnit = 1.0f / 64.0f;
 
 float roundWidthUp(float width) { return std::ceil(width / kWidthUnit - 1.0e-3f) * kWidthUnit; }
 
+// The rectangle around all of them, which are one at least.
+layout::Rect boundsOf(const std::vector<layout::Rect>& rects) {
+    float left = rects.front().x;
+    float top = rects.front().y;
+    float right = rects.front().right();
+    float bottom = rects.front().bottom();
+    for (const layout::Rect& rect : rects) {
+        left = std::min(left, rect.x);
+        top = std::min(top, rect.y);
+        right = std::max(right, rect.right());
+        bottom = std::max(bottom, rect.bottom());
+    }
+    return layout::Rect{left, top, right - left, bottom - top};
+}
+
+// TextLine::paint() for the letters whose style `belongs`: it has no way to leave out the
+// others, nor their shadows and the lines under them.
+template <typename Belongs>
+void paintPart(TextLine& line, ParagraphPainter& painter, float x, float y, const Belongs& belongs) {
+    struct Piece {
+        const TextStyle* style = nullptr;
+        TextLine::ClipContext context;
+    };
+    std::vector<Piece> pieces;
+    line.iterateThroughVisualRuns(false, [&](const Run* run, SkScalar runOffset, TextRange range, SkScalar* runWidth) {
+        if (run->isPlaceholder()) {
+            *runWidth = run->advance().fX;
+            return true;
+        }
+        *runWidth = line.iterateThroughSingleRunByStyles(
+            TextLine::TextAdjustment::GlyphCluster, run, runOffset, range, StyleType::kForeground,
+            [&](TextRange, const TextStyle& style, const TextLine::ClipContext& context) {
+                if (belongs(style)) {
+                    pieces.push_back({&style, context});
+                }
+            });
+        return true;
+    });
+
+    const SkPoint origin = SkPoint::Make(x + line.offset().fX, y + line.offset().fY);
+    const float baseline = std::floor(line.baseline() + 0.5f);
+    const auto draw = [&](const Piece& piece, const auto& drawBlob) {
+        SkTextBlobBuilder builder;
+        piece.context.run->copyTo(builder, piece.context.pos, piece.context.size);
+        const sk_sp<SkTextBlob> blob = builder.make();
+        if (!blob) {
+            return;
+        }
+        if (piece.context.clippingNeeded) { // a part of a ligature
+            painter.save();
+            painter.clipRect(line.extendHeight(piece.context).makeOffset(origin.fX, origin.fY));
+        }
+        drawBlob(blob, origin.fX + piece.context.fTextShift, origin.fY + baseline);
+        if (piece.context.clippingNeeded) {
+            painter.restore();
+        }
+    };
+    for (const Piece& piece : pieces) {
+        for (const TextShadow& shadow : piece.style->getShadows()) {
+            draw(piece, [&](const sk_sp<SkTextBlob>& blob, float left, float top) {
+                painter.drawTextShadow(blob, left + shadow.fOffset.x(), top + shadow.fOffset.y(), shadow.fColor,
+                                       static_cast<SkScalar>(shadow.fBlurSigma));
+            });
+        }
+    }
+    for (const Piece& piece : pieces) {
+        draw(piece, [&](const sk_sp<SkTextBlob>& blob, float left, float top) {
+            painter.drawTextBlob(blob, left, top, piece.style->getForegroundPaintOrID());
+        });
+    }
+    for (const Piece& piece : pieces) {
+        if (piece.style->getDecorationType() == TextDecoration::kNoDecoration) {
+            continue;
+        }
+        painter.save();
+        painter.translate(origin.fX, origin.fY);
+        Decorations().paint(&painter, *piece.style, piece.context, std::floor(0.5f - line.sizes().rawAscent()));
+        painter.restore();
+    }
+}
+
 } // namespace
 
 InlineRole inlineRole(const dom::Element& element) {
@@ -211,6 +293,7 @@ void InlineContent::addText(dom::Element& source, std::string_view text) {
     item.length = text.size();
     item.source = &source;
     item.style = source.computedStyleRef();
+    item.apart = openApart_;
     text_ += text;
     items_.push_back(std::move(item));
 }
@@ -218,10 +301,12 @@ void InlineContent::addText(dom::Element& source, std::string_view text) {
 void InlineContent::addEdge(dom::Element& source, float width) {
     InlinePlaceholder edge;
     edge.width = width;
+    edge.apart = openApart_;
     Item item;
     item.placeholder = static_cast<int>(placeholders_.size());
     item.source = &source;
     item.style = source.computedStyleRef();
+    item.apart = openApart_;
     placeholders_.push_back(edge);
     items_.push_back(std::move(item));
 }
@@ -251,7 +336,7 @@ void InlineContent::collect(dom::Element& parent, size_t begin, size_t end, cons
         case InlineRole::Hidden:
             break;
         case InlineRole::OutOfFlow:
-            positioned_.push_back({&element, items_.size(), boxCount_});
+            positioned_.push_back({&element, items_.size(), boxCount_, openApart_});
             if (delegate.outOfFlow) {
                 delegate.outOfFlow(element);
             }
@@ -263,12 +348,14 @@ void InlineContent::collect(dom::Element& parent, size_t begin, size_t end, cons
             }
             InlinePlaceholder placeholder;
             placeholder.box = box;
+            placeholder.apart = openApart_;
             Item item;
             item.placeholder = static_cast<int>(placeholders_.size());
             item.source = &element;
             item.style = element.computedStyleRef();
+            item.apart = openApart_;
             placeholders_.push_back(placeholder);
-            ++boxCount_;
+            boxCount_ += openApart_ == kText ? 1 : 0;
             items_.push_back(std::move(item));
             lastWasSpace = false; // a box is not collapsible white space
             break;
@@ -287,7 +374,16 @@ void InlineContent::collect(dom::Element& parent, size_t begin, size_t end, cons
             };
             const size_t index = elements_.size();
             elements_.emplace_back();
+            const int around = openApart_;
+            layout::LayoutBox* apart =
+                childStyle.leavesItsText() && delegate.beginApart ? delegate.beginApart(element) : nullptr;
+            if (apart) {
+                boxCount_ += around == kText ? 1 : 0;
+                openApart_ = static_cast<int>(aparts_.size());
+                aparts_.push_back({apart, index, around});
+            }
             InlineElement entry;
+            entry.apart = openApart_;
             entry.element = &element;
             entry.first = items_.size();
             entry.marginBefore = px(childStyle.margin[css::kLeft]);
@@ -309,6 +405,10 @@ void InlineContent::collect(dom::Element& parent, size_t begin, size_t end, cons
             }
             entry.last = items_.size();
             elements_[index] = std::move(entry);
+            if (apart) {
+                openApart_ = around;
+                delegate.endApart();
+            }
             break;
         }
         }
@@ -349,6 +449,8 @@ void InlineContent::build(dom::Element& container, size_t begin, size_t end, con
     elements_.clear();
     placeholders_.clear();
     boxCount_ = 0;
+    aparts_.clear();
+    openApart_ = kText;
     positioned_.clear();
     literal_ = false;
     containerStyle_ = container.computedStyleRef();
@@ -368,6 +470,8 @@ void InlineContent::buildLiteral(dom::Element& control, std::string utf8) {
     elements_.clear();
     placeholders_.clear();
     boxCount_ = 0;
+    aparts_.clear();
+    openApart_ = kText;
     positioned_.clear();
     literal_ = true;
     if (!utf8.empty()) {
@@ -394,6 +498,17 @@ void InlineContent::setPlaceholder(const layout::LayoutBox& box, float width, fl
     }
 }
 
+bool InlineContent::isVisible(int part) const {
+    const auto shows = [](const dom::Element& element) {
+        const css::ComputedStyle* style = element.computedStyle();
+        return style && style->visibility == css::Visibility::Visible;
+    };
+    return std::any_of(items_.begin(), items_.end(),
+                       [&](const Item& item) { return item.apart == part && shows(*item.source); }) ||
+           std::any_of(elements_.begin(), elements_.end(),
+                       [&](const InlineElement& element) { return element.apart == part && shows(*element.element); });
+}
+
 bool InlineContent::paintsNothing() const {
     // Inline elements may have a background, and the ellipsis is a letter of its own.
     if (literal_ || !elements_.empty() || !containerStyle_ ||
@@ -410,29 +525,31 @@ bool InlineContent::paintsNothing() const {
     });
 }
 
+// How far the letters of a style and their shadows reach out of a line.
+void InlineContent::Outsets::cover(const css::ComputedStyle& style) {
+    // Italics, swashes, underlines and tight line heights all put ink
+    // outside the line; a third of an em covers them.
+    const float ink = style.fontSize * 0.35f;
+    // With a line-height below the natural one the letters overflow it.
+    const float tight = std::max(0.0f, (style.fontSize * 1.2f - style.usedLineHeight()) * 0.5f) + ink;
+    left = std::max(left, ink);
+    right = std::max(right, ink);
+    top = std::max(top, tight);
+    bottom = std::max(bottom, tight);
+    for (const css::TextShadow& shadow : style.textShadow) {
+        const float reach = shadow.blur * 1.5f; // as for box-shadow, see Painter
+        left = std::max(left, reach - shadow.offsetX + ink);
+        right = std::max(right, reach + shadow.offsetX + ink);
+        top = std::max(top, reach - shadow.offsetY + tight);
+        bottom = std::max(bottom, reach + shadow.offsetY + tight);
+    }
+}
+
 InlineContent::Outsets InlineContent::paintOutsets(float boxWidth, float boxHeight) const {
     Outsets outsets;
-    const auto grow = [&](const css::ComputedStyle& style) {
-        // Italics, swashes, underlines and tight line heights all put ink
-        // outside the line; a third of an em covers them.
-        const float ink = style.fontSize * 0.35f;
-        // With a line-height below the natural one the letters overflow it.
-        const float tight = std::max(0.0f, (style.fontSize * 1.2f - style.usedLineHeight()) * 0.5f) + ink;
-        outsets.left = std::max(outsets.left, ink);
-        outsets.right = std::max(outsets.right, ink);
-        outsets.top = std::max(outsets.top, tight);
-        outsets.bottom = std::max(outsets.bottom, tight);
-        for (const css::TextShadow& shadow : style.textShadow) {
-            const float reach = shadow.blur * 1.5f; // as for box-shadow, see Painter
-            outsets.left = std::max(outsets.left, reach - shadow.offsetX + ink);
-            outsets.right = std::max(outsets.right, reach + shadow.offsetX + ink);
-            outsets.top = std::max(outsets.top, reach - shadow.offsetY + tight);
-            outsets.bottom = std::max(outsets.bottom, reach + shadow.offsetY + tight);
-        }
-    };
     for (const Item& item : items_) {
         if (item.placeholder < 0 && item.style) {
-            grow(*item.style);
+            outsets.cover(*item.style);
         }
     }
     for (const InlineElement& element : elements_) {
@@ -790,12 +907,15 @@ size_t InlineContent::offsetAtPoint(float x, float y) {
     return static_cast<size_t>(std::max(0, paragraph.lines()[index].getGlyphPositionAtCoordinate(x).position));
 }
 
-dom::Element* InlineContent::elementAtPoint(float x, float y) {
+dom::Element* InlineContent::elementAtPoint(float x, float y, int part) {
     if (elements_.empty()) {
         return nullptr; // plain text belongs to the block, whatever is hit
     }
     // Children come after their parents, so the last match is the innermost.
     for (auto element = elements_.rbegin(); element != elements_.rend(); ++element) {
+        if (element->apart != part) {
+            continue;
+        }
         for (const layout::Rect& rect : rectsForItems(*element)) {
             if (rect.contains(x, y)) {
                 return element->element.get();
@@ -882,14 +1002,73 @@ std::vector<layout::Rect> InlineContent::rectsForItems(const InlineElement& elem
                         keepsBlanks(*item.style));
     }
 
+    const Apart shift = element.apart == kText ? Apart{} : aparts_[static_cast<size_t>(element.apart)];
     std::vector<layout::Rect> result;
     for (const Line& line : lines) {
         if (line.solid) {
-            result.push_back(layout::Rect{line.rect.x, line.rect.y - element.paddingTop, line.rect.width,
+            result.push_back(layout::Rect{line.rect.x + shift.shiftX, line.rect.y - element.paddingTop + shift.shiftY,
+                                          line.rect.width,
                                           line.rect.height + element.paddingTop + element.paddingBottom});
         }
     }
     return result;
+}
+
+int InlineContent::partOf(const layout::LayoutBox& box) const {
+    const auto found =
+        std::find_if(aparts_.begin(), aparts_.end(), [&box](const Apart& apart) { return apart.box == &box; });
+    return found == aparts_.end() ? kText : static_cast<int>(found - aparts_.begin());
+}
+
+void InlineContent::moveApart(size_t index, float x, float y) {
+    Apart& apart = aparts_[index];
+    if (apart.around != kText) {
+        x += aparts_[static_cast<size_t>(apart.around)].shiftX;
+        y += aparts_[static_cast<size_t>(apart.around)].shiftY;
+    }
+    apart.shiftX = x;
+    apart.shiftY = y;
+}
+
+layout::Rect InlineContent::frameOfApart(size_t index) {
+    const Apart& apart = aparts_[index];
+    const InlineElement& element = elements_[apart.element];
+    if (const std::vector<layout::Rect> lines = rectsForItems(element); !lines.empty()) {
+        return boundsOf(lines);
+    }
+    const Place place = placeAfter(element.first);
+    layout::Rect frame{place.x + apart.shiftX, place.top + apart.shiftY, 0.0f, 0.0f};
+    const auto line = std::find_if(shaped_.lines.begin(), shaped_.lines.end(),
+                                   [&place](const LineBox& candidate) { return candidate.top == place.top; });
+    if (line != shaped_.lines.end()) {
+        const FontBox& font = setting_.elements[apart.element].style->font;
+        frame.y = line->baseline - font.ascent - element.paddingTop + apart.shiftY;
+        frame.height = font.ascent + font.descent + element.paddingTop + element.paddingBottom;
+    }
+    return frame;
+}
+
+layout::Rect InlineContent::reachOfApart(size_t index) {
+    const int part = static_cast<int>(index);
+    std::vector<layout::Rect> lines;
+    for (const InlineElement& element : elements_) {
+        if (element.apart == part) {
+            const std::vector<layout::Rect> own = rectsForItems(element);
+            lines.insert(lines.end(), own.begin(), own.end());
+        }
+    }
+    if (lines.empty()) {
+        return {};
+    }
+    Outsets outsets;
+    for (const Item& item : items_) {
+        if (item.apart == part && item.placeholder < 0 && item.style) {
+            outsets.cover(*item.style);
+        }
+    }
+    const layout::Rect frame = boundsOf(lines);
+    return layout::Rect{frame.x - outsets.left, frame.y - outsets.top, frame.width + outsets.left + outsets.right,
+                        frame.height + outsets.top + outsets.bottom};
 }
 
 std::optional<InlineContent::Place> InlineContent::placeOf(const dom::Element& element) {
@@ -904,7 +1083,12 @@ std::optional<InlineContent::Place> InlineContent::placeOf(const dom::Element& e
             lastPlace_ = placeAfter(positioned_[index].itemsBefore);
             lastPlaceCount_ = positioned_[index].itemsBefore;
         }
-        return lastPlace_;
+        Place place = lastPlace_;
+        if (positioned_[index].apart != kText) {
+            const Apart& moved = aparts_[static_cast<size_t>(positioned_[index].apart)];
+            place = {place.x + moved.shiftX, place.top + moved.shiftY, place.below + moved.shiftY};
+        }
+        return place;
     }
     return std::nullopt;
 }
@@ -1046,7 +1230,7 @@ InlineContent::Baselines InlineContent::baselinesAt(float width) {
     return baselines_;
 }
 
-void InlineContent::paint(SkCanvas* canvas, float x, float y) {
+void InlineContent::paint(SkCanvas* canvas, float x, float y, int part) {
     if (!shaped_.paragraph || !canvas || shaped_.laidOutWidth < 0.0f) {
         return;
     }
@@ -1077,9 +1261,33 @@ void InlineContent::paint(SkCanvas* canvas, float x, float y) {
         const std::vector<Item>& items_;
     };
     ColoringPainter painter(canvas, items_);
+    if (part != kText) {
+        x += aparts_[static_cast<size_t>(part)].shiftX;
+        y += aparts_[static_cast<size_t>(part)].shiftY;
+    }
+    const auto belongs = [part](const Item& item) {
+        const css::ComputedStyle* now = item.source->computedStyle();
+        return item.apart == part && (!now || now->visibility == css::Visibility::Visible);
+    };
+    // The paragraph can paint itself when all of its letters belong, but it draws the line
+    // of underlined text on through the holes in it, which a browser does not.
+    const bool all =
+        aparts_.empty() && std::all_of(items_.begin(), items_.end(), [&](const Item& item) {
+            return item.placeholder >= 0 || (belongs(item) && (placeholders_.empty() || !item.style ||
+                                                               item.style->textDecorationLine == css::kDecorationNone));
+        });
     SkSpan<TextLine> lines = implementationOf(*shaped_.paragraph).lines();
     for (size_t i = 0; i < lines.size() && i < shaped_.lines.size(); ++i) {
-        lines[i].paint(&painter, x - shaped_.lines[i].letterShift, y + kHalfGoesDown);
+        const float left = x - shaped_.lines[i].letterShift;
+        if (all) {
+            lines[i].paint(&painter, left, y + kHalfGoesDown);
+            continue;
+        }
+        paintPart(lines[i], painter, left, y + kHalfGoesDown, [&](const TextStyle& style) {
+            const ParagraphPainter::SkPaintOrID paint = style.getForegroundPaintOrID();
+            const auto* item = std::get_if<ParagraphPainter::PaintID>(&paint);
+            return item && belongs(items_[static_cast<size_t>(*item)]);
+        });
     }
 }
 

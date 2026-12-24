@@ -1508,3 +1508,34 @@ TEST_F(InputTest, WhatIsPositionedInALineLiesOverWhatComesBeforeItThere) {
     EXPECT_TRUE(logged("one: one over one: menu over the menu: two below: menu")) << transcript();
     EXPECT_TRUE(logged("then: one two front")) << transcript();
 }
+
+TEST_F(InputTest, AnInlineElementIsFoundWhereItIsPainted) {
+    load(R"html(<style>
+        body { font-size: 20px; line-height: 30px }
+        u { display: inline-block; width: 40px; height: 10px; pointer-events: none }
+        #cover { position: absolute; left: 0; top: 0; width: 40px; height: 30px }
+      </style><div id="line"><span id="a"><u></u></span><span id="b"><u></u>&nbsp;<i id="dot"></i></span></div><div id="cover"></div>
+      <script>
+        const by = (id) => document.getElementById(id);
+        const at = (x, y) => document.elementFromPoint(x, y).id || document.elementFromPoint(x, y).tagName;
+        console.log('text:', at(20, 15), at(60, 15));
+        by('a').style.cssText = 'position: relative; z-index: 1';
+        console.log('over:', at(20, 15));
+        by('a').style.cssText = 'position: relative; z-index: 1; left: 100px; top: 40px';
+        console.log('moved:', at(20, 15), at(120, 55));
+        by('a').style.pointerEvents = 'none';
+        console.log('through:', at(120, 55));
+        by('b').style.position = 'relative';
+        by('dot').style.cssText = 'position: absolute; right: -10px; top: 0; width: 20px; height: 10px';
+        const right = by('b').getBoundingClientRect().right;
+        console.log('inside:', at(right - 5, 8), at(right + 5, 8), at(60, 15));
+        by('b').style.cssText = 'opacity: 0.5; clip-path: inset(0 20px 0 0)';
+        console.log('clipped:', at(50, 15), at(right - 10, 15));
+      </script>)html");
+    EXPECT_TRUE(logged("text: cover b")) << transcript();
+    EXPECT_TRUE(logged("over: a")) << transcript();
+    EXPECT_TRUE(logged("moved: cover a")) << transcript();
+    EXPECT_TRUE(logged("through: BODY")) << transcript();
+    EXPECT_TRUE(logged("inside: dot dot b")) << transcript();
+    EXPECT_TRUE(logged("clipped: b line")) << transcript();
+}

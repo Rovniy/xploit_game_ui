@@ -129,6 +129,14 @@ LayoutBox& LayoutBox::addAtomicInline(std::unique_ptr<LayoutBox> box) {
     return reference;
 }
 
+LayoutBox* LayoutBox::textBox() {
+    LayoutBox* box = kind_ == BoxKind::InlineContext ? this : parent_;
+    while (box && box->kind_ == BoxKind::InlineElement) {
+        box = box->parent_;
+    }
+    return box && box->kind_ == BoxKind::InlineContext ? box : nullptr;
+}
+
 bool LayoutBox::setScrollSize(float width, float height) {
     const Rect padding = paddingBox();
     const float oldWidth = std::exchange(scrollWidth_, std::max(width, padding.width));

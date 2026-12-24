@@ -680,7 +680,7 @@ RefPtr<ComputedStyle> StyleEngine::styleOnDemand(dom::Element& element) {
 bool StyleEngine::noteStyleChange(dom::Element& element, const ComputedStyle& previous, const ComputedStyle& next) {
     const ComputedStyle::Diff difference = ComputedStyle::diff(previous, next);
     uint16_t bits = dom::kDirtyNone;
-    if (difference.boxes) {
+    if (difference.boxes || (difference.boxesInText && !element.layoutBox())) {
         // Whether and how the element takes part in its parent's layout
         // changed, so it is the parent's boxes that are out of date.
         if (dom::Node* parent = element.parentNode()) {

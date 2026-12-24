@@ -15,8 +15,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <ostream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -598,4 +600,135 @@ TEST_F(PaintTest, TextIsPaintedWhereTheLayoutPutsIt) {
     EXPECT_EQ(high.inkIn(0, 0, 200, 38, kTransparent), 0u);
     EXPECT_GT(high.inkIn(0, 40, 200, 20, kTransparent), 0u) << "in the middle of the line";
     EXPECT_EQ(high.inkIn(0, 62, 200, 38, kTransparent), 0u);
+}
+
+// --- inline elements that are painted apart from their text ---------------------------
+
+namespace {
+
+// 20 pixels of a line.
+const std::string kGap = "<i style='display:inline-block;width:20px;height:10px'></i>";
+
+// A text on a red ground that is positioned: what stays in the text is under it.
+std::string overRed(const std::string& text) {
+    return "<div style='position:absolute;inset:0;background:#ff0000'></div>"
+           "<div style='font-size:20px;line-height:30px'>" +
+           text + "</div>";
+}
+
+} // namespace
+
+TEST_F(PaintTest, APositionedInlineElementIsOverWhatComesBeforeIt) {
+    const std::string blue = "background:#0000ff;padding:0 10px";
+    EXPECT_EQ(paint(overRed("<span style='" + blue + "'>x</span>")).at(5, 15), kRed) << "in the flow, as in a browser";
+    EXPECT_EQ(paint(overRed("<span style='position:relative;" + blue + "'>x</span>")).at(5, 15), kBlue);
+    EXPECT_EQ(paint(overRed("<span style='opacity:0.99;background:#00f;padding:0 10px'>x</span>")).at(5, 15).r, 3)
+        << "a stacking context";
+    // With letters and what is in it.
+    const Frame frame = paint(overRed("<b>under</b> <span style='position:relative;color:#fff'>over<i style='display:"
+                                      "inline-block;width:20px;height:10px;background:#008000'></i></span>"));
+    EXPECT_GT(frame.inkIn(0, 0, 200, 30, kRed), 60u);
+    uint32_t green = 0;
+    for (uint32_t x = 0; x < 200; ++x) {
+        green += frame.at(x, 16) == kGreen ? 1 : 0;
+    }
+    EXPECT_EQ(green, 20u);
+    EXPECT_EQ(paint(overRed("<b>under</b>")).inkIn(0, 0, 200, 30, kRed), 0u);
+}
+
+TEST_F(PaintTest, ZIndexOrdersInlineElements) {
+    const auto at = [this](const std::string& first, const std::string& second) {
+        // The second one is moved over the first.
+        return paint("<div style='position:relative;z-index:0;font-size:20px;line-height:30px'>"
+                     "<span style='position:relative;background:#ff0000;" +
+                     first + "'>" + kGap + "</span><span style='position:relative;left:-20px;background:#0000ff;" +
+                     second + "'>" + kGap + "</span></div>")
+            .at(10, 15);
+    };
+    EXPECT_EQ(at("", ""), kBlue);
+    EXPECT_EQ(at("z-index:1", ""), kRed);
+    EXPECT_EQ(at("z-index:1", "z-index:2"), kBlue);
+    EXPECT_EQ(at("", "z-index:-1"), kRed);
+}
+
+TEST_F(PaintTest, OpacityCoversAnInlineElementAsOnePicture) {
+    const Frame frame =
+        paint("<div style='position:absolute;inset:0;background:#ffffff;font-size:20px;line-height:30px'>"
+              "<span style='opacity:0.5;background:#ff0000;padding:0 20px'><i style='display:inline-block;"
+              "width:20px;height:10px;background:#0000ff'></i></span></div>");
+    const auto isNear = [](const Pixel& pixel, int r, int g, int b) {
+        return std::abs(pixel.r - r) < 3 && std::abs(pixel.g - g) < 3 && std::abs(pixel.b - b) < 3;
+    };
+    EXPECT_TRUE(isNear(frame.at(10, 15), 255, 128, 128)) << frame.at(10, 15);
+    EXPECT_TRUE(isNear(frame.at(30, 17), 128, 128, 255)) << frame.at(30, 17) << ": the ground does not shine through";
+}
+
+TEST_F(PaintTest, TheSameLettersInAndOutOfTheText) {
+    // The part of a paragraph is painted another way than the whole of it.
+    const std::string open = "<div style='width:180px;font-size:17px;text-shadow:2px 3px 2px #ff0000'>office <u style='"
+                             "text-decoration:underline;";
+    const std::string close = "'>affine <b>fjord</b> gq</u> jumps over <i>the</i> lines</div>";
+    std::vector<uint32_t> plain;
+    for (const char* style : {"", "position:relative"}) {
+        const Frame frame = paint(open + style + close);
+        std::vector<uint32_t> pixels;
+        for (uint32_t y = 0; y < 120; ++y) {
+            for (uint32_t x = 0; x < 200; ++x) {
+                const Pixel pixel = frame.at(x, y);
+                pixels.push_back((uint32_t{pixel.r} << 24) | (uint32_t{pixel.g} << 16) | (uint32_t{pixel.b} << 8) |
+                                 pixel.a);
+            }
+        }
+        if (plain.empty()) {
+            plain = pixels;
+            continue;
+        }
+        size_t others = 0;
+        for (size_t i = 0; i < pixels.size(); ++i) {
+            others += pixels[i] != plain[i] ? 1 : 0;
+        }
+        // Where the shadow of one part lies on the letters of the next.
+        EXPECT_LT(others, 60u);
+    }
+}
+
+TEST_F(PaintTest, InsetsMoveAnInlineElementAndNotTheTextAroundIt) {
+    const std::string open = "<div style='font-size:20px;line-height:30px'><span style='background:#0000ff;";
+    const std::string close = "'>" + kGap + "</span><span style='background:#ff0000'>" + kGap + "</span></div>";
+    for (const char* moved : {"left:50px;top:40px", "right:-50px;bottom:-40px"}) {
+        const Frame frame = paint(open + "position:relative;" + moved + close);
+        EXPECT_EQ(frame.at(10, 15), kTransparent) << moved;
+        EXPECT_EQ(frame.at(30, 15), kRed) << moved << ": it keeps its room";
+        EXPECT_EQ(frame.at(60, 55), kBlue) << moved;
+    }
+    EXPECT_EQ(paint(open + "left:50px" + close).at(10, 15), kBlue) << "it is not positioned";
+}
+
+TEST_F(PaintTest, ATransformDoesNothingToAnInlineElement) {
+    const std::string open = "<div style='font-size:20px;line-height:30px'><span style='background:#0000ff;";
+    const std::string close = "'>" + kGap + "</span></div>";
+    EXPECT_EQ(paint(open + "transform:translate(50px,40px)" + close).at(10, 15), kBlue) << "as in a browser";
+    const Frame frame = paint(open + "position:relative;transform:translate(50px,40px)" + close);
+    EXPECT_EQ(frame.at(10, 15), kBlue);
+    EXPECT_EQ(frame.at(60, 55), kTransparent);
+}
+
+TEST_F(PaintTest, VisibilityCountsForEachInlineElement) {
+    const std::string open = "<div style='font-size:20px;line-height:30px;";
+    const Frame hidden = paint(open + "'><span style='visibility:hidden;text-decoration:underline;text-shadow:1px 1px "
+                                      "#f00'>hidden</span></div>");
+    EXPECT_EQ(hidden.inkIn(0, 0, 200, 30, kTransparent), 0u);
+    const Frame shown = paint(open + "visibility:hidden'>hidden <b style='visibility:visible'>x</b></div>");
+    EXPECT_EQ(shown.inkIn(0, 0, 40, 30, kTransparent), 0u);
+    EXPECT_GT(shown.inkIn(40, 0, 100, 30, kTransparent), 0u);
+}
+
+TEST_F(PaintTest, TheLineUnderATextStopsAtABoxInIt) {
+    const std::string open = "<div style='font-size:20px;line-height:30px;text-decoration:underline'>";
+    const std::string gap = "<i style='display:inline-block;width:100px;height:10px'></i>";
+    for (const std::string& line : {open + gap + "x</div>", open + gap + "x<b style='visibility:hidden'>y</b></div>"}) {
+        const Frame frame = paint(line);
+        EXPECT_EQ(frame.inkIn(0, 0, 98, 30, kTransparent), 0u);
+        EXPECT_GT(frame.inkIn(100, 0, 20, 30, kTransparent), 0u);
+    }
 }

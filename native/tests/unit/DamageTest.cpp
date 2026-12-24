@@ -628,3 +628,51 @@ TEST_F(DamageTest, TextLeavesNothingBehindWhereverItsInkReaches) {
         xgu_view_destroy(view_);
     }
 }
+
+TEST_F(DamageTest, AnInlineElementThatLeavesItsTextIsRedrawnWhereItIsAndWas) {
+    load(R"html(<style>
+        body { font: 18px/26px "Segoe UI" }
+        .over { position: relative } .far { position: relative; left: 30px; top: 60px } .low { position: relative; z-index: -1 }
+        .half { opacity: 0.5 } .gone { opacity: 0 } .soft { filter: drop-shadow(4px 4px 0 #0f0) } .hidden { visibility: hidden }
+        #s { background: #fc0; color: #00f; padding: 0 4px } #dot { background: #f00; width: 8px; height: 8px }
+      </style><div style="position:absolute;left:20px;top:10px;width:60px;height:60px;background:#0aa"></div>
+      <div id="line">Some <span id="s">wo<b id="b">rds</b><i id="dot"></i></span> that go on over two lines</div>
+      <script>const s = document.getElementById('s'), dot = document.getElementById('dot'), b = document.getElementById('b'),
+          line = document.getElementById('line');</script>)html");
+    xgu_tick(0.0);
+    pixels();
+    for (const char* change :
+         {"s.className = 'over'", "s.className = 'far'", "s.style.top = '80px'", "s.className = 'half'", "s.className = 'far half'",
+          "s.style.color = '#f0f'", "b.textContent = 'longer words'", "line.firstChild.data = 'Some more '",
+          "dot.style.position = 'absolute'", "s.className = 'over'", "dot.style.right = '-4px'; dot.style.top = '-4px'",
+          "dot.style.background = '#00f'", "b.style.position = 'relative'; b.style.left = '9px'", "b.style.left = ''",
+          "s.className = 'low'", "s.className = 'soft'", "s.className = 'gone'", "s.className = 'over hidden'",
+          "b.style.visibility = 'visible'", "s.className = ''", "dot.style.display = 'inline-block'; dot.style.position = ''",
+          "s.className = 'far'", "dot.style.width = '20px'", "line.style.width = '90px'", "s.remove()", "line.append(s)",
+          "line.style.visibility = 'hidden'", "s.style.visibility = 'visible'", "s.className = ''"}) {
+        run(change);
+        EXPECT_EQ(stalePixels(), 0u) << change;
+    }
+}
+
+TEST_F(DamageTest, AnInlineElementThatFadesRedrawsOnlyItself) {
+    load(R"html(<div style="font: 18px/26px 'Segoe UI'">Some <span id="s" style="opacity: 0.5">words</span> in a line</div>
+      <div style="font: 18px/26px 'Segoe UI'">and another line</div>)html");
+    xgu_tick(0.0);
+    run("document.getElementById('s').style.opacity = 0.4");
+    xgu_tick(1.0);
+    EXPECT_GT(stats().damage_pixels, 100u);
+    EXPECT_LT(stats().damage_pixels, 80u * 50u) << "the page is 200 by 200";
+}
+
+TEST_F(DamageTest, ABoxGoesUnderWhatFollowsWhenItsInlineElementIsNoLongerPositioned) {
+    load(R"html(<style>.over { position: relative }</style><div style="height: 20px; line-height: 20px"><span id="s" class="over"><i
+        style="display:inline-block;width:20px;height:10px;vertical-align:top"><b
+        style="display:block;height:60px;background:#f00"></b></i></span></div>
+      <div style="height: 60px; background: #00f"></div>)html");
+    xgu_tick(0.0);
+    run("document.getElementById('s').className = ''");
+    EXPECT_EQ(stalePixels(), 0u);
+    run("document.getElementById('s').className = 'over'");
+    EXPECT_EQ(stalePixels(), 0u);
+}

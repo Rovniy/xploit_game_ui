@@ -23,11 +23,12 @@ struct KeptRuns;
 namespace xgu::layout {
 
 enum class BoxKind : uint8_t {
-    Block,          // block container, laid out as a column flex line
-    Flex,           // flex container
-    Grid,           // grid container: its items are laid out on their own
-    InlineContext,  // anonymous box holding an inline formatting context
-    Replaced,       // <img> and friends: intrinsic size, no children
+    Block,         // block container, laid out as a column flex line
+    Flex,          // flex container
+    Grid,          // grid container: its items are laid out on their own
+    InlineContext, // anonymous box holding an inline formatting context
+    InlineElement, // in an InlineContext: an inline element that is painted apart from its text
+    Replaced,      // <img> and friends: intrinsic size, no children
 };
 
 // One box of the layout tree. Owned by its parent; the root is owned by
@@ -39,7 +40,7 @@ enum class BoxKind : uint8_t {
 class LayoutBox {
 public:
     // `element` is the element the box belongs to; for an anonymous inline box,
-    // the one whose children it shows. `units` is what rem and the viewport
+    // the one whose children it shows, or the inline element that it paints. `units` is what rem and the viewport
     // units mean; it belongs to the layout engine and outlives the box.
     LayoutBox(BoxKind kind, dom::Element& element, YGConfigRef config, const css::LengthContext& units);
     ~LayoutBox();
@@ -48,7 +49,9 @@ public:
     LayoutBox& operator=(const LayoutBox&) = delete;
 
     BoxKind kind() const { return kind_; }
-    bool isAnonymous() const { return kind_ == BoxKind::InlineContext; }
+    // Not the box of an element, for which Element::layoutBox() stays null. Yoga knows
+    // nothing of an InlineElement: its frame is around what its text came to.
+    bool isAnonymous() const { return kind_ == BoxKind::InlineContext || kind_ == BoxKind::InlineElement; }
     // Null for anonymous boxes.
     dom::Element* element() const { return isAnonymous() ? nullptr : owner_.get(); }
     // The element whose style applies and whose children are laid out here.
@@ -101,9 +104,15 @@ public:
     // Atomic inlines (an <img>, a button, an inline-block) inside this inline
     // formatting context. They are NOT Yoga children: a node with a measure
     // function may not have any, so the paragraph positions them instead.
+    //
+    // An InlineElement is in this list too and has one of its own, with what is
+    // painted with it: the atomic inlines in it, and what is positioned in it.
     LayoutBox& addAtomicInline(std::unique_ptr<LayoutBox> box);
     const std::vector<std::unique_ptr<LayoutBox>>& atomicInlines() const { return atomicInlines_; }
     std::vector<std::unique_ptr<LayoutBox>> takeAtomicInlines() { return std::exchange(atomicInlines_, {}); }
+    // The box of the text that this one is in, itself included. Null outside of a text.
+    LayoutBox* textBox();
+    const LayoutBox* textBox() const { return const_cast<LayoutBox*>(this)->textBox(); }
 
     // --- detached layout ------------------------------------------------------
     // Yoga lays a tree out as a whole. A box that takes part in its parent's

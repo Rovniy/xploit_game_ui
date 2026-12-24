@@ -50,6 +50,7 @@ struct InlinePlaceholder {
     float y = 0.0f;
     int line = -1;
     float drop = 0.0f; // from its top to the baseline of the line
+    int apart = -1;    // see InlineContent::Apart
 };
 
 // The text of one inline formatting context: the runs collected from a block's
@@ -68,6 +69,10 @@ public:
         std::function<layout::LayoutBox*(dom::Element&)> atomicInline;
         // A positioned element found inside the text.
         std::function<void(dom::Element&)> outOfFlow;
+        // The box of an inline element that leaves its text, see ComputedStyle, or null
+        // to leave it in. What is in the element is asked for before endApart().
+        std::function<layout::LayoutBox*(dom::Element&)> beginApart;
+        std::function<void()> endApart;
     };
 
     // Rebuilds the runs from the children [begin, end) of `container`, whose
@@ -107,8 +112,34 @@ public:
         return baselineWidth_ == width ? std::optional<Baselines>(baselines_) : std::nullopt;
     }
 
+    // An inline element that takes its room in the lines like any other, and is painted
+    // apart from them with what is in it: it is positioned, or has an effect such as
+    // `opacity`. The functions below that take a `part` mean what belongs to the one with
+    // that index, or with kText what belongs to none.
+    struct Apart {
+        layout::LayoutBox* box = nullptr;
+        size_t element = 0; // the index in elements_
+        int around = -1;    // the one it is in
+        // How far `position: relative` moves it, together with those around it.
+        float shiftX = 0.0f;
+        float shiftY = 0.0f;
+    };
+    static constexpr int kText = -1;
+    // In the order of the document, so each comes after the one around it.
+    const std::vector<Apart>& aparts() const { return aparts_; }
+    int partOf(const layout::LayoutBox& box) const;
+    // Moves one from its place in the lines. The one around it has to be moved before.
+    void moveApart(size_t index, float x, float y);
+    // Around the lines of the element. An empty one has a place and no width.
+    layout::Rect frameOfApart(size_t index);
+    // Around everything that paint() may draw for it.
+    layout::Rect reachOfApart(size_t index);
+
+    // Whether any of it is there to be seen: `visibility` counts for each element.
+    bool isVisible(int part = kText) const;
+
     // Paints the last laid-out paragraph.
-    void paint(SkCanvas* canvas, float x, float y);
+    void paint(SkCanvas* canvas, float x, float y, int part = kText);
 
     // --- caret and selection geometry, in UTF-16 code units -----------------
     // Boxes covering [start, end), relative to the paragraph origin.
@@ -123,7 +154,7 @@ public:
     // text landed. Everything is relative to the paragraph origin.
     //
     // The innermost inline element whose text is under the point, or null.
-    dom::Element* elementAtPoint(float x, float y);
+    dom::Element* elementAtPoint(float x, float y, int part = kText);
     // One rectangle per line the element's content occupies, padding included.
     std::vector<layout::Rect> rectsForElement(const dom::Element& element);
     bool hasInlineElements() const { return !elements_.empty(); }
@@ -133,6 +164,13 @@ public:
     void forEachInlineElement(Visitor visitor) {
         for (const InlineElement& inlineElement : elements_) {
             visitor(*inlineElement.element);
+        }
+    }
+    template <typename Visitor> void forEachInlineElementOf(int part, Visitor visitor) {
+        for (const InlineElement& inlineElement : elements_) {
+            if (inlineElement.apart == part) {
+                visitor(*inlineElement.element);
+            }
         }
     }
 
@@ -151,7 +189,8 @@ public:
     struct Positioned {
         RefPtr<dom::Element> element;
         size_t itemsBefore = 0;
-        size_t boxesBefore = 0; // atomic inlines
+        size_t boxesBefore = 0; // in LayoutBox::atomicInlines() of the text
+        int apart = kText;
     };
     const std::vector<Positioned>& positioned() const { return positioned_; }
 
@@ -167,6 +206,8 @@ public:
         float top = 0.0f;
         float right = 0.0f;
         float bottom = 0.0f;
+
+        void cover(const css::ComputedStyle& style);
     };
     Outsets paintOutsets(float boxWidth, float boxHeight) const;
     // True when it only places boxes, with nothing but blanks between them.
@@ -199,6 +240,7 @@ private:
         // The same in UTF-8, which is what the lines count in.
         size_t byteStart = 0;
         size_t byteEnd = 0;
+        int apart = kText;
     };
     // An inline element covers the items [first, last).
     struct InlineElement {
@@ -211,6 +253,7 @@ private:
         float paddingBottom = 0.0f;
         bool hasEdgeBefore = false; // the first item is the element's own edge
         bool hasEdgeAfter = false;
+        int apart = kText; // itself, when it is one
     };
 
     void collect(dom::Element& parent, size_t begin, size_t end, const css::LengthContext& context,
@@ -242,7 +285,9 @@ private:
     std::vector<Item> items_;
     std::vector<InlineElement> elements_;
     std::vector<InlinePlaceholder> placeholders_;
-    size_t boxCount_ = 0; // of the placeholders that have one
+    size_t boxCount_ = 0; // in LayoutBox::atomicInlines() of the text
+    std::vector<Apart> aparts_;
+    int openApart_ = kText; // the one collect() is in
     std::vector<Positioned> positioned_;
     // They are asked for one after the other, and many of them are in one place.
     size_t lastPositioned_ = 0;

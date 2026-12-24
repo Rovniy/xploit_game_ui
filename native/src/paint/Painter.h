@@ -135,7 +135,7 @@ private:
     void paintChildren(SkCanvas& canvas, layout::LayoutBox& box, bool repaintText);
     void paintInlineContent(SkCanvas& canvas, layout::LayoutBox& box);
     // Backgrounds and borders of <span>s and the like, one piece per line.
-    void paintInlineDecorations(SkCanvas& canvas, layout::LayoutBox& box);
+    void paintInlineDecorations(SkCanvas& canvas, const layout::LayoutBox& box, int part);
     // A thin thumb for each axis that actually overflows.
     void paintScrollbars(SkCanvas& canvas, layout::LayoutBox& box);
     // Selection highlight (before the glyphs) and caret (after them) for a

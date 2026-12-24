@@ -106,8 +106,8 @@ void offsetCallback(const Args& info) {
     updateLayout(*element);
     const layout::Rect frame = frameOf(*element);
     layout::Rect origin;
-    if (const dom::Element* parent = offsetParentOf(*element); parent && parent->layoutBox()) {
-        origin = parent->layoutBox()->paddingBox();
+    if (const dom::Element* parent = offsetParentOf(*element)) {
+        origin = parent->layoutBox() ? parent->layoutBox()->paddingBox() : frameOf(*parent);
     }
     info.GetReturnValue().Set(
         static_cast<double>(std::round(Horizontal ? frame.x - origin.x : frame.y - origin.y)));

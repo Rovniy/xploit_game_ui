@@ -1372,3 +1372,74 @@ TEST_F(LayoutTest, AFlexBasisInPerCentFollowsItsContainer) {
     EXPECT_FLOAT_EQ(frame("a").width, 300.0f);
     EXPECT_FLOAT_EQ(frame("b").width, 130.0f);
 }
+
+TEST_F(LayoutTest, APositionedInlineElementIsAContainingBlock) {
+    const std::string css =
+        "#o { width: 400px; font-size: 20px; line-height: 30px } #s { position: relative; padding: 0 30px; "
+        "border-left: 10px solid } b { position: absolute }";
+    load("<div id='o'><i style='display:inline-block;width:50px'></i><span id='s'><u "
+         "style='display:inline-block;width:40px;"
+         "height:10px'></u><b id='b' style='left:0;top:0;right:0;bottom:0'></b></span></div>",
+         css);
+    EXPECT_EQ(textFrame("s").width, 110.0f);
+    EXPECT_EQ(frame("b").x, 60.0f) << "without the border";
+    EXPECT_EQ(frame("b").width, 100.0f);
+
+    const auto place = [&](const std::string& style) {
+        document_->getElementById("b")->setAttribute(Atom("style"), style);
+        relayout();
+        return frame("b");
+    };
+    EXPECT_EQ(place("right: -5px; width: 10px; height: 4px").x, 155.0f);
+    EXPECT_EQ(place("left: 50%; width: 25%; height: 4px"), (Rect{110.0f, frame("b").y, 25.0f, 4.0f}));
+    EXPECT_EQ(place("left: calc(100% - 10px); width: 10px; height: 4px").x, 150.0f);
+    EXPECT_EQ(place("left: 0; right: 0; margin: 0 auto; width: 20px; height: 4px").x, 100.0f);
+    EXPECT_EQ(place("width: 20px; height: 4px").x, 130.0f) << "after what comes before it";
+
+    // The box around counts for one in an element that is not positioned itself.
+    document_->getElementById("o")->setAttribute(Atom("style"), "position: relative");
+    document_->getElementById("s")->setAttribute(Atom("style"), "position: static; opacity: 0.5");
+    EXPECT_EQ(place("right: 0; width: 10px; height: 4px").x, 390.0f);
+    document_->getElementById("o")->setAttribute(Atom("style"), "position: relative; width: 300px");
+    relayout();
+    EXPECT_EQ(frame("b").x, 290.0f);
+}
+
+TEST_F(LayoutTest, AnInlineElementMovesWithWhatIsInIt) {
+    load("<div id='o'>text <span id='s'>more <i id='i'>and</i> <b id='b'></b></span><u id='u'>rest</u></div>",
+         "#o { width: 400px; height: 50px } #b { display: inline-block; width: 10px; height: 10px }");
+    const std::vector<Rect> before = {textFrame("s"), textFrame("i"), frame("b"), textFrame("u")};
+    const auto moved = [&](const std::string& style) {
+        document_->getElementById("s")->setAttribute(Atom("style"), style);
+        relayout();
+        const std::vector<Rect> after = {textFrame("s"), textFrame("i"), frame("b"), textFrame("u")};
+        std::vector<int> by;
+        for (size_t i = 0; i < after.size(); ++i) {
+            by.push_back(static_cast<int>(std::lround(after[i].x - before[i].x)));
+            by.push_back(static_cast<int>(std::lround(after[i].y - before[i].y)));
+        }
+        return by;
+    };
+    EXPECT_EQ(moved("position: relative; left: 7px; top: 9px"), (std::vector<int>{7, 9, 7, 9, 7, 9, 0, 0}));
+    EXPECT_EQ(moved("position: relative; right: 7px; bottom: 9px"), (std::vector<int>{-7, -9, -7, -9, -7, -9, 0, 0}));
+    EXPECT_EQ(moved("position: relative; left: 10%; top: 10%"), (std::vector<int>{40, 5, 40, 5, 40, 5, 0, 0}));
+    EXPECT_EQ(moved("left: 7px; top: 9px"), (std::vector<int>{0, 0, 0, 0, 0, 0, 0, 0}));
+    document_->getElementById("i")->setAttribute(Atom("style"), "position: relative; top: 3px");
+    EXPECT_EQ(moved("position: relative; top: 9px"), (std::vector<int>{0, 9, 0, 12, 0, 9, 0, 0}));
+    document_->getElementById("o")->setAttribute(Atom("style"), "height: auto");
+    EXPECT_EQ(moved("position: relative; top: 10%")[1], 0) << "a percentage of a height that follows from the text";
+}
+
+TEST_F(LayoutTest, ABoxThatGoesBackIntoTheTextForgetsWhereItWasPlaced) {
+    // Out of the flow it is laid out in the few pixels of the inline element.
+    load("<div id='o'><span id='s'>x<b id='b'><i></i><i></i></b></span></div>",
+         "#o { width: 400px } #s { position: relative } b { display: inline-block; max-height: 50% } "
+         "i { display: inline-block; width: 100px; height: 40px }");
+    const Rect before = frame("b");
+    document_->getElementById("b")->setAttribute(Atom("style"), "position: absolute; left: 0; top: 0");
+    relayout();
+    EXPECT_EQ(frame("b").x, 0.0f);
+    document_->getElementById("b")->removeAttribute(Atom("style"));
+    relayout();
+    EXPECT_EQ(frame("b"), before);
+}

@@ -70,6 +70,29 @@ bool looksTheSame(const LayoutBox& box) {
     return element && box.paintReach() && (element->dirtyBits() & kLooksDifferent) == 0;
 }
 
+// The text a box shows: that of its lines, or the part of them that an inline element has
+// which is painted apart.
+struct TextPart {
+    const LayoutBox* text = nullptr;
+    text::InlineContent* content = nullptr;
+    int part = text::InlineContent::kText;
+};
+
+TextPart textPartOf(const LayoutBox& box) {
+    TextPart result;
+    result.text = box.textBox();
+    result.content = result.text ? result.text->inlineContent() : nullptr;
+    result.part = result.content ? result.content->partOf(box) : text::InlineContent::kText;
+    return result;
+}
+
+// isVisible(), but an inline element may be hidden in a text that is not, and the other way
+// round.
+bool shows(const LayoutBox& box) {
+    const TextPart shown = box.isAnonymous() ? textPartOf(box) : TextPart{};
+    return shown.content && shown.content->hasInlineElements() ? shown.content->isVisible(shown.part) : isVisible(box);
+}
+
 bool hasBackground(const ComputedStyle& style) {
     return !style.backgroundColor.isTransparent() || style.hasBackgroundImage();
 }
@@ -448,7 +471,7 @@ void Painter::paintStackingContext(SkCanvas& canvas, LayoutBox& box) {
         return;
     }
 
-    const bool hasTransform = !style->transform.identity;
+    const bool hasTransform = !box.isAnonymous() && !style->transform.identity;
     const bool hasOpacity = style->opacity < 1.0f;
     const bool hasClip = !style->clipPath.empty();
     const bool hasMask = !style->mask.empty();
@@ -923,12 +946,18 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
         damageSubtree_ = damageSubtree_ || (dirty & dom::kDirtyPaintChildren) != 0;
         // Painting is what these bits were asking for, so they are answered now.
         element->clearDirty(dom::kDirtyPaintMask);
-    } else if (text::InlineContent* content = box.inlineContent()) {
+    } else if (const TextPart shown = textPartOf(box); shown.content) {
         // Inline elements have no box to look at their bits for them.
-        content->forEachInlineElement([&repaint](dom::Element& inlineElement) {
+        shown.content->forEachInlineElementOf(shown.part, [&](dom::Element& inlineElement) {
             repaint = repaint || (inlineElement.dirtyBits() & (dom::kDirtyPaintSelf | dom::kDirtyPaintChildren)) != 0;
+            // An image in a text without parts asks for itself.
+            damageSubtree_ = damageSubtree_ || (box.kind() == BoxKind::InlineElement &&
+                                                (inlineElement.dirtyBits() & dom::kDirtyPaintChildren) != 0);
             inlineElement.clearDirty(dom::kDirtyPaintSelf | dom::kDirtyPaintChildren);
         });
+        if (box.kind() == BoxKind::InlineElement) {
+            box.owner().clearDirty(dom::kDirtyPaintMask);
+        }
     }
     if (box.takeRepaint()) {
         repaint = true;
@@ -993,7 +1022,7 @@ void Painter::paintBoxAndDescendants(SkCanvas& canvas, LayoutBox& box, bool repa
 
     SkRect reach = clips && !inside_.reach.isEmpty() ? toSkRect(box.paddingBox()) : inside_.reach;
     reach.join(painted);
-    inside_.live = inside_.live || (!box.isAnonymous() && !style->backdropFilter.empty());
+    inside_.live = inside_.live || (box.kind() != BoxKind::InlineContext && !style->backdropFilter.empty());
     box.setPaintReach(fromSkRect(reach));
     if (clips) {
         hideInside(box);
@@ -1038,10 +1067,20 @@ void Painter::paintScrollbars(SkCanvas& canvas, LayoutBox& box) {
 
 SkRect Painter::paintedBounds(const LayoutBox& box) const {
     const ComputedStyle* style = box.style();
-    if (!style || !isVisible(box)) {
+    if (!style || !shows(box)) {
         return SkRect::MakeEmpty();
     }
     const SkRect border = toSkRect(box.borderBox());
+    if (box.kind() == BoxKind::InlineElement) {
+        const TextPart shown = textPartOf(box);
+        SkRect bounds = shown.part < 0 ? SkRect::MakeEmpty()
+                                       : toSkRect(shown.content->reachOfApart(static_cast<size_t>(shown.part)));
+        bounds.offset(shown.text->borderBox().x, shown.text->borderBox().y);
+        if (!style->backdropFilter.empty()) {
+            bounds.join(border);
+        }
+        return bounds;
+    }
     if (box.isAnonymous()) {
         const text::InlineContent* content = box.inlineContent();
         if (!content || content->empty() || content->paintsNothing()) {
@@ -1085,7 +1124,7 @@ SkRect Painter::subtreeBounds(const LayoutBox& box) const {
             return;
         }
         SkRect bounds = subtreeBounds(child);
-        if (!child.isAnonymous() && !style->filter.empty() && !bounds.isEmpty()) {
+        if (child.kind() != BoxKind::InlineContext && !style->filter.empty() && !bounds.isEmpty()) {
             if (const sk_sp<SkImageFilter> filter = makeFilter(style->filter)) {
                 bounds = filter->computeFastBounds(bounds);
             }
@@ -1278,23 +1317,27 @@ void Painter::paintDecorations(SkCanvas& canvas, LayoutBox& box) {
 }
 
 void Painter::paintInlineContent(SkCanvas& canvas, LayoutBox& box) {
-    text::InlineContent* content = box.inlineContent();
-    if (!content || !isVisible(box)) {
+    const TextPart shown = textPartOf(box);
+    if (!shown.content || !shows(box)) {
         return;
     }
-    const Rect& frame = box.borderBox();
-    if (content->hasInlineElements()) {
-        paintInlineDecorations(canvas, box);
+    const Rect& frame = shown.text->borderBox();
+    if (shown.content->hasInlineElements()) {
+        paintInlineDecorations(canvas, *shown.text, shown.part);
     }
-    paintTextControl(canvas, box, *content, frame, true);
-    content->paint(&canvas, frame.x, frame.y);
-    paintTextControl(canvas, box, *content, frame, false);
+    if (shown.text != &box) {
+        shown.content->paint(&canvas, frame.x, frame.y, shown.part);
+        return;
+    }
+    paintTextControl(canvas, box, *shown.content, frame, true);
+    shown.content->paint(&canvas, frame.x, frame.y);
+    paintTextControl(canvas, box, *shown.content, frame, false);
 }
 
-void Painter::paintInlineDecorations(SkCanvas& canvas, LayoutBox& box) {
+void Painter::paintInlineDecorations(SkCanvas& canvas, const LayoutBox& box, int part) {
     text::InlineContent& content = *box.inlineContent();
     const Rect& origin = box.borderBox();
-    content.forEachInlineElement([&](dom::Element& element) {
+    content.forEachInlineElementOf(part, [&](dom::Element& element) {
         const ComputedStyle* style = element.computedStyle();
         if (!style || style->visibility != css::Visibility::Visible ||
             (style->backgroundColor.isTransparent() && !style->hasBackgroundImage() && !style->hasVisibleBorder())) {
@@ -1681,6 +1724,9 @@ void Painter::paintChildren(SkCanvas& canvas, LayoutBox& box, bool repaintText) 
     };
     bool answered = false;
     const auto paintChild = [&](LayoutBox& child) {
+        if (child.kind() == BoxKind::InlineElement) {
+            return; // at its place in the stacking context
+        }
         if (child.isAnonymous()) {
             // Its style is the container's, and so is what makes it dirty.
             const bool repaint = repaintText || (isOfAnother(child) && (child.owner().dirtyBits() & kAsksForPaint) != 0);

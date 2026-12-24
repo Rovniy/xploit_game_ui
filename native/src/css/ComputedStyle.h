@@ -418,10 +418,16 @@ public:
         return outlineWidth > 0.0f && outlineStyle != BorderStyle::None && !outlineColor.isTransparent();
     }
     bool hasBorderRadius() const;
-    bool createsStackingContext() const {
-        return opacity < 1.0f || !transform.identity || (isPositioned() && !zIndexAuto) || !filter.empty() ||
-               !backdropFilter.empty() || !mask.empty() || !clipPath.empty();
+    // What is applied to an element and all that is in it as one picture.
+    bool hasEffect() const {
+        return opacity < 1.0f || !filter.empty() || !backdropFilter.empty() || !mask.empty() || !clipPath.empty();
     }
+    bool createsStackingContext() const {
+        return hasEffect() || !transform.identity || (isPositioned() && !zIndexAuto);
+    }
+    // Whether an inline element is painted apart from the text it stands in: over it, or
+    // as a picture of its own. A transformation is for boxes and does nothing to it.
+    bool leavesItsText() const { return display == Display::Inline && (isPositioned() || hasEffect()); }
     bool clipsOverflow() const { return overflowX != Overflow::Visible || overflowY != Overflow::Visible; }
     float usedLineHeight() const { return lineHeight >= 0.0f ? lineHeight : fontSize * 1.2f; }
 
@@ -438,6 +444,8 @@ public:
         // The element generates different boxes, or takes part in its parent's
         // layout in another way: display, leaving or entering the flow.
         bool boxes = false;
+        // The same, when it is an inline element in a text: see leavesItsText().
+        bool boxesInText = false;
         bool layout = false; // needs a new layout pass
         bool text = false;   // the text it contains has to be shaped again
         bool paint = false;  // has to be redrawn
@@ -445,7 +453,7 @@ public:
         // ordered or clipped together with the element.
         bool paintSubtree = false;
         bool inheritedChanged = false;
-        bool any() const { return boxes || layout || text || paint || paintSubtree || inheritedChanged; }
+        bool any() const { return boxes || boxesInText || layout || text || paint || paintSubtree || inheritedChanged; }
     };
     static Diff diff(const ComputedStyle& before, const ComputedStyle& after);
 

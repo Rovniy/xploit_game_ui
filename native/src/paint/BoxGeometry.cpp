@@ -223,6 +223,9 @@ int stackingOrder(const layout::LayoutBox& box) {
 
 bool createsStackingContext(const layout::LayoutBox& box) {
     const css::ComputedStyle* style = box.style();
+    if (style && box.kind() == layout::BoxKind::InlineElement) {
+        return style->hasEffect() || (style->isPositioned() && !style->zIndexAuto); // not by a transform
+    }
     return style && style->createsStackingContext();
 }
 
@@ -232,7 +235,8 @@ bool isPositioned(const layout::LayoutBox& box) {
 }
 
 bool leavesTreeOrder(const layout::LayoutBox& box) {
-    return !box.isAnonymous() && (createsStackingContext(box) || isPositioned(box));
+    return box.kind() == layout::BoxKind::InlineElement ||
+           (!box.isAnonymous() && (createsStackingContext(box) || isPositioned(box)));
 }
 
 namespace {
@@ -285,14 +289,15 @@ void collectStacked(const layout::LayoutBox& parent, bool damaged, bool clipped,
                 return;
             }
         }
-        const dom::Element* element = child.element();
+        // An inline element has bits of its own as well, and no box of its own to clip with.
+        const dom::Element* element = child.kind() == layout::BoxKind::InlineContext ? nullptr : &child.owner();
         if (element && child.paintReach() && !child.hasStackedInside() &&
             (element->dirtyBits() & dom::kDirtyPaintMask) == 0) {
             return; // there was nothing in here when it was painted, and nothing has changed
         }
         const size_t before = out.size();
         collectStacked(child, damaged || (element && (element->dirtyBits() & dom::kDirtyPaintChildren) != 0),
-                       clipped || (element && style->clipsOverflow()), out);
+                       clipped || (!child.isAnonymous() && style->clipsOverflow()), out);
         child.setStackedInside(out.size() > before);
     };
     for (const std::unique_ptr<layout::LayoutBox>& child : parent.atomicInlines()) {

@@ -200,6 +200,7 @@ ComputedStyle::Diff ComputedStyle::diff(const ComputedStyle& before, const Compu
 
     Diff result;
     result.boxes = (changes & kBoxes) != 0;
+    result.boxesInText = before.leavesItsText() != after.leavesItsText();
     result.layout = (changes & (kBoxes | kLayout)) != 0;
     result.text = (changes & kText) != 0;
     result.paint = (changes & (kBoxes | kLayout | kText | kPaint)) != 0;

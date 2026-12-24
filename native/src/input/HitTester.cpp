@@ -52,6 +52,7 @@ struct Tester {
     // Runs the box subtree with the point already in the box's parent space.
     bool testBox(LayoutBox& box, float px, float py);
     bool testText(LayoutBox& box, float px, float py);
+    bool testInlineElement(LayoutBox& box, float px, float py);
     bool testChildren(LayoutBox& box, float px, float py);
     bool testStacked(const LayoutBox& context, LayoutBox& box, float px, float py);
     bool record(LayoutBox& box, dom::Element& element, float px, float py);
@@ -110,10 +111,21 @@ bool Tester::testText(LayoutBox& box, float px, float py) {
         return false;
     }
     dom::Element* element = &box.owner();
-    if (text::InlineContent* content = box.inlineContent(); content && content->hasInlineElements()) {
-        const layout::Rect& origin = box.borderBox();
-        if (dom::Element* inner = content->elementAtPoint(px - origin.x, py - origin.y)) {
+    const LayoutBox* text = box.textBox();
+    if (text::InlineContent* content = text ? text->inlineContent() : nullptr;
+        content && content->hasInlineElements()) {
+        const layout::Rect& origin = text->borderBox();
+        if (dom::Element* inner = content->elementAtPoint(px - origin.x, py - origin.y, content->partOf(box))) {
             element = inner;
+        } else if (&box != text) {
+            return false; // between its lines
+        } else if (!content->aparts().empty()) {
+            // What left the text counts for how far it reaches, and is not in its lines.
+            const layout::Rect lines{origin.x, origin.y, std::max(origin.width, content->lineExtent()),
+                                     std::max(origin.height, content->layout(origin.width).height)};
+            if (!lines.contains(px, py)) {
+                return false;
+            }
         }
     }
     // An inline element that takes no events leaves them to what is around it.
@@ -126,12 +138,36 @@ bool Tester::testText(LayoutBox& box, float px, float py) {
     return takesPointer(element->computedStyle()) && record(box, *element, px, py);
 }
 
+// An inline element that is painted apart from the text it stands in.
+bool Tester::testInlineElement(LayoutBox& box, float px, float py) {
+    if (!box.style()->clipPath.empty() && !paint::clipPathOutline(box).contains(px, py)) {
+        return false;
+    }
+    const std::vector<paint::StackedBox> stacked =
+        paint::createsStackingContext(box) ? paint::stackedBoxes(box) : std::vector<paint::StackedBox>();
+    auto next = stacked.rbegin();
+    for (; next != stacked.rend() && next->order >= 0; ++next) {
+        if (testStacked(box, *next->box, px, py)) {
+            return true;
+        }
+    }
+    if (testText(box, px, py)) {
+        return true;
+    }
+    for (; next != stacked.rend(); ++next) {
+        if (testStacked(box, *next->box, px, py)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool Tester::testBox(LayoutBox& box, float px, float py) {
     if (!isRendered(box)) {
         return false;
     }
     if (box.isAnonymous()) {
-        return testText(box, px, py);
+        return box.kind() == layout::BoxKind::InlineElement ? testInlineElement(box, px, py) : testText(box, px, py);
     }
 
     const ComputedStyle* style = box.style();
