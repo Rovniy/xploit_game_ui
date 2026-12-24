@@ -7,6 +7,8 @@ minor release may contain a breaking change; those are called out explicitly.
 
 ## [Unreleased]
 
+## [0.19.0] — 2026-12-24
+
 Copy and paste, and inline elements that may be positioned and faded. Read
 [What 0.19.0 changed](https://github.com/Rovniy/xploit_game_ui/blob/main/docs/guide.md#what-0190-changed)
 in the guide if a game pastes into its pages itself, or has `opacity` or `position` on a `span`.
@@ -1047,7 +1049,8 @@ The first public release.
 - The first slice: creating a view, a Skia texture on D3D12 plus the software
   provider, and `HtmlViewManager`.
 
-[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/Rovniy/xploit_game_ui/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.19.0
 [0.18.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.18.0
 [0.17.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.17.0
 [0.16.0]: https://github.com/Rovniy/xploit_game_ui/releases/tag/v0.16.0
